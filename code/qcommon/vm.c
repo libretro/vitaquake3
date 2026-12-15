@@ -589,9 +589,10 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 
 /*
 =================
-VM_Restart
+VM_UseEmbeddedUI
 
-Load external vm/ui.qvm when not playing the base game.
+The embedded ui.qvm is the baseq3 UI: use it only for baseq3 and only when
+no loose vm/ui.qvm overrides it.
 =================
 */
 static qboolean VM_UseEmbeddedUI( const char *module )
@@ -710,9 +711,9 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	/* The core embeds a baseq3 ui.qvm (with the windowed/fullscreen menu item
 	 * removed). Use it for the "ui" module unless the user has supplied a loose
 	 * baseq3/vm/ui.qvm on disk, which overrides the embedded copy, or is not
-      * playing the base game. Bytecode interpreter only (the embedded image
-      * is plain vq3 bytecode); a native dll request still goes through the
-      * normal search. */
+	 * playing the base game. Bytecode interpreter only (the embedded image
+	 * is plain vq3 bytecode); a native dll request still goes through the
+	 * normal search. */
 	if ( interpret != VMI_NATIVE
 			&& VM_UseEmbeddedUI( module )
 			&& VM_ArmEmbeddedUI() )
