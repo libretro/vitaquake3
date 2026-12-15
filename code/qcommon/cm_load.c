@@ -847,3 +847,19 @@ SS_REGIONS( SS_CmLoad ) {
 	SS_VAR( box_planes );
 	SS_VAR( box_brush );
 }
+
+/* Collision data only written while loading, which savestates skip. The box
+ * hull at the end of planes, brushsides, leafs and leafbrushes is rewritten
+ * per trace, and brushes and patches carry trace stamps, so those stay. */
+void CM_StaticRegions( ssVisit_t visit, void *ctx ) {
+	visit( ctx, cm.shaders, cm.numShaders * sizeof( *cm.shaders ), 0 );
+	visit( ctx, cm.brushsides, cm.numBrushSides * sizeof( *cm.brushsides ), 0 );
+	visit( ctx, cm.planes, cm.numPlanes * sizeof( *cm.planes ), 0 );
+	visit( ctx, cm.nodes, cm.numNodes * sizeof( *cm.nodes ), 0 );
+	visit( ctx, cm.leafs, cm.numLeafs * sizeof( *cm.leafs ), 0 );
+	visit( ctx, cm.leafbrushes, cm.numLeafBrushes * sizeof( *cm.leafbrushes ), 0 );
+	visit( ctx, cm.leafsurfaces, cm.numLeafSurfaces * sizeof( *cm.leafsurfaces ), 0 );
+	visit( ctx, cm.cmodels, cm.numSubModels * sizeof( *cm.cmodels ), 0 );
+	visit( ctx, cm.visibility, (size_t)cm.numClusters * cm.clusterBytes, 0 );
+	visit( ctx, cm.entityString, cm.numEntityChars, 0 );
+}

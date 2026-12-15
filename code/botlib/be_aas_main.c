@@ -341,3 +341,21 @@ SS_REGIONS( SS_AasMain ) {
 	SS_VAR( aasworld );
 	SS_VAR( saveroutingcache );
 }
+
+/* AAS geometry, which nothing writes once AAS_ContinueInit is done (it may
+ * optimize the data before then); savestates skip it. Area settings,
+ * reachabilities, portals and clusters stay, as routing can change them. */
+void AAS_StaticRegions( ssVisit_t visit, void *ctx ) {
+	if ( !aasworld.loaded || !aasworld.initialized ) {
+		return;
+	}
+	visit( ctx, aasworld.bboxes, aasworld.numbboxes * sizeof( aas_bbox_t ), 0 );
+	visit( ctx, aasworld.vertexes, aasworld.numvertexes * sizeof( aas_vertex_t ), 0 );
+	visit( ctx, aasworld.planes, aasworld.numplanes * sizeof( aas_plane_t ), 0 );
+	visit( ctx, aasworld.edges, aasworld.numedges * sizeof( aas_edge_t ), 0 );
+	visit( ctx, aasworld.edgeindex, aasworld.edgeindexsize * sizeof( aas_edgeindex_t ), 0 );
+	visit( ctx, aasworld.faces, aasworld.numfaces * sizeof( aas_face_t ), 0 );
+	visit( ctx, aasworld.faceindex, aasworld.faceindexsize * sizeof( aas_faceindex_t ), 0 );
+	visit( ctx, aasworld.areas, aasworld.numareas * sizeof( aas_area_t ), 0 );
+	visit( ctx, aasworld.nodes, aasworld.numnodes * sizeof( aas_node_t ), 0 );
+}

@@ -1148,3 +1148,20 @@ SS_REGIONS( SS_Vm ) {
 	SS_VAR( currentVM );
 	SS_VAR( lastVM );
 }
+
+/* A loaded VM's code is never written again; savestates skip it. */
+void VM_StaticRegions( ssVisit_t visit, void *ctx ) {
+	int	i;
+
+	for ( i = 0; i < MAX_VM; i++ ) {
+		vm_t	*vm = &vmTable[i];
+
+		if ( !vm->dataBase || vm->compiled ) {
+			continue;
+		}
+		visit( ctx, vm->codeBase, (size_t)vm->codeLength * 4, 0 );
+		visit( ctx, vm->instructionPointers,
+			vm->instructionCount * sizeof( *vm->instructionPointers ), 0 );
+		visit( ctx, vm->jumpTableTargets, (size_t)vm->numJumpTableTargets * 4, 0 );
+	}
+}

@@ -19,7 +19,7 @@ for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.
 	# __-names are the compiler's (sanitizer bookkeeping)
 	nm "$o" | awk -v s="$stem" 'NF == 3 && $2 ~ /^[bBdDCgGsS]$/ && $3 !~ /^__/ {
 		n = $3; sub(/\.[0-9]+$/, "", n); print s, n }'
-	sed -n 's/.*SS_VAR\(LEN\)\{0,1\}( *\([A-Za-z_][A-Za-z0-9_]*\).*/\2/p' "${o%.o}.c" |
+	sed -nE 's/.*SS_(VAR|VARLEN|FIELDS)\( *([A-Za-z_][A-Za-z0-9_]*).*/\2/p' "${o%.o}.c" |
 		sed "s/^/$stem /" >> "$tmp/saved"
 done | sort -u > "$tmp/globals"
 touch "$tmp/saved"

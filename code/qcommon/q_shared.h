@@ -203,6 +203,10 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 #define SS_REGIONS( fn )	void fn( ssVisit_t visit, void *ctx )
 #define SS_VAR( v )			visit( ctx, (void *)&(v), sizeof( v ), sizeof( v ) )
 #define SS_VARLEN( v, len )	visit( ctx, (void *)&(v), (size_t)(len), sizeof( v ) )
+/* the members of struct v from first to last, both included */
+#define SS_FIELDS( v, first, last )	visit( ctx, (void *)&(v).first, \
+	(size_t)( (byte *)( &(v).last + 1 ) - (byte *)&(v).first ), \
+	(size_t)( (byte *)( &(v).last + 1 ) - (byte *)&(v).first ) )
 
 #define PAD(base, alignment)	(((base)+(alignment)-1) & ~((alignment)-1))
 #define PADLEN(base, alignment)	(PAD((base), (alignment)) - (base))

@@ -4613,6 +4613,8 @@ qboolean CL_SavestateBlocked( void ) {
 SS_REGIONS( SS_ClMain ) {
 	SS_VAR( cl );
 	SS_VAR( clc );
-	SS_VAR( cls );
+	/* not the server browser's lists */
+	SS_FIELDS( cls, cddialog, realFrametime );
+	SS_FIELDS( cls, pingUpdateSource, consoleShader );
 	SS_VAR( cgvm );
 }

@@ -7,7 +7,8 @@ state is restored in place instead of relocated, and only means something to
 the process that wrote it. It holds:
  - the globals each game translation unit lists in its SS_REGIONS function,
  - the hunk below its marks: everything the server loads for a map, i.e.
-   collision map, game VM, botlib and snapshot entities,
+   collision map, game VM, botlib and snapshot entities, less the parts
+   that never change once loaded (the *_StaticRegions functions),
  - the data of the VMs loaded above the marks, cgame and ui (SS_Vm),
  - the game's zone blocks (Z_StateWrite).
 The renderer, sound, cinematics and file system are not part of it and keep
@@ -21,10 +22,16 @@ renderer restart since (Com_SavestateGeneration).
 #include "qcommon.h"
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
-#define SS_VERSION	1
+#define SS_VERSION	2
+#define SS_MAX_STATIC	32
+/* Sanitizer builds also check that the ranges skipped as static really did
+ * not change between a save and its load. */
+#if defined( __SANITIZE_ADDRESS__ ) && !defined( SS_CHECK_STATIC )
+#define SS_CHECK_STATIC
+#endif
 /* The size reported before a map is loaded; an OpenArena bot match takes
- * 21 MB. */
-#define SS_SIZE_BOUND	( 32u << 20 )
+ * 15 MB. */
+#define SS_SIZE_BOUND	( 24u << 20 )
 
 typedef struct {
 	unsigned	magic;
@@ -33,6 +40,9 @@ typedef struct {
 	unsigned	nonce[2];
 	int			hunkLow, hunkHigh;
 	byte		*hunkLowBase, *hunkHighBase;
+	size_t		staticBytes;
+	unsigned	staticHash;
+	unsigned	staticSum;		/* SS_CHECK_STATIC only */
 	void		*zones[2];
 	size_t		total;
 } ssHeader_t;
@@ -84,6 +94,19 @@ static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 };
 
 #define SS_NUM_REGIONS	( sizeof( ss_regions ) / sizeof( ss_regions[0] ) )
+
+/* data in the marked hunk that is only written while loading */
+void CM_StaticRegions( ssVisit_t visit, void *ctx );
+void VM_StaticRegions( ssVisit_t visit, void *ctx );
+void AAS_StaticRegions( ssVisit_t visit, void *ctx );
+
+typedef struct {
+	byte	*p;
+	size_t	n;
+} ssRange_t;
+
+static ssRange_t	ss_static[SS_MAX_STATIC];
+static int			ss_numStatic;
 
 static unsigned	ss_nonce[2];
 static size_t	ss_sizeHigh;
@@ -148,6 +171,94 @@ static void SS_VisitLoad( void *ctx, void *ptr, size_t len, size_t cap ) {
 	}
 }
 
+/* Collects a static range: only whole ranges inside the marked hunk, kept
+ * sorted; one overlapping a range already taken is dropped. */
+static void SS_VisitStatic( void *ctx, void *ptr, size_t len, size_t cap ) {
+	byte	*p = (byte *)ptr;
+	int		i, j;
+
+	(void)ctx;
+	(void)cap;
+	if ( !p || !len || ss_numStatic == SS_MAX_STATIC
+		|| !Hunk_BelowMarks( p ) || !Hunk_BelowMarks( p + len - 1 ) ) {
+		return;
+	}
+	for ( i = 0; i < ss_numStatic && ss_static[i].p < p; i++ ) {
+		continue;
+	}
+	if ( ( i > 0 && ss_static[i - 1].p + ss_static[i - 1].n > p )
+		|| ( i < ss_numStatic && p + len > ss_static[i].p ) ) {
+		return;
+	}
+	for ( j = ss_numStatic; j > i; j-- ) {
+		ss_static[j] = ss_static[j - 1];
+	}
+	ss_static[i].p = p;
+	ss_static[i].n = len;
+	ss_numStatic++;
+}
+
+static void SS_StaticRanges( ssHeader_t *h ) {
+	int			k;
+	unsigned	hash = 2166136261u;
+#ifdef SS_CHECK_STATIC
+	size_t		i;
+#endif
+
+	ss_numStatic = 0;
+	CM_StaticRegions( SS_VisitStatic, NULL );
+	VM_StaticRegions( SS_VisitStatic, NULL );
+	AAS_StaticRegions( SS_VisitStatic, NULL );
+	h->staticBytes = 0;
+	for ( k = 0; k < ss_numStatic; k++ ) {
+		h->staticBytes += ss_static[k].n;
+		hash = ( hash ^ (unsigned)( ss_static[k].p - h->hunkLowBase ) ) * 16777619u;
+		hash = ( hash ^ (unsigned)ss_static[k].n ) * 16777619u;
+	}
+	h->staticHash = hash;
+#ifdef SS_CHECK_STATIC
+	hash = 2166136261u;
+	for ( k = 0; k < ss_numStatic; k++ ) {
+		for ( i = 0; i < ss_static[k].n; i++ ) {
+			hash = ( hash ^ ss_static[k].p[i] ) * 16777619u;
+		}
+	}
+	h->staticSum = hash;
+#endif
+}
+
+/* The marked hunk less the static ranges, written, read or skipped. */
+typedef enum { SS_HUNK_WRITE, SS_HUNK_READ, SS_HUNK_SKIP } ssHunkOp_t;
+
+static void SS_HunkPieces( ssStream_t *s, byte *base, int len, ssHunkOp_t op ) {
+	byte	*cursor = base, *end = base + len, *stop;
+	int		k;
+
+	for ( k = 0; k <= ss_numStatic; k++ ) {
+		if ( k < ss_numStatic && ( ss_static[k].p < base || ss_static[k].p >= end ) ) {
+			continue;
+		}
+		stop = k < ss_numStatic ? ss_static[k].p : end;
+		if ( op == SS_HUNK_WRITE ) {
+			SS_Write( s, cursor, stop - cursor );
+		} else if ( op == SS_HUNK_READ ) {
+			SS_Read( s, cursor, stop - cursor );
+		} else if ( (size_t)( stop - cursor ) > s->size - s->pos ) {
+			s->failed = qtrue;
+		} else {
+			s->pos += stop - cursor;
+		}
+		if ( k < ss_numStatic ) {
+			cursor = ss_static[k].p + ss_static[k].n;
+		}
+	}
+}
+
+static void SS_Hunk( ssStream_t *s, const ssHeader_t *h, ssHunkOp_t op ) {
+	SS_HunkPieces( s, h->hunkLowBase, h->hunkLow, op );
+	SS_HunkPieces( s, h->hunkHighBase, h->hunkHigh, op );
+}
+
 static void SS_Header( ssHeader_t *h ) {
 	if ( !ss_nonce[0] ) {
 		Com_RandomBytes( (byte *)ss_nonce, sizeof( ss_nonce ) );
@@ -162,6 +273,7 @@ static void SS_Header( ssHeader_t *h ) {
 	Hunk_MarkedRegions( &h->hunkLowBase, &h->hunkLow, &h->hunkHighBase, &h->hunkHigh );
 	h->zones[0] = Z_StateZone( qfalse );
 	h->zones[1] = Z_StateZone( qtrue );
+	SS_StaticRanges( h );
 }
 
 static qboolean SS_Ready( void ) {
@@ -178,8 +290,7 @@ static void SS_Stream( ssStream_t *s ) {
 	for ( i = 0; i < SS_NUM_REGIONS; i++ ) {
 		ss_regions[i]( SS_VisitWrite, s );
 	}
-	SS_Write( s, h.hunkLowBase, h.hunkLow );
-	SS_Write( s, h.hunkHighBase, h.hunkHigh );
+	SS_Hunk( s, &h, SS_HUNK_WRITE );
 	Z_StateWrite( s, qfalse );
 	Z_StateWrite( s, qtrue );
 	h.total = s->pos;
@@ -241,7 +352,12 @@ qboolean SS_Load( const void *data, size_t size ) {
 		|| h.hunkLow != live.hunkLow || h.hunkLowBase != live.hunkLowBase
 		|| h.hunkHigh != live.hunkHigh || h.hunkHighBase != live.hunkHighBase
 		|| h.zones[0] != live.zones[0]
-		|| h.zones[1] != live.zones[1] || h.total > size ) {
+		|| h.zones[1] != live.zones[1] || h.staticBytes != live.staticBytes
+		|| h.staticHash != live.staticHash || h.total > size ) {
+		return qfalse;
+	}
+	if ( h.staticSum != live.staticSum ) {
+		Com_Printf( S_COLOR_RED "SS_Load: hunk data taken as static changed\n" );
 		return qfalse;
 	}
 
@@ -253,11 +369,8 @@ qboolean SS_Load( const void *data, size_t size ) {
 	for ( i = 0; i < SS_NUM_REGIONS; i++ ) {
 		ss_regions[i]( SS_VisitCheck, &s );
 	}
-	if ( s.failed || (size_t)h.hunkLow + h.hunkHigh > s.size - s.pos ) {
-		return qfalse;
-	}
-	s.pos += (size_t)h.hunkLow + h.hunkHigh;
-	if ( !Z_StateCheck( &s, qfalse ) || !Z_StateCheck( &s, qtrue )
+	SS_Hunk( &s, &live, SS_HUNK_SKIP );
+	if ( s.failed || !Z_StateCheck( &s, qfalse ) || !Z_StateCheck( &s, qtrue )
 		|| s.failed || s.pos != s.size ) {
 		return qfalse;
 	}
@@ -266,8 +379,7 @@ qboolean SS_Load( const void *data, size_t size ) {
 	for ( i = 0; i < SS_NUM_REGIONS; i++ ) {
 		ss_regions[i]( SS_VisitLoad, &s );
 	}
-	SS_Read( &s, live.hunkLowBase, h.hunkLow );
-	SS_Read( &s, live.hunkHighBase, h.hunkHigh );
+	SS_Hunk( &s, &live, SS_HUNK_READ );
 	Z_StateRestore( &s, qfalse );
 	Z_StateRestore( &s, qtrue );
 	return !s.failed;
