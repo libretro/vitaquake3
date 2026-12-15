@@ -160,6 +160,8 @@ IMPLEMENTATION SPECIFIC FUNCTIONS
 void		GLimp_Init( qboolean fixedFunction );
 void		GLimp_Shutdown( void );
 void		GLimp_EndFrame( void );
+void		*GLimp_GetProcAddress( const char *name );
+int			GLimp_ExtensionSupported( const char *extension );
 
 void		GLimp_LogComment( char *comment );
 void		GLimp_Minimize(void);

@@ -14,9 +14,8 @@ ifeq ($(RENDERER_GL2), 1)
 					$(CORE_DIR)/code/renderergl2 \
 					$(CORE_DIR)/code/renderergl2/glsl_c
    RENDERER_INCS := $(CORE_DIR)/code/renderercommon_gl2 \
-					$(CORE_DIR)/code/renderercommon_gl2/glheaders \
 					$(CORE_DIR)/code/renderergl2
-   COREDEFINES += -DRENDERER_GL2 -DUSE_INTERNAL_SDL_HEADERS
+   COREDEFINES += -DRENDERER_GL2
 else
    RENDERER_DIRS := $(CORE_DIR)/code/renderercommon \
 					$(CORE_DIR)/code/renderergl1

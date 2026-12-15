@@ -22,10 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 /*
  * The platform side of ioquake3's OpenGL 2 renderer (code/renderergl2), for
- * the libretro core: what code/sdl/sdl_glimp.c does upstream, minus the
- * window. The frontend owns the context - desktop OpenGL or OpenGL ES 2/3 -
- * and hands out its functions through get_proc_address, so this only loads
- * them, reads the version and fills in glConfig.
+ * the libretro core. The frontend owns the context - desktop OpenGL or
+ * OpenGL ES 2/3 - and hands out its functions through get_proc_address, so
+ * this only loads them, reads the version and fills in glConfig.
  *
  * Built instead of the OpenGL 1 renderer (code/renderergl1, whose platform
  * side is in libretro.c) when RENDERER_GL2 is defined, which is what makes
@@ -175,7 +174,7 @@ static qboolean GLimp_HaveExtension( const char *ext )
 	return qfalse;
 }
 
-// For tr_extensions.c, which upstream asks SDL
+/* Extension query for tr_extensions.c. */
 int GLimp_ExtensionSupported( const char *extension )
 {
 	return GLimp_HaveExtension( extension );
