@@ -634,13 +634,16 @@ vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 	// load the image
 	Com_Printf("VM_Restart()\n");
 
-	/* If this is the embedded ui VM (loaded with no searchPath and no loose
-	 * override on disk), reload it from the embedded image rather than letting
-	 * VM_LoadQVM fall through to a pak'd copy. */
-	if ( vm->searchPath == NULL
-			&& VM_UseEmbeddedUI( vm->name )
-			&& VM_ArmEmbeddedUI() )
+	/* A NULL searchPath means the VM came from the embedded image, so reload
+	 * that same image; never fall through to an unscoped filesystem search. */
+	if ( vm->searchPath == NULL )
 	{
+		if ( !VM_ArmEmbeddedUI() )
+		{
+			Com_Error(ERR_DROP, "VM_Restart failed");
+			return NULL;
+		}
+
 		header = VM_LoadQVM(vm, qfalse, unpure);
 
 		VM_DisarmEmbeddedUI();
