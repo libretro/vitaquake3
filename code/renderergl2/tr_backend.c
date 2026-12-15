@@ -1561,10 +1561,30 @@ const void *RB_PostProcess(const void *data)
 		{
 			autoExposure = r_autoExposure->integer || r_forceAutoExposure->integer;
 
-			// Use an intermediate FBO because it can't blit to the same FBO directly
-			// and can't read from an MSAA dstFbo later.
-			RB_ToneMap(srcFbo, srcBox, tr.screenScratchFbo, srcBox, autoExposure);
-			FBO_FastBlit(tr.screenScratchFbo, srcBox, srcFbo, srcBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+			if (srcFbo == tr.renderFbo && tr.screenScratchFbo &&
+			    srcBox[0] == 0 && srcBox[1] == 0 &&
+			    srcBox[2] == tr.renderFbo->width && srcBox[3] == tr.renderFbo->height)
+			{
+				/* The whole buffer is tone mapped: write it to the scratch
+				 * FBO, which has the same format and depth, and swap the
+				 * two instead of copying the result back. */
+				FBO_t *fbo = tr.renderFbo;
+				image_t *image = tr.renderImage;
+
+				RB_ToneMap(srcFbo, srcBox, tr.screenScratchFbo, srcBox, autoExposure);
+				tr.renderFbo = tr.screenScratchFbo;
+				tr.renderImage = tr.screenScratchImage;
+				tr.screenScratchFbo = fbo;
+				tr.screenScratchImage = image;
+				srcFbo = dstFbo = tr.renderFbo;
+			}
+			else
+			{
+				/* Use an intermediate FBO because it can't blit to the same FBO
+				 * directly and can't read from an MSAA dstFbo later. */
+				RB_ToneMap(srcFbo, srcBox, tr.screenScratchFbo, srcBox, autoExposure);
+				FBO_FastBlit(tr.screenScratchFbo, srcBox, srcFbo, srcBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+			}
 		}
 		else if (r_cameraExposure->value != 0.0f)
 		{

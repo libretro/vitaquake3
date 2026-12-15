@@ -2885,7 +2885,9 @@ void R_CreateBuiltinImages( void ) {
 		if (r_hdr->integer && glRefConfig.textureFloat)
 			hdrFormat = GL_RGBA16F_ARB;
 
-		rgbFormat = GL_RGBA8;
+		/* Same format as _render under HDR, so tone mapping can swap the two
+		 * instead of copying back (RB_PostProcess). */
+		rgbFormat = r_hdr->integer ? hdrFormat : GL_RGBA8;
 
 		tr.renderImage = R_CreateImage("_render", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, hdrFormat);
 
