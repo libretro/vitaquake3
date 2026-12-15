@@ -2,7 +2,10 @@
 # Runs a core on llvmpipe with OpenArena data: the main menu, then a map.
 # Fails on a missing or blank frame and, for a sanitized core, on any report.
 #   render_smoke.sh <core.so> <oa-vm.pk3> <out-dir>
+# SMOKE_MENU_FRAMES and SMOKE_MAP_FRAMES shorten the runs for slow drivers.
 set -e
+menu_frames=${SMOKE_MENU_FRAMES:-120}
+map_frames=${SMOKE_MAP_FRAMES:-300}
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
 here=$(cd "$(dirname "$0")" && pwd)
 data=/usr/share/games/openarena/baseoa
@@ -21,6 +24,6 @@ if nm -D "$core" | grep -q __asan_init; then
 	export ASAN_OPTIONS=detect_leaks=1
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/ubsan.supp"
 fi
-"$out/retro_headless" "$core" "$out/menu/baseoa/pak0.pk3" 120 "$out/menu_" 119
-"$out/retro_headless" "$core" "$out/map/baseoa/pak0.pk3" 300 "$out/map_" 299
+"$out/retro_headless" "$core" "$out/menu/baseoa/pak0.pk3" $menu_frames "$out/menu_" $((menu_frames - 1))
+"$out/retro_headless" "$core" "$out/map/baseoa/pak0.pk3" $map_frames "$out/map_" $((map_frames - 1))
 echo "ok   $(basename "$core") renders the menu and a map"
