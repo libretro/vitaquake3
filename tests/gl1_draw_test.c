@@ -1,0 +1,324 @@
+/* Regression tests for renderergl1 vertex submission and cinematic uploads,
+ * run against the real renderer objects with a mock GL.
+ *
+ * - Batches must draw straight from tess: at every tess draw the vertex,
+ *   colour and texcoord pointers point into tess, and each emitted vertex
+ *   is tess at tess.indexes[k]. Dlight draws are an ordered subset of the
+ *   batch's triangles.
+ * - RE_UploadCinematic respecifies the texture only on a size change,
+ *   updates it in place only for a new frame, and does nothing otherwise.
+ * - No glFinish is issued by any of these paths. */
+
+#include "tr_local.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
+
+typedef struct { GLint size; GLenum type; GLsizei stride; const unsigned char *p; int on; } array_t;
+
+static array_t vtx_arr, col_arr, tc_arr;
+static GLuint bound_tex;
+static int n_finish, n_teximage, n_texsubimage;
+
+/* What the current test expects each emitted vertex to be. */
+static const unsigned char *exp_color;	/* 4 bytes per vertex, or NULL */
+static const void *exp_tc[2];		/* allowed texcoord arrays */
+static GLsizei exp_tc_stride;		/* their stride in bytes */
+static int dlight_mode;
+static int tri_cursor;			/* next tess triangle a dlight draw may match */
+static int n_draws;
+
+static void APIENTRY m_noop(void) {}
+static void APIENTRY m_vp(GLint s, GLenum t, GLsizei st, const void *p) { vtx_arr.size = s; vtx_arr.type = t; vtx_arr.stride = st; vtx_arr.p = p; }
+static void APIENTRY m_cp(GLint s, GLenum t, GLsizei st, const void *p) { col_arr.size = s; col_arr.type = t; col_arr.stride = st; col_arr.p = p; }
+static void APIENTRY m_tp(GLint s, GLenum t, GLsizei st, const void *p) { tc_arr.size = s; tc_arr.type = t; tc_arr.stride = st; tc_arr.p = p; }
+static void APIENTRY m_enable_cs(GLenum a)
+{
+	if (a == GL_COLOR_ARRAY) col_arr.on = 1;
+	if (a == GL_TEXTURE_COORD_ARRAY) tc_arr.on = 1;
+}
+static void APIENTRY m_disable_cs(GLenum a)
+{
+	if (a == GL_COLOR_ARRAY) col_arr.on = 0;
+	if (a == GL_TEXTURE_COORD_ARRAY) tc_arr.on = 0;
+}
+static void APIENTRY m_bind(GLenum t, GLuint id) { (void)t; bound_tex = id; }
+static void APIENTRY m_finish(void) { n_finish++; }
+static void APIENTRY m_teximage(GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p)
+{
+	(void)t; (void)l; (void)i; (void)w; (void)h; (void)b; (void)f; (void)ty; (void)p;
+	n_teximage++;
+}
+static void APIENTRY m_texsubimage(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
+{
+	(void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)f; (void)ty; (void)p;
+	n_texsubimage++;
+}
+
+static const float *xyz_at(unsigned v)
+{
+	size_t st = vtx_arr.stride ? (size_t)vtx_arr.stride : (size_t)vtx_arr.size * sizeof(float);
+	return (const float *)(vtx_arr.p + v * st);
+}
+
+static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const void *ix)
+{
+	const GLuint *idx = ix;
+	GLsizei k;
+
+	n_draws++;
+	CHECK(mode == GL_TRIANGLES, "tess draw mode %#x", mode);
+	CHECK(type == GL_UNSIGNED_INT, "index type %#x", type);
+	CHECK(vtx_arr.p == (const void *)tess.xyz && vtx_arr.stride == 16,
+		"vertex array not tess.xyz (copied?)");
+	if (tc_arr.on && !dlight_mode && exp_tc[0])
+		CHECK((tc_arr.p == exp_tc[0] || tc_arr.p == exp_tc[1]) && tc_arr.stride == exp_tc_stride,
+			"texcoord array is not the stage's tess array (copied?)");
+
+	if (dlight_mode) {
+		/* Each triangle must be a tess triangle, in order. */
+		for (k = 0; k + 2 < n; k += 3) {
+			while (tri_cursor < tess.numIndexes &&
+			       memcmp(&tess.indexes[tri_cursor], &idx[k], 3 * sizeof(GLuint)))
+				tri_cursor += 3;
+			CHECK(tri_cursor < tess.numIndexes, "dlight triangle %d not a tess triangle in order", (int)k / 3);
+			tri_cursor += 3;
+		}
+		return;
+	}
+
+	CHECK(n == tess.numIndexes, "draw count %d, batch has %d", (int)n, tess.numIndexes);
+	if (col_arr.on && exp_color)
+		CHECK(col_arr.p == exp_color && col_arr.stride == 0, "colour array is not the stage's tess array (copied?)");
+	CHECK(ix == (const void *)tess.indexes, "indices are not tess.indexes (copied?)");
+	for (k = 0; k < n && k < tess.numIndexes; k++) {
+		if (memcmp(xyz_at(idx[k]), tess.xyz[tess.indexes[k]], 3 * sizeof(float))) {
+			CHECK(0, "vertex %d position mismatch", (int)k);
+			return;
+		}
+	}
+}
+
+static void APIENTRY m_draw_arrays(GLenum mode, GLint first, GLsizei n) { (void)mode; (void)first; (void)n; }
+
+static long m_ftol(float f) { return (long)f; }
+
+static cvar_t zero_cvar;
+static image_t img0, img1, img_misc;
+static shader_t sh;
+static shaderStage_t stage;
+static dlight_t dlights[1];
+static unsigned seed = 12345;
+
+static unsigned rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 8; }
+static float rf(void) { return (rnd() % 20001) / 100.0f - 100.0f; }
+
+static void fill_tess(int nv, int ni)
+{
+	int i;
+
+	tess.numVertexes = nv;
+	tess.numIndexes = ni;
+	for (i = 0; i < nv; i++) {
+		tess.xyz[i][0] = rf(); tess.xyz[i][1] = rf(); tess.xyz[i][2] = rf(); tess.xyz[i][3] = 0;
+		tess.normal[i][0] = rf() / 100; tess.normal[i][1] = rf() / 100; tess.normal[i][2] = rf() / 100;
+		tess.texCoords[i][0][0] = rf(); tess.texCoords[i][0][1] = rf();
+		tess.texCoords[i][1][0] = rf(); tess.texCoords[i][1][1] = rf();
+		tess.vertexColors[i][0] = rnd(); tess.vertexColors[i][1] = rnd();
+		tess.vertexColors[i][2] = rnd(); tess.vertexColors[i][3] = rnd();
+	}
+	for (i = 0; i < ni; i++)
+		tess.indexes[i] = rnd() % nv;
+}
+
+static void setup_shader(int multitexture, int dlight)
+{
+	memset(&sh, 0, sizeof(sh));
+	memset(&stage, 0, sizeof(stage));
+	stage.active = qtrue;
+	stage.bundle[0].image[0] = &img0;
+	stage.bundle[0].numImageAnimations = 1;
+	stage.bundle[0].tcGen = TCGEN_TEXTURE;
+	if (multitexture) {
+		stage.bundle[1].image[0] = &img1;
+		stage.bundle[1].numImageAnimations = 1;
+		stage.bundle[1].tcGen = TCGEN_LIGHTMAP;
+	}
+	stage.rgbGen = CGEN_EXACT_VERTEX;
+	stage.alphaGen = AGEN_SKIP;
+	stage.stateBits = GLS_DEFAULT;
+	sh.stages[0] = &stage;
+	sh.numUnfoggedPasses = 1;
+	sh.sort = SS_OPAQUE;
+	tess.shader = &sh;
+	tess.xstages = sh.stages;
+	tess.fogNum = 0;
+	tess.dlightBits = dlight;
+	backEnd.refdef.dlights = dlights;
+	backEnd.refdef.num_dlights = dlight ? 1 : 0;
+	VectorSet(dlights[0].transformed, 1, 2, 3);
+	dlights[0].radius = 150;
+	VectorSet(dlights[0].color, 0.5f, 0.25f, 1);
+	backEnd.currentEntity = &tr.worldEntity;
+}
+
+/* Dlight draws come after the stage draws; count stage draws to tell them apart. */
+static int stage_draws;
+static void APIENTRY m_draw_elements_dl(GLenum mode, GLsizei n, GLenum type, const void *ix)
+{
+	if (stage_draws > 0) {
+		stage_draws--;
+		m_draw_elements(mode, n, type, ix);
+		return;
+	}
+	dlight_mode = 1;
+	m_draw_elements(mode, n, type, ix);
+	dlight_mode = 0;
+}
+
+static void run_iterator(const char *name, void (*fn)(void), int multitexture, int dlight,
+	int nv, int ni, int passes)
+{
+	int k, before = failures;
+
+	for (k = 0; k < 16; k++) {
+		fill_tess(nv, ni);
+		setup_shader(multitexture, dlight);
+		memset(&col_arr, 0, sizeof(col_arr));
+		memset(&tc_arr, 0, sizeof(tc_arr));
+		tri_cursor = 0;
+		stage_draws = passes;
+		n_draws = 0;
+		fn();
+		CHECK(n_draws >= passes, "%s: %d draws, expected at least %d", name, n_draws, passes);
+	}
+	printf("%s %s\n", failures == before ? "ok  " : "FAIL", name);
+}
+
+static void it_generic(void)
+{
+	exp_color = (const unsigned char *)tess.svars.colors;
+	exp_tc[0] = tess.svars.texcoords[0];
+	exp_tc[1] = tess.svars.texcoords[1];
+	exp_tc_stride = 0;
+	RB_StageIteratorGeneric();
+}
+
+static void it_vertexlit(void)
+{
+	exp_color = (const unsigned char *)tess.svars.colors;
+	exp_tc[0] = exp_tc[1] = tess.texCoords[0][0];
+	exp_tc_stride = 16;
+	RB_StageIteratorVertexLitTexture();
+}
+
+static void it_lightmapped(void)
+{
+	exp_color = (const unsigned char *)tess.constantColor255;
+	exp_tc[0] = tess.texCoords[0][0];
+	exp_tc[1] = tess.texCoords[0][1];
+	exp_tc_stride = 16;
+	RB_StageIteratorLightmappedMultitexture();
+}
+
+static void test_cinematic(void)
+{
+	static byte frame[256 * 256 * 4];
+	int before = failures;
+
+	tr.scratchImage[0] = &img_misc;
+	img_misc.width = img_misc.height = 32;
+
+	n_teximage = n_texsubimage = 0;
+	RE_UploadCinematic(256, 256, 256, 256, frame, 0, qtrue);
+	CHECK(n_teximage == 1 && n_texsubimage == 0, "first upload: %d teximage, %d subimage", n_teximage, n_texsubimage);
+
+	n_teximage = n_texsubimage = 0;
+	RE_UploadCinematic(256, 256, 256, 256, frame, 0, qfalse);
+	CHECK(n_teximage == 0 && n_texsubimage == 0, "unchanged frame uploaded: %d teximage, %d subimage", n_teximage, n_texsubimage);
+
+	n_teximage = n_texsubimage = 0;
+	RE_UploadCinematic(256, 256, 256, 256, frame, 0, qtrue);
+	CHECK(n_teximage == 0 && n_texsubimage == 1, "new frame: %d teximage, %d subimage", n_teximage, n_texsubimage);
+
+	n_teximage = n_texsubimage = 0;
+	RE_UploadCinematic(512, 256, 512, 256, frame, 0, qtrue);
+	CHECK(n_teximage == 1 && n_texsubimage == 0, "size change: %d teximage, %d subimage", n_teximage, n_texsubimage);
+
+	printf("%s cinematic upload\n", failures == before ? "ok  " : "FAIL");
+}
+
+#define MOCK(fp, fn) (*(void **)&(fp) = (void *)(fn))
+
+static void install_mocks(void)
+{
+	/* Everything the renderer calls through, as a no-op unless overridden. */
+	MOCK(qglBlendFunc, m_noop); MOCK(qglTexImage2D, m_teximage); MOCK(qglTexParameteri, m_noop);
+	MOCK(qglBindFramebuffer, m_noop); MOCK(qglGenerateMipmap, m_noop); MOCK(qglTexSubImage2D, m_texsubimage);
+	MOCK(qglDepthMask, m_noop); MOCK(qglPushMatrix, m_noop); MOCK(qglRotatef, m_noop);
+	MOCK(qglTranslatef, m_noop); MOCK(qglDepthRange, m_noop); MOCK(qglClear, m_noop);
+	MOCK(qglEnable, m_noop); MOCK(qglDisable, m_noop); MOCK(qglPopMatrix, m_noop);
+	MOCK(qglGetFloatv, m_noop); MOCK(qglOrtho, m_noop); MOCK(qglFrustum, m_noop);
+	MOCK(qglLoadMatrixf, m_noop); MOCK(qglLoadIdentity, m_noop); MOCK(qglMatrixMode, m_noop);
+	MOCK(qglBindTexture, m_bind); MOCK(qglReadPixels, m_noop); MOCK(qglPolygonMode, m_noop);
+	MOCK(qglVertexPointer, m_vp); MOCK(qglColorPointer, m_cp); MOCK(qglTexCoordPointer, m_tp);
+	MOCK(qglDrawElements, m_draw_elements_dl); MOCK(qglDrawArrays, m_draw_arrays);
+	MOCK(qglClearColor, m_noop); MOCK(qglCullFace, m_noop); MOCK(qglViewport, m_noop);
+	MOCK(qglDeleteTextures, m_noop); MOCK(qglClearStencil, m_noop); MOCK(qglColor4f, m_noop);
+	MOCK(qglScissor, m_noop); MOCK(qglEnableClientState, m_enable_cs); MOCK(qglDisableClientState, m_disable_cs);
+	MOCK(qglStencilFunc, m_noop); MOCK(qglStencilOp, m_noop); MOCK(qglScalef, m_noop);
+	MOCK(qglDepthFunc, m_noop); MOCK(qglTexEnvi, m_noop); MOCK(qglAlphaFunc, m_noop);
+	MOCK(qglClearDepth, m_noop); MOCK(qglFinish, m_finish); MOCK(qglGenTextures, m_noop);
+	MOCK(qglPolygonOffset, m_noop); MOCK(qglClipPlane, m_noop); MOCK(qglColorMask, m_noop);
+	MOCK(qglLineWidth, m_noop); MOCK(qglStencilMask, m_noop);
+	MOCK(ri.ftol, m_ftol);
+}
+
+int main(void)
+{
+	install_mocks();
+	/* Every renderer cvar reads as 0. */
+	r_flareSize = r_flareFade = r_flareCoeff = r_railWidth = r_railCoreWidth =
+	r_railSegmentLength = r_ignore = r_verbose = r_ignoreFastPath = r_znear =
+	r_zproj = r_stereoSeparation = r_measureOverdraw = r_lodbias =
+	r_lodscale = r_primitives = r_inGameVideo = r_fastsky = r_drawSun =
+	r_dynamiclight = r_dlightBacks = r_norefresh = r_drawentities =
+	r_drawworld = r_speeds = r_detailTextures = r_novis = r_nocull =
+	r_facePlaneCull = r_nocurves = r_showcluster = r_gamma =
+	r_displayRefresh = r_nobind = r_singleShader = r_roundImagesDown =
+	r_colorMipLevels = r_picmip = r_textureMode = r_offsetFactor =
+	r_offsetUnits = r_fullbright = r_lightmap = r_vertexLight =
+	r_uiFullScreen = r_logFile = r_showtris = r_showsky = r_shownormals =
+	r_clear = r_shadows = r_flares = r_intensity = r_lockpvs = r_noportals =
+	r_portalOnly = r_subdivisions = r_lodCurveError = r_skipBackEnd =
+	r_anaglyphMode = r_greyscale = r_ignoreGLErrors = r_widescreen =
+	r_overBrightBits = r_mapOverBrightBits = r_debugSurface =
+	r_simpleMipMaps = r_showImages = r_debugSort = r_printShaders =
+	r_marksOnTriangleMeshes = &zero_cvar;
+	Com_Memset(tess.constantColor255, 255, sizeof(tess.constantColor255));
+	img0.texnum = 7; img1.texnum = 9; img_misc.texnum = 11;
+	tr.dlightImage = tr.fogImage = tr.whiteImage = &img_misc;
+	tr.identityLight = 1.0f;
+	tr.identityLightByte = 255;
+
+	run_iterator("generic, single texture", it_generic, 0, 0, 300, 900, 1);
+	run_iterator("generic, multitexture", it_generic, 1, 0, 300, 900, 2);
+	run_iterator("generic, dlight", it_generic, 0, 1, 300, 900, 1);
+	run_iterator("generic, full batch", it_generic, 1, 0, SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES, 2);
+	run_iterator("vertex lit", it_vertexlit, 0, 0, 300, 900, 1);
+	run_iterator("vertex lit, dlight", it_vertexlit, 0, 1, 300, 900, 1);
+	run_iterator("lightmapped multitexture", it_lightmapped, 1, 0, 300, 900, 2);
+	run_iterator("lightmapped, full batch", it_lightmapped, 1, 0, SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES, 2);
+	test_cinematic();
+
+	CHECK(n_finish == 0, "glFinish called %d times", n_finish);
+	printf("%s no glFinish\n", n_finish ? "FAIL" : "ok  ");
+
+	if (failures)
+		printf("%d failure(s)\n", failures);
+	return failures ? 1 : 0;
+}
