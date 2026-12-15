@@ -16,3 +16,25 @@ jobs:
           make clean
           make -C tests clean
           make -C tests -j"$(nproc)" SANITIZER=address,undefined
+
+  render-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Mesa (llvmpipe), GL headers and OpenArena data
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libegl-dev libegl-mesa0 libgl1-mesa-dri openarena-data openarena-088-data
+      - name: Build OpenArena QVMs
+        run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
+      - name: GL1 renderer (ASan, UBSan, LeakSan)
+        run: |
+          make -j"$(nproc)" SANITIZER=address,undefined
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/gl1.so"
+          sh tests/render_smoke.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gl1"
+      - name: GL2 renderer (ASan, UBSan, LeakSan)
+        run: |
+          make clean
+          make -j"$(nproc)" RENDERER_GL2=1 SANITIZER=address,undefined
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/gl2.so"
+          sh tests/render_smoke.sh "$RUNNER_TEMP/gl2.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gl2"
