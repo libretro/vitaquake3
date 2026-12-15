@@ -368,26 +368,19 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 	GL_Bind( image );
 	qglDisableClientState(GL_COLOR_ARRAY);
 	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	/* Strips index straight into the sky grid. */
+	qglVertexPointer(3, GL_FLOAT, 0, s_skyPoints);
+	qglTexCoordPointer(2, GL_FLOAT, 0, s_skyTexCoords);
 	for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
 	{
-		float *texcoord = gTexCoordBuffer;
-		float *vertices = gVertexBuffer;
-		int numindices = 0;
+		GLuint	strip[(SKY_SUBDIVISIONS+1)*2];
+		int		numindices = 0;
 		for ( s = mins[0]+HALF_SKY_SUBDIVISIONS; s <= maxs[0]+HALF_SKY_SUBDIVISIONS; s++ )
 		{
-			memcpy(gTexCoordBuffer, s_skyTexCoords[t][s], sizeof(vec2_t));
-			memcpy(gVertexBuffer, s_skyPoints[t][s], sizeof(vec3_t));
-			gVertexBuffer += 3;
-			gTexCoordBuffer += 2;
-			memcpy(gTexCoordBuffer, s_skyTexCoords[t+1][s], sizeof(vec2_t));
-			memcpy(gVertexBuffer, s_skyPoints[t+1][s], sizeof(vec3_t));
-			gVertexBuffer += 3;
-			gTexCoordBuffer += 2;
-			numindices += 2;
+			strip[numindices++] = t * (SKY_SUBDIVISIONS+1) + s;
+			strip[numindices++] = (t+1) * (SKY_SUBDIVISIONS+1) + s;
 		}
-		vglVertexPointerMapped(vertices);
-		vglTexCoordPointerMapped(texcoord);
-		vglDrawObjects(GL_TRIANGLE_STRIP, numindices, GL_TRUE);
+		qglDrawElements(GL_TRIANGLE_STRIP, numindices, GL_UNSIGNED_INT, strip);
 	}
 	//glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	qglEnableClientState(GL_COLOR_ARRAY);

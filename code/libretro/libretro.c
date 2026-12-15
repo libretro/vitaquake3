@@ -115,6 +115,7 @@ void ( APIENTRY * qglVertexPointer )(GLint size, GLenum type, GLsizei stride, co
 void ( APIENTRY * qglColorPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 void ( APIENTRY * qglTexCoordPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 void ( APIENTRY * qglDrawElements )(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
 void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void ( APIENTRY * qglCullFace )(GLenum mode);
 void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
@@ -144,17 +145,6 @@ void ( APIENTRY * qglStencilMask )(GLuint mask);
 
 #define GL_FUNCS_NUM 52
 
-/* indices[] (declared in qgl.h, allocated in GLimp_Init) is the index array
- * handed to qglDrawElements() by vglDrawObjects(). It must be at least
- * SHADER_MAX_INDEXES (6000) entries; see the MAX_INDICES fix in qgl.h. */
-uint16_t* indices;
-float *gVertexBuffer;
-uint8_t *gColorBuffer;
-uint8_t *gColorBuffer255;
-float *gTexCoordBuffer;
-float *gVertexBufferPtr;
-uint8_t *gColorBufferPtr;
-float *gTexCoordBufferPtr;
 
 typedef struct api_entry{
 	void *ptr;
@@ -168,36 +158,6 @@ char g_rom_dir[1024], g_pak_path[1024], g_save_dir[1024];
 
 extern struct retro_hw_render_callback hw_render;
 
-#ifndef RENDERER_GL2
-void vglVertexPointerMapped(const GLvoid *pointer) {
-	qglVertexPointer(3, GL_FLOAT, 0, pointer);
-}
-
-void vglTexCoordPointerMapped(const GLvoid *pointer) {
-	qglTexCoordPointer(2, GL_FLOAT, 0, pointer);
-}
-
-void vglColorPointerMapped(GLenum type, const GLvoid *pointer) {
-	qglColorPointer(4, type, 0, pointer);
-}
-
-void vglDrawObjects(GLenum mode, GLsizei count, GLboolean implicit_wvp) {
-	qglDrawElements(mode, count, GL_UNSIGNED_SHORT, indices);
-}
-
-void vglTexCoordPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer) {
-	vglTexCoordPointerMapped(pointer);
-}
-
-void vglVertexPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer) {
-	vglVertexPointerMapped(pointer);
-}
-
-void vglColorPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer) {
-	vglColorPointerMapped(type, pointer);
-}
-
-#endif
 
 static retro_log_printf_t log_cb;
 static retro_video_refresh_t video_cb;
@@ -354,6 +314,7 @@ static bool context_needs_reinit = true;
 static bool initialize_gl()
 {
 	funcs[0].ptr  = qglTexImage2D         = (void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *))hw_render.get_proc_address ("glTexImage2D");
+	funcs[1].ptr  = qglDrawArrays         = (void (*)(GLenum, GLint, GLsizei))hw_render.get_proc_address ("glDrawArrays");
 	funcs[2].ptr  = qglTexParameteri      = (void (*)(GLenum, GLenum, GLint))hw_render.get_proc_address ("glTexParameteri");
 	funcs[3].ptr  = qglBindFramebuffer    = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindFramebuffer");
 	funcs[4].ptr  = qglGenerateMipmap     = (void (*)(GLenum))hw_render.get_proc_address ("glGenerateMipmap");
@@ -408,12 +369,6 @@ static bool initialize_gl()
 	if (log_cb) {
 		int i;
 		for (i = 0; i < GL_FUNCS_NUM; i++) {
-			/* Slot 1 is intentionally unused: the assignment list jumps from
-			 * funcs[0] to funcs[2]. funcs[] feeds only this diagnostic loop, so
-			 * skip it rather than emit a spurious "cannot get GL function #1"
-			 * error on every boot. */
-			if (i == 1)
-				continue;
 			if (!funcs[i].ptr) log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: cannot get GL function #%d symbol.\n", i);
 		}
 	}
@@ -1283,17 +1238,6 @@ static void core_teardown(void)
       core_initialized = false;
    }
 
-#ifndef RENDERER_GL2
-   /* Free the persistent immediate-mode batch buffers (allocated in GLimp_Init). */
-   if (indices)            { free(indices);            indices            = NULL; }
-   if (gVertexBufferPtr)   { free(gVertexBufferPtr);   gVertexBufferPtr   = NULL; }
-   if (gColorBufferPtr)    { free(gColorBufferPtr);    gColorBufferPtr    = NULL; }
-   if (gTexCoordBufferPtr) { free(gTexCoordBufferPtr); gTexCoordBufferPtr = NULL; }
-   if (gColorBuffer255)    { free(gColorBuffer255);    gColorBuffer255    = NULL; }
-   gVertexBuffer   = NULL;
-   gColorBuffer    = NULL;
-   gTexCoordBuffer = NULL;
-#endif
 
    if (BASEGAME) { free(BASEGAME); BASEGAME = NULL; }
 
@@ -2405,30 +2349,7 @@ void GLimp_Init( qboolean coreContext)
 	}else if (glConfig.vidWidth != cur_width){ // Changed resolution in game, restarting the game
 
 	}
-	/* These batch buffers are persistent for the lifetime of the core. GLimp_Init
-	 * is re-entered on every CL_Vid_Restart_f (context reset / resolution change),
-	 * so allocate exactly once to avoid leaking ~6.5 MB per vid_restart. */
-	if (!indices) {
-		int j;
-		indices = (uint16_t*)malloc(sizeof(uint16_t)*MAX_INDICES);
-		for (j=0;j<MAX_INDICES;j++){
-			indices[j] = j;
-		}
-	}
 	qglEnableClientState(GL_VERTEX_ARRAY);
-	if (!gVertexBufferPtr)
-		gVertexBufferPtr = (float*)malloc(0x400000);
-	if (!gColorBufferPtr)
-		gColorBufferPtr = (uint8_t*)malloc(0x200000);
-	if (!gTexCoordBufferPtr)
-		gTexCoordBufferPtr = (float*)malloc(0x200000);
-	if (!gColorBuffer255) {
-		gColorBuffer255 = (uint8_t*)malloc(0x3000);
-		memset(gColorBuffer255, 0xFF, 0x3000);
-	}
-	gVertexBuffer = gVertexBufferPtr;
-	gColorBuffer = gColorBufferPtr;
-	gTexCoordBuffer = gTexCoordBufferPtr;
 	
 	strncpy(glConfig.vendor_string, "unknown", sizeof(glConfig.vendor_string));
 	strncpy(glConfig.renderer_string, "unknown", sizeof(glConfig.renderer_string));
@@ -2455,9 +2376,6 @@ void GLimp_EndFrame( void )
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
    if (!libretro_shared_context)
       glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
-	gVertexBuffer   = gVertexBufferPtr;
-	gColorBuffer    = gColorBufferPtr;
-	gTexCoordBuffer = gTexCoordBufferPtr;
 }
 #endif
 

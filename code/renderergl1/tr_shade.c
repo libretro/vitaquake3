@@ -40,7 +40,7 @@ without compiled vertex arrays.
 ==================
 */
 static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
-	vglDrawObjects(GL_TRIANGLES, numIndexes, GL_TRUE);
+	qglDrawElements(GL_TRIANGLES, numIndexes, GL_UNSIGNED_INT, indexes);
 }
 
 
@@ -107,18 +107,7 @@ static void DrawTris (shaderCommands_t *input) {
 	qglDisableClientState (GL_COLOR_ARRAY);
 	qglDisableClientState (GL_TEXTURE_COORD_ARRAY);
 
-	float *vertices = gVertexBuffer;
-	int i;
-	for (i=0;i<input->numIndexes;i++){
-		memcpy(gVertexBuffer, input->xyz[input->indexes[i]], sizeof(vec3_t));
-		gVertexBuffer += 3;
-	}
-	vglVertexPointerMapped(vertices);
-	
-	//->if (qglLockArraysEXT) {
-	//->	qglLockArraysEXT(0, input->numVertexes);
-	//->	GLimp_LogComment( "glLockArraysEXT\n" );
-	//->}
+	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
 
 	R_DrawElements( input->numIndexes, input->indexes );
 
@@ -146,16 +135,23 @@ static void DrawNormals (shaderCommands_t *input) {
 	qglDepthRange( 0, 0 );	// never occluded
 	GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
 
-	float *vertices = gVertexBuffer;
-	for (i = 0 ; i < input->numVertexes ; i++) {
-		memcpy(gVertexBuffer, input->xyz[input->indexes[i]], sizeof(vec3_t));
-		gVertexBuffer += 3;
-		VectorMA (input->xyz[input->indexes[i]], 2, input->normal[input->indexes[i]], temp);
-		memcpy(gVertexBuffer, temp, sizeof(vec3_t));
-		gVertexBuffer += 3;
+	/* Debug only: line pairs built in small batches on the stack. */
+	{
+		vec3_t	lines[64][2];
+		int		n = 0;
+
+		qglVertexPointer(3, GL_FLOAT, 0, lines);
+		for (i = 0 ; i < input->numVertexes ; i++) {
+			VectorCopy(input->xyz[i], lines[n][0]);
+			VectorMA(input->xyz[i], 2, input->normal[i], temp);
+			VectorCopy(temp, lines[n][1]);
+			if (++n == 64 || i == input->numVertexes - 1) {
+				qglDrawArrays(GL_LINES, 0, n * 2);
+				n = 0;
+			}
+		}
+		qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
 	}
-	vglVertexPointerMapped(vertices);
-	vglDrawObjects(GL_LINES, input->numVertexes * 2, GL_TRUE);
 
 	qglDepthRange( 0, 1 );
 }
@@ -217,13 +213,7 @@ static void DrawMultitextured( shaderCommands_t *input, int stage ) {
 	// base
 	//
 	GL_SelectTexture( 0 );
-	float *texcoord = gTexCoordBuffer;
-	int i;
-	for (i = 0 ; i < input->numIndexes ; i++) {
-		memcpy(gTexCoordBuffer, input->svars.texcoords[0][input->indexes[i]], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-	}
-	vglTexCoordPointerMapped(texcoord);
+	qglTexCoordPointer(2, GL_FLOAT, 0, input->svars.texcoords[0]);
 
 	R_BindAnimatedImage( &pStage->bundle[0] );
 	R_DrawElements( input->numIndexes, input->indexes );
@@ -241,12 +231,7 @@ static void DrawMultitextured( shaderCommands_t *input, int stage ) {
 	//->	GL_TexEnv( tess.shader->multitextureEnv );
 	//->}
 
-	texcoord = gTexCoordBuffer;
-	for (i = 0 ; i < input->numIndexes ; i++) {
-		memcpy(gTexCoordBuffer, input->svars.texcoords[1][input->indexes[i]], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-	}
-	vglTexCoordPointerMapped(texcoord);
+	qglTexCoordPointer(2, GL_FLOAT, 0, input->svars.texcoords[1]);
 	R_BindAnimatedImage( &pStage->bundle[1] );
 	R_DrawElements( input->numIndexes, input->indexes );
 
@@ -402,27 +387,9 @@ static void ProjectDlightTexture_scalar( void ) {
 		qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 		qglEnableClientState( GL_COLOR_ARRAY );
 
-		float *vertices = gVertexBuffer;
-		float *texcoord = gTexCoordBuffer;
-		uint8_t *colorbuf = gColorBuffer;
-		for (i = 0 ; i < numIndexes ; i++) {
-			/* Flatten the position too. vglDrawObjects draws the hit vertices
-			 * sequentially (the global index array is identity), so xyz must be
-			 * de-indexed by hitIndexes to line up with the texcoord/color arrays
-			 * built here. Without this the dlight reused whatever position buffer
-			 * the previous surface pass left behind - ordered by tess.indexes,
-			 * not hitIndexes - so the light texture and colors were pasted onto
-			 * the wrong vertices. */
-			memcpy(gVertexBuffer, tess.xyz[hitIndexes[i]], sizeof(vec3_t));
-			gVertexBuffer += 3;
-			memcpy(gTexCoordBuffer, texCoordsArray[hitIndexes[i]], sizeof(vec2_t));
-			gTexCoordBuffer += 2;
-			memcpy(gColorBuffer, colorArray[hitIndexes[i]], sizeof(uint32_t));
-			gColorBuffer += 4;
-		}
-		vglVertexPointerMapped(vertices);
-		vglColorPointerMapped(GL_UNSIGNED_BYTE, colorbuf);
-		vglTexCoordPointerMapped(texcoord);
+		qglVertexPointer(3, GL_FLOAT, 16, tess.xyz);
+		qglColorPointer(4, GL_UNSIGNED_BYTE, 0, colorArray);
+		qglTexCoordPointer(2, GL_FLOAT, 0, texCoordsArray);
 
 		GL_Bind( tr.dlightImage );
 		// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
@@ -473,17 +440,10 @@ static void RB_FogPass( void ) {
 		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 	}
 
-	float *texcoord = gTexCoordBuffer;
-	uint8_t *colorbuf = gColorBuffer;
-	for (i = 0 ; i < tess.numIndexes ; i++) {
-		memcpy(gColorBuffer, tess.svars.colors[tess.indexes[i]], sizeof(uint32_t));
-		memcpy(gTexCoordBuffer, tess.svars.texcoords[0][tess.indexes[i]], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-		gColorBuffer += 4;
-	}
-	vglColorPointerMapped(GL_UNSIGNED_BYTE, colorbuf);
-	vglTexCoordPointerMapped(texcoord);
-	
+	qglVertexPointer(3, GL_FLOAT, 16, tess.xyz);
+	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svars.colors);
+	qglTexCoordPointer(2, GL_FLOAT, 0, tess.svars.texcoords[0]);
+
 	R_DrawElements( tess.numIndexes, tess.indexes );
 }
 
@@ -827,13 +787,7 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		//if ( !setArraysOnce )
 		//{
 			qglEnableClientState( GL_COLOR_ARRAY );
-			uint8_t *colorbuf = gColorBuffer;
-			int i;
-			for (i = 0 ; i < input->numIndexes ; i++) {
-				memcpy(gColorBuffer, input->svars.colors[input->indexes[i]], sizeof(uint32_t));
-				gColorBuffer += 4;
-			}
-			vglColorPointerMapped(GL_UNSIGNED_BYTE, colorbuf);
+			qglColorPointer(4, GL_UNSIGNED_BYTE, 0, input->svars.colors);
 		//}
 
 		//
@@ -847,13 +801,7 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		{
 			//if ( !setArraysOnce )
 			//{
-				float *texcoord = gTexCoordBuffer;
-				int i;
-				for (i = 0 ; i < input->numIndexes ; i++) {
-					memcpy(gTexCoordBuffer, input->svars.texcoords[0][input->indexes[i]], sizeof(vec2_t));
-					gTexCoordBuffer += 2;
-				}
-				vglTexCoordPointerMapped(texcoord);
+				qglTexCoordPointer(2, GL_FLOAT, 0, input->svars.texcoords[0]);
 			//}
 
 			//
@@ -913,14 +861,8 @@ void RB_StageIteratorGeneric( void )
 	//
 	// lock XYZ
 	//
-	float *vertices = gVertexBuffer;
-	int i;
-	for (i=0;i<input->numIndexes;i++){
-		memcpy(gVertexBuffer, input->xyz[input->indexes[i]], sizeof(vec3_t));
-		gVertexBuffer += 3;
-	}
-	vglVertexPointerMapped(vertices);
-	
+	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
+
 	//->if (qglLockArraysEXT)
 	//->{
 	//->	qglLockArraysEXT(0, input->numVertexes);
@@ -1003,21 +945,9 @@ void RB_StageIteratorVertexLitTexture( void )
 	qglEnableClientState( GL_COLOR_ARRAY);
 	qglEnableClientState( GL_TEXTURE_COORD_ARRAY);
 
-	uint8_t *colorbuf = gColorBuffer;
-	float *texcoord = gTexCoordBuffer;
-	float *vertices = gVertexBuffer;
-	int i;
-	for (i = 0 ; i < tess.numIndexes ; i++) {
-		memcpy(gColorBuffer, tess.svars.colors[tess.indexes[i]], sizeof(uint32_t));
-		gColorBuffer += 4;
-		memcpy(gTexCoordBuffer, tess.texCoords[tess.indexes[i]][0], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-		memcpy(gVertexBuffer, input->xyz[input->indexes[i]], sizeof(vec3_t));
-		gVertexBuffer += 3;
-	}
-	vglColorPointerMapped(GL_UNSIGNED_BYTE, colorbuf);
-	vglTexCoordPointerMapped(texcoord);
-	vglVertexPointerMapped(vertices);
+	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svars.colors);
+	qglTexCoordPointer(2, GL_FLOAT, 16, tess.texCoords[0][0]);
+	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
 
 	//->if ( qglLockArraysEXT )
 	//->{
@@ -1084,14 +1014,8 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	//
 	GL_State( GLS_DEFAULT );
 	qglEnableClientState( GL_COLOR_ARRAY );
-	int i;
-	float *vertices = gVertexBuffer;
-	for (i = 0 ; i < input->numIndexes ; i++) {
-		memcpy(gVertexBuffer, input->xyz[input->indexes[i]], sizeof(vec3_t));
-		gVertexBuffer += 3;
-	}
-	vglVertexPointerMapped(vertices);
-	vglColorPointerMapped(GL_UNSIGNED_BYTE, gColorBuffer255);
+	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
+	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.constantColor255);
 
 	//
 	// select base stage
@@ -1101,12 +1025,7 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 	R_BindAnimatedImage( &tess.xstages[0]->bundle[0] );
 	
-	float *texcoord = gTexCoordBuffer;
-	for (i = 0 ; i < tess.numIndexes ; i++) {
-		memcpy(gTexCoordBuffer, tess.texCoords[tess.indexes[i]][0], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-	}
-	vglTexCoordPointerMapped(texcoord);
+	qglTexCoordPointer(2, GL_FLOAT, 16, tess.texCoords[0][0]);
 	R_DrawElements( input->numIndexes, input->indexes );
 	
 	//
@@ -1120,12 +1039,7 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	//->	GL_TexEnv( GL_MODULATE );
 	//->}
 	R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
-	texcoord = gTexCoordBuffer;
-	for (i = 0 ; i < tess.numIndexes ; i++) {
-		memcpy(gTexCoordBuffer, tess.texCoords[tess.indexes[i]][1], sizeof(vec2_t));
-		gTexCoordBuffer += 2;
-	}
-	vglTexCoordPointerMapped(texcoord);
+	qglTexCoordPointer(2, GL_FLOAT, 16, tess.texCoords[0][1]);
 
 	//
 	// lock arrays

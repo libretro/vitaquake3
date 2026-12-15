@@ -389,14 +389,6 @@ to actually render the visible surfaces for this view
 void RB_BeginDrawingView (void) {
 	int clearBits = 0;
 
-	// sync with gl if needed
-	if ( r_finish->integer == 1 && !glState.finishCalled ) {
-		qglFinish ();
-		glState.finishCalled = qtrue;
-	}
-	if ( r_finish->integer == 0 ) {
-		glState.finishCalled = qtrue;
-	}
 
 	// we will need to change the projection matrix before drawing
 	// 2D images again
@@ -713,9 +705,6 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		RB_EndSurface();
 	}
 
-	// we definitely want to sync every frame for the cinematics
-	qglFinish();
-
 	start = 0;
 	if ( r_speeds->integer ) {
 		start = ri.Milliseconds();
@@ -757,9 +746,9 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	};
 	qglColor4f( tr.identityLight, tr.identityLight, tr.identityLight, 1 );
 	
-	vglVertexPointer(3, GL_FLOAT, 0, 4, vertices);
-	vglTexCoordPointer(2, GL_FLOAT, 0, 4, texcoords);
-	vglDrawObjects(GL_TRIANGLE_FAN, 4, GL_TRUE);
+	qglVertexPointer(3, GL_FLOAT, 0, vertices);
+	qglTexCoordPointer(2, GL_FLOAT, 0, texcoords);
+	qglDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 	
 }
 
@@ -767,22 +756,19 @@ void RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int
 
 	GL_Bind( tr.scratchImage[client] );
 
-	// if the scratchImage isn't in the format we want, specify it as a new texture
-	//if ( cols != tr.scratchImage[client]->width || rows != tr.scratchImage[client]->height ) {
+	/* Respecify only on a size change; otherwise update in place, and only
+	 * when the decoder produced a new frame. */
+	if ( cols != tr.scratchImage[client]->width || rows != tr.scratchImage[client]->height ) {
 		tr.scratchImage[client]->width = tr.scratchImage[client]->uploadWidth = cols;
 		tr.scratchImage[client]->height = tr.scratchImage[client]->uploadHeight = rows;
 		qglTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, data );
 		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
 		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP );
-		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP );	
-	/*} else {
-		if (dirty) {
-			// otherwise, just subimage upload it so that drivers can tell we are going to be changing
-			// it and don't try and do a texture compression
-			qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data );
-		}
-	}*/
+		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP );
+	} else if ( dirty ) {
+		qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data );
+	}
 }
 
 
@@ -980,9 +966,9 @@ void RB_ShowImages( void ) {
 			x, y+h, 0.0f
 		};
 	
-		vglVertexPointer(3, GL_FLOAT, 0, 4, vertex);
-		vglTexCoordPointer(2, GL_FLOAT, 0, 4, texcoord);
-		vglDrawObjects(GL_TRIANGLE_FAN, 4, GL_TRUE);
+		qglVertexPointer(3, GL_FLOAT, 0, vertex);
+		qglTexCoordPointer(2, GL_FLOAT, 0, texcoord);
+		qglDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 		
 	}
 
@@ -1125,10 +1111,6 @@ const void	*RB_SwapBuffers( const void *data ) {
 	cmd = (const swapBuffersCommand_t *)data;
 
    RB_BrightScreen();
-
-	if ( !glState.finishCalled ) {
-		qglFinish();
-	}
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 

@@ -1374,7 +1374,6 @@ typedef struct {
 
 // the renderer front end should never modify glstate_t
 typedef struct {
-	qboolean	finishCalled;
 	int			texEnv[2];
 	int			faceCulling;
 	int         faceCullFront;
@@ -1745,7 +1744,6 @@ extern	cvar_t	*r_singleShader;				// make most world faces use default shader
 extern	cvar_t	*r_roundImagesDown;
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
-extern	cvar_t	*r_finish;
 extern	cvar_t	*r_textureMode;
 extern	cvar_t	*r_offsetFactor;
 extern	cvar_t	*r_offsetUnits;

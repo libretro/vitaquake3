@@ -26,18 +26,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef __QGL_H__
 #define __QGL_H__
 
-/* indices[] is the array passed to qglDrawElements() by vglDrawObjects(). The
- * renderer batches up to tess.numIndexes entries, bounded by SHADER_MAX_INDEXES
- * (6 * SHADER_MAX_VERTEXES = 6000, see qcommon/qfiles.h). This was 4096, which
- * caused an out-of-bounds read past the indices[] allocation (and garbage
- * geometry) on any surface / fog / dlight batch exceeding 4096 indices. */
-#define MAX_INDICES 6000
-#define VERTEXARRAYSIZE 18360
-extern float *gVertexBuffer;
-extern uint8_t *gColorBuffer;
-extern uint8_t *gColorBuffer255;
-extern float *gTexCoordBuffer;
-extern uint16_t *indices;
 
 #ifdef __PSP2__
 
@@ -108,6 +96,7 @@ extern uint16_t *indices;
 #define qglPushMatrix glPushMatrix
 #define qglDeleteTextures glDeleteTextures
 #define qglDrawElements glDrawElements
+#define qglDrawArrays glDrawArrays
 #define qglVertexPointer glVertexPointer
 #define qglColorPointer glColorPointer
 #define qglTexCoordPointer glTexCoordPointer
@@ -137,8 +126,6 @@ extern uint16_t *indices;
 #  define APIENTRY
 #endif
 
-extern void vglVertexAttribPointerMapped(int id, void* ptr);
-
 extern  void ( APIENTRY * qglBlendFunc )(GLenum sfactor, GLenum dfactor);
 extern  void ( APIENTRY * qglTexImage2D )(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
 extern  void ( APIENTRY * qglTexParameteri )(GLenum target, GLenum pname, GLint param);
@@ -167,6 +154,7 @@ extern  void ( APIENTRY * qglVertexPointer )(GLint size, GLenum type, GLsizei st
 extern  void ( APIENTRY * qglColorPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 extern  void ( APIENTRY * qglTexCoordPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 extern  void ( APIENTRY * qglDrawElements )(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+extern  void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
 extern  void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 extern  void ( APIENTRY * qglCullFace )(GLenum mode);
 extern  void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
@@ -204,13 +192,5 @@ extern  void ( APIENTRY * qglStencilMask )(GLuint mask);
 #define GL_COLOR_ARRAY 0x8076
 #endif
 
-/* vgl wrapper function declarations (implemented in libretro.c) */
-extern void vglVertexPointerMapped(const GLvoid *pointer);
-extern void vglTexCoordPointerMapped(const GLvoid *pointer);
-extern void vglColorPointerMapped(GLenum type, const GLvoid *pointer);
-extern void vglDrawObjects(GLenum mode, GLsizei count, GLboolean implicit_wvp);
-extern void vglTexCoordPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer);
-extern void vglVertexPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer);
-extern void vglColorPointer(GLint size, GLenum type, GLsizei stride, GLuint count, const GLvoid *pointer);
 
 #endif

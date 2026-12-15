@@ -288,7 +288,8 @@ static void RB_SurfaceBeam( void )
 	int	i;
 	vec3_t perpvec;
 	vec3_t direction, normalized_direction;
-	vec3_t	start_points[NUM_BEAM_SEGS], end_points[NUM_BEAM_SEGS];
+	vec3_t	points[NUM_BEAM_SEGS * 2];
+	vec3_t	*start_points = points, *end_points = points + NUM_BEAM_SEGS;
 	vec3_t oldorigin, origin;
 
 	e = &backEnd.currentEntity->e;
@@ -325,15 +326,17 @@ static void RB_SurfaceBeam( void )
 
 	qglColor4f( 1, 0, 0, 1 );
 	
-	float *pPos = gVertexBuffer;
-	for ( i = 0; i <= NUM_BEAM_SEGS; i++ ) {
-		memcpy(gVertexBuffer, start_points[ i % NUM_BEAM_SEGS], sizeof(vec3_t));
-		gVertexBuffer+=3;
-		memcpy(gVertexBuffer, end_points[ i % NUM_BEAM_SEGS], sizeof(vec3_t));
-		gVertexBuffer+=3;
+	{
+		GLuint	strip[(NUM_BEAM_SEGS + 1) * 2];
+
+		/* Start points then end points, indexed in strip order. */
+		for ( i = 0; i <= NUM_BEAM_SEGS; i++ ) {
+			strip[i * 2]     = i % NUM_BEAM_SEGS;
+			strip[i * 2 + 1] = NUM_BEAM_SEGS + i % NUM_BEAM_SEGS;
+		}
+		qglVertexPointer(3, GL_FLOAT, 0, points);
+		qglDrawElements(GL_TRIANGLE_STRIP, (NUM_BEAM_SEGS + 1) * 2, GL_UNSIGNED_INT, strip);
 	}
-	vglVertexPointerMapped(pPos);
-	vglDrawObjects(GL_TRIANGLE_STRIP, (NUM_BEAM_SEGS + 1) * 2, GL_TRUE);
 }
 
 //================================================================================
@@ -1179,9 +1182,9 @@ static void RB_SurfaceAxis( void ) {
 		0, 0, 16
 	};
 	qglEnableClientState(GL_COLOR_ARRAY);
-	vglVertexPointer(3, GL_FLOAT, 0, 6, verts);
-	vglColorPointer(4, GL_FLOAT, 0, 6, clrs);
-	vglDrawObjects(GL_LINES, 6, GL_TRUE);
+	qglVertexPointer(3, GL_FLOAT, 0, verts);
+	qglColorPointer(4, GL_FLOAT, 0, clrs);
+	qglDrawArrays(GL_LINES, 0, 6);
 	qglDisableClientState(GL_COLOR_ARRAY);
 	qglLineWidth( 1 );
 }

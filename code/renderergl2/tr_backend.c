@@ -325,14 +325,6 @@ to actually render the visible surfaces for this view
 void RB_BeginDrawingView (void) {
 	int clearBits = 0;
 
-	// sync with gl if needed
-	if ( r_finish->integer == 1 && !glState.finishCalled ) {
-		qglFinish ();
-		glState.finishCalled = qtrue;
-	}
-	if ( r_finish->integer == 0 ) {
-		glState.finishCalled = qtrue;
-	}
 
 	// we will need to change the projection matrix before drawing
 	// 2D images again
@@ -684,9 +676,6 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		RB_EndSurface();
 	}
 
-	// we definitely want to sync every frame for the cinematics
-	qglFinish();
-
 	start = 0;
 	if ( r_speeds->integer ) {
 		start = ri.Milliseconds();
@@ -735,8 +724,10 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 }
 
 void RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty) {
-	byte *buffer;
 	GLuint texture;
+	/* OpenGL ES needs format == internal format: keep RGBA and upload the
+	 * decoder's buffer directly instead of repacking it to RGB. */
+	GLenum internalFormat = qglesMajorVersion >= 1 ? GL_RGBA : GL_RGB8;
 
 	if (!tr.scratchImage[client])
 	{
@@ -751,36 +742,15 @@ void RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int
 		tr.scratchImage[client]->width = tr.scratchImage[client]->uploadWidth = cols;
 		tr.scratchImage[client]->height = tr.scratchImage[client]->uploadHeight = rows;
 
-		if ( qglesMajorVersion >= 1 ) {
-			buffer = ri.Hunk_AllocateTempMemory( 3 * cols * rows );
-
-			R_ConvertTextureFormat( data, cols, rows, GL_RGB, GL_UNSIGNED_BYTE, buffer );
-			qglTextureImage2DEXT(texture, GL_TEXTURE_2D, 0, GL_RGB, cols, rows, 0, GL_RGB, GL_UNSIGNED_BYTE, buffer);
-
-			ri.Hunk_FreeTempMemory( buffer );
-		} else {
-			qglTextureImage2DEXT(texture, GL_TEXTURE_2D, 0, GL_RGB8, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
-		}
+		qglTextureImage2DEXT(texture, GL_TEXTURE_2D, 0, internalFormat, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 
 		qglTextureParameterfEXT(texture, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		qglTextureParameterfEXT(texture, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 		qglTextureParameterfEXT(texture, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		qglTextureParameterfEXT(texture, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	} else {
-		if (dirty) {
-			// otherwise, just subimage upload it so that drivers can tell we are going to be changing
-			// it and don't try and do a texture compression
-			if ( qglesMajorVersion >= 1 ) {
-				buffer = ri.Hunk_AllocateTempMemory( 3 * cols * rows );
-
-				R_ConvertTextureFormat( data, cols, rows, GL_RGB, GL_UNSIGNED_BYTE, buffer );
-				qglTextureSubImage2DEXT(texture, GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGB, GL_UNSIGNED_BYTE, buffer);
-
-				ri.Hunk_FreeTempMemory( buffer );
-			} else {
-				qglTextureSubImage2DEXT(texture, GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data);
-			}
-		}
+	} else if (dirty) {
+		/* Subimage upload so drivers know it changes and skip compression. */
+		qglTextureSubImage2DEXT(texture, GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data);
 	}
 }
 
@@ -1479,10 +1449,6 @@ const void	*RB_SwapBuffers( const void *data ) {
 	}
 
 	RB_PresentToScreen();
-
-	if ( !glState.finishCalled ) {
-		qglFinish();
-	}
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
