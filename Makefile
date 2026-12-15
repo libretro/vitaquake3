@@ -146,6 +146,22 @@ else ifeq ($(platform), libnx)
     CFLAGS	+= -march=armv8-a -mtune=cortex-a57 -mtp=soft -mcpu=cortex-a57+crc+fp+simd
     CXXFLAGS := $(ASFLAGS) $(CFLAGS) -std=gnu++11
     STATIC_LINKING = 1
+# Nintendo Switch 2 (libounce)
+else ifeq ($(platform), libounce)
+   include $(DEVKITPRO)/libounce/switch2_rules
+   TARGET := $(TARGET_NAME)_libretro_$(platform).elf
+   TARGET_NRO := $(TARGET:.elf=.nro)
+
+   fpic := -fPIC
+   SHARED := -shared -Wl,--version-script=$(CORE_DIR)/link.T -Wl,--no-undefined
+
+   CFLAGS += $(CPPFLAGS) -DSWITCH=1 -fcommon -DHAVE_LIBNX=1 -D_DEFAULT_SOURCE
+   CFLAGS += -O3 -fomit-frame-pointer -ffast-math
+   CFLAGS += -ffunction-sections -fdata-sections
+   CFLAGS += -I$(LIBNX)/include/
+
+   LDFLAGS += -Wl,-soname,$(TARGET_NRO)
+   HAVE_GLES = 1
 else
    CC ?= gcc
    TARGET := $(TARGET_NAME)_libretro.dll
@@ -213,7 +229,7 @@ endif
 ifeq ($(COMPILE_ARCH),axp)
   COMPILE_ARCH=alpha
 endif
-ifeq ($(platform), libnx)
+ifneq (,$(filter libnx libounce,$(platform)))
   COMPILE_ARCH=aarch64
 endif
 
@@ -230,6 +246,10 @@ CXXFLAGS   += $(INCFLAGS)
 
 all: $(TARGET)
 
+ifeq ($(platform), libounce)
+all: $(TARGET_NRO)
+endif
+
 $(TARGET): $(OBJECTS)
 ifeq ($(STATIC_LINKING), 1)
 	$(AR) rcs $@ $(OBJECTS)
@@ -241,7 +261,7 @@ endif
 	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<
 
 clean:
-	rm -f $(OBJECTS) $(TARGET)
+	rm -f $(OBJECTS) $(TARGET) $(TARGET_NRO)
 
 .PHONY: clean
 
