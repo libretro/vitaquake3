@@ -869,3 +869,11 @@ void Cmd_Init (void) {
 	Cmd_AddCommand ("wait", Cmd_Wait_f);
 }
 
+
+SS_REGIONS( SS_Cmd ) {
+	/* the buffer before the cmd_t that sizes it */
+	SS_VARLEN( cmd_text_buf, cmd_text.cursize );
+	SS_VAR( cmd_text );
+	SS_VAR( cmd_wait );
+	SS_VAR( cmd_functions );
+}

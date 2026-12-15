@@ -230,3 +230,9 @@ void AAS_ShutdownAlternativeRouting(void)
 	numclusterareas = 0;
 #endif
 } //end of the function AAS_ShutdownAlternativeRouting
+
+SS_REGIONS( SS_AasRoutealt ) {
+	SS_VAR( midrangeareas );
+	SS_VAR( clusterareas );
+	SS_VAR( numclusterareas );
+}

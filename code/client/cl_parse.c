@@ -929,3 +929,8 @@ void CL_ParseServerMessage( msg_t *msg ) {
 }
 
 
+
+SS_REGIONS( SS_ClParse ) {
+	SS_VAR( cl_connectedToPureServer );
+	SS_VAR( cl_connectedToCheatServer );
+}

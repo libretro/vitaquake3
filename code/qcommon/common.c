@@ -1072,6 +1072,13 @@ void *Z_Malloc( int size ) {
 	return buf;
 }
 
+void *Z_SysMalloc( int size ) {
+	void	*buf = Z_TagMalloc( size, TAG_SYSTEM );
+
+	Com_Memset( buf, 0, size );
+	return buf;
+}
+
 #ifdef ZONE_DEBUG
 void *S_MallocDebug( int size, char *label, char *file, int line ) {
 	return Z_TagMallocDebug( size, TAG_SMALL, label, file, line );
@@ -1103,6 +1110,204 @@ void Z_CheckHeap( void ) {
 			Com_Error( ERR_FATAL, "Z_CheckHeap: two consecutive free blocks" );
 		}
 	}
+}
+
+/*
+========================
+Zone savestates
+
+A state carries every used block except TAG_RENDERER and TAG_SYSTEM ones,
+which belong to the renderer, the file system and the sound streams and are
+left as they are by a load. Restoring rebuilds the block list from the saved
+blocks and the live foreign ones and fills the gaps with free blocks; a gap
+too small for a block header joins the block before it.
+
+Stream: rover offset, then per block its offset and the block itself, header
+included, then a 0 offset.
+========================
+*/
+static qboolean Z_StateForeign( const memblock_t *b ) {
+	return b->tag == TAG_RENDERER || b->tag == TAG_SYSTEM;
+}
+
+static memblock_t *Z_StateNextForeign( memzone_t *zone, memblock_t *b ) {
+	for ( ; b != &zone->blocklist; b = b->next ) {
+		if ( b->tag && Z_StateForeign( b ) ) {
+			return b;
+		}
+	}
+	return NULL;
+}
+
+void *Z_StateZone( qboolean small ) {
+	return small ? (void *)smallzone : (void *)mainzone;
+}
+
+void Z_StateWrite( ssStream_t *s, qboolean small ) {
+	memzone_t	*zone = small ? smallzone : mainzone;
+	memblock_t	*b;
+	int			off;
+
+	off = (int)( (byte *)zone->rover - (byte *)zone );
+	SS_Write( s, &off, sizeof( off ) );
+	for ( b = zone->blocklist.next; b != &zone->blocklist; b = b->next ) {
+		if ( !b->tag || Z_StateForeign( b ) ) {
+			continue;
+		}
+		off = (int)( (byte *)b - (byte *)zone );
+		SS_Write( s, &off, sizeof( off ) );
+		SS_Write( s, b, b->size );
+	}
+	off = 0;
+	SS_Write( s, &off, sizeof( off ) );
+}
+
+/* Reads the next saved block's offset and header, validating both. */
+static qboolean Z_StateNextSaved( ssStream_t *s, memzone_t *zone,
+	qboolean small, int *off, memblock_t *hdr ) {
+	if ( !SS_Read( s, off, sizeof( *off ) ) ) {
+		return qfalse;
+	}
+	if ( !*off ) {
+		return qtrue;
+	}
+	if ( s->pos + sizeof( *hdr ) > s->size ) {
+		return qfalse;
+	}
+	Com_Memcpy( hdr, s->data + s->pos, sizeof( *hdr ) );
+	if ( *off < (int)sizeof( memzone_t ) || ( *off & ( sizeof( intptr_t ) - 1 ) )
+		|| hdr->size < (int)sizeof( memblock_t ) + 4
+		|| ( hdr->size & ( sizeof( intptr_t ) - 1 ) )
+		|| hdr->size > zone->size - *off
+		|| (size_t)hdr->size > s->size - s->pos
+		|| hdr->id != ZONEID || Z_StateForeign( hdr ) ) {
+		return qfalse;
+	}
+	if ( small ? hdr->tag != TAG_SMALL
+		: ( !hdr->tag || hdr->tag == TAG_SMALL || hdr->tag == TAG_STATIC ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+qboolean Z_StateCheck( ssStream_t *s, qboolean small ) {
+	memzone_t	*zone = small ? smallzone : mainzone;
+	memblock_t	*b, hdr;
+	int			rover, aoff, noff, nsize, cursor, gap;
+	qboolean	any = qfalse;
+
+	if ( !SS_Read( s, &rover, sizeof( rover ) )
+		|| !Z_StateNextSaved( s, zone, small, &aoff, &hdr ) ) {
+		return qfalse;
+	}
+	b = Z_StateNextForeign( zone, zone->blocklist.next );
+	cursor = sizeof( memzone_t );
+	while ( aoff || b ) {
+		if ( aoff && ( !b || aoff < (int)( (byte *)b - (byte *)zone ) ) ) {
+			noff = aoff;
+			nsize = hdr.size;
+			s->pos += hdr.size;
+			if ( !Z_StateNextSaved( s, zone, small, &aoff, &hdr ) ) {
+				return qfalse;
+			}
+		} else {
+			noff = (int)( (byte *)b - (byte *)zone );
+			nsize = b->size;
+			b = Z_StateNextForeign( zone, b->next );
+		}
+		gap = noff - cursor;
+		if ( gap < 0 || ( gap && gap < (int)sizeof( memblock_t ) && !any ) ) {
+			return qfalse;
+		}
+		any = qtrue;
+		cursor = noff + nsize;
+	}
+	gap = zone->size - cursor;
+	return gap >= 0 && ( !gap || gap >= (int)sizeof( memblock_t ) || any );
+}
+
+static void Z_StateGap( memzone_t *zone, memblock_t **prev, int *cursor,
+	int end, int rover, memblock_t **roverBlock ) {
+	int			gap = end - *cursor;
+	memblock_t	*f;
+
+	if ( !gap ) {
+		return;
+	}
+	if ( gap >= (int)sizeof( memblock_t ) ) {
+		f = (memblock_t *)( (byte *)zone + *cursor );
+		f->size = gap;
+		f->tag = 0;
+		f->id = ZONEID;
+		f->prev = *prev;
+		( *prev )->next = f;
+		*prev = f;
+		if ( *cursor == rover ) {
+			*roverBlock = f;
+		}
+	} else {
+		( *prev )->size += gap;
+		*(int *)( (byte *)*prev + ( *prev )->size - 4 ) = ZONEID;
+	}
+	*cursor = end;
+}
+
+/* Only after Z_StateCheck passed on the same stream position. */
+void Z_StateRestore( ssStream_t *s, qboolean small ) {
+	memzone_t	*zone = small ? smallzone : mainzone;
+	memblock_t	*b, *next, *foreign = NULL, *last = NULL, *prev, *blk;
+	memblock_t	*roverBlock = NULL, hdr;
+	int			rover, aoff, noff, cursor, used = 0;
+
+	/* chain the foreign blocks through their own headers, which no saved
+	 * block overlaps */
+	for ( b = zone->blocklist.next; b != &zone->blocklist; b = next ) {
+		next = b->next;
+		if ( b->tag && Z_StateForeign( b ) ) {
+			b->next = NULL;
+			if ( last ) {
+				last->next = b;
+			} else {
+				foreign = b;
+			}
+			last = b;
+		}
+	}
+
+	SS_Read( s, &rover, sizeof( rover ) );
+	Z_StateNextSaved( s, zone, small, &aoff, &hdr );
+	prev = &zone->blocklist;
+	cursor = sizeof( memzone_t );
+	while ( aoff || foreign ) {
+		if ( aoff && ( !foreign || aoff < (int)( (byte *)foreign - (byte *)zone ) ) ) {
+			noff = aoff;
+			Z_StateGap( zone, &prev, &cursor, noff, rover, &roverBlock );
+			blk = (memblock_t *)( (byte *)zone + noff );
+			SS_Read( s, blk, hdr.size );
+			Z_StateNextSaved( s, zone, small, &aoff, &hdr );
+		} else {
+			blk = foreign;
+			foreign = foreign->next;
+			noff = (int)( (byte *)blk - (byte *)zone );
+			Z_StateGap( zone, &prev, &cursor, noff, rover, &roverBlock );
+		}
+		blk->prev = prev;
+		prev->next = blk;
+		prev = blk;
+		used += blk->size;
+		cursor = noff + blk->size;
+		if ( noff == rover ) {
+			roverBlock = blk;
+		}
+	}
+	Z_StateGap( zone, &prev, &cursor, zone->size, rover, &roverBlock );
+	prev->next = &zone->blocklist;
+	zone->blocklist.prev = prev;
+	zone->used = used;
+	if ( rover == (int)( (byte *)&zone->blocklist - (byte *)zone ) ) {
+		roverBlock = &zone->blocklist;
+	}
+	zone->rover = roverBlock ? roverBlock : zone->blocklist.next;
 }
 
 /*
@@ -1285,6 +1490,17 @@ static	int		s_hunkTotal;
 
 static	int		s_zoneTotal;
 static	int		s_smallZoneTotal;
+
+/* bumped whenever a savestate's memory layout stops matching the live one */
+static	unsigned	com_ssGeneration;
+
+void Com_SavestateInvalidate( void ) {
+	com_ssGeneration++;
+}
+
+unsigned Com_SavestateGeneration( void ) {
+	return com_ssGeneration;
+}
 
 
 /*
@@ -1635,8 +1851,34 @@ The client calls this before starting a vid_restart or snd_restart
 =================
 */
 void Hunk_ClearToMark( void ) {
+	Com_SavestateInvalidate();
 	hunk_low.permanent = hunk_low.temp = hunk_low.mark;
 	hunk_high.permanent = hunk_high.temp = hunk_high.mark;
+}
+
+/*
+=================
+Hunk_MarkedRegions
+
+Both ends of the hunk below their marks: what the server loaded for the map.
+=================
+*/
+void Hunk_MarkedRegions( byte **low, int *lowSize, byte **high, int *highSize ) {
+	*low = s_hunkData;
+	*lowSize = hunk_low.mark;
+	*high = s_hunkData + s_hunkTotal - hunk_high.mark;
+	*highSize = hunk_high.mark;
+}
+
+qboolean Hunk_BelowMarks( const void *p ) {
+	const byte	*b = (const byte *)p;
+
+	if ( !s_hunkData ) {
+		return qfalse;
+	}
+	return ( b >= s_hunkData && b < s_hunkData + hunk_low.mark )
+		|| ( b >= s_hunkData + s_hunkTotal - hunk_high.mark
+			&& b < s_hunkData + s_hunkTotal );
 }
 
 /*
@@ -1664,6 +1906,7 @@ The server calls this before shutting down or loading a new map
 */
 void Hunk_Clear( void ) {
 
+	Com_SavestateInvalidate();
 #ifndef DEDICATED
 	CL_ShutdownCGame();
 	CL_ShutdownUI();
@@ -2657,14 +2900,25 @@ static void Com_DetectSSE(void)
 /*
 =================
 Com_InitRand
-Seed rand() the same way every run. Gameplay randomness (bots, the server)
-comes from it, so the same inputs replay the same game; identity bytes come
-from Com_RandomBytes, which does not use it.
+Seed the generators the same way every run, so the same inputs replay the
+same game; identity bytes come from Com_RandomBytes, which uses neither.
 =================
 */
+static unsigned int	com_randState;
+
 static void Com_InitRand(void)
 {
 	srand(0x5eed1e55u);
+	com_randState = 0x5eed1e55u;
+}
+
+/* xorshift32; its state is part of savestates, which libc's is not */
+int Com_Rand( void )
+{
+	com_randState ^= com_randState << 13;
+	com_randState ^= com_randState >> 17;
+	com_randState ^= com_randState << 5;
+	return (int)( com_randState >> 1 );
 }
 
 /*
@@ -3059,6 +3313,21 @@ int Com_ModifyMsec( int msec ) {
 	return msec;
 }
 
+static int	com_frameLastTime;
+
+SS_REGIONS( SS_Common ) {
+	SS_VAR( com_frameTime );
+	SS_VAR( com_frameNumber );
+	SS_VAR( com_frameLastTime );
+	SS_VAR( com_randState );
+	SS_VAR( eventQueue );
+	SS_VAR( eventHead );
+	SS_VAR( eventTail );
+	SS_VAR( com_pushedEvents );
+	SS_VAR( com_pushedEventsHead );
+	SS_VAR( com_pushedEventsTail );
+}
+
 /*
 =================
 Com_Frame
@@ -3067,7 +3336,6 @@ Com_Frame
 void Com_Frame( void ) {
 
 	int		msec;
-	static int	lastTime = 0;
  
 	int		timeBeforeFirstEvents;
 	int		timeBeforeServer;
@@ -3110,8 +3378,8 @@ void Com_Frame( void ) {
 	/* com_frameTime is set once per frame by the libretro layer (retro_run)
 	 * from the frame clock, so the per-frame step is just the delta from the
 	 * previous frame. Com_EventLoop() runs only to drain input/network events. */
-	msec = com_frameTime - lastTime;
-	lastTime = com_frameTime;
+	msec = com_frameTime - com_frameLastTime;
+	com_frameLastTime = com_frameTime;
 
 	Com_EventLoop();
 

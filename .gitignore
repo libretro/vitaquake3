@@ -60,3 +60,5 @@ Temporary Items
 
 # Test binaries
 tests/gl1_draw_test
+tests/zone_state_test
+tests/vm_call_test

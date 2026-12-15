@@ -1463,3 +1463,12 @@ void Cvar_Init (void)
 	Cmd_AddCommand ("cvar_modified", Cvar_ListModified_f);
 	Cmd_AddCommand ("cvar_restart", Cvar_Restart_f);
 }
+
+SS_REGIONS( SS_Cvar ) {
+	/* indexes before their count, so the slots used now are known */
+	SS_VARLEN( cvar_indexes, cvar_numIndexes * sizeof( cvar_t ) );
+	SS_VAR( cvar_numIndexes );
+	SS_VAR( cvar_vars );
+	SS_VAR( hashTable );
+	SS_VAR( cvar_modifiedFlags );
+}

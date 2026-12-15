@@ -293,3 +293,7 @@ void LibVarSetNotModified(const char *var_name)
 		v->modified = qfalse;
 	} //end if
 } //end of the function LibVarSetNotModified
+
+SS_REGIONS( SS_LibVar ) {
+	SS_VAR( libvarlist );
+}

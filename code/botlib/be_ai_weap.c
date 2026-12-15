@@ -529,3 +529,8 @@ void BotShutdownWeaponAI(void)
 	} //end for
 } //end of the function BotShutdownWeaponAI
 
+
+SS_REGIONS( SS_AiWeap ) {
+	SS_VAR( botweaponstates );
+	SS_VAR( weaponconfig );
+}

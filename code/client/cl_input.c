@@ -361,9 +361,9 @@ CL_MouseEvent
 */
 void CL_MouseEvent( int dx, int dy, int time ) {
 	if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-		VM_Call( uivm, UI_MOUSE_EVENT, dx, dy );
+		VM_Call( uivm, 2, UI_MOUSE_EVENT, dx, dy );
 	} else if (Key_GetCatcher( ) & KEYCATCH_CGAME) {
-		VM_Call (cgvm, CG_MOUSE_EVENT, dx, dy);
+		VM_Call (cgvm, 2, CG_MOUSE_EVENT, dx, dy);
 	} else {
 		cl.mouseDx[cl.mouseIndex] += dx;
 		cl.mouseDy[cl.mouseIndex] += dy;
@@ -1074,4 +1074,23 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("+voiprecord");
 	Cmd_RemoveCommand("-voiprecord");
 #endif
+}
+
+SS_REGIONS( SS_ClInput ) {
+	SS_VAR( frame_msec );
+	SS_VAR( old_com_frameTime );
+	SS_VAR( in_left );
+	SS_VAR( in_right );
+	SS_VAR( in_forward );
+	SS_VAR( in_back );
+	SS_VAR( in_lookup );
+	SS_VAR( in_lookdown );
+	SS_VAR( in_moveleft );
+	SS_VAR( in_moveright );
+	SS_VAR( in_strafe );
+	SS_VAR( in_speed );
+	SS_VAR( in_up );
+	SS_VAR( in_down );
+	SS_VAR( in_buttons );
+	SS_VAR( in_mlooking );
 }

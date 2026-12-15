@@ -3558,3 +3558,8 @@ void BotShutdownMoveAI(void)
 } //end of the function BotShutdownMoveAI
 
 
+
+SS_REGIONS( SS_AiMove ) {
+	SS_VAR( botmovestates );
+	SS_VAR( modeltypes );
+}

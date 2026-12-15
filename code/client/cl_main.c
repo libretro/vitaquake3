@@ -357,12 +357,12 @@ void CL_VoipParseTargets(void)
 			{
 				if(!Q_stricmpn(target, "attacker", 8))
 				{
-					val = VM_Call(cgvm, CG_LAST_ATTACKER);
+					val = VM_Call(cgvm, 0, CG_LAST_ATTACKER);
 					target += 8;
 				}
 				else if(!Q_stricmpn(target, "crosshair", 9))
 				{
-					val = VM_Call(cgvm, CG_CROSSHAIR_PLAYER);
+					val = VM_Call(cgvm, 0, CG_CROSSHAIR_PLAYER);
 					target += 9;
 				}
 				else
@@ -1424,7 +1424,7 @@ void CL_Disconnect( qboolean showMainMenu ) {
 	}
 
 	if ( uivm && showMainMenu ) {
-		VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_NONE );
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_NONE );
 	}
 
 	SCR_StopCinematic ();
@@ -1527,7 +1527,7 @@ void CL_RequestMotd( void ) {
 	
 	info[0] = 0;
 
-	Com_sprintf( cls.updateChallenge, sizeof( cls.updateChallenge ), "%i", (int)((((unsigned int)rand() << 16) ^ (unsigned int)rand()) ^ Com_Milliseconds()));
+	Com_sprintf( cls.updateChallenge, sizeof( cls.updateChallenge ), "%i", (int)((((unsigned int)Com_Rand() << 16) ^ (unsigned int)Com_Rand()) ^ Com_Milliseconds()));
 
 	Info_SetValueForKey( info, "challenge", cls.updateChallenge );
 	Info_SetValueForKey( info, "renderer", cls.glconfig.renderer_string );
@@ -1755,7 +1755,7 @@ void CL_Connect_f( void ) {
 		clc.state = CA_CONNECTING;
 		
 		// Set a client challenge number that ideally is mirrored back by the server.
-		clc.challenge = (((unsigned int)rand() << 16) ^ (unsigned int)rand()) ^ Com_Milliseconds();
+		clc.challenge = (((unsigned int)Com_Rand() << 16) ^ (unsigned int)Com_Rand()) ^ Com_Milliseconds();
 	}
 
 	Key_SetCatcher( 0 );
@@ -2936,12 +2936,12 @@ void CL_Frame ( int msec ) {
 	if ( cls.cddialog ) {
 		// bring up the cd error dialog if needed
 		cls.cddialog = qfalse;
-		VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_NEED_CD );
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_NEED_CD );
 	} else	if ( clc.state == CA_DISCONNECTED && !( Key_GetCatcher( ) & KEYCATCH_UI )
 		&& !com_sv_running->integer && uivm ) {
 		// if disconnected, bring up the menu
 		S_StopAllSounds();
-		VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN );
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_MAIN );
 	}
 
 	if( cl_autoRecordDemo->integer ) {
@@ -3067,6 +3067,7 @@ CL_ShutdownRef
 ============
 */
 void CL_ShutdownRef( void ) {
+	Com_SavestateInvalidate();
 	if ( re.Shutdown ) {
 		re.Shutdown( qtrue );
 	}
@@ -4601,4 +4602,17 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
 	}
 
 	return qfalse;
+}
+
+/* A demo's file position lives in the file system, outside the state, so
+ * demos cannot be rolled back. */
+qboolean CL_SavestateBlocked( void ) {
+	return clc.demoplaying || clc.demorecording;
+}
+
+SS_REGIONS( SS_ClMain ) {
+	SS_VAR( cl );
+	SS_VAR( clc );
+	SS_VAR( cls );
+	SS_VAR( cgvm );
 }

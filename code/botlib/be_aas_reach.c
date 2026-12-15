@@ -100,6 +100,9 @@ aas_lreachability_t *reachabilityheap;	//heap with reachabilities
 aas_lreachability_t *nextreachability;	//next free reachability from the heap
 aas_lreachability_t **areareachability;	//reachability links for every area
 int numlreachabilities;
+/* progress of AAS_ContinueInitReachability, which runs over several frames */
+static float framereachability;
+static int lastpercentage;
 
 //===========================================================================
 // returns the surface area of the given face
@@ -4358,8 +4361,6 @@ void AAS_StoreReachability(void)
 int AAS_ContinueInitReachability(float time)
 {
 	int i, j, todo;
-	static float framereachability;
-	static int lastpercentage;
 
 	if (!aasworld.loaded) return qfalse;
 	//if reachability is calculated for all areas
@@ -4532,3 +4533,32 @@ void AAS_InitReachability(void)
 	//
 	AAS_SetWeaponJumpAreaFlags();
 } //end of the function AAS_InitReachable
+
+SS_REGIONS( SS_AasReach ) {
+	SS_VAR( reachabilityheap );
+	SS_VAR( nextreachability );
+	SS_VAR( areareachability );
+	SS_VAR( numlreachabilities );
+	SS_VAR( framereachability );
+	SS_VAR( lastpercentage );
+	SS_VAR( reach_swim );
+	SS_VAR( reach_equalfloor );
+	SS_VAR( reach_step );
+	SS_VAR( reach_walk );
+	SS_VAR( reach_barrier );
+	SS_VAR( reach_waterjump );
+	SS_VAR( reach_walkoffledge );
+	SS_VAR( reach_jump );
+	SS_VAR( reach_ladder );
+	SS_VAR( reach_teleport );
+	SS_VAR( reach_elevator );
+	SS_VAR( reach_funcbob );
+	SS_VAR( reach_grapple );
+	SS_VAR( reach_doublejump );
+	SS_VAR( reach_rampjump );
+	SS_VAR( reach_strafejump );
+	SS_VAR( reach_rocketjump );
+	SS_VAR( reach_bfgjump );
+	SS_VAR( reach_jumppad );
+	SS_VAR( calcgrapplereach );
+}

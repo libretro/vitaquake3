@@ -1391,3 +1391,7 @@ aas_plane_t *AAS_PlaneFromNum(int planenum)
 
 	return &aasworld.planes[planenum];
 } //end of the function AAS_PlaneFromNum
+
+SS_REGIONS( SS_AasSample ) {
+	SS_VAR( numaaslinks );
+}

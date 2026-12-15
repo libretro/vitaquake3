@@ -26,11 +26,26 @@ gl1_draw_test: gl1_draw_test.c core
 		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
 		-lGL -lm -lpthread -ldl
 
-run: gl1_draw_test
+zone_state_test: zone_state_test.c core
+	$(CC) $(TEST_CFLAGS) -c zone_state_test.c -o zone_state_test.o
+	$(CC) $(SANITIZE) -o $@ zone_state_test.o \
+		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
+		-lGL -lm -lpthread -ldl
+
+vm_call_test: vm_call_test.c core
+	$(CC) $(TEST_CFLAGS) -c vm_call_test.c -o vm_call_test.o
+	$(CC) $(SANITIZE) -o $@ vm_call_test.o \
+		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
+		-lGL -lm -lpthread -ldl
+
+run: gl1_draw_test zone_state_test vm_call_test
 	./gl1_draw_test
+	./zone_state_test
+	./vm_call_test
+	sh ./savestate_globals.sh $(CORE_DIR)
 	sh ./no_glfinish.sh $(CORE_DIR)
 
 clean:
-	rm -f gl1_draw_test gl1_draw_test.o
+	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o
 
 .PHONY: all core run clean

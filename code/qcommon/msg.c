@@ -169,6 +169,11 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 			}
 		}
 		msg->cursize = (msg->bit >> 3) + 1;
+		/* on a byte boundary that last byte is not written yet: clear it
+		 * rather than send whatever the buffer held */
+		if ( !( msg->bit & 7 ) && msg->cursize <= msg->maxsize ) {
+			msg->data[msg->cursize - 1] = 0;
+		}
 	}
 }
 

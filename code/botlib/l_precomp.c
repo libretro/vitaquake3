@@ -3233,3 +3233,9 @@ void PC_CheckOpenSourceHandles(void)
 	} //end for
 } //end of the function PC_CheckOpenSourceHandles
 
+
+SS_REGIONS( SS_Precomp ) {
+	SS_VAR( numtokens );
+	SS_VAR( globaldefines );
+	SS_VAR( sourceFiles );
+}

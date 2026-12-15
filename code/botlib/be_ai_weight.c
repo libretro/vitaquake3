@@ -911,3 +911,7 @@ void BotShutdownWeights(void)
 		} //end if
 	} //end for
 } //end of the function BotShutdownWeights
+
+SS_REGIONS( SS_AiWeight ) {
+	SS_VAR( weightFileList );
+}

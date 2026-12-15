@@ -867,3 +867,9 @@ botlib_export_t *GetBotLibAPI(int apiVersion, botlib_import_t *import) {
 
 	return &be_botlib_export;
 }
+
+SS_REGIONS( SS_BotInterface ) {
+	SS_VAR( botlibglobals );
+	SS_VAR( botDeveloper );
+	SS_VAR( botlibsetup );
+}

@@ -688,3 +688,8 @@ int NET_StringToAdr( const char *s, netadr_t *a, netadrtype_t family )
 		return 2;
 	}
 }
+
+SS_REGIONS( SS_NetChan ) {
+	SS_VAR( loopbacks );
+	SS_VAR( packetQueue );
+}

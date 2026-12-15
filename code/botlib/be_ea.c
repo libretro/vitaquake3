@@ -473,3 +473,7 @@ void EA_Shutdown(void)
 	FreeMemory(botinputs);
 	botinputs = NULL;
 } //end of the function EA_Shutdown
+
+SS_REGIONS( SS_Ea ) {
+	SS_VAR( botinputs );
+}

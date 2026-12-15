@@ -83,6 +83,8 @@ int numportalcacheupdates;
 
 int routingcachesize;
 int max_routingcachesize;
+/* scratch travel times of AAS_NearestHideArea, sized for the loaded AAS */
+static unsigned short int *hidetraveltimes;
 
 //===========================================================================
 //
@@ -1265,6 +1267,9 @@ void AAS_FreeRoutingCaches(void)
 	// free area contents travel flags look up table
 	if (aasworld.areacontentstravelflags) FreeMemory(aasworld.areacontentstravelflags);
 	aasworld.areacontentstravelflags = NULL;
+	/* the next map may have more areas */
+	if (hidetraveltimes) FreeMemory(hidetraveltimes);
+	hidetraveltimes = NULL;
 } //end of the function AAS_FreeRoutingCaches
 //===========================================================================
 // update the given routing cache
@@ -1278,7 +1283,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 	int i, nextareanum, cluster, badtravelflags, clusterareanum, linknum;
 	int numreachabilityareas;
 	unsigned short int t, startareatraveltimes[128]; //NOTE: not more than 128 reachabilities per area allowed
-	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
+	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate, *startupdate;
 	aas_reachability_t *reach;
 	aas_reversedreachability_t *revreach;
 	aas_reversedlink_t *revlink;
@@ -1301,6 +1306,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 	Com_Memset(startareatraveltimes, 0, sizeof(startareatraveltimes));
 	//
 	curupdate = &aasworld.areaupdate[clusterareanum];
+	startupdate = curupdate;
 	curupdate->areanum = areacache->areanum;
 	//VectorCopy(areacache->origin, curupdate->start);
 	curupdate->areatraveltimes = startareatraveltimes;
@@ -1377,6 +1383,10 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			} //end if
 		} //end for
 	} //end while
+	/* the start area's update points at this stack frame: drop it, it is
+	 * gone once this returns and would only leave a stale address behind */
+	if (startupdate->areatraveltimes == startareatraveltimes)
+		startupdate->areatraveltimes = NULL;
 } //end of the function AAS_UpdateAreaRoutingCache
 //===========================================================================
 //
@@ -2069,7 +2079,6 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 {
 	int i, j, nextareanum, badtravelflags, numreach, bestarea;
 	unsigned short int t, besttraveltime;
-	static unsigned short int *hidetraveltimes;
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
 	aas_reachability_t *reach;
 	float dist1, dist2;
@@ -2195,3 +2204,11 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 	} //end while
 	return bestarea;
 } //end of the function AAS_NearestHideArea
+
+SS_REGIONS( SS_AasRoute ) {
+	SS_VAR( numareacacheupdates );
+	SS_VAR( numportalcacheupdates );
+	SS_VAR( routingcachesize );
+	SS_VAR( max_routingcachesize );
+	SS_VAR( hidetraveltimes );
+}

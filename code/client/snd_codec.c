@@ -210,7 +210,7 @@ snd_stream_t *S_CodecUtilOpen(const char *filename, snd_codec_t *codec)
 	}
 
 	// Allocate a stream
-	stream = Z_Malloc(sizeof(snd_stream_t));
+	stream = Z_SysMalloc(sizeof(snd_stream_t));
 	if(!stream)
 	{
 		FS_FCloseFile(hnd);

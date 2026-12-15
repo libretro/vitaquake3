@@ -686,6 +686,8 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		Com_Error( ERR_FATAL, "VM_Create: bad parms" );
 	}
 
+	Com_SavestateInvalidate();
+
 	remaining = Hunk_MemoryRemaining();
 
 	// see if we already have the VM
@@ -826,6 +828,8 @@ void VM_Free( vm_t *vm ) {
 		return;
 	}
 
+	Com_SavestateInvalidate();
+
 	if(vm->callLevel) {
 		if(!forced_unload) {
 			Com_Error( ERR_FATAL, "VM_Free(%s) on running vm", vm->name );
@@ -933,14 +937,34 @@ locals from sp
 ==============
 */
 
-intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
+intptr_t QDECL VM_Call( vm_t *vm, int nargs, int callnum, ... )
 {
 	vm_t	*oldVM;
 	intptr_t r;
 	int i;
+	struct {
+		int callnum;
+		int args[MAX_VMMAIN_ARGS-1];
+	} a;
+	va_list ap;
 
 	if(!vm || !vm->name[0])
 		Com_Error(ERR_FATAL, "VM_Call with NULL vm");
+	if ( nargs < 0 || nargs > (int)ARRAY_LEN( a.args ) )
+		Com_Error( ERR_FATAL, "VM_Call: %d arguments", nargs );
+
+	/* Only the arguments passed are read: the rest are zero, not whatever
+	 * the host left on its stack, which would land in VM memory and make
+	 * a game depend on it. */
+	a.callnum = callnum;
+	va_start(ap, callnum);
+	for (i = 0; i < nargs; i++) {
+		a.args[i] = va_arg(ap, int);
+	}
+	va_end(ap);
+	for (; i < (int)ARRAY_LEN(a.args); i++) {
+		a.args[i] = 0;
+	}
 
 	oldVM = currentVM;
 	currentVM = vm;
@@ -954,45 +978,16 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 	// if we have a dll loaded, call it directly
 	if ( vm->entryPoint ) {
 		//rcg010207 -  see dissertation at top of VM_DllSyscall() in this file.
-		int args[MAX_VMMAIN_ARGS-1];
-		va_list ap;
-		va_start(ap, callnum);
-		for (i = 0; i < ARRAY_LEN(args); i++) {
-			args[i] = va_arg(ap, int);
-		}
-		va_end(ap);
-
-		r = vm->entryPoint( callnum,  args[0],  args[1],  args[2], args[3],
-                            args[4],  args[5],  args[6], args[7],
-                            args[8],  args[9], args[10], args[11]);
+		r = vm->entryPoint( callnum,  a.args[0],  a.args[1],  a.args[2], a.args[3],
+                            a.args[4],  a.args[5],  a.args[6], a.args[7],
+                            a.args[8],  a.args[9], a.args[10], a.args[11]);
 	} else {
-#if ( id386 || idsparc ) && !defined __clang__ // calling convention doesn't need conversion in some cases
-#ifndef NO_VM_COMPILED
-		if ( vm->compiled )
-			r = VM_CallCompiled( vm, (int*)&callnum );
-		else
-#endif
-			r = VM_CallInterpreted( vm, (int*)&callnum );
-#else
-		struct {
-			int callnum;
-			int args[MAX_VMMAIN_ARGS-1];
-		} a;
-		va_list ap;
-
-		a.callnum = callnum;
-		va_start(ap, callnum);
-		for (i = 0; i < ARRAY_LEN(a.args); i++) {
-			a.args[i] = va_arg(ap, int);
-		}
-		va_end(ap);
 #ifndef NO_VM_COMPILED
 		if ( vm->compiled )
 			r = VM_CallCompiled( vm, &a.callnum );
 		else
 #endif
 			r = VM_CallInterpreted( vm, &a.callnum );
-#endif
 	}
 	--vm->callLevel;
 
@@ -1136,4 +1131,20 @@ void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n)
 	}
 
 	Com_Memcpy(currentVM->dataBase + dest, currentVM->dataBase + src, n);
+}
+
+SS_REGIONS( SS_Vm ) {
+	int	i;
+
+	/* VMs loaded after the marks; the game VM comes with the hunk */
+	for ( i = 0; i < MAX_VM; i++ ) {
+		vm_t	*vm = &vmTable[i];
+
+		if ( vm->dataBase && !Hunk_BelowMarks( vm->dataBase ) ) {
+			visit( ctx, vm->dataBase, vm->dataAlloc, vm->dataAlloc );
+		}
+	}
+	SS_VAR( vmTable );
+	SS_VAR( currentVM );
+	SS_VAR( lastVM );
 }

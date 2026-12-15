@@ -840,3 +840,10 @@ void CM_ModelBounds( clipHandle_t model, vec3_t mins, vec3_t maxs ) {
 }
 
 
+
+SS_REGIONS( SS_CmLoad ) {
+	SS_VAR( cm );
+	SS_VAR( box_model );
+	SS_VAR( box_planes );
+	SS_VAR( box_brush );
+}

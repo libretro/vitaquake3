@@ -196,6 +196,14 @@ typedef int		sfxHandle_t;
 typedef int		fileHandle_t;
 typedef int		clipHandle_t;
 
+/* Savestate regions: each translation unit holding game state lists its
+ * globals in an SS_REGIONS function (see qcommon/savestate.c). len is the
+ * part in use now, cap the storage behind it. */
+typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
+#define SS_REGIONS( fn )	void fn( ssVisit_t visit, void *ctx )
+#define SS_VAR( v )			visit( ctx, (void *)&(v), sizeof( v ), sizeof( v ) )
+#define SS_VARLEN( v, len )	visit( ctx, (void *)&(v), (size_t)(len), sizeof( v ) )
+
 #define PAD(base, alignment)	(((base)+(alignment)-1) & ~((alignment)-1))
 #define PADLEN(base, alignment)	(PAD((base), (alignment)) - (base))
 
@@ -636,7 +644,10 @@ int		Q_rand( int *seed );
 float	Q_random( int *seed );
 float	Q_crandom( int *seed );
 
-#define random()	((rand () & 0x7fff) / ((float)0x7fff))
+/* Gameplay randomness (bots, the server) comes from the engine's own
+ * generator, which savestates carry; libc rand() is left to the renderer. */
+int		Com_Rand( void );	/* 0 .. 0x7fffffff */
+#define random()	((Com_Rand () & 0x7fff) / ((float)0x7fff))
 #define crandom()	(2.0 * (random() - 0.5))
 
 void vectoangles( const vec3_t value1, vec3_t angles);

@@ -774,3 +774,7 @@ void BotShutdownCharacters(void)
 	} //end for
 } //end of the function BotShutdownCharacters
 
+
+SS_REGIONS( SS_AiChar ) {
+	SS_VAR( botcharacters );
+}

@@ -1,0 +1,40 @@
+#!/bin/sh
+# Every writable global of the game translation units must be in an
+# SS_REGIONS list (saved) or in savestate_globals.txt (left out, with why).
+# Needs the core's objects built.
+#   savestate_globals.sh [core-dir]
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+core=${1:-$here/..}
+list=$here/savestate_globals.txt
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# file system, unzip and cinematics keep their own state across a load
+for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.o \
+	"$core"/code/client/cl_*.o "$core"/code/libretro/libretro.o; do
+	stem=$(basename "$o" .o)
+	case $stem in files|unzip|ioapi|cl_cin|cl_avi|cl_curl) continue ;; esac
+	[ -f "$o" ] || { echo "FAIL $o not built"; exit 1; }
+	# __-names are the compiler's (sanitizer bookkeeping)
+	nm "$o" | awk -v s="$stem" 'NF == 3 && $2 ~ /^[bBdDCgGsS]$/ && $3 !~ /^__/ {
+		n = $3; sub(/\.[0-9]+$/, "", n); print s, n }'
+	sed -n 's/.*SS_VAR\(LEN\)\{0,1\}( *\([A-Za-z_][A-Za-z0-9_]*\).*/\2/p' "${o%.o}.c" |
+		sed "s/^/$stem /" >> "$tmp/saved"
+done | sort -u > "$tmp/globals"
+touch "$tmp/saved"
+awk '!/^#/ && NF > 2 { for (i = 3; i <= NF; i++) print $1, $i }' "$list" | sort -u > "$tmp/listed"
+sort -u "$tmp/saved" "$tmp/listed" > "$tmp/known"
+
+missing=$(comm -23 "$tmp/globals" "$tmp/known")
+stale=$(comm -13 "$tmp/globals" "$tmp/listed")
+if [ -n "$missing" ]; then
+	echo "FAIL writable globals neither saved nor listed in savestate_globals.txt:"
+	echo "$missing" | sed 's/^/  /'
+fi
+if [ -n "$stale" ]; then
+	echo "FAIL savestate_globals.txt lists globals that no longer exist:"
+	echo "$stale" | sed 's/^/  /'
+fi
+[ -z "$missing$stale" ]
+echo "ok   every game global is saved or listed as left out"

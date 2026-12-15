@@ -1826,3 +1826,16 @@ void BotShutdownGoalAI(void)
 		} //end if
 	} //end for
 } //end of the function BotShutdownGoalAI
+
+SS_REGIONS( SS_AiGoal ) {
+	SS_VAR( botgoalstates );
+	SS_VAR( itemconfig );
+	SS_VAR( levelitemheap );
+	SS_VAR( freelevelitems );
+	SS_VAR( levelitems );
+	SS_VAR( numlevelitems );
+	SS_VAR( maplocations );
+	SS_VAR( campspots );
+	SS_VAR( g_gametype );
+	SS_VAR( droppedweight );
+}

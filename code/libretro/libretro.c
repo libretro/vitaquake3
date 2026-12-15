@@ -1283,19 +1283,22 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
    return false;
 }
 
+/* In-process states (qcommon/savestate.c): rewind, run-ahead and save slots
+ * within one session and one map. */
 size_t retro_serialize_size(void)
 {
-   return 0;
+   /* a bound, also before the first frame: run-ahead sizes its buffer then */
+   return SS_Size();
 }
 
 bool retro_serialize(void *data_, size_t size)
 {
-   return false;
+   return core_initialized && SS_Save(data_, size);
 }
 
 bool retro_unserialize(const void *data_, size_t size)
 {
-   return false;
+   return core_initialized && SS_Load(data_, size);
 }
 
 void *retro_get_memory_data(unsigned id)
@@ -1476,6 +1479,11 @@ bool retro_load_game(const struct retro_game_info *info)
 	bool use_external_savedir = false;
 	const char *base_save_dir = NULL;
 	struct retro_keyboard_callback cb = { keyboard_cb };
+	uint64_t quirks = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE
+		| RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE
+		| RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION
+		| RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT
+		| RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
 
 	if (!info)
 		return false;
@@ -1492,6 +1500,7 @@ bool retro_load_game(const struct retro_game_info *info)
 		path_lower[i] = tolower(path_lower[i]);
 	
 	environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &cb);
+	environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 	
 	update_variables(true);
 
@@ -2423,6 +2432,7 @@ IN_Frame
 ===============
 */
 uint32_t oldkeys, oldanalogs;
+static int in_mouse_prev[4];	/* edge state of mouse_btn in Sys_SetKeys */
 void Key_Event(int key, int value, int time){
 	Com_QueueEvent(time, SE_KEY, key, value, 0, NULL);
 }
@@ -2524,21 +2534,21 @@ void Sys_SetKeys(int time){
 			 * weapprev/weapnext (cycle weapon). Edge-detected so each press and
 			 * release emit one event; the wheel's momentary one-frame signal
 			 * cycles once on the down edge. */
-			static const struct { unsigned id; int qkey; } mouse_btn[] = {
+			static const struct { unsigned id; int qkey; }
+				mouse_btn[sizeof(in_mouse_prev) / sizeof(in_mouse_prev[0])] = {
 				{ RETRO_DEVICE_ID_MOUSE_LEFT,      K_MOUSE1     },
 				{ RETRO_DEVICE_ID_MOUSE_RIGHT,     K_MOUSE2     },
 				{ RETRO_DEVICE_ID_MOUSE_WHEELUP,   K_MWHEELUP   },
 				{ RETRO_DEVICE_ID_MOUSE_WHEELDOWN, K_MWHEELDOWN },
 			};
-			static int mouse_prev[sizeof(mouse_btn) / sizeof(mouse_btn[0])];
 			unsigned k;
 			for (k = 0; k < sizeof(mouse_btn) / sizeof(mouse_btn[0]); k++)
 			{
 				int down = input_cb(port, RETRO_DEVICE_MOUSE, 0, mouse_btn[k].id) ? 1 : 0;
-				if (down != mouse_prev[k])
+				if (down != in_mouse_prev[k])
 				{
 					Key_Event(mouse_btn[k].qkey, down, time);
-					mouse_prev[k] = down;
+					in_mouse_prev[k] = down;
 				}
 			}
 		}
@@ -3821,3 +3831,14 @@ void NET_Restart_f(void)
 
 void NET_JoinMulticast6(void) {}
 void NET_LeaveMulticast6() {}
+
+SS_REGIONS( SS_Libretro ) {
+	SS_VAR( frame_time_us );
+	SS_VAR( frame_ms_remainder );
+	SS_VAR( oldkeys );
+	SS_VAR( oldanalogs );
+	SS_VAR( old_ret );
+	SS_VAR( old_x );
+	SS_VAR( old_y );
+	SS_VAR( in_mouse_prev );
+}

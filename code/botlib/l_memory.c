@@ -462,3 +462,9 @@ void PrintMemoryLabels(void)
 } //end of the function PrintMemoryLabels
 
 #endif
+
+SS_REGIONS( SS_BotMemory ) {
+	SS_VAR( allocatedmemory );
+	SS_VAR( totalmemorysize );
+	SS_VAR( numblocks );
+}

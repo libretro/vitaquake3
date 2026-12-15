@@ -336,3 +336,8 @@ void AAS_Shutdown(void)
 	//print shutdown
 	botimport.Print(PRT_MESSAGE, "AAS shutdown.\n");
 } //end of the function AAS_Shutdown
+
+SS_REGIONS( SS_AasMain ) {
+	SS_VAR( aasworld );
+	SS_VAR( saveroutingcache );
+}

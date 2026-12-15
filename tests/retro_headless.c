@@ -61,6 +61,15 @@ static int want[64], nwant;
 static const char *out_prefix;
 static int frames_seen, captures, blank;
 
+/* HEADLESS_SAVESTATE=N:M saves before frame N, plays to M, loads, replays
+ * N..M-1 and requires the same pictures. With HEADLESS_SAVESTATE_STALE the
+ * load at M must be refused instead (the map changed in between). */
+static unsigned ss_from, ss_to, ss_pass, ss_stale;
+/* HEADLESS_RUNAHEAD=N:M runs each frame N..M-1 the way single-instance
+ * run-ahead does: save, run a frame nobody sees, load, run it again. */
+static unsigned ra_from, ra_to, ra_hidden;
+static uint32_t *ss_hash[2];
+
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
 {
 	va_list ap;
@@ -145,6 +154,20 @@ static void save_ppm(unsigned w, unsigned h)
 	printf("saved %s\n", path);
 }
 
+static uint32_t frame_hash(unsigned w, unsigned h)
+{
+	unsigned char *px = malloc((size_t)w * h * 4);
+	uint32_t hash = 2166136261u;
+	size_t i;
+
+	p_glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+	p_glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	for (i = 0; i < (size_t)w * h * 4; i++)
+		hash = (hash ^ px[i]) * 16777619u;
+	free(px);
+	return hash;
+}
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
 	int i;
@@ -152,6 +175,10 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 		return;
 	frames_seen++;
+	if (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to)
+		ss_hash[ss_pass][frame_no - ss_from] = frame_hash(w, h);
+	if (ra_hidden || (ss_pass == 1 && frame_no < ss_to))
+		return;	/* replayed frames were captured the first time */
 	for (i = 0; i < nwant; i++)
 		if ((unsigned)want[i] == frame_no)
 			save_ppm(w, h);
@@ -256,7 +283,13 @@ int main(int argc, char **argv)
 	void (*retro_unload_game)(void);
 	void (*retro_get_system_av_info)(struct retro_system_av_info *);
 	void (*retro_run)(void);
+	size_t (*retro_serialize_size)(void);
+	bool (*retro_serialize)(void *, size_t);
+	bool (*retro_unserialize)(const void *, size_t);
 	struct retro_game_info game = { 0 };
+	unsigned char *state = NULL, *again = NULL, *end[2] = { NULL, NULL };
+	size_t state_size = 0, early_size = 0;
+	int ss_fail = 0;
 	struct retro_system_av_info av;
 	unsigned frames, i;
 	const char *slash;
@@ -286,6 +319,24 @@ int main(int argc, char **argv)
 	LOAD(core, retro_init); LOAD(core, retro_deinit);
 	LOAD(core, retro_load_game); LOAD(core, retro_unload_game);
 	LOAD(core, retro_get_system_av_info); LOAD(core, retro_run);
+	LOAD(core, retro_serialize_size); LOAD(core, retro_serialize);
+	LOAD(core, retro_unserialize);
+	if (getenv("HEADLESS_RUNAHEAD")
+		&& (sscanf(getenv("HEADLESS_RUNAHEAD"), "%u:%u", &ra_from, &ra_to) != 2
+			|| ra_from >= ra_to || ra_to > frames)) {
+		fprintf(stderr, "HEADLESS_RUNAHEAD wants N:M with N < M <= frames\n");
+		return 2;
+	}
+	if (getenv("HEADLESS_SAVESTATE")) {
+		if (sscanf(getenv("HEADLESS_SAVESTATE"), "%u:%u", &ss_from, &ss_to) != 2
+			|| ss_from >= ss_to || ss_to >= frames) {
+			fprintf(stderr, "HEADLESS_SAVESTATE wants N:M with N < M < frames\n");
+			return 2;
+		}
+		ss_stale = getenv("HEADLESS_SAVESTATE_STALE") != NULL;
+		ss_hash[0] = calloc(ss_to - ss_from, sizeof(uint32_t));
+		ss_hash[1] = calloc(ss_to - ss_from, sizeof(uint32_t));
+	}
 
 	retro_set_environment(env_cb);
 	retro_set_video_refresh(video_cb);
@@ -312,11 +363,108 @@ int main(int argc, char **argv)
 	if (hw.context_reset)
 		hw.context_reset();
 
-	for (frame_no = 0; frame_no < frames; frame_no++)
+	/* run-ahead sizes its buffer before the first frame and keeps it */
+	if (ss_to)
+		early_size = retro_serialize_size();
+	for (frame_no = 0; frame_no < frames; frame_no++) {
+		if (ss_to && frame_no == ss_from && !ss_pass) {
+			state_size = retro_serialize_size();
+			/* zeroed: a state may leave the end of the buffer unwritten */
+			state = calloc(1, state_size ? state_size : 1);
+			again = calloc(1, state_size ? state_size : 1);
+			if (!state_size || !retro_serialize(state, state_size)) {
+				fprintf(stderr, "savestate: saving at frame %u failed\n", frame_no);
+				return 1;
+			}
+			printf("savestate: %zu bytes at frame %u\n", state_size, frame_no);
+			if (state_size != early_size) {
+				fprintf(stderr, "savestate: %zu bytes before the first frame, %zu now\n",
+					early_size, state_size);
+				ss_fail++;
+			}
+		}
+		if (ss_stale && frame_no == ss_to && !ss_pass) {
+			if (retro_unserialize(state, state_size)) {
+				fprintf(stderr, "savestate: a state from before a map change was accepted\n");
+				ss_fail++;
+			}
+			ss_pass = 2;
+		}
+		/* where the first run got to, and where the replay gets to: every
+		 * byte of game state must agree, not just the pictures */
+		if (ss_to && !ss_stale && frame_no == ss_to && ss_pass < 2) {
+			end[ss_pass] = calloc(1, state_size);
+			if (!retro_serialize(end[ss_pass], state_size)) {
+				fprintf(stderr, "savestate: saving at frame %u failed\n", frame_no);
+				return 1;
+			}
+			if (ss_pass == 1 && memcmp(end[0], end[1], state_size)) {
+				fprintf(stderr, "savestate: the replay ends in a different state\n");
+				ss_fail++;
+			}
+		}
+		if (ss_to && !ss_stale && frame_no == ss_to && !ss_pass) {
+			/* a state from another session must be turned down untouched */
+			memcpy(again, state, state_size);
+			again[16] ^= 0x5a;
+			if (retro_unserialize(again, state_size)) {
+				fprintf(stderr, "savestate: a foreign state was accepted\n");
+				ss_fail++;
+			}
+			if (!retro_unserialize(state, state_size)) {
+				fprintf(stderr, "savestate: loading at frame %u failed\n", frame_no);
+				return 1;
+			}
+			memset(again, 0, state_size);
+			if (!retro_serialize(again, state_size) || memcmp(again, state, state_size)) {
+				fprintf(stderr, "savestate: the state saved right after a load differs\n");
+				ss_fail++;
+			}
+			ss_pass = 1;
+			frame_no = ss_from;
+		}
+		if (ra_to && frame_no >= ra_from && frame_no < ra_to) {
+			if (!state) {
+				state_size = retro_serialize_size();
+				state = calloc(1, state_size ? state_size : 1);
+			}
+			if (!retro_serialize(state, state_size)) {
+				fprintf(stderr, "runahead: saving at frame %u failed\n", frame_no);
+				return 1;
+			}
+			ra_hidden = 1;
+			retro_run();
+			ra_hidden = 0;
+			if (!retro_unserialize(state, state_size)) {
+				fprintf(stderr, "runahead: loading at frame %u failed\n", frame_no);
+				return 1;
+			}
+		}
 		retro_run();
+	}
+	if (ra_to)
+		printf("runahead: frames %u-%u run twice\n", ra_from, ra_to - 1);
+	if (ss_stale) {
+		printf("savestate: stale state %s\n", ss_fail ? "accepted" : "refused");
+	} else if (ss_to) {
+		for (i = 0; i < ss_to - ss_from; i++) {
+			if (ss_hash[0][i] != ss_hash[1][i]) {
+				fprintf(stderr, "savestate: frame %u differs after the load\n", ss_from + i);
+				ss_fail++;
+			}
+		}
+		printf("savestate: replayed frames %u-%u, %d problems\n", ss_from, ss_to - 1, ss_fail);
+		frames += ss_to - ss_from;
+	}
 
 	retro_unload_game();
 	retro_deinit();
+	free(state);
+	free(again);
+	free(end[0]);
+	free(end[1]);
+	free(ss_hash[0]);
+	free(ss_hash[1]);
 	printf("%d frames presented, %d saved\n", frames_seen, captures);
-	return frames_seen >= (int)frames && captures == nwant && !blank ? 0 : 1;
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail ? 0 : 1;
 }

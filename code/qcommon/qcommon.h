@@ -365,7 +365,7 @@ void	VM_Forced_Unload_Start(void);
 void	VM_Forced_Unload_Done(void);
 vm_t	*VM_Restart(vm_t *vm, qboolean unpure);
 
-intptr_t		QDECL VM_Call( vm_t *vm, int callNum, ... );
+intptr_t		QDECL VM_Call( vm_t *vm, int nargs, int callNum, ... );
 
 void	VM_Debug( int level );
 
@@ -907,7 +907,8 @@ typedef enum {
 	TAG_BOTLIB,
 	TAG_RENDERER,
 	TAG_SMALL,
-	TAG_STATIC
+	TAG_STATIC,
+	TAG_SYSTEM	/* files, sound streams: kept across savestate loads */
 } memtag_t;
 
 /*
@@ -945,6 +946,7 @@ void *Z_TagMalloc( int size, int tag );	// NOT 0 filled memory
 void *Z_Malloc( int size );			// returns 0 filled memory
 void *S_Malloc( int size );			// NOT 0 filled memory only for small allocations
 #endif
+void *Z_SysMalloc( int size );	/* TAG_SYSTEM, 0 filled */
 void Z_Free( void *ptr );
 void Z_FreeTags( int tag );
 int Z_AvailableMemory( void );
@@ -954,11 +956,33 @@ void Hunk_Clear( void );
 void Hunk_ClearToMark( void );
 void Hunk_SetMark( void );
 qboolean Hunk_CheckMark( void );
+void Hunk_MarkedRegions( byte **low, int *lowSize, byte **high, int *highSize );
+qboolean Hunk_BelowMarks( const void *p );
 void Hunk_ClearTempMemory( void );
 void *Hunk_AllocateTempMemory( int size );
 void Hunk_FreeTempMemory( void *buf );
 int	Hunk_MemoryRemaining( void );
 void Hunk_Log( void);
+
+/* savestates (savestate.c); the zone half lives with the zone in common.c */
+typedef struct ssStream_s {
+	byte		*data;		/* NULL counts bytes only */
+	size_t		size;
+	size_t		pos;
+	qboolean	failed;
+} ssStream_t;
+
+void		SS_Write( ssStream_t *s, const void *src, size_t len );
+qboolean	SS_Read( ssStream_t *s, void *dst, size_t len );
+void		*Z_StateZone( qboolean small );
+void		Z_StateWrite( ssStream_t *s, qboolean small );
+qboolean	Z_StateCheck( ssStream_t *s, qboolean small );
+void		Z_StateRestore( ssStream_t *s, qboolean small );
+void		Com_SavestateInvalidate( void );
+unsigned	Com_SavestateGeneration( void );
+size_t		SS_Size( void );
+qboolean	SS_Save( void *data, size_t size );
+qboolean	SS_Load( const void *data, size_t size );
 
 void Com_TouchMemory( void );
 

@@ -485,3 +485,7 @@ int AAS_LoadBSPFile(void)
 	bspworld.loaded = qtrue;
 	return BLERR_NOERROR;
 } //end of the function AAS_LoadBSPFile
+
+SS_REGIONS( SS_AasBspq3 ) {
+	SS_VAR( bspworld );
+}

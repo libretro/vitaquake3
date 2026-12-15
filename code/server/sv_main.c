@@ -1136,7 +1136,7 @@ void SV_Frame( int msec ) {
 		sv.time += frameMsec;
 
 		// let everything in the world think and move
-		VM_Call (gvm, GAME_RUN_FRAME, sv.time);
+		VM_Call (gvm, 1, GAME_RUN_FRAME, sv.time);
 	}
 
 	if ( com_speeds->integer ) {
@@ -1284,4 +1284,10 @@ int SV_SendQueuedPackets()
 	}
 
 	return timeVal;
+}
+
+SS_REGIONS( SS_SvMain ) {
+	SS_VAR( sv );
+	SS_VAR( svs );
+	SS_VAR( gvm );
 }

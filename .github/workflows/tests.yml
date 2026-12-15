@@ -27,18 +27,20 @@ jobs:
           sudo apt-get install -y libgl-dev libegl-dev libegl-mesa0 libgl1-mesa-dri openarena-data openarena-088-data
       - name: Build OpenArena QVMs
         run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
-      - name: GL1 renderer and determinism (ASan, UBSan, LeakSan)
+      - name: GL1 renderer, determinism and savestates (ASan, UBSan, LeakSan)
         run: |
           make -j"$(nproc)" SANITIZER=address,undefined
           cp vitaquake3_libretro.so "$RUNNER_TEMP/gl1.so"
           sh tests/render_smoke.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gl1"
           sh tests/determinism.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/det"
-      - name: GL2 renderer (ASan, UBSan, LeakSan)
+          sh tests/savestate.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss"
+      - name: GL2 renderer and savestates (ASan, UBSan, LeakSan)
         run: |
           make clean
           make -j"$(nproc)" RENDERER_GL2=1 SANITIZER=address,undefined
           cp vitaquake3_libretro.so "$RUNNER_TEMP/gl2.so"
           sh tests/render_smoke.sh "$RUNNER_TEMP/gl2.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gl2"
+          sh tests/savestate.sh "$RUNNER_TEMP/gl2.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss2"
       - name: GLES renderer on softpipe (ASan, UBSan, LeakSan)
         # llvmpipe crashes in its own mediump (fp16) shader code under GLES;
         # softpipe is slower but correct, so this run is shorter.

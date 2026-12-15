@@ -3014,3 +3014,14 @@ void BotShutdownChatAI(void)
 	if (replychats) BotFreeReplyChat(replychats);
 	replychats = NULL;
 } //end of the function BotShutdownChatAI
+
+SS_REGIONS( SS_AiChat ) {
+	SS_VAR( ichatdata );
+	SS_VAR( botchatstates );
+	SS_VAR( consolemessageheap );
+	SS_VAR( freeconsolemessages );
+	SS_VAR( matchtemplates );
+	SS_VAR( synonyms );
+	SS_VAR( randomstrings );
+	SS_VAR( replychats );
+}
