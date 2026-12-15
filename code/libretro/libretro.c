@@ -859,8 +859,12 @@ static void extract_directory(char *buf, const char *path, size_t size)
 {
    char *base = NULL;
 
-   strncpy(buf, path, size - 1);
-   buf[size - 1] = '\0';
+   /* Called in place too (buf == path); strncpy must not overlap. */
+   if (buf != path)
+   {
+      strncpy(buf, path, size - 1);
+      buf[size - 1] = '\0';
+   }
 
    base = strrchr(buf, '/');
    if (!base)

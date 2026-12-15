@@ -457,7 +457,6 @@ static void Upload32( unsigned *data,
 						  int *pUploadWidth, int *pUploadHeight )
 {
 	int			samples;
-	unsigned	*scaledBuffer = NULL;
 	unsigned	*resampledBuffer = NULL;
 	int			scaled_width, scaled_height;
 	int			i, c;
@@ -513,8 +512,6 @@ static void Upload32( unsigned *data,
 		scaled_width >>= 1;
 		scaled_height >>= 1;
 	}
-
-	scaledBuffer = ri.Hunk_AllocateTempMemory( sizeof( unsigned ) * scaled_width * scaled_height );
 
 	//
 	// scan the texture for each channel's max values
@@ -611,7 +608,6 @@ static void Upload32( unsigned *data,
 
 			goto done;
 		}
-		Com_Memcpy (scaledBuffer, data, width*height*4);
 	}
 	else
 	{
@@ -627,7 +623,6 @@ static void Upload32( unsigned *data,
 				height = 1;
 			}
 		}
-		Com_Memcpy( scaledBuffer, data, width * height * 4 );
 	}
 
    // leilei - don't do this! q2 leftover oversight makes stuff ugly
@@ -637,7 +632,8 @@ static void Upload32( unsigned *data,
 	*pUploadHeight = scaled_height;
 	*format = internalFormat;
 
-	qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, scaledBuffer );
+	/* R_MipMap shrinks in place, so data now holds the level to upload. */
+	qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data );
 
 	if (mipmap)
 	{
@@ -658,8 +654,6 @@ done:
 
 	GL_CheckErrors();
 
-	if ( scaledBuffer != 0 )
-		ri.Hunk_FreeTempMemory( scaledBuffer );
 	if ( resampledBuffer != 0 )
 		ri.Hunk_FreeTempMemory( resampledBuffer );
 }
