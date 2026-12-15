@@ -1736,7 +1736,7 @@ char *Sys_GetCurrentUser(void) {
 	{
 		if (default_username && default_username[0] != '\0')
 		{
-			sprintf(nick, default_username);
+			Q_strncpyz(nick, default_username, sizeof(nick));
 		}
 	}
 		
@@ -1981,7 +1981,7 @@ char **Sys_ListFiles(const char *directory, const char *extension, char *filter,
     }
 
     while ((retro_readdir(fdir)) > 0) {
-		sprintf(pak_fname, retro_dirent_get_name(fdir));
+		Q_strncpyz(pak_fname, retro_dirent_get_name(fdir), sizeof(pak_fname));
         Com_sprintf(search, sizeof(search), "%s/%s", directory, pak_fname);
 		printf("Detected %s file which %s a directory\n", search, retro_dirent_is_dir(fdir, NULL) ? "is" : "isn't");
         if ((dironly && !(retro_dirent_is_dir(fdir, NULL))) ||

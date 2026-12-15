@@ -25,10 +25,7 @@ COREFLAGS := -D__LIBRETRO__ -DANDROID -DARCH_STRING=\"$(COMPILE_ARCH)\" -DNO_VM_
 include $(CLEAR_VARS)
 LOCAL_MODULE    := retro
 LOCAL_SRC_FILES := $(SOURCES_C)
-LOCAL_CFLAGS    := $(COREFLAGS) -std=gnu99 -Wno-error=implicit-function-declaration
-# The engine passes formatted strings on to printf-style functions in places
-# (qcommon/common.c); the NDK makes that an error by default.
-LOCAL_DISABLE_FORMAT_STRING_CHECKS := true
+LOCAL_CFLAGS    := $(COREFLAGS) -std=gnu99
 LOCAL_LDFLAGS   := -Wl,-version-script=$(CORE_DIR)/link.T
 LOCAL_LDLIBS    := -llog -lm
 include $(BUILD_SHARED_LIBRARY)
