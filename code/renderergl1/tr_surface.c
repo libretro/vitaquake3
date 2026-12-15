@@ -46,7 +46,7 @@ RB_CheckOverflow
 ==============
 */
 void RB_CheckOverflow( int verts, int indexes ) {
-	if (tess.numVertexes + verts < SHADER_MAX_VERTEXES
+	if (!tess.vboMode && tess.numVertexes + verts < SHADER_MAX_VERTEXES
 		&& tess.numIndexes + indexes < SHADER_MAX_INDEXES) {
 		return;
 	}
@@ -61,6 +61,26 @@ void RB_CheckOverflow( int verts, int indexes ) {
 	}
 
 	RB_BeginSurface(tess.shader, tess.fogNum );
+}
+
+/*
+==============
+RB_TakeVbo
+
+Decides whether a world surface adds only indexes into tr.worldVbo. Flushes
+a CPU batch first, or a VBO batch whose indexes would overflow.
+==============
+*/
+static qboolean RB_TakeVbo( int firstVertex, int dlightBits, int numIndexes ) {
+	if ( !tess.vboAllowed || firstVertex < 0 || dlightBits ) {
+		return qfalse;
+	}
+	if ( ( !tess.vboMode && tess.numIndexes ) || tess.numIndexes + numIndexes >= SHADER_MAX_INDEXES ) {
+		RB_EndSurface();
+		RB_BeginSurface( tess.shader, tess.fogNum );
+	}
+	tess.vboMode = qtrue;
+	return qtrue;
 }
 
 
@@ -229,9 +249,20 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	qboolean	needsNormal;
 
 	dlightBits = srf->dlightBits;
-	tess.dlightBits |= dlightBits;
+
+	if ( RB_TakeVbo( srf->vboFirstVertex, dlightBits, srf->numIndexes ) ) {
+		glIndex_t *out = tess.indexes + tess.numIndexes;
+
+		for ( i = 0 ; i < srf->numIndexes ; i++ ) {
+			out[i] = srf->vboFirstVertex + srf->indexes[i];
+		}
+		tess.numIndexes += srf->numIndexes;
+		return;
+	}
 
 	RB_CHECKOVERFLOW( srf->numVerts, srf->numIndexes );
+
+	tess.dlightBits |= dlightBits;
 
 	for ( i = 0 ; i < srf->numIndexes ; i += 3 ) {
 		tess.indexes[ tess.numIndexes + i + 0 ] = tess.numVertexes + srf->indexes[ i + 0 ];
@@ -919,12 +950,21 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 	int			numPoints;
 	int			dlightBits;
 
+	dlightBits = surf->dlightBits;
+	indices = ( unsigned * ) ( ( ( char  * ) surf ) + surf->ofsIndices );
+
+	if ( RB_TakeVbo( surf->vboFirstVertex, dlightBits, surf->numIndices ) ) {
+		tessIndexes = tess.indexes + tess.numIndexes;
+		for ( i = surf->numIndices-1 ; i >= 0  ; i-- ) {
+			tessIndexes[i] = indices[i] + surf->vboFirstVertex;
+		}
+		tess.numIndexes += surf->numIndices;
+		return;
+	}
+
 	RB_CHECKOVERFLOW( surf->numPoints, surf->numIndices );
 
-	dlightBits = surf->dlightBits;
 	tess.dlightBits |= dlightBits;
-
-	indices = ( unsigned * ) ( ( ( char  * ) surf ) + surf->ofsIndices );
 
 	Bob = tess.numVertexes;
 	tessIndexes = tess.indexes + tess.numIndexes;
@@ -1014,7 +1054,6 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 	qboolean	needsNormal;
 
 	dlightBits = cv->dlightBits;
-	tess.dlightBits |= dlightBits;
 
 	// determine the allowable discrepance
 	lodError = LodErrorForVolume( cv->lodOrigin, cv->lodRadius );
@@ -1043,6 +1082,41 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 	heightTable[lodHeight] = cv->height-1;
 	lodHeight++;
 
+	if ( RB_TakeVbo( cv->vboFirstVertex, dlightBits, 0 ) ) {
+		/* Same triangles, in the same order, as the copying path below. */
+		int w = lodWidth - 1;
+
+		for ( i = 0 ; i < lodHeight - 1 ; i++ ) {
+			int top = cv->vboFirstVertex + heightTable[i] * cv->width;
+			int bottom = cv->vboFirstVertex + heightTable[i + 1] * cv->width;
+			glIndex_t *out;
+
+			if ( tess.numIndexes + w * 6 >= SHADER_MAX_INDEXES ) {
+				RB_EndSurface();
+				RB_BeginSurface( tess.shader, tess.fogNum );
+				tess.vboMode = qtrue;
+			}
+			out = tess.indexes + tess.numIndexes;
+			for ( j = 0 ; j < w ; j++ ) {
+				out[0] = top + widthTable[j];
+				out[1] = bottom + widthTable[j];
+				out[2] = top + widthTable[j + 1];
+				out[3] = top + widthTable[j + 1];
+				out[4] = bottom + widthTable[j];
+				out[5] = bottom + widthTable[j + 1];
+				out += 6;
+			}
+			tess.numIndexes += w * 6;
+		}
+		return;
+	}
+
+	if ( tess.vboMode ) {
+		RB_EndSurface();
+		RB_BeginSurface( tess.shader, tess.fogNum );
+	}
+	tess.dlightBits |= dlightBits;
+
 
 	// very large grids may have more points or indexes than can be fit
 	// in the tess structure, so we may have to issue it in multiple passes
@@ -1058,6 +1132,7 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 			if ( vrows < 2 || irows < 1 ) {
 				RB_EndSurface();
 				RB_BeginSurface(tess.shader, tess.fogNum );
+				tess.dlightBits |= dlightBits;
 			} else {
 				break;
 			}

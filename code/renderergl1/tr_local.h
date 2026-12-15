@@ -285,6 +285,10 @@ typedef struct {
 	acff_t			adjustColorsForFog;
 
 	qboolean		isDetail;
+
+	/* For world VBO batches: vertex colours, or this constant colour. */
+	qboolean		vboVertexColor;
+	byte			vboColor[4];
 } shaderStage_t;
 
 struct shaderCommands_s;
@@ -343,6 +347,7 @@ typedef struct shader_s {
 	int			multitextureEnv;		// 0, GL_MODULATE, GL_ADD (FIXME: put in stage)
 
 	cullType_t	cullType;				// CT_FRONT_SIDED, CT_BACK_SIDED, or CT_TWO_SIDED
+	qboolean	staticVbo;				/* can draw world surfaces from tr.worldVbo */
 	qboolean	polygonOffset;			// set for decals and other items that must be offset 
 	qboolean	noMipMaps;				// for console fonts, 2D elements, etc.
 	qboolean	noPicMip;				// for images that must always be full resolution
@@ -521,6 +526,7 @@ typedef struct srfGridMesh_s {
 
 	// dynamic lighting information
 	int				dlightBits;
+	int				vboFirstVertex;		/* in tr.worldVbo, or -1 */
 
 	// culling information
 	vec3_t			meshBounds[2];
@@ -551,6 +557,7 @@ typedef struct {
 
 	// dynamic lighting information
 	int			dlightBits;
+	int			vboFirstVertex;		/* in tr.worldVbo, or -1 */
 
 	// triangle definitions (no normals at points)
 	int			numPoints;
@@ -567,6 +574,7 @@ typedef struct {
 
 	// dynamic lighting information
 	int				dlightBits;
+	int				vboFirstVertex;		/* in tr.worldVbo, or -1 */
 
 	// culling information (FIXME: use this!)
 	vec3_t			bounds[2];
@@ -888,6 +896,8 @@ typedef struct {
 
 	image_t					*defaultImage;
 	image_t					*scratchImage[32];
+
+	GLuint					worldVbo;		/* static world vertices, or 0 */
 	image_t					*fogImage;
 	image_t					*dlightImage;	// inverse-quare highlight for projective adding
 	image_t					*flareImage;
@@ -1236,6 +1246,9 @@ typedef struct shaderCommands_s
 	// info extracted from current shader
 	int			numPasses;
 	void		(*currentStageIteratorFunc)( void );
+
+	qboolean	vboAllowed;		/* this batch may draw from tr.worldVbo */
+	qboolean	vboMode;		/* indexes point into tr.worldVbo; no vertexes */
 	shaderStage_t	**xstages;
 } shaderCommands_t;
 
@@ -1244,7 +1257,20 @@ extern	shaderCommands_t	tess;
 void RB_BeginSurface(shader_t *shader, int fogNum );
 void RB_EndSurface(void);
 void RB_CheckOverflow( int verts, int indexes );
-#define RB_CHECKOVERFLOW(v,i) if (tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
+
+/* One world vertex in tr.worldVbo. */
+typedef struct {
+	float	xyz[3];
+	float	st[2];
+	float	lightmap[2];
+	byte	color[4];
+} worldVert_t;
+
+void R_BuildWorldVbo( void );
+void R_FreeWorldVbo( void );
+void RB_StageIteratorStaticVbo( void );
+/* Also flushes a world VBO batch before CPU vertexes are added to it. */
+#define RB_CHECKOVERFLOW(v,i) if (tess.vboMode || tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
 void RB_StageIteratorGeneric( void );
 void RB_StageIteratorSky( void );

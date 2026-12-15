@@ -1056,6 +1056,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 	if ( tr.registered ) {
 		R_IssuePendingRenderCommands();
+		R_FreeWorldVbo();
 		R_DeleteTextures();
 	}
 

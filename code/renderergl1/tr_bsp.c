@@ -1865,6 +1865,117 @@ void RE_LoadWorldMap( const char *name ) {
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
 
+	R_BuildWorldVbo();
+
     ri.FS_FreeFile( buffer.v );
 }
 
+/*
+=================
+R_BuildWorldVbo
+
+Uploads the vertexes of every world face, grid and triangle soup once, so
+batches of static shaders can index them instead of copying them into tess
+every frame. Surfaces that are not in it keep vboFirstVertex -1.
+=================
+*/
+void R_BuildWorldVbo( void ) {
+	worldVert_t	*verts, *out;
+	int			i, j, numVerts = 0;
+
+	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
+		surfaceType_t *data = s_worldData.surfaces[i].data;
+
+		switch ( *data ) {
+		case SF_FACE:
+			numVerts += ( (srfSurfaceFace_t *)data )->numPoints;
+			( (srfSurfaceFace_t *)data )->vboFirstVertex = -1;
+			break;
+		case SF_GRID:
+			numVerts += ( (srfGridMesh_t *)data )->width * ( (srfGridMesh_t *)data )->height;
+			( (srfGridMesh_t *)data )->vboFirstVertex = -1;
+			break;
+		case SF_TRIANGLES:
+			numVerts += ( (srfTriangles_t *)data )->numVerts;
+			( (srfTriangles_t *)data )->vboFirstVertex = -1;
+			break;
+		default:
+			break;
+		}
+	}
+
+	if ( !numVerts || !qglGenBuffers || !qglBindBuffer || !qglBufferData || !qglDeleteBuffers ) {
+		return;
+	}
+
+	verts = out = ri.Hunk_AllocateTempMemory( numVerts * sizeof( *verts ) );
+
+	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
+		surfaceType_t *data = s_worldData.surfaces[i].data;
+
+		switch ( *data ) {
+		case SF_FACE: {
+			srfSurfaceFace_t *face = (srfSurfaceFace_t *)data;
+			float *v = face->points[0];
+
+			face->vboFirstVertex = out - verts;
+			for ( j = 0; j < face->numPoints; j++, v += VERTEXSIZE, out++ ) {
+				VectorCopy( v, out->xyz );
+				out->st[0] = v[3];
+				out->st[1] = v[4];
+				out->lightmap[0] = v[5];
+				out->lightmap[1] = v[6];
+				Com_Memcpy( out->color, &v[7], 4 );
+			}
+			break;
+		}
+		case SF_GRID:
+		case SF_TRIANGLES: {
+			drawVert_t *dv;
+			int n;
+
+			if ( *data == SF_GRID ) {
+				srfGridMesh_t *grid = (srfGridMesh_t *)data;
+				grid->vboFirstVertex = out - verts;
+				dv = grid->verts;
+				n = grid->width * grid->height;
+			} else {
+				srfTriangles_t *tri = (srfTriangles_t *)data;
+				tri->vboFirstVertex = out - verts;
+				dv = tri->verts;
+				n = tri->numVerts;
+			}
+			for ( j = 0; j < n; j++, dv++, out++ ) {
+				VectorCopy( dv->xyz, out->xyz );
+				out->st[0] = dv->st[0];
+				out->st[1] = dv->st[1];
+				out->lightmap[0] = dv->lightmap[0];
+				out->lightmap[1] = dv->lightmap[1];
+				Com_Memcpy( out->color, dv->color, 4 );
+			}
+			break;
+		}
+		default:
+			break;
+		}
+	}
+
+	qglGenBuffers( 1, &tr.worldVbo );
+	qglBindBuffer( GL_ARRAY_BUFFER, tr.worldVbo );
+	qglBufferData( GL_ARRAY_BUFFER, numVerts * sizeof( *verts ), verts, GL_STATIC_DRAW );
+	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+
+	ri.Hunk_FreeTempMemory( verts );
+}
+
+/*
+=================
+R_FreeWorldVbo
+=================
+*/
+void R_FreeWorldVbo( void ) {
+	if ( tr.worldVbo ) {
+		qglDeleteBuffers( 1, &tr.worldVbo );
+		tr.worldVbo = 0;
+	}
+}

@@ -116,6 +116,10 @@ void ( APIENTRY * qglColorPointer )(GLint size, GLenum type, GLsizei stride, con
 void ( APIENTRY * qglTexCoordPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 void ( APIENTRY * qglDrawElements )(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
+void ( APIENTRY * qglGenBuffers )(GLsizei n, GLuint *buffers);
+void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
+void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
+void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
 void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void ( APIENTRY * qglCullFace )(GLenum mode);
 void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
@@ -143,7 +147,7 @@ void ( APIENTRY * qglColorMask )(GLboolean red, GLboolean green, GLboolean blue,
 void ( APIENTRY * qglLineWidth )(GLfloat width);
 void ( APIENTRY * qglStencilMask )(GLuint mask);
 
-#define GL_FUNCS_NUM 52
+#define GL_FUNCS_NUM 56
 
 
 typedef struct api_entry{
@@ -365,6 +369,10 @@ static bool initialize_gl()
 	funcs[49].ptr = qglColorMask          = (void (*)(GLboolean, GLboolean, GLboolean, GLboolean))hw_render.get_proc_address ("glColorMask");
 	funcs[50].ptr = qglLineWidth          = (void (*)(GLfloat))hw_render.get_proc_address ("glLineWidth");
 	funcs[51].ptr = qglStencilMask        = (void (*)(GLuint))hw_render.get_proc_address ("glStencilMask");
+	funcs[52].ptr = qglGenBuffers         = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenBuffers");
+	funcs[53].ptr = qglBindBuffer         = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindBuffer");
+	funcs[54].ptr = qglBufferData         = (void (*)(GLenum, ptrdiff_t, const GLvoid *, GLenum))hw_render.get_proc_address ("glBufferData");
+	funcs[55].ptr = qglDeleteBuffers      = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteBuffers");
 	
 	if (log_cb) {
 		int i;

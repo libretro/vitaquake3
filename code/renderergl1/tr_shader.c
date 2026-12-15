@@ -2197,6 +2197,121 @@ static void InitShader( const char *name, int lightmapIndex ) {
 }
 
 /*
+===============
+StageVboColor
+
+Works out what ComputeColors produces for a stage when that is either one
+constant colour or the vertex colours as stored. Returns qfalse otherwise.
+===============
+*/
+static qboolean StageVboColor( shaderStage_t *pStage ) {
+	qboolean vertex = qfalse;
+	byte c[4] = { 255, 255, 255, 255 };
+
+	switch ( pStage->rgbGen ) {
+	case CGEN_IDENTITY:
+		c[0] = c[1] = c[2] = c[3] = 255;
+		break;
+	case CGEN_IDENTITY_LIGHTING:
+		c[0] = c[1] = c[2] = c[3] = tr.identityLightByte;
+		break;
+	case CGEN_CONST:
+		Com_Memcpy( c, pStage->constantColor, 4 );
+		break;
+	case CGEN_VERTEX:
+		if ( tr.identityLight != 1 ) {
+			return qfalse;
+		}
+		vertex = qtrue;
+		break;
+	case CGEN_EXACT_VERTEX:
+		vertex = qtrue;
+		break;
+	default:
+		return qfalse;
+	}
+
+	switch ( pStage->alphaGen ) {
+	case AGEN_SKIP:
+		break;
+	case AGEN_IDENTITY:
+		if ( pStage->rgbGen == CGEN_IDENTITY || pStage->rgbGen == CGEN_VERTEX ) {
+			break;
+		}
+		if ( vertex ) {
+			return qfalse;
+		}
+		c[3] = 255;
+		break;
+	case AGEN_CONST:
+		if ( pStage->rgbGen == CGEN_CONST ) {
+			break;
+		}
+		if ( vertex ) {
+			return qfalse;
+		}
+		c[3] = pStage->constantColor[3];
+		break;
+	case AGEN_VERTEX:
+		if ( !vertex ) {
+			return qfalse;
+		}
+		break;
+	default:
+		return qfalse;
+	}
+
+	pStage->vboVertexColor = vertex;
+	Com_Memcpy( pStage->vboColor, c, 4 );
+	return qtrue;
+}
+
+/*
+===============
+R_ShaderStaticVbo
+
+A shader can draw world surfaces straight from tr.worldVbo when nothing in
+it is computed per vertex on the CPU: no deforms, and every stage takes its
+texture coordinates and colours as stored.
+===============
+*/
+static qboolean R_ShaderStaticVbo( void ) {
+	int i, b;
+
+	if ( shader.isSky || shader.numDeforms ) {
+		return qfalse;
+	}
+	if ( shader.optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitexture ) {
+		return qtrue;
+	}
+	if ( shader.optimalStageIteratorFunc != RB_StageIteratorGeneric ) {
+		return qfalse;
+	}
+
+	for ( i = 0; i < shader.numUnfoggedPasses; i++ ) {
+		if ( !stages[i].active ) {
+			break;
+		}
+		for ( b = 0; b < NUM_TEXTURE_BUNDLES; b++ ) {
+			if ( b && !stages[i].bundle[b].image[0] ) {
+				break;
+			}
+			/* A single tcMod scale is one float multiply, which the
+			 * texture matrix reproduces exactly; others are not. */
+			if ( stages[i].bundle[b].numTexMods > 1 ||
+				( stages[i].bundle[b].numTexMods && stages[i].bundle[b].texMods[0].type != TMOD_SCALE ) ||
+				( stages[i].bundle[b].tcGen != TCGEN_TEXTURE && stages[i].bundle[b].tcGen != TCGEN_LIGHTMAP ) ) {
+				return qfalse;
+			}
+		}
+		if ( !StageVboColor( &stages[i] ) ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
 =========================
 FinishShader
 
@@ -2382,6 +2497,8 @@ static shader_t *FinishShader( void ) {
 
 	// determine which stage iterator function is appropriate
 	ComputeStageIteratorFunc();
+
+	shader.staticVbo = R_ShaderStaticVbo();
 
 	return GeneratePermanentShader();
 }

@@ -7,12 +7,16 @@
  *   batch's triangles.
  * - RE_UploadCinematic respecifies the texture only on a size change,
  *   updates it in place only for a new frame, and does nothing otherwise.
+ * - World surfaces of a static shader draw from tr.worldVbo: they add only
+ *   offset indexes, no vertexes, and the draw uses the VBO's attributes.
+ *   Dlit surfaces fall back to copying, flushing a VBO batch first.
  * - No glFinish is issued by any of these paths. */
 
 #include "tr_local.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 
 static int failures;
 
@@ -31,6 +35,8 @@ static GLsizei exp_tc_stride;		/* their stride in bytes */
 static int dlight_mode;
 static int tri_cursor;			/* next tess triangle a dlight draw may match */
 static int n_draws;
+static GLuint bound_buffer;
+static int vbo_expect, vbo_draws, vbo_draw_indexes;
 
 static void APIENTRY m_noop(void) {}
 static void APIENTRY m_vp(GLint s, GLenum t, GLsizei st, const void *p) { vtx_arr.size = s; vtx_arr.type = t; vtx_arr.stride = st; vtx_arr.p = p; }
@@ -65,10 +71,27 @@ static const float *xyz_at(unsigned v)
 	return (const float *)(vtx_arr.p + v * st);
 }
 
+static void APIENTRY m_bind_buffer(GLenum target, GLuint id) { if (target == GL_ARRAY_BUFFER) bound_buffer = id; }
+static void APIENTRY m_gen_buffers(GLsizei n, GLuint *ids) { while (n--) ids[n] = 5; }
+
 static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const void *ix)
 {
 	const GLuint *idx = ix;
 	GLsizei k;
+
+	if (vbo_expect) {
+		vbo_draws++;
+		vbo_draw_indexes = n;
+		CHECK(bound_buffer == tr.worldVbo, "VBO draw without tr.worldVbo bound");
+		CHECK(vtx_arr.p == (const void *)offsetof(worldVert_t, xyz) && vtx_arr.stride == sizeof(worldVert_t),
+			"VBO draw does not read positions from the VBO");
+		CHECK(!tc_arr.on || (tc_arr.stride == sizeof(worldVert_t) &&
+			(tc_arr.p == (const void *)offsetof(worldVert_t, st) || tc_arr.p == (const void *)offsetof(worldVert_t, lightmap))),
+			"VBO draw does not read texcoords from the VBO");
+		CHECK(ix == (const void *)tess.indexes && n == tess.numIndexes, "VBO draw indexes are not the batch");
+		return;
+	}
+	CHECK(bound_buffer == 0, "CPU draw with a VBO still bound");
 
 	n_draws++;
 	CHECK(mode == GL_TRIANGLES, "tess draw mode %#x", mode);
@@ -106,6 +129,28 @@ static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const 
 static void APIENTRY m_draw_arrays(GLenum mode, GLint first, GLsizei n) { (void)mode; (void)first; (void)n; }
 
 static long m_ftol(float f) { return (long)f; }
+static void QDECL m_error(int level, const char *fmt, ...)
+{
+	va_list ap;
+	(void)level;
+	failures++;
+	printf("FAIL: engine error: ");
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+	printf("\n");
+	exit(1);
+}
+
+static void QDECL m_printf(int level, const char *fmt, ...)
+{
+	va_list ap;
+	(void)level;
+	printf("engine: ");
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+}
 
 static cvar_t zero_cvar;
 static image_t img0, img1, img_misc;
@@ -252,6 +297,75 @@ static void test_cinematic(void)
 	printf("%s cinematic upload\n", failures == before ? "ok  " : "FAIL");
 }
 
+static void test_world_vbo(void)
+{
+	static union { srfSurfaceFace_t face; byte space[1024]; } u;
+	srfSurfaceFace_t *face = &u.face;
+	unsigned *indices;
+	int before = failures, k;
+
+	/* A quad: 4 points, 2 triangles, its indexes stored after the points. */
+	memset(&u, 0, sizeof(u));
+	face->surfaceType = SF_FACE;
+	face->numPoints = 4;
+	face->numIndices = 6;
+	face->ofsIndices = (int)((byte *)&face->points[4] - (byte *)face);
+	face->vboFirstVertex = 100;
+	indices = (unsigned *)((byte *)face + face->ofsIndices);
+	indices[0] = 0; indices[1] = 1; indices[2] = 2; indices[3] = 0; indices[4] = 2; indices[5] = 3;
+	for (k = 0; k < 4; k++) {
+		float *pt = face->points[0] + k * VERTEXSIZE;
+		pt[0] = (float)k;
+		pt[1] = 2.0f * k;
+		pt[2] = 3.0f * k;
+	}
+
+	/* RB_EndSurface treats a set last slot as an overflow. */
+	memset(&tess, 0, sizeof(tess));
+	tr.worldVbo = 5;
+	setup_shader(0, 0);
+	stage.vboColor[0] = stage.vboColor[1] = stage.vboColor[2] = stage.vboColor[3] = 255;
+	sh.staticVbo = qtrue;
+	sh.optimalStageIteratorFunc = RB_StageIteratorGeneric;
+
+	/* Two static faces: one batch, indexes only, offset into the VBO. */
+	RB_BeginSurface(&sh, 0);
+	CHECK(tess.vboAllowed, "static shader not allowed to use the VBO");
+	rb_surfaceTable[SF_FACE](face);
+	rb_surfaceTable[SF_FACE](face);
+	CHECK(tess.vboMode && tess.numVertexes == 0 && tess.numIndexes == 12, "static faces were copied into tess");
+	CHECK(tess.indexes[0] == 100 && tess.indexes[5] == 103 && tess.indexes[11] == 103, "VBO indexes not offset by vboFirstVertex");
+	vbo_expect = 1; vbo_draws = 0;
+	RB_EndSurface();
+	vbo_expect = 0;
+	CHECK(vbo_draws == 1 && vbo_draw_indexes == 12, "VBO batch drew %d times", vbo_draws);
+	CHECK(bound_buffer == 0, "VBO left bound after the batch");
+
+	/* A dlit face copies; after a static one it flushes the VBO batch first. */
+	RB_BeginSurface(&sh, 0);
+	rb_surfaceTable[SF_FACE](face);
+	face->dlightBits = 1;
+	vbo_expect = 1; vbo_draws = 0;
+	rb_surfaceTable[SF_FACE](face);
+	vbo_expect = 0;
+	CHECK(vbo_draws == 1, "VBO batch not flushed before a copied surface");
+	CHECK(!tess.vboMode && tess.numVertexes == 4 && tess.numIndexes == 6, "dlit face not copied into tess");
+	CHECK(tess.dlightBits == 1, "dlight bits lost across the flush");
+	CHECK(!memcmp(tess.xyz[3], face->points[0] + 3 * VERTEXSIZE, 3 * sizeof(float)), "copied face positions wrong");
+	tess.numIndexes = tess.numVertexes = 0;
+	face->dlightBits = 0;
+
+	/* Not static: copied. */
+	sh.staticVbo = qfalse;
+	RB_BeginSurface(&sh, 0);
+	rb_surfaceTable[SF_FACE](face);
+	CHECK(!tess.vboMode && tess.numVertexes == 4, "non-static shader drew from the VBO");
+	tess.numIndexes = tess.numVertexes = 0;
+
+	tr.worldVbo = 0;
+	printf("%s world VBO batches\n", failures == before ? "ok  " : "FAIL");
+}
+
 #define MOCK(fp, fn) (*(void **)&(fp) = (void *)(fn))
 
 static void install_mocks(void)
@@ -275,7 +389,11 @@ static void install_mocks(void)
 	MOCK(qglClearDepth, m_noop); MOCK(qglFinish, m_finish); MOCK(qglGenTextures, m_noop);
 	MOCK(qglPolygonOffset, m_noop); MOCK(qglClipPlane, m_noop); MOCK(qglColorMask, m_noop);
 	MOCK(qglLineWidth, m_noop); MOCK(qglStencilMask, m_noop);
+	MOCK(qglGenBuffers, m_gen_buffers); MOCK(qglBindBuffer, m_bind_buffer);
+	MOCK(qglBufferData, m_noop); MOCK(qglDeleteBuffers, m_noop);
 	MOCK(ri.ftol, m_ftol);
+	MOCK(ri.Printf, m_printf);
+	MOCK(ri.Error, m_error);
 }
 
 int main(void)
@@ -314,6 +432,7 @@ int main(void)
 	run_iterator("lightmapped multitexture", it_lightmapped, 1, 0, 300, 900, 2);
 	run_iterator("lightmapped, full batch", it_lightmapped, 1, 0, SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES, 2);
 	test_cinematic();
+	test_world_vbo();
 
 	CHECK(n_finish == 0, "glFinish called %d times", n_finish);
 	printf("%s no glFinish\n", n_finish ? "FAIL" : "ok  ");

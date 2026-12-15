@@ -97,6 +97,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define qglDeleteTextures glDeleteTextures
 #define qglDrawElements glDrawElements
 #define qglDrawArrays glDrawArrays
+#define qglGenBuffers glGenBuffers
+#define qglBindBuffer glBindBuffer
+#define qglBufferData glBufferData
+#define qglDeleteBuffers glDeleteBuffers
 #define qglVertexPointer glVertexPointer
 #define qglColorPointer glColorPointer
 #define qglTexCoordPointer glTexCoordPointer
@@ -155,6 +159,17 @@ extern  void ( APIENTRY * qglColorPointer )(GLint size, GLenum type, GLsizei str
 extern  void ( APIENTRY * qglTexCoordPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 extern  void ( APIENTRY * qglDrawElements )(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 extern  void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
+extern  void ( APIENTRY * qglGenBuffers )(GLsizei n, GLuint *buffers);
+extern  void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
+extern  void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
+extern  void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
+
+#ifndef GL_ARRAY_BUFFER
+#define GL_ARRAY_BUFFER 0x8892
+#endif
+#ifndef GL_STATIC_DRAW
+#define GL_STATIC_DRAW 0x88E4
+#endif
 extern  void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 extern  void ( APIENTRY * qglCullFace )(GLenum mode);
 extern  void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);

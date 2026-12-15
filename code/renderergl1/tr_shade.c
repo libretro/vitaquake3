@@ -178,6 +178,11 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numPasses = state->numUnfoggedPasses;
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 
+	/* Fog, debug views and greyscale need the CPU vertexes. */
+	tess.vboMode = qfalse;
+	tess.vboAllowed = tr.worldVbo && state->staticVbo && !fogNum && state != tr.shadowShader &&
+		!r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value;
+
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
 		tess.shaderTime = tess.shader->clampTime;
@@ -1126,7 +1131,11 @@ void RB_EndSurface( void ) {
 	//
 	// call off to shader specific tess end function
 	//
-	tess.currentStageIteratorFunc();
+	if ( tess.vboMode ) {
+		RB_StageIteratorStaticVbo();
+	} else {
+		tess.currentStageIteratorFunc();
+	}
 
 	//
 	// draw debugging stuff
@@ -1143,3 +1152,127 @@ void RB_EndSurface( void ) {
 	GLimp_LogComment( "----------\n" );
 }
 
+
+/*
+===================
+RB_StageIteratorStaticVbo
+
+Draws a batch of world surfaces whose indexes point into tr.worldVbo. The
+shader is one R_ShaderStaticVbo accepted, so this issues the same state,
+binds and draws as RB_StageIteratorGeneric or
+RB_StageIteratorLightmappedMultitexture, with attributes from the VBO.
+===================
+*/
+#define WORLD_VERT_OFS(field) ((const void *)offsetof(worldVert_t, field))
+
+static qboolean vboTexMatrix;
+
+static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
+	qglTexCoordPointer( 2, GL_FLOAT, sizeof( worldVert_t ),
+		bundle->tcGen == TCGEN_LIGHTMAP ? WORLD_VERT_OFS( lightmap ) : WORLD_VERT_OFS( st ) );
+
+	/* tcMod scale, as RB_CalcScaleTexCoords: s * scale[0], t * scale[1]. */
+	if ( bundle->numTexMods ) {
+		float m[16] = { 0 };
+
+		m[0] = bundle->texMods[0].scale[0];
+		m[5] = bundle->texMods[0].scale[1];
+		m[10] = m[15] = 1;
+		qglMatrixMode( GL_TEXTURE );
+		qglLoadMatrixf( m );
+		qglMatrixMode( GL_MODELVIEW );
+		vboTexMatrix = qtrue;
+	} else if ( vboTexMatrix ) {
+		qglMatrixMode( GL_TEXTURE );
+		qglLoadIdentity();
+		qglMatrixMode( GL_MODELVIEW );
+		vboTexMatrix = qfalse;
+	}
+}
+
+void RB_StageIteratorStaticVbo( void ) {
+	shader_t *shader = tess.shader;
+	int stage;
+
+	qglBindBuffer( GL_ARRAY_BUFFER, tr.worldVbo );
+	qglVertexPointer( 3, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( xyz ) );
+
+	GL_Cull( shader->cullType );
+
+	if ( shader->optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitexture ) {
+		GL_State( GLS_DEFAULT );
+		qglDisableClientState( GL_COLOR_ARRAY );
+		qglColor4f( 1, 1, 1, 1 );
+
+		GL_SelectTexture( 0 );
+		qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+		R_BindAnimatedImage( &tess.xstages[0]->bundle[0] );
+		qglTexCoordPointer( 2, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( st ) );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+
+		GL_SelectTexture( 1 );
+		R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
+		qglTexCoordPointer( 2, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( lightmap ) );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+
+		GL_SelectTexture( 0 );
+	} else {
+		if ( shader->polygonOffset ) {
+			qglEnable( GL_POLYGON_OFFSET_FILL );
+			qglPolygonOffset( r_offsetFactor->value, r_offsetUnits->value );
+		}
+
+		for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ ) {
+			shaderStage_t *pStage = tess.xstages[stage];
+
+			if ( !pStage ) {
+				break;
+			}
+
+			if ( pStage->vboVertexColor ) {
+				qglEnableClientState( GL_COLOR_ARRAY );
+				qglColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( worldVert_t ), WORLD_VERT_OFS( color ) );
+			} else {
+				qglDisableClientState( GL_COLOR_ARRAY );
+				qglColor4f( pStage->vboColor[0] / 255.0f, pStage->vboColor[1] / 255.0f,
+					pStage->vboColor[2] / 255.0f, pStage->vboColor[3] / 255.0f );
+			}
+
+			if ( pStage->bundle[1].image[0] != 0 ) {
+				/* As DrawMultitextured. */
+				GL_State( pStage->stateBits );
+				if ( backEnd.viewParms.isPortal ) {
+					qglPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
+				}
+				GL_SelectTexture( 0 );
+				RB_VboTexCoordPointer( &pStage->bundle[0] );
+				R_BindAnimatedImage( &pStage->bundle[0] );
+				R_DrawElements( tess.numIndexes, tess.indexes );
+
+				GL_SelectTexture( 1 );
+				RB_VboTexCoordPointer( &pStage->bundle[1] );
+				R_BindAnimatedImage( &pStage->bundle[1] );
+				R_DrawElements( tess.numIndexes, tess.indexes );
+				GL_SelectTexture( 0 );
+			} else {
+				RB_VboTexCoordPointer( &pStage->bundle[0] );
+				R_BindAnimatedImage( &pStage->bundle[0] );
+				GL_State( pStage->stateBits );
+				R_DrawElements( tess.numIndexes, tess.indexes );
+			}
+		}
+
+		if ( shader->polygonOffset ) {
+			qglDisable( GL_POLYGON_OFFSET_FILL );
+		}
+	}
+
+	if ( vboTexMatrix ) {
+		qglMatrixMode( GL_TEXTURE );
+		qglLoadIdentity();
+		qglMatrixMode( GL_MODELVIEW );
+		vboTexMatrix = qfalse;
+	}
+	qglEnableClientState( GL_COLOR_ARRAY );
+	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+}
