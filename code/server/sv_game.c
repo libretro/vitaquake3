@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "server.h"
 
 #include "../botlib/botlib.h"
+#include "../botlib/be_ai_chat.h"
 
 botlib_export_t	*botlib_export;
 
@@ -633,7 +634,17 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		botlib_export->ai.BotRemoveConsoleMessage( args[1], args[2] );
 		return 0;
 	case BOTLIB_AI_NEXT_CONSOLE_MESSAGE:
-		return botlib_export->ai.BotNextConsoleMessage( args[1], VMA(2) );
+		{
+			/* VM memory is only 4-byte aligned and the VM's struct has 4-byte
+			 * pointers: fill a native one and copy the fields both share. */
+			bot_consolemessage_t cm;
+			int ret = botlib_export->ai.BotNextConsoleMessage( args[1], &cm );
+
+			if ( ret ) {
+				Com_Memcpy( VMA(2), &cm, offsetof( bot_consolemessage_t, prev ) );
+			}
+			return ret;
+		}
 	case BOTLIB_AI_NUM_CONSOLE_MESSAGE:
 		return botlib_export->ai.BotNumConsoleMessages( args[1] );
 	case BOTLIB_AI_INITIAL_CHAT:

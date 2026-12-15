@@ -1731,7 +1731,31 @@ Sys_RandomBytes
 ==================
 */
 qboolean Sys_RandomBytes(byte *string, int len) {
-    return qfalse;
+	/* OS entropy, for identity (qkey, qport) only; gameplay uses rand(). */
+#if defined(_WIN32) && !defined(_XBOX)
+	typedef BOOLEAN (WINAPI *rtl_gen_random_t)(PVOID, ULONG);
+	static rtl_gen_random_t gen_random;
+	static qboolean tried;
+
+	if (!tried) {
+		HMODULE advapi = LoadLibraryA("advapi32.dll");
+		if (advapi)
+			gen_random = (rtl_gen_random_t)GetProcAddress(advapi, "SystemFunction036");
+		tried = qtrue;
+	}
+	return gen_random && gen_random(string, (ULONG)len) ? qtrue : qfalse;
+#elif defined(__unix__) || defined(__APPLE__)
+	FILE *f = fopen("/dev/urandom", "rb");
+	size_t got;
+
+	if (!f)
+		return qfalse;
+	got = fread(string, 1, (size_t)len, f);
+	fclose(f);
+	return got == (size_t)len ? qtrue : qfalse;
+#else
+	return qfalse;
+#endif
 }
 
 /*

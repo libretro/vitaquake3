@@ -788,36 +788,44 @@ nextInstruction2:
 
 		//===================================================================
 
+		/* QVM integers wrap: do the arithmetic unsigned, since signed
+		 * overflow is undefined in C. Division by zero gives 0 instead of
+		 * trapping, and shift counts are taken mod 32 as on x86. */
 		case OP_NEGI:
-			opStack[opStackOfs] = -r0;
+			opStack[opStackOfs] = (int)(0u - (unsigned) r0);
 			goto nextInstruction;
 		case OP_ADD:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 + r0;
+			opStack[opStackOfs] = (int)((unsigned) r1 + (unsigned) r0);
 			goto nextInstruction;
 		case OP_SUB:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 - r0;
+			opStack[opStackOfs] = (int)((unsigned) r1 - (unsigned) r0);
 			goto nextInstruction;
 		case OP_DIVI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 / r0;
+			if ( r0 == 0 )
+				opStack[opStackOfs] = 0;
+			else if ( r0 == -1 )
+				opStack[opStackOfs] = (int)(0u - (unsigned) r1);
+			else
+				opStack[opStackOfs] = r1 / r0;
 			goto nextInstruction;
 		case OP_DIVU:
 			opStackOfs--;
-			opStack[opStackOfs] = ((unsigned) r1) / ((unsigned) r0);
+			opStack[opStackOfs] = r0 ? ((unsigned) r1) / ((unsigned) r0) : 0;
 			goto nextInstruction;
 		case OP_MODI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 % r0;
+			opStack[opStackOfs] = ( r0 == 0 || r0 == -1 ) ? 0 : r1 % r0;
 			goto nextInstruction;
 		case OP_MODU:
 			opStackOfs--;
-			opStack[opStackOfs] = ((unsigned) r1) % ((unsigned) r0);
+			opStack[opStackOfs] = r0 ? ((unsigned) r1) % ((unsigned) r0) : 0;
 			goto nextInstruction;
 		case OP_MULI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 * r0;
+			opStack[opStackOfs] = (int)((unsigned) r1 * (unsigned) r0);
 			goto nextInstruction;
 		case OP_MULU:
 			opStackOfs--;
@@ -842,15 +850,15 @@ nextInstruction2:
 
 		case OP_LSH:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 << r0;
+			opStack[opStackOfs] = (int)((unsigned) r1 << (r0 & 31));
 			goto nextInstruction;
 		case OP_RSHI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 >> r0;
+			opStack[opStackOfs] = r1 >> (r0 & 31);
 			goto nextInstruction;
 		case OP_RSHU:
 			opStackOfs--;
-			opStack[opStackOfs] = ((unsigned) r1) >> r0;
+			opStack[opStackOfs] = ((unsigned) r1) >> (r0 & 31);
 			goto nextInstruction;
 
 		case OP_NEGF:

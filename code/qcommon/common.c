@@ -730,10 +730,20 @@ Com_RealTime
 ================
 */
 int Com_RealTime(qtime_t *qtime) {
+	/* The wall clock at the first call, advanced by the frame clock: it moves
+	 * with the game, not the host, so frames replay identically. */
+	static time_t base;
+	static int baseFrameTime;
+	static qboolean haveBase;
 	time_t t;
 	struct tm *tms;
 
-	t = time(NULL);
+	if (!haveBase) {
+		base = time(NULL);
+		baseFrameTime = com_frameTime;
+		haveBase = qtrue;
+	}
+	t = base + (com_frameTime - baseFrameTime) / 1000;
 	if (!qtime)
 		return t;
 	tms = localtime(&t);
@@ -2647,17 +2657,14 @@ static void Com_DetectSSE(void)
 /*
 =================
 Com_InitRand
-Seed the random number generator, if possible with an OS supplied random seed.
+Seed rand() the same way every run. Gameplay randomness (bots, the server)
+comes from it, so the same inputs replay the same game; identity bytes come
+from Com_RandomBytes, which does not use it.
 =================
 */
 static void Com_InitRand(void)
 {
-	unsigned int seed;
-
-	if(Sys_RandomBytes((byte *) &seed, sizeof(seed)))
-		srand(seed);
-	else
-		srand(time(NULL));
+	srand(0x5eed1e55u);
 }
 
 /*
@@ -3523,12 +3530,21 @@ void Com_RandomBytes( byte *string, int len )
 {
 	int i;
 
+	static unsigned int state;
+
 	if( Sys_RandomBytes( string, len ) )
 		return;
 
+	/* Weak, but kept off rand() so the gameplay sequence is untouched. */
 	Com_Printf( "Com_RandomBytes: using weak randomization\n" );
-	for( i = 0; i < len; i++ )
-		string[i] = (unsigned char)( rand() % 256 );
+	if( !state )
+		state = (unsigned int)time( NULL ) ^ (unsigned int)(size_t)&state ^ 0x9e3779b9u;
+	for( i = 0; i < len; i++ ) {
+		state ^= state << 13;
+		state ^= state >> 17;
+		state ^= state << 5;
+		string[i] = (byte)( state >> 24 );
+	}
 }
 
 
