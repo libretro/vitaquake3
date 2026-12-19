@@ -1452,7 +1452,38 @@ const void	*RB_SwapBuffers( const void *data ) {
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
+#ifdef __LIBRETRO__
+	// The frontend draws the frame in the same context (shared context):
+	// hand it the state it expects, without the scissor box of the last view,
+	// which would clip its picture to that box.
+	qglDisable( GL_SCISSOR_TEST );
+	qglDisable( GL_DEPTH_TEST );
+	qglDisable( GL_BLEND );
+	qglDisable( GL_CULL_FACE );
+	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	GL_BindNullProgram();
+	GL_BindNullTextures();
+	if (glRefConfig.vertexArrayObject)
+		qglBindVertexArray(0);
+	qglBindBuffer(GL_ARRAY_BUFFER, 0);
+	qglBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+#endif
+
 	GLimp_EndFrame();
+
+#ifdef __LIBRETRO__
+	// and take nothing the renderer had cached for granted after it
+	qglEnable( GL_SCISSOR_TEST );
+	qglDepthMask( GL_TRUE );
+	qglDepthFunc( GL_LEQUAL );
+	qglCullFace( GL_FRONT );
+	glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
+	glState.faceCulling = CT_TWO_SIDED;
+	glState.faceCullFront = qtrue;
+	glState.currentVao = NULL;
+	GL_BindNullProgram();
+	GL_BindNullTextures();
+#endif
 
 	backEnd.projection2D = qfalse;
 
