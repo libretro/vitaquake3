@@ -34,9 +34,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef USE_INTERNAL_JPEG
 #  define JPEG_INTERNALS
+/* the bundled one, not a system jpeglib.h earlier in the include path
+ * (Switch 2: libjpeg 6.2's header against the bundled 8.0 library, so
+ * every .jpg failed with "Wrong JPEG library version") */
+#  include "../jpeg-8c/jpeglib.h"
+#else
+#  include <jpeglib.h>
 #endif
-
-#include <jpeglib.h>
 
 #ifndef USE_INTERNAL_JPEG
 #  if JPEG_LIB_VERSION < 80 && !defined(MEM_SRCDST_SUPPORTED)
