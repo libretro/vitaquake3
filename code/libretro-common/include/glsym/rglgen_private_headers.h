@@ -22,8 +22,11 @@
 
 #ifndef RGLGEN_PRIVATE_HEADERS_H__
 #define RGLGEN_PRIVATE_HEADERS_H__
+#ifdef __MACH__
+#include <TargetConditionals.h>
+#endif
 
-#if defined(IOS)
+#if TARGET_OS_IPHONE
 
 #if defined(HAVE_OPENGLES3)
 #include <OpenGLES/ES3/gl.h>
@@ -34,9 +37,14 @@
 #endif
 
 #elif defined(__APPLE__)
-/* vitaquake3 requires legacy OpenGL 1.x/2.x, not GL3 Core Profile */
+#include <compat/apple_compat.h>
+#if MAC_OS_X_VERSION_10_7
+#include <OpenGL/gl3.h>
+#include <OpenGL/gl3ext.h>
+#else
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
+#endif
 #elif defined(HAVE_PSGL)
 #include <PSGL/psgl.h>
 #include <GLES/glext.h>
@@ -56,6 +64,12 @@
 #else
 #if defined(_WIN32) && !defined(_XBOX)
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX   /* MSVC defines min/max as macros in C++ too */
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #endif
 #ifndef HAVE_LIBNX

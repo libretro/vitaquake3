@@ -111,6 +111,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #else
 
+#ifdef __LIBRETRO__
+#include "gl_legacy_apple.h"
+#endif
+
 #ifdef SWITCH
 #include <glsym/switch/nx_gl.h>
 #elif defined(RGLGEN_DECL_H__)
