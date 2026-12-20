@@ -12,7 +12,7 @@ endif
 INCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon \
 	-I$(CORE_DIR)/code/qcommon -I$(CORE_DIR)/code/client -I$(CORE_DIR)/code/libretro \
 	-I$(CORE_DIR)/code/libretro-common/include -I$(CORE_DIR)/code/sys
-TEST_CFLAGS := -O2 -g -Wall -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DNO_VM_COMPILED -DBOTLIB -DUSE_INTERNAL_JPEG \
+TEST_CFLAGS := -O2 -g -Wall -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DNO_VM_COMPILED -DBOTLIB \
 	-std=gnu99 $(INCLUDES) $(SANITIZE)
 
 all: run
@@ -38,14 +38,23 @@ vm_call_test: vm_call_test.c core
 		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
 		-lGL -lm -lpthread -ldl
 
-run: gl1_draw_test zone_state_test vm_call_test
+jpeg_test: jpeg_test.c core
+	$(CC) $(TEST_CFLAGS) -c jpeg_test.c -o jpeg_test.o
+	$(CC) $(SANITIZE) -o $@ jpeg_test.o \
+		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
+		-lGL -lm -lpthread -ldl
+
+run: gl1_draw_test zone_state_test vm_call_test jpeg_test
 	./gl1_draw_test
 	./zone_state_test
 	./vm_call_test
+	./jpeg_test
+	sh ./jpeg_sources.sh $(CORE_DIR)
 	sh ./savestate_globals.sh $(CORE_DIR)
 	sh ./no_glfinish.sh $(CORE_DIR)
 
 clean:
-	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o
+	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o \
+		jpeg_test jpeg_test.o
 
 .PHONY: all core run clean

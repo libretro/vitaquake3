@@ -1,2 +1,0 @@
-# The vendored IJG libjpeg shifts negative values by design.
-shift-base:*jpeg-8c*

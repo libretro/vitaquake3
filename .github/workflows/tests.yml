@@ -53,3 +53,17 @@ jobs:
           make -j"$(nproc)" HAVE_GLES=1 SANITIZER=address,undefined
           cp vitaquake3_libretro.so "$RUNNER_TEMP/gles.so"
           sh tests/render_smoke.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gles"
+
+  windows-cross:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: GL1 and GL2 renderers, x86_64 and i686
+        run: |
+          make -j"$(nproc)" platform=win CC=x86_64-w64-mingw32-gcc
+          make clean platform=win
+          make -j"$(nproc)" platform=win CC=x86_64-w64-mingw32-gcc RENDERER_GL2=1
+          make clean platform=win RENDERER_GL2=1
+          make -j"$(nproc)" platform=win CC=i686-w64-mingw32-gcc

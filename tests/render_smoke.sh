@@ -22,7 +22,7 @@ printf 'set bot_enable 0\nwait 5\nmap aggressor\n' > "$out/map/baseoa/autoexec.c
 if nm -D "$core" | grep -q __asan_init; then
 	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
-	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/ubsan.supp"
+	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
 "$out/retro_headless" "$core" "$out/menu/baseoa/pak0.pk3" $menu_frames "$out/menu_" $((menu_frames - 1))
 "$out/retro_headless" "$core" "$out/map/baseoa/pak0.pk3" $map_frames "$out/map_" $((map_frames - 1))

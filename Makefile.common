@@ -30,7 +30,6 @@ SOURCES    := 	$(RENDERER_DIRS) \
 					$(CORE_DIR)/code/server \
 					$(CORE_DIR)/code/libretro \
 					$(CORE_DIR)/code/sys \
-					$(CORE_DIR)/code/jpeg-8c \
 					$(CORE_DIR)/code/zlib
 INCLUDES   :=  $(RENDERER_INCS) \
 					$(CORE_DIR)/code/qcommon \
@@ -39,7 +38,6 @@ INCLUDES   :=  $(RENDERER_INCS) \
 					$(CORE_DIR)/code/server \
 					$(CORE_DIR)/code/libretro \
 					$(CORE_DIR)/code/sys \
-					$(CORE_DIR)/code/jpeg-8c \
 					$(LIBRETRO_COMM_DIR)/include \
 					$(CORE_DIR)/code/zlib
 
@@ -50,6 +48,7 @@ SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/encodings/encoding_utf.c \
 				$(LIBRETRO_COMM_DIR)/string/stdstring.c \
+				$(LIBRETRO_COMM_DIR)/string/rstrtod.c \
 				$(LIBRETRO_COMM_DIR)/file/file_path.c \
 				$(LIBRETRO_COMM_DIR)/file/file_path_io.c \
 				$(LIBRETRO_COMM_DIR)/time/rtime.c \
@@ -62,14 +61,16 @@ SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/streams/file_stream.c \
 				$(LIBRETRO_COMM_DIR)/vfs/vfs_implementation.c \
 				$(LIBRETRO_COMM_DIR)/net/net_compat.c \
-				$(LIBRETRO_COMM_DIR)/net/net_socket.c
+				$(LIBRETRO_COMM_DIR)/net/net_socket.c \
+				$(LIBRETRO_COMM_DIR)/formats/jpeg/rjpeg.c \
+				$(LIBRETRO_COMM_DIR)/formats/jpeg/rjpeg_encode.c \
+				$(LIBRETRO_COMM_DIR)/formats/image/image_cms.c
 
-# glsm and its symbol loader serve renderergl1; renderergl2 loads its own
-# functions (code/libretro/glimp_gl2.c).
+# The symbol loader serves renderergl1 (with code/libretro/glsm.c);
+# renderergl2 loads its own functions (code/libretro/glimp_gl2.c).
 ifneq ($(RENDERER_GL2), 1)
 SYSTEM += 	$(LIBRETRO_COMM_DIR)/glsym/rglgen.c \
-				$(LIBRETRO_COMM_DIR)/glsym/glsym_gl.c \
-				$(LIBRETRO_COMM_DIR)/glsm/glsm.c
+				$(LIBRETRO_COMM_DIR)/glsym/glsym_gl.c
 endif
 				
 SOURCES_C  += $(SYSTEM)

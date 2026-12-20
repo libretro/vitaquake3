@@ -23,7 +23,7 @@ printf 'set bot_enable 1\nset g_spSkill 4\nwait 5\nmap aggressor\nwait 60\naddbo
 if nm -D "$core" | grep -q __asan_init; then
 	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
-	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/ubsan.supp"
+	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
 
 # The bots fight from about frame 150 on; replay a stretch of it.

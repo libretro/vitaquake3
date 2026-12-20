@@ -3,6 +3,7 @@
 #include "../libretro-common/include/features/features_cpu.h"
 #include "../libretro-common/include/file/file_path.h"
 #ifndef RENDERER_GL2
+#include "gl_legacy_apple.h"
 #include "../libretro-common/include/glsym/glsym.h"
 #endif
 #include "../libretro-common/include/net/net_compat.h"
@@ -24,7 +25,7 @@
 #include "../client/snd_local.h"
 
 #ifndef RENDERER_GL2
-#include <glsm/glsm.h>
+#include "glsm.h"
 #endif
 
 #define SAMPLE_RATE_DEFAULT	48000
