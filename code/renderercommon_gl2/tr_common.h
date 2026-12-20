@@ -161,6 +161,10 @@ IMPLEMENTATION SPECIFIC FUNCTIONS
 void		GLimp_Init( qboolean fixedFunction );
 void		GLimp_Shutdown( void );
 void		GLimp_EndFrame( void );
+#ifdef __LIBRETRO__
+/* the core draws in the frontend's own context, not a shared one */
+extern qboolean glimp_frontend_context;
+#endif
 void		*GLimp_GetProcAddress( const char *name );
 int			GLimp_ExtensionSupported( const char *extension );
 

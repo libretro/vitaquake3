@@ -468,6 +468,7 @@ extern void CL_Vid_Restart_f( void );
  * keeps its own idea of the GL state, so the frontend is asked for a shared
  * context, where it keeps its state apart from the core's. */
 struct retro_hw_render_callback hw_render;
+qboolean glimp_frontend_context = qfalse;
 
 GLuint GLimp_DefaultFramebuffer(void)
 {
@@ -518,6 +519,13 @@ bool initialize_opengl(void)
 #endif
 				contexts[i].major, contexts[i].minor);
 			libretro_shared_context = environ_cb(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL);
+#ifdef SWITCH
+			/* No second GL context there: RetroArch answers the
+			 * request and runs the core in its own context. */
+			glimp_frontend_context = qtrue;
+#else
+			glimp_frontend_context = libretro_shared_context ? qfalse : qtrue;
+#endif
 			return true;
 		}
 	}
@@ -529,6 +537,7 @@ bool initialize_opengl(void)
 void destroy_opengl(void)
 {
 	libretro_shared_context = false;
+	glimp_frontend_context  = qfalse;
 }
 #else
 static void context_reset() { 

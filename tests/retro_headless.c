@@ -7,7 +7,12 @@
  *   retro_headless <core.so> <content> <frames> <out-prefix> [frame...]
  *
  * Saves <out-prefix><frame>.ppm for every listed frame (or only the last),
- * and fails if any of them is a single flat colour. */
+ * and fails if any of them is a single flat colour.
+ *
+ * HEADLESS_FRONTEND_CONTEXT refuses a shared context, as a frontend with one
+ * GL context does: the core must hand over each frame with nothing enabled
+ * or bound, and the harness then leaves state behind as a frontend's own
+ * drawing would, which must not change the core's pictures. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -40,6 +45,22 @@ typedef unsigned int GLenum;
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_RENDERER            0x1F01
 #define GL_VERSION             0x1F02
+#define GL_SCISSOR_TEST        0x0C11
+#define GL_DEPTH_TEST          0x0B71
+#define GL_BLEND               0x0BE2
+#define GL_CULL_FACE           0x0B44
+#define GL_STENCIL_TEST        0x0B90
+#define GL_CURRENT_PROGRAM     0x8B8D
+#define GL_ARRAY_BUFFER        0x8892
+#define GL_ARRAY_BUFFER_BINDING 0x8894
+#define GL_NEVER               0x0200
+#define GL_ZERO                0
+#define GL_ONE                 1
+#define GL_FRONT_AND_BACK      0x0408
+#define GL_UNPACK_ALIGNMENT    0x0CF5
+#define GL_UNPACK_ROW_LENGTH   0x0CF2
+#define GL_TEXTURE_2D          0x0DE1
+#define GL_TEXTURE3            0x84C3
 
 static void (*p_glGenFramebuffers)(GLsizei, GLuint *);
 static void (*p_glBindFramebuffer)(GLenum, GLuint);
@@ -50,6 +71,22 @@ static void (*p_glFramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
 static GLenum (*p_glCheckFramebufferStatus)(GLenum);
 static void (*p_glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
 static const unsigned char *(*p_glGetString)(GLenum);
+static unsigned char (*p_glIsEnabled)(GLenum);
+static void (*p_glGetIntegerv)(GLenum, GLint *);
+static void (*p_glEnable)(GLenum);
+static void (*p_glScissor)(GLint, GLint, GLsizei, GLsizei);
+static void (*p_glDepthFunc)(GLenum);
+static void (*p_glBlendFunc)(GLenum, GLenum);
+static void (*p_glCullFace)(GLenum);
+static void (*p_glColorMask)(unsigned char, unsigned char, unsigned char, unsigned char);
+static void (*p_glPixelStorei)(GLenum, GLint);
+static void (*p_glActiveTexture)(GLenum);
+static void (*p_glGenTextures)(GLsizei, GLuint *);
+static void (*p_glBindTexture)(GLenum, GLuint);
+static void (*p_glGenBuffers)(GLsizei, GLuint *);
+static void (*p_glBindBuffer)(GLenum, GLuint);
+static void (*p_glGenVertexArrays)(GLsizei, GLuint *);
+static void (*p_glBindVertexArray)(GLuint);
 
 static struct retro_hw_render_callback hw;
 static int have_hw;
@@ -60,6 +97,8 @@ static unsigned frame_no;
 static int want[64], nwant;
 static const char *out_prefix;
 static int frames_seen, captures, blank;
+static int frontend_ctx, state_bad;
+static GLuint junk_tex, junk_buf, junk_vao;
 
 /* HEADLESS_SAVESTATE=N:M saves before frame N, plays to M, loads, replays
  * N..M-1 and requires the same pictures. With HEADLESS_SAVESTATE_STALE the
@@ -103,6 +142,7 @@ static bool env_cb(unsigned cmd, void *data)
 		return true;
 	}
 	case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT:
+		return !frontend_ctx;
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
 	case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
 	case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
@@ -168,12 +208,57 @@ static uint32_t frame_hash(unsigned w, unsigned h)
 	return hash;
 }
 
+/* What a frontend drawing in the core's context relies on */
+static void check_handed_state(void)
+{
+	static const GLenum caps[] = { GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_STENCIL_TEST };
+	static const char *names[] = { "scissor test", "depth test", "blending", "culling", "stencil test" };
+	GLint v;
+	unsigned i;
+
+	for (i = 0; i < sizeof(caps) / sizeof(caps[0]); i++)
+		if (p_glIsEnabled(caps[i])) {
+			if (state_bad++ < 8)
+				fprintf(stderr, "frame %u handed over with %s on\n", frame_no, names[i]);
+		}
+	p_glGetIntegerv(GL_CURRENT_PROGRAM, &v);
+	if (v && state_bad++ < 8)
+		fprintf(stderr, "frame %u handed over with program %d bound\n", frame_no, v);
+	p_glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &v);
+	if (v && state_bad++ < 8)
+		fprintf(stderr, "frame %u handed over with buffer %d bound\n", frame_no, v);
+}
+
+/* What a frontend's own drawing leaves behind */
+static void leave_state(void)
+{
+	p_glEnable(GL_SCISSOR_TEST);
+	p_glScissor(0, 0, 1, 1);
+	p_glEnable(GL_DEPTH_TEST);
+	p_glDepthFunc(GL_NEVER);
+	p_glEnable(GL_BLEND);
+	p_glBlendFunc(GL_ZERO, GL_ONE);
+	p_glEnable(GL_CULL_FACE);
+	p_glCullFace(GL_FRONT_AND_BACK);
+	p_glColorMask(0, 0, 1, 0);
+	p_glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+	if (hw.context_type != RETRO_HW_CONTEXT_OPENGLES2)
+		p_glPixelStorei(GL_UNPACK_ROW_LENGTH, 3);
+	p_glActiveTexture(GL_TEXTURE3);
+	p_glBindTexture(GL_TEXTURE_2D, junk_tex);
+	if (junk_vao)
+		p_glBindVertexArray(junk_vao);
+	p_glBindBuffer(GL_ARRAY_BUFFER, junk_buf);
+}
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
 	int i;
 	(void)pitch;
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 		return;
+	if (frontend_ctx)
+		check_handed_state();
 	frames_seen++;
 	if (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to)
 		ss_hash[ss_pass][frame_no - ss_from] = frame_hash(w, h);
@@ -182,6 +267,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	for (i = 0; i < nwant; i++)
 		if ((unsigned)want[i] == frame_no)
 			save_ppm(w, h);
+	if (frontend_ctx)
+		leave_state();
 }
 
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
@@ -250,6 +337,30 @@ static int make_context(void)
 	GLPROC(p_glCheckFramebufferStatus, "glCheckFramebufferStatus");
 	GLPROC(p_glReadPixels, "glReadPixels");
 	GLPROC(p_glGetString, "glGetString");
+
+	if (frontend_ctx) {
+		GLPROC(p_glIsEnabled, "glIsEnabled");
+		GLPROC(p_glGetIntegerv, "glGetIntegerv");
+		GLPROC(p_glEnable, "glEnable");
+		GLPROC(p_glScissor, "glScissor");
+		GLPROC(p_glDepthFunc, "glDepthFunc");
+		GLPROC(p_glBlendFunc, "glBlendFunc");
+		GLPROC(p_glCullFace, "glCullFace");
+		GLPROC(p_glColorMask, "glColorMask");
+		GLPROC(p_glPixelStorei, "glPixelStorei");
+		GLPROC(p_glActiveTexture, "glActiveTexture");
+		GLPROC(p_glGenTextures, "glGenTextures");
+		GLPROC(p_glBindTexture, "glBindTexture");
+		GLPROC(p_glGenBuffers, "glGenBuffers");
+		GLPROC(p_glBindBuffer, "glBindBuffer");
+		p_glGenTextures(1, &junk_tex);
+		p_glGenBuffers(1, &junk_buf);
+		if (hw.context_type != RETRO_HW_CONTEXT_OPENGLES2) {
+			GLPROC(p_glGenVertexArrays, "glGenVertexArrays");
+			GLPROC(p_glBindVertexArray, "glBindVertexArray");
+			p_glGenVertexArrays(1, &junk_vao);
+		}
+	}
 
 	p_glGenFramebuffers(1, &fbo);
 	p_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -321,6 +432,7 @@ int main(int argc, char **argv)
 	LOAD(core, retro_get_system_av_info); LOAD(core, retro_run);
 	LOAD(core, retro_serialize_size); LOAD(core, retro_serialize);
 	LOAD(core, retro_unserialize);
+	frontend_ctx = getenv("HEADLESS_FRONTEND_CONTEXT") != NULL;
 	if (getenv("HEADLESS_RUNAHEAD")
 		&& (sscanf(getenv("HEADLESS_RUNAHEAD"), "%u:%u", &ra_from, &ra_to) != 2
 			|| ra_from >= ra_to || ra_to > frames)) {
@@ -466,5 +578,7 @@ int main(int argc, char **argv)
 	free(ss_hash[0]);
 	free(ss_hash[1]);
 	printf("%d frames presented, %d saved\n", frames_seen, captures);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail ? 0 : 1;
+	if (state_bad)
+		fprintf(stderr, "%d handed-over state problems\n", state_bad);
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad ? 0 : 1;
 }

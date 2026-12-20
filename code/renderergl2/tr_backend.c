@@ -1409,6 +1409,77 @@ static void RB_PresentToScreen(void)
 
 
 
+#ifdef __LIBRETRO__
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
+
+/* In the frontend's own context the frontend draws with the GL state the
+ * renderer leaves: hand it the defaults, unbound. */
+static void RB_HandStateToFrontend( void )
+{
+	int i;
+
+	qglDisable( GL_SCISSOR_TEST );
+	qglDisable( GL_DEPTH_TEST );
+	qglDisable( GL_BLEND );
+	qglDisable( GL_CULL_FACE );
+	qglDisable( GL_STENCIL_TEST );
+	qglDisable( GL_POLYGON_OFFSET_FILL );
+	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	qglDepthMask( GL_TRUE );
+	GL_BindNullProgram();
+	GL_BindNullTextures();
+	if ( !glRefConfig.vertexArrayObject )
+	{
+		for ( i = 0; i < ATTR_INDEX_COUNT; i++ )
+			if ( glState.vertexAttribsEnabled & ( 1u << i ) )
+				qglDisableVertexAttribArray( i );
+		glState.vertexAttribsEnabled = 0;
+	}
+	R_BindNullVao();
+	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+	qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
+}
+
+/* ...and take back nothing the renderer cached, nor any state the
+ * frontend left set: GL and the caches agree again. */
+static void RB_TakeStateFromFrontend( void )
+{
+	int i;
+
+	qglEnable( GL_SCISSOR_TEST );
+	qglDisable( GL_DEPTH_TEST );
+	qglDisable( GL_BLEND );
+	qglDisable( GL_CULL_FACE );
+	qglDisable( GL_STENCIL_TEST );
+	qglDisable( GL_POLYGON_OFFSET_FILL );
+	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	qglDepthMask( GL_TRUE );
+	qglDepthFunc( GL_LEQUAL );
+	qglCullFace( GL_FRONT );
+	qglPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+	if ( !qglesMajorVersion || QGLES_VERSION_ATLEAST( 3, 0 ) )
+		qglPixelStorei( GL_UNPACK_ROW_LENGTH, 0 );
+
+	glState.glStateBits   = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
+	glState.storedGlState = 0;
+	glState.faceCulling   = CT_TWO_SIDED;
+	glState.faceCullFront = qtrue;
+
+	/* the frontend's arrays may point at its own memory */
+	if ( !glRefConfig.vertexArrayObject )
+		for ( i = 0; i < ATTR_INDEX_COUNT; i++ )
+			qglDisableVertexAttribArray( i );
+	glState.currentVao = NULL;
+
+	GL_BindNullProgram();
+	GL_BindNullTextures();
+	GL_BindNullFramebuffers();
+	glState.currentFBO = NULL;
+}
+#endif
+
 /*
 =============
 RB_SwapBuffers
@@ -1452,6 +1523,15 @@ const void	*RB_SwapBuffers( const void *data ) {
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
+#ifdef __LIBRETRO__
+	if ( glimp_frontend_context )
+	{
+		RB_HandStateToFrontend();
+		GLimp_EndFrame();
+		RB_TakeStateFromFrontend();
+	}
+	else
+#endif
 	GLimp_EndFrame();
 
 	backEnd.projection2D = qfalse;
