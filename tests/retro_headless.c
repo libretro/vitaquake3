@@ -33,6 +33,10 @@
  * content (RETRO_ENVIRONMENT_SHUTDOWN) - after a fatal error or the quit
  * command - and leave the process running; nothing else is required.
  *
+ * HEADLESS_PAD plugs a gamepad into port 0 and plays a script on it (see
+ * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
+ * HEADLESS_OPTIONS="key=value ..." sets core options.
+ *
  * Built for Windows (and run under Wine), it offers Direct3D instead:
  * HEADLESS_D3D11=N the libretro D3D11 interface, version 2 with N sync
  * indexes if the core asks for it (HEADLESS_D3D11_V1 offers only version
@@ -770,6 +774,29 @@ static unsigned offered_context_or_gl(unsigned asked)
 	}
 }
 
+/* HEADLESS_OPTIONS: "key=value ..." answers GET_VARIABLE for those keys */
+static const char *option_value(const char *key)
+{
+	static char buf[1024];
+	const char *opts = getenv("HEADLESS_OPTIONS");
+	size_t len = strlen(key);
+	char *p, *end;
+
+	if (!opts)
+		return NULL;
+	snprintf(buf, sizeof(buf), "%s", opts);
+	for (p = buf; *p; p = end) {
+		while (*p == ' ')
+			p++;
+		end = p + strcspn(p, " ");
+		if (*end)
+			*end++ = '\0';
+		if (!strncmp(p, key, len) && p[len] == '=')
+			return p + len + 1;
+	}
+	return NULL;
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
 	switch (cmd & ~RETRO_ENVIRONMENT_EXPERIMENTAL) {
@@ -867,6 +894,13 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
 		*(int *)data = 3;
 		return true;
+	case RETRO_ENVIRONMENT_GET_VARIABLE: {
+		struct retro_variable *var = data;
+		var->value = option_value(var->key);
+		return var->value != NULL;
+	}
+	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+		return getenv("HEADLESS_PAD_BITMASKS") != NULL;
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 		*(bool *)data = false;
 		return true;
@@ -1097,8 +1131,79 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
 static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
+/* HEADLESS_PAD: scripted gamepad on port 0, "FRAME:STATE ..." - from FRAME
+ * on, until the next entry, STATE is held: '+'-joined buttons (b y select
+ * start up down left right a x l r l2 r2 l3 r3) and full stick pushes
+ * (lleft lright lup ldown, rleft rright rup rdown), or '-' for nothing. */
+#define PAD_MAX_STEPS 256
+static struct { unsigned frame; unsigned buttons; int axis[4]; } pad_steps[PAD_MAX_STEPS];
+static unsigned pad_nsteps;
+
+static int pad_parse(const char *script)
+{
+	static const char *const btn[16] = { "b", "y", "select", "start", "up", "down",
+		"left", "right", "a", "x", "l", "r", "l2", "r2", "l3", "r3" };
+	/* stick name, axis (lx ly rx ry), value */
+	static const struct { const char *name; int axis, value; } stick[8] = {
+		{ "lleft", 0, -0x7fff }, { "lright", 0, 0x7fff }, { "lup", 1, -0x7fff }, { "ldown", 1, 0x7fff },
+		{ "rleft", 2, -0x7fff }, { "rright", 2, 0x7fff }, { "rup", 3, -0x7fff }, { "rdown", 3, 0x7fff } };
+	const char *p = script;
+
+	while (*p) {
+		char tok[64];
+		unsigned frame, k;
+		int n = 0;
+		char *name, *save = NULL;
+
+		while (*p == ' ' || *p == ',')
+			p++;
+		if (!*p)
+			break;
+		if (sscanf(p, "%u:%63s%n", &frame, tok, &n) != 2 || pad_nsteps == PAD_MAX_STEPS
+				|| (pad_nsteps && frame <= pad_steps[pad_nsteps - 1].frame))
+			return -1;
+		p += n;
+		memset(&pad_steps[pad_nsteps], 0, sizeof(pad_steps[0]));
+		pad_steps[pad_nsteps].frame = frame;
+		for (name = strtok_r(tok, "+", &save); name; name = strtok_r(NULL, "+", &save)) {
+			int found = !strcmp(name, "-");
+			for (k = 0; k < 16 && !found; k++)
+				if (!strcmp(name, btn[k])) {
+					pad_steps[pad_nsteps].buttons |= 1u << k;
+					found = 1;
+				}
+			for (k = 0; k < 8 && !found; k++)
+				if (!strcmp(name, stick[k].name)) {
+					pad_steps[pad_nsteps].axis[stick[k].axis] = stick[k].value;
+					found = 1;
+				}
+			if (!found)
+				return -1;
+		}
+		pad_nsteps++;
+	}
+	return 0;
+}
+
 static void input_poll_cb(void) {}
-static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id) { (void)p; (void)d; (void)i; (void)id; return 0; }
+static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
+{
+	unsigned k, cur = PAD_MAX_STEPS;
+
+	if (p != 0)
+		return 0;
+	for (k = 0; k < pad_nsteps && pad_steps[k].frame <= frame_no; k++)
+		cur = k;
+	if (cur == PAD_MAX_STEPS)
+		return 0;
+	if (d == RETRO_DEVICE_JOYPAD)
+		return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t)pad_steps[cur].buttons
+			: id < 16 ? (int16_t)((pad_steps[cur].buttons >> id) & 1) : 0;
+	if (d == RETRO_DEVICE_ANALOG && i <= RETRO_DEVICE_INDEX_ANALOG_RIGHT && id <= RETRO_DEVICE_ID_ANALOG_Y)
+		return (int16_t)pad_steps[cur].axis[i * 2 + id];
+	return 0;
+}
+
 
 #define LOAD(lib, name) do { *(void **)&name = dlsym(lib, #name); if (!name) { fprintf(stderr, "missing %s\n", #name); return 1; } } while (0)
 #define GLPROC(var, sym) do { *(void **)&var = (void *)eglGetProcAddress(sym); if (!var) { fprintf(stderr, "no %s\n", sym); return 1; } } while (0)
@@ -1466,6 +1571,7 @@ int main(int argc, char **argv)
 	void (*retro_set_audio_sample_batch)(retro_audio_sample_batch_t);
 	void (*retro_set_input_poll)(retro_input_poll_t);
 	void (*retro_set_input_state)(retro_input_state_t);
+	void (*retro_set_controller_port_device)(unsigned, unsigned);
 	void (*retro_init)(void);
 	void (*retro_deinit)(void);
 	bool (*retro_load_game)(const struct retro_game_info *);
@@ -1505,6 +1611,7 @@ int main(int argc, char **argv)
 	LOAD(core, retro_set_environment); LOAD(core, retro_set_video_refresh);
 	LOAD(core, retro_set_audio_sample); LOAD(core, retro_set_audio_sample_batch);
 	LOAD(core, retro_set_input_poll); LOAD(core, retro_set_input_state);
+	LOAD(core, retro_set_controller_port_device);
 	LOAD(core, retro_init); LOAD(core, retro_deinit);
 	LOAD(core, retro_load_game); LOAD(core, retro_unload_game);
 	LOAD(core, retro_get_system_av_info); LOAD(core, retro_run);
@@ -1543,6 +1650,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "HEADLESS_RUNAHEAD wants N:M with N < M <= frames\n");
 		return 2;
 	}
+	if (getenv("HEADLESS_PAD") && pad_parse(getenv("HEADLESS_PAD"))) {
+		fprintf(stderr, "HEADLESS_PAD wants \"FRAME:STATE ...\" with rising frames\n");
+		return 2;
+	}
 	if (getenv("HEADLESS_SAVESTATE")) {
 		if (sscanf(getenv("HEADLESS_SAVESTATE"), "%u:%u", &ss_from, &ss_to) != 2
 			|| ss_from >= ss_to || ss_to >= frames) {
@@ -1576,6 +1687,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "core did not ask for a hardware context\n");
 		return 1;
 	}
+	/* a frontend plugs a gamepad into port 0 after loading */
+	if (getenv("HEADLESS_PAD"))
+		retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 	retro_get_system_av_info(&av);
 	fb_w = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
