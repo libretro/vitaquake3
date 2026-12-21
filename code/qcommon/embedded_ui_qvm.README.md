@@ -24,15 +24,18 @@ Stock-format (vq3) bytecode of ioquake3's `q3_ui`, at the revision
 - *System > Sound*: the **"Sound System:"** (SDL/OpenAL) selector and the
   **"SDL Sound Quality:"** control removed, with the sound restart they
   triggered (the engine has a single sound backend);
-- the menu framework (`ui_qmenu.c`): **left and right** that the item with
+- the menu framework (`ui_qmenu.c`): the **arrow keys** that the item with
   focus has no use for (sliders, spin controls, lists and text fields keep
-  theirs) move the focus to the nearest item that way, an item on the same
-  row first, so a gamepad's D-pad goes across a row such as the single
-  player level pictures or the buttons under them. When the pointer has put
-  the focus on a mouse-only item (some menus have one covering the whole
-  screen), it starts from the item that had the focus before.
+  theirs) move the focus by where things are on the screen: to the nearest
+  item that way, one in the same row or column first; up or down from the
+  end of a column round to its other end, and the list's order only when
+  nothing else lies that way (Tab keeps the list's order). A gamepad's
+  D-pad then goes across a row, such as the single player level pictures
+  or the buttons under them, and up and down a column. When the pointer has
+  put the focus on a mouse-only item (some menus have one covering the
+  whole screen), a move starts from the item that had the focus before.
 
-The image before the left/right change had no recorded source. The patch's
+The image before the arrow-key change had no recorded source. The patch's
 other edits rebuild it so that every string and its data match, and the
 System menus it changes draw pixel for pixel the same (checked headless with
 OpenArena's assets under baseq3).
