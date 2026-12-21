@@ -1,0 +1,222 @@
+Changes to ioquake3's q3_ui for the ui.qvm this core embeds; applied by
+embedded_ui_qvm_build.sh to the ioquake3 revision it names (patch -p1).
+
+ui_video.c, System > Graphics: no "Fullscreen:" item, its value held at
+on (the core always draws into the frontend's framebuffer); no "Voodoo"
+GL driver; no "Color Depth:" or "Texture Quality:" items, and the colour
+depth no longer written to r_colorbits/r_depthbits/r_stencilbits (the core
+is 32-bit only).
+ui_sound.c, System > Sound: no "Sound System:" (SDL/OpenAL) or "SDL Sound
+Quality:" items, and no sound restart for them (the core has one backend).
+ui_qmenu.c: left and right that the item with focus has no use for move
+the focus to the nearest item that way, so a gamepad's D-pad goes across
+a row (level pictures, buttons) as it goes down a list.
+
+--- a/code/q3_ui/ui_qmenu.c
++++ b/code/q3_ui/ui_qmenu.c
+@@ -1608,6 +1608,65 @@
+ 
+ /*
+ =================
++Menu_MoveSideways
++
++Left or right that the item with focus has no use for moves the focus to
++the nearest item that way which up and down could reach: one on the same
++row first, then the nearest by its distance across plus three times its
++distance up or down. Returns whether the focus moved.
++=================
++*/
++static qboolean Menu_MoveSideways( menuframework_s *m, int dir )
++{
++	menucommon_s	*from, *item;
++	int				fromx, fromy, x, y, dx, dy, score, best, bestScore, i;
++
++	if ( m->cursor < 0 || m->cursor >= m->nitems )
++		return qfalse;
++	from = ( menucommon_s * ) m->items[m->cursor];
++	/* the pointer over a mouse-only item, such as one that covers the
++	 * screen, took the focus from where the keys had it: start there */
++	if ( ( from->flags & QMF_MOUSEONLY ) && m->cursor_prev >= 0 && m->cursor_prev < m->nitems &&
++		!( ( ( menucommon_s * ) m->items[m->cursor_prev] )->flags & ( QMF_GRAYED|QMF_MOUSEONLY|QMF_INACTIVE|QMF_HIDDEN ) ) )
++		from = ( menucommon_s * ) m->items[m->cursor_prev];
++	fromx = ( from->left + from->right ) / 2;
++	fromy = ( from->top + from->bottom ) / 2;
++
++	best = -1;
++	bestScore = 0;
++	for ( i = 0; i < m->nitems; i++ )
++	{
++		item = ( menucommon_s * ) m->items[i];
++		if ( item == from || i == m->cursor || ( item->flags & ( QMF_GRAYED|QMF_MOUSEONLY|QMF_INACTIVE|QMF_HIDDEN ) ) )
++			continue;
++		x = ( item->left + item->right ) / 2;
++		y = ( item->top + item->bottom ) / 2;
++		dx = ( x - fromx ) * dir;
++		if ( dx <= 0 )
++			continue;
++		dy = y - fromy;
++		if ( dy < 0 )
++			dy = -dy;
++		score = dx + 3 * dy;
++		/* an item level with this one comes first */
++		if ( item->bottom < from->top || item->top > from->bottom )
++			score += 100000;
++		if ( best < 0 || score < bestScore )
++		{
++			best = i;
++			bestScore = score;
++		}
++	}
++	if ( best < 0 )
++		return qfalse;
++	m->cursor_prev = m->cursor;
++	m->cursor = best;
++	Menu_CursorMoved( m );
++	return qtrue;
++}
++
++/*
++=================
+ Menu_DefaultKey
+ =================
+ */
+@@ -1686,6 +1745,16 @@
+ 			}
+ 			break;
+ 
++		case K_KP_LEFTARROW:
++		case K_LEFTARROW:
++		case K_KP_RIGHTARROW:
++		case K_RIGHTARROW:
++			/* a field moves its caret with these */
++			if ( item && item->type != MTYPE_FIELD &&
++				Menu_MoveSideways( m, ( key == K_LEFTARROW || key == K_KP_LEFTARROW ) ? -1 : 1 ) )
++				sound = menu_move_sound;
++			break;
++
+ 		case K_TAB:
+ 		case K_KP_DOWNARROW:
+ 		case K_DOWNARROW:
+--- a/code/q3_ui/ui_sound.c
++++ b/code/q3_ui/ui_sound.c
+@@ -143,38 +143,6 @@
+ 		trap_Cvar_SetValue( "s_musicvolume", soundOptionsInfo.musicvolume.curvalue / 10 );
+ 		soundOptionsInfo.musicvolume_original = soundOptionsInfo.musicvolume.curvalue;
+ 
+-		// Check if something changed that requires the sound system to be restarted.
+-		if (soundOptionsInfo.quality_original != soundOptionsInfo.quality.curvalue
+-			|| soundOptionsInfo.soundSystem_original != soundOptionsInfo.soundSystem.curvalue)
+-		{
+-			int speed;
+-
+-			switch ( soundOptionsInfo.quality.curvalue )
+-			{
+-				default:
+-				case 0:
+-					speed = 11025;
+-					break;
+-				case 1:
+-					speed = 22050;
+-					break;
+-				case 2:
+-					speed = 44100;
+-					break;
+-			}
+-
+-			if (speed == DEFAULT_SDL_SND_SPEED)
+-				speed = 0;
+-
+-			trap_Cvar_SetValue( "s_sdlSpeed", speed );
+-			soundOptionsInfo.quality_original = soundOptionsInfo.quality.curvalue;
+-
+-			trap_Cvar_SetValue( "s_useOpenAL", (soundOptionsInfo.soundSystem.curvalue == UISND_OPENAL) );
+-			soundOptionsInfo.soundSystem_original = soundOptionsInfo.soundSystem.curvalue;
+-
+-			UI_ForceMenuOff();
+-			trap_Cmd_ExecuteText( EXEC_APPEND, "snd_restart\n" );
+-		}
+ 		break;
+ 	}
+ }
+@@ -391,8 +359,6 @@
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.network );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.sfxvolume );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.musicvolume );
+-	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.soundSystem );
+-	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.quality );
+ //	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.a3d );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.back );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.apply );
+--- a/code/q3_ui/ui_video.c
++++ b/code/q3_ui/ui_video.c
+@@ -695,24 +695,6 @@
+ 		trap_Cvar_SetValue( "r_mode", s_graphicsoptions.mode.curvalue );
+ 
+ 	trap_Cvar_SetValue( "r_fullscreen", s_graphicsoptions.fs.curvalue );
+-	switch ( s_graphicsoptions.colordepth.curvalue )
+-	{
+-	case 0:
+-		trap_Cvar_SetValue( "r_colorbits", 0 );
+-		trap_Cvar_SetValue( "r_depthbits", 0 );
+-		trap_Cvar_Reset( "r_stencilbits" );
+-		break;
+-	case 1:
+-		trap_Cvar_SetValue( "r_colorbits", 16 );
+-		trap_Cvar_SetValue( "r_depthbits", 16 );
+-		trap_Cvar_SetValue( "r_stencilbits", 0 );
+-		break;
+-	case 2:
+-		trap_Cvar_SetValue( "r_colorbits", 32 );
+-		trap_Cvar_SetValue( "r_depthbits", 24 );
+-		trap_Cvar_SetValue( "r_stencilbits", 8 );
+-		break;
+-	}
+ 	trap_Cvar_SetValue( "r_vertexLight", s_graphicsoptions.lighting.curvalue );
+ 
+ 	if ( s_graphicsoptions.geometry.curvalue == 2 )
+@@ -883,7 +865,7 @@
+ 	}
+ 	s_graphicsoptions.ratio.curvalue =
+ 		resToRatio[ s_graphicsoptions.mode.curvalue ];
+-	s_graphicsoptions.fs.curvalue = trap_Cvar_VariableValue("r_fullscreen");
++	s_graphicsoptions.fs.curvalue = 1;
+ 	s_graphicsoptions.allow_extensions.curvalue = trap_Cvar_VariableValue("r_allowExtensions");
+ 	s_graphicsoptions.tq.curvalue = 3-trap_Cvar_VariableValue( "r_picmip");
+ 	if ( s_graphicsoptions.tq.curvalue < 0 )
+@@ -969,7 +951,6 @@
+ 	static const char *s_driver_names[] =
+ 	{
+ 		"Default",
+-		"Voodoo",
+ 		NULL
+ 	};
+ 
+@@ -1163,15 +1144,6 @@
+ 	s_graphicsoptions.colordepth.itemnames        = colordepth_names;
+ 	y += BIGCHAR_HEIGHT+2;
+ 
+-	// references/modifies "r_fullscreen"
+-	s_graphicsoptions.fs.generic.type     = MTYPE_SPINCONTROL;
+-	s_graphicsoptions.fs.generic.name	  = "Fullscreen:";
+-	s_graphicsoptions.fs.generic.flags	  = QMF_PULSEIFFOCUS|QMF_SMALLFONT;
+-	s_graphicsoptions.fs.generic.x	      = 400;
+-	s_graphicsoptions.fs.generic.y	      = y;
+-	s_graphicsoptions.fs.itemnames	      = enabled_names;
+-	y += BIGCHAR_HEIGHT+2;
+-
+ 	// references/modifies "r_vertexLight"
+ 	s_graphicsoptions.lighting.generic.type  = MTYPE_SPINCONTROL;
+ 	s_graphicsoptions.lighting.generic.name	 = "Lighting:";
+@@ -1264,12 +1236,9 @@
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.allow_extensions );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.ratio );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.mode );
+-	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.colordepth );
+-	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.fs );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.lighting );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.geometry );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.tq );
+-	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.texturebits );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.filter );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.driverinfo );
+ 

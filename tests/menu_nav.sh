@@ -62,6 +62,37 @@ run ingame game 400 quit "250:start 254:- 270:lup 274:- 290:a 294:- 310:lleft 31
 # selects instead of going back and the D-pad script does not quit.
 HEADLESS_OPTIONS=vitaquakeiii_menu_nav=disabled run optoff menu 260 stay "$dpad"
 
+# The core's own menus (its embedded q3_ui, used for baseq3; OpenArena's
+# art stands in for Quake III's): left and right go across the single
+# player level pictures. Up seven times reaches the third picture (the
+# player's icon is skipped), left or right moves to the second or fourth,
+# A picks it, down to FIGHT, A and A again start that level. Before, left
+# and right did nothing there and the third one started.
+mkdir -p "$out/q3/baseq3"
+for p in "$data"/*.pk3; do ln -sf "$p" "$out/q3/baseq3/"; done
+ln -sf "$vm" "$out/q3/baseq3/zzz-vm.pk3"
+# level <name> <left|right> <downs to FIGHT> <map it must start>
+level() {
+	pad="80:a 84:-"; t=160
+	for k in 1 2 3 4 5 6 7; do pad="$pad $t:up $((t + 4)):-"; t=$((t + 12)); done
+	pad="$pad $t:$2 $((t + 4)):-"; t=$((t + 12))
+	pad="$pad $t:a $((t + 4)):-"; t=$((t + 20))
+	k=0
+	while [ $k -lt $3 ]; do pad="$pad $t:down $((t + 4)):-"; t=$((t + 12)); k=$((k + 1)); done
+	pad="$pad $t:a $((t + 4)):- $((t + 60)):a $((t + 64)):-"
+	rm -f "$out/q3/baseq3/q3config.cfg"
+	HEADLESS_VERBOSE=1 HEADLESS_PAD="$pad" $harness "$core" \
+		"$out/q3/baseq3/pak0.pk3" $((t + 400)) "$out/$1_" > "$out/$1.log" 2>&1 \
+		|| { tail -5 "$out/$1.log"; echo "FAIL $1: the run failed"; exit 1; }
+	if ! grep -q "Server: $4\$" "$out/$1.log"; then
+		grep "Server: " "$out/$1.log" | tail -1
+		echo "FAIL $1: wanted $4"
+		exit 1
+	fi
+}
+level across_left left 7 oa_minia
+level across_right right 5 slimefac
+
 # The pad's held keys and repeat counts are game state: a savestate taken
 # mid-repeat must replay the same frames, and run-ahead (save, run unseen,
 # load, run) must end where a plain run does.

@@ -63,3 +63,4 @@ tests/gl1_draw_test
 tests/zone_state_test
 tests/vm_call_test
 tests/jpeg_test
+tests/huffman_test
