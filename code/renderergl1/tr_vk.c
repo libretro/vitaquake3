@@ -216,6 +216,13 @@ static struct
 	VkDescriptorSet           boundTex;
 	VkDescriptorSet           boundSampler;
 
+	/* where tess.indexes went in this batch's ring, so that the stages,
+	 * fog and debug passes over it share one copy */
+	unsigned                  batch;
+	unsigned                  indexBatch;
+	int                       indexCount;
+	VkDeviceSize              indexOffset;
+
 	/* this draw's arrays: ring offsets, or the world VBO */
 	VkBuffer                  vertexBuffers[3];
 	VkDeviceSize              vertexOffsets[3];
@@ -1654,6 +1661,7 @@ static void VKR_BeginFrame( void )
 			VKR_MakeRing( &s->ring, VKR_RING_SIZE );
 	}
 	s->ring.used = 0;
+	vkr.batch++;
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
 	memset( &begin, 0, sizeof( begin ) );
@@ -1748,6 +1756,10 @@ void VKR_ArrayXyz( const float *xyz, int stride, int count )
 
 	if ( !VKR_Ready() || count <= 0 )
 		return;
+	/* the stage iterators start here, after deforms and the sky have
+	 * rebuilt tess: its indexes are copied afresh */
+	if ( xyz == tess.xyz[0] )
+		vkr.batch++;
 	dst = (float *)VKR_RingAlloc( (VkDeviceSize)count * 16, &offset );
 	if ( !dst )
 		return;
@@ -1965,6 +1977,11 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	return qtrue;
 }
 
+void VKR_NewBatch( void )
+{
+	vkr.batch++;
+}
+
 static void VKR_DrawIndexed( const uint32_t *indexes, int numIndexes, qboolean lines )
 {
 	VkDeviceSize offset;
@@ -1972,10 +1989,21 @@ static void VKR_DrawIndexed( const uint32_t *indexes, int numIndexes, qboolean l
 
 	if ( !VKR_Ready() || numIndexes <= 0 || !vkr.vertexBuffers[0] )
 		return;
-	dst = (uint32_t *)VKR_RingAlloc( (VkDeviceSize)numIndexes * 4, &offset );
-	if ( !dst )
-		return;
-	memcpy( dst, indexes, (size_t)numIndexes * 4 );
+	if ( indexes == tess.indexes && vkr.indexBatch == vkr.batch && vkr.indexCount == numIndexes )
+		offset = vkr.indexOffset;
+	else
+	{
+		dst = (uint32_t *)VKR_RingAlloc( (VkDeviceSize)numIndexes * 4, &offset );
+		if ( !dst )
+			return;
+		memcpy( dst, indexes, (size_t)numIndexes * 4 );
+		if ( indexes == tess.indexes )
+		{
+			vkr.indexBatch  = vkr.batch;
+			vkr.indexCount  = numIndexes;
+			vkr.indexOffset = offset;
+		}
+	}
 	if ( !VKR_PrepareDraw( lines ) )
 		return;
 	vkCmdBindIndexBuffer( vkr.slot->cmd, vkr.slot->ring.buffer, offset, VK_INDEX_TYPE_UINT32 );

@@ -88,6 +88,8 @@ void     VKR_ArrayTexCoordConst( int count );
  * worldVert_t, colours from it or, with constColor, that one colour. */
 void     VKR_ArrayWorld( int tcOffset, const byte *constColor );
 
+/* tess has new contents: what was copied of its indexes is stale */
+void     VKR_NewBatch( void );
 void     VKR_DrawElements( int numIndexes, const glIndex_t *indexes );
 void     VKR_DrawStrip( int numIndexes, const glIndex_t *indexes );
 void     VKR_DrawFan( int numVertexes );
