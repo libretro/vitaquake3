@@ -179,6 +179,10 @@ enum
 	VMINT_OP_CONST_LEI,
 	VMINT_OP_CONST_GTI,
 	VMINT_OP_CONST_GEI,
+	VMINT_OP_LOCAL_COPY4,		/* LOCAL a, LOCAL b, LOAD4, STORE4 */
+	VMINT_OP_LOCAL_LOAD4_ARG,	/* LOCAL n, LOAD4, ARG k */
+	VMINT_OP_STORE4_LOCAL,		/* STORE4, LOCAL n */
+	VMINT_OP_STORE4_LOCAL_LOAD4,	/* STORE4, LOCAL n, LOAD4 */
 	VMINT_OP_COUNT
 };
 
@@ -193,12 +197,19 @@ static void VM_FuseInstructions( vm_t *vm, int count )
 		if ( (unsigned)code[at[i]] > OP_CVFI )
 			code[at[i]] = OP_IGNORE;
 
+	/* each looks only at instructions after it, which are not fused yet */
 	for ( i = 0; i + 1 < count; i++ )
 	{
 		int op = code[at[i]], next = code[at[i + 1]];
+		int next2 = i + 2 < count ? code[at[i + 2]] : -1;
+		int next3 = i + 3 < count ? code[at[i + 3]] : -1;
 
 		if ( op == OP_LOCAL && next == OP_LOAD4 )
-			code[at[i]] = VMINT_OP_LOCAL_LOAD4;
+			code[at[i]] = next2 == OP_ARG ? VMINT_OP_LOCAL_LOAD4_ARG : VMINT_OP_LOCAL_LOAD4;
+		else if ( op == OP_LOCAL && next == OP_LOCAL && next2 == OP_LOAD4 && next3 == OP_STORE4 )
+			code[at[i]] = VMINT_OP_LOCAL_COPY4;
+		else if ( op == OP_STORE4 && next == OP_LOCAL )
+			code[at[i]] = next2 == OP_LOAD4 ? VMINT_OP_STORE4_LOCAL_LOAD4 : VMINT_OP_STORE4_LOCAL;
 		else if ( op != OP_CONST )
 			continue;
 		else if ( next == OP_LOAD4 )
@@ -525,7 +536,11 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 			[VMINT_OP_CONST_LTI]         = &&vmint_VMINT_OP_CONST_LTI,
 			[VMINT_OP_CONST_LEI]         = &&vmint_VMINT_OP_CONST_LEI,
 			[VMINT_OP_CONST_GTI]         = &&vmint_VMINT_OP_CONST_GTI,
-			[VMINT_OP_CONST_GEI]         = &&vmint_VMINT_OP_CONST_GEI
+			[VMINT_OP_CONST_GEI]         = &&vmint_VMINT_OP_CONST_GEI,
+			[VMINT_OP_LOCAL_COPY4]       = &&vmint_VMINT_OP_LOCAL_COPY4,
+			[VMINT_OP_LOCAL_LOAD4_ARG]   = &&vmint_VMINT_OP_LOCAL_LOAD4_ARG,
+			[VMINT_OP_STORE4_LOCAL]      = &&vmint_VMINT_OP_STORE4_LOCAL,
+			[VMINT_OP_STORE4_LOCAL_LOAD4] = &&vmint_VMINT_OP_STORE4_LOCAL_LOAD4
 		};
 #endif
 
@@ -997,6 +1012,36 @@ vmint_ignore:
 		VMINT_CASE(VMINT_OP_CONST_GEI):
 			VMINT_CONST_BRANCH( r0 >= v1 );
 #undef VMINT_CONST_BRANCH
+
+		VMINT_CASE(VMINT_OP_LOCAL_COPY4):
+			/* a's address and b's value are left above the top */
+			v1 = *(int *) &image[ ( codeImage[ programCounter + 2 ] + programStack ) & dataMask ];
+			opStack[(uint8_t) (opStackOfs + 1)] = r2 + programStack;
+			opStack[(uint8_t) (opStackOfs + 2)] = v1;
+			*(int *) &image[ ( r2 + programStack ) & dataMask ] = v1;
+			programCounter += 5;
+			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_LOCAL_LOAD4_ARG):
+			v1 = *(int *) &image[ ( r2 + programStack ) & dataMask ];
+			opStack[(uint8_t) (opStackOfs + 1)] = v1;
+			*(int *) &image[ ( codeImage[ programCounter + 3 ] + programStack ) & dataMask ] = v1;
+			programCounter += 4;
+			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_STORE4_LOCAL):
+			*(int *) &image[ r1 & dataMask ] = r0;
+			opStackOfs--;
+			r0 = opStack[opStackOfs] = codeImage[ programCounter + 1 ] + programStack;
+			r1 = opStack[(uint8_t) (opStackOfs - 1)];
+			programCounter += 2;
+			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_STORE4_LOCAL_LOAD4):
+			*(int *) &image[ r1 & dataMask ] = r0;
+			opStackOfs--;
+			r0 = opStack[opStackOfs] =
+				*(int *) &image[ ( codeImage[ programCounter + 1 ] + programStack ) & dataMask ];
+			r1 = opStack[(uint8_t) (opStackOfs - 1)];
+			programCounter += 3;
+			VMINT_NEXT2;
 
 		/* QVM integers wrap: do the arithmetic unsigned, since signed
 		 * overflow is undefined in C. Division by zero gives 0 instead of
