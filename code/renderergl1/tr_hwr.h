@@ -344,6 +344,13 @@ void     D3D12R_ContextDestroyed( void );
 const hwr_backend_t *D3D12R_Init( int width, int height );
 #endif
 
+#ifdef HAVE_DEKO3D
+struct retro_hw_render_interface_deko3d;
+void     DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface );
+qboolean DKR_HaveInterface( void );
+void     DKR_ContextDestroyed( void );
+const hwr_backend_t *DKR_Init( int width, int height );
+#endif
 
 #endif /* HAVE_HWR */
 

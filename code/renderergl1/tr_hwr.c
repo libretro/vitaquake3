@@ -966,6 +966,10 @@ qboolean HWR_HaveInterface( void )
 	if ( D3D12R_HaveInterface() )
 		return qtrue;
 #endif
+#ifdef HAVE_DEKO3D
+	if ( DKR_HaveInterface() )
+		return qtrue;
+#endif
 	return qfalse;
 }
 
@@ -987,6 +991,10 @@ qboolean HWR_Init( int width, int height )
 #ifdef HAVE_D3D12
 	if ( !b && D3D12R_HaveInterface() )
 		b = D3D12R_Init( width, height );
+#endif
+#ifdef HAVE_DEKO3D
+	if ( !b && DKR_HaveInterface() )
+		b = DKR_Init( width, height );
 #endif
 	if ( !b )
 		return qfalse;

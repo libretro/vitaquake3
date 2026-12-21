@@ -59,6 +59,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #ifdef HAVE_D3D12
          { "d3d12",  "Direct3D 12" },
 #endif
+#ifdef HAVE_DEKO3D
+         { "deko3d", "deko3d" },
+#endif
          { NULL, NULL },
       },
       "auto"

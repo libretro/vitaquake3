@@ -75,6 +75,12 @@ void D3D12R_ContextDestroyed( void );
 
 static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiation;
 #endif
+#ifdef HAVE_DEKO3D
+#include <libretro_deko3d.h>
+
+void DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface );
+void DKR_ContextDestroyed( void );
+#endif
 
 #define SAMPLE_RATE_DEFAULT	48000
 /* One-frame linear output buffer, in stereo sample-pairs. Sized for the
@@ -745,6 +751,36 @@ static void d3d12_negotiate(void)
 }
 #endif /* HAVE_D3D12 */
 
+#ifdef HAVE_DEKO3D
+static void dk_context_reset(void)
+{
+	const struct retro_hw_render_interface_deko3d *dk = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&dk) || !dk)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no deko3d interface.\n");
+		return;
+	}
+	if (dk->interface_type != RETRO_HW_RENDER_INTERFACE_DEKO3D ||
+		dk->interface_version != RETRO_HW_RENDER_INTERFACE_DEKO3D_VERSION)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's deko3d interface is version %u, not %u.\n",
+			dk->interface_version, RETRO_HW_RENDER_INTERFACE_DEKO3D_VERSION);
+		return;
+	}
+	DKR_SetInterface(dk);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+static void dk_context_destroy(void)
+{
+	DKR_ContextDestroyed();
+	context_needs_reinit = true;
+}
+#endif /* HAVE_DEKO3D */
 
 #ifdef HAVE_HWR
 /* The Renderer core option: the context it names, RETRO_HW_CONTEXT_OPENGL
@@ -771,6 +807,10 @@ static enum retro_hw_context_type renderer_option(void)
 	if (!strcmp(var.value, "d3d12"))
 		return RETRO_HW_CONTEXT_D3D12;
 #endif
+#ifdef HAVE_DEKO3D
+	if (!strcmp(var.value, "deko3d"))
+		return RETRO_HW_CONTEXT_DEKO3D;
+#endif
 	return RETRO_HW_CONTEXT_NONE;
 }
 
@@ -781,6 +821,7 @@ static const char *context_name(enum retro_hw_context_type type)
 	case RETRO_HW_CONTEXT_VULKAN: return "Vulkan";
 	case RETRO_HW_CONTEXT_D3D11:  return "Direct3D 11";
 	case RETRO_HW_CONTEXT_D3D12:  return "Direct3D 12";
+	case RETRO_HW_CONTEXT_DEKO3D: return "deko3d";
 	default:                      return "?";
 	}
 }
@@ -815,6 +856,14 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 		hwr_hw_render.context_destroy = d3d12_context_destroy;
 		break;
 #endif
+#ifdef HAVE_DEKO3D
+	case RETRO_HW_CONTEXT_DEKO3D:
+		/* drawn with the device's origin lower left, as GL's */
+		hwr_hw_render.bottom_left_origin = true;
+		hwr_hw_render.context_reset      = dk_context_reset;
+		hwr_hw_render.context_destroy    = dk_context_destroy;
+		break;
+#endif
 	default:
 		return false;
 	}
@@ -840,6 +889,9 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 
 /* The contexts this build can draw with other than OpenGL */
 static const enum retro_hw_context_type hwr_contexts[] = {
+#ifdef HAVE_DEKO3D
+	RETRO_HW_CONTEXT_DEKO3D,
+#endif
 #ifdef HAVE_D3D11
 	RETRO_HW_CONTEXT_D3D11,
 #endif

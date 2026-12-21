@@ -148,6 +148,7 @@ else ifeq ($(platform), libnx)
     CFLAGS	+= -march=armv8-a -mtune=cortex-a57 -mtp=soft -mcpu=cortex-a57+crc+fp+simd
     CXXFLAGS := $(ASFLAGS) $(CFLAGS) -std=gnu++11
     STATIC_LINKING = 1
+    HAVE_DEKO3D ?= 1
 # Nintendo Switch 2 (libounce)
 else ifeq ($(platform), libounce)
    include $(DEVKITPRO)/libounce/switch2_rules

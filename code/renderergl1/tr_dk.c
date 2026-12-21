@@ -1,0 +1,1200 @@
+/*
+===========================================================================
+deko3d backend of renderergl1 (Nintendo Switch). See tr_hwr.h.
+
+The frontend owns the device; the core draws on a queue of its own. Per
+frontend sync index (a "slot") there is a colour image, a command buffer
+and its memory, and two rings - vertexes and indexes - in CPU-cached memory
+the GPU reads straight from, flushed from the CPU's cache once a frame as
+it is submitted. The frame is handed over with set_image and the slot's
+fence: nothing is copied and nothing waits.
+
+deko3d has no pipeline objects: state is bound as it changes, so nothing
+is ever compiled mid-game. GL's alpha test is the hardware's own. Image
+and sampler descriptors are in memory the GPU reads, every image's at its
+texnum, so a draw names its texture by a handle. Mip chains are made on the
+GPU by blits, as glGenerateMipmap makes them.
+
+The frontend's device is assumed to be made as RetroArch's deko3d driver
+makes it: depth 0..1 and the origin lower left, as GL's. The frame is
+then bottom-up, which the core says with bottom_left_origin.
+
+This file is part of Quake III Arena source code, under the GNU General
+Public License, version 2 or later.
+===========================================================================
+*/
+
+#include "tr_local.h"
+
+#ifdef HAVE_DEKO3D
+
+#include <libretro.h>
+#include <libretro_deko3d.h>
+
+#include "tr_dk_dksh.h"
+
+#define DKR_MAX_SLOTS          8
+#define DKR_RING_SIZE          ( 16u << 20 )
+#define DKR_INDEX_RING_SIZE    ( 4u << 20 )
+#define DKR_CMD_SIZE           ( 1u << 20 )
+#define DKR_STAGING_SIZE       ( 16u << 20 )
+#define DKR_IMAGE_BLOCK_SIZE   ( 32u << 20 )
+#define DKR_MAX_IMAGE_BLOCKS   32
+#define DKR_MAX_DEFERRED       64
+#define DKR_IMAGE_DESCRIPTORS  ( HWR_MAX_IMAGES + DKR_MAX_DEFERRED )
+
+#define DKR_ALIGN( x, a )      ( ( (x) + (a) - 1 ) & ~(uint32_t)( (a) - 1 ) )
+
+typedef struct
+{
+	DkMemBlock      block;
+	DkGpuAddr       address;
+	hwr_ring_t      r;
+} dkr_ring_t;
+
+typedef struct
+{
+	DkMemBlock      colorMemory;
+	DkImage         color;
+	DkMemBlock      cmdMemory;
+	DkCmdBuf        cmd;
+	DkFence         fence;
+	qboolean        fenceValid;
+	dkr_ring_t      vring;
+	dkr_ring_t      iring;
+} dkr_slot_t;
+
+typedef struct
+{
+	DkImage         image;
+	qboolean        valid;
+	int             width, height;
+	int             levels;
+	int             components;
+	qboolean        mipmap;
+	DkMemBlock      ownMemory;      /* an image made again has its own */
+} dkr_image_t;
+
+typedef struct
+{
+	DkMemBlock      block;
+	uint32_t        used;
+} dkr_image_block_t;
+
+typedef struct
+{
+	unsigned        frame;
+	DkMemBlock      memory;
+} dkr_deferred_t;
+
+typedef struct
+{
+	float mvp[16];
+	float tcScale[4];
+} dkr_constants_t;
+
+static struct
+{
+	const struct retro_hw_render_interface_deko3d *di;
+	DkDevice                  device;
+	DkQueue                   queue;
+
+	int                       width, height;
+	dkr_slot_t                slots[DKR_MAX_SLOTS];
+	uint32_t                  slotMask;
+	dkr_slot_t               *slot;
+	qboolean                  recording;
+	unsigned                  frameCount;
+
+	DkMemBlock                depthMemory;
+	DkImage                   depth;
+
+	DkMemBlock                codeMemory;
+	DkShader                  shaders[2];
+	DkMemBlock                dataMemory;      /* constants, descriptors */
+	DkGpuAddr                 uboAddress;
+	DkImageDescriptor        *imageDescriptors;
+	DkGpuAddr                 imageDescriptorAddress;
+	DkSamplerDescriptor      *samplerDescriptors;
+	DkGpuAddr                 samplerDescriptorAddress;
+	qboolean                  descriptorsChanged;
+
+	dkr_image_t               images[HWR_MAX_IMAGES];
+	dkr_image_block_t         imageBlocks[DKR_MAX_IMAGE_BLOCKS];
+	unsigned                  numImageBlocks;
+	dkr_deferred_t            deferred[DKR_MAX_DEFERRED];
+	unsigned                  numDeferred;
+
+	/* uploads: staging memory, copied from by the frame that follows */
+	DkMemBlock                stagingMemory;
+	byte                     *staging;
+	uint32_t                  stagingUsed;
+	DkMemBlock                uploadCmdMemory;
+	DkCmdBuf                  uploadCmd;
+	qboolean                  uploadOpen;
+	DkFence                   uploadFence;
+	qboolean                  uploadFenceValid;
+
+	DkMemBlock                worldVbo;
+	uint32_t                  worldVboSize;
+
+	/* what the command buffer has bound */
+	DkResHandle               boundTexture;
+	uint32_t                  boundKey;
+	qboolean                  boundKeyValid;
+	DkBufExtents              boundBuffers[3];
+	uint32_t                  boundStrides[3];
+} dk;
+
+/*
+===============================================================================
+memory
+===============================================================================
+*/
+
+static DkMemBlock DKR_MakeBlock( uint32_t size, uint32_t flags )
+{
+	DkMemBlockMaker maker;
+
+	dkMemBlockMakerDefaults( &maker, dk.device, DKR_ALIGN( size, DK_MEMBLOCK_ALIGNMENT ) );
+	maker.flags = flags;
+	return dkMemBlockCreate( &maker );
+}
+
+/* Room for an image in one of the big image blocks */
+static qboolean DKR_ImageAlloc( uint32_t size, uint32_t align, DkMemBlock *block, uint32_t *offset )
+{
+	unsigned i;
+
+	for ( i = 0; i < dk.numImageBlocks; i++ )
+	{
+		dkr_image_block_t *b = &dk.imageBlocks[i];
+		uint32_t at = DKR_ALIGN( b->used, align );
+
+		if ( at + size <= DKR_IMAGE_BLOCK_SIZE )
+		{
+			b->used = at + size;
+			*block  = b->block;
+			*offset = at;
+			return qtrue;
+		}
+	}
+	if ( dk.numImageBlocks == DKR_MAX_IMAGE_BLOCKS || size > DKR_IMAGE_BLOCK_SIZE )
+		return qfalse;
+	dk.imageBlocks[i].block = DKR_MakeBlock( DKR_IMAGE_BLOCK_SIZE, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
+	if ( !dk.imageBlocks[i].block )
+		return qfalse;
+	dk.imageBlocks[i].used = size;
+	dk.numImageBlocks++;
+	*block  = dk.imageBlocks[i].block;
+	*offset = 0;
+	return qtrue;
+}
+
+/*
+===============================================================================
+uploads
+===============================================================================
+*/
+
+static void DKR_UploadBegin( void )
+{
+	if ( dk.uploadOpen )
+		return;
+	/* the last upload commands have run: their memory is free */
+	if ( dk.uploadFenceValid )
+		dkFenceWait( &dk.uploadFence, -1 );
+	dk.uploadFenceValid = qfalse;
+	dkCmdBufClear( dk.uploadCmd );
+	dkCmdBufAddMemory( dk.uploadCmd, dk.uploadCmdMemory, 0, DKR_CMD_SIZE );
+	/* after what the frames before it read */
+	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, 0 );
+	dk.stagingUsed = 0;
+	dk.uploadOpen  = qtrue;
+}
+
+/* Hands the uploads to the queue, ahead of anything submitted after. */
+static void DKR_FlushUploads( void )
+{
+	if ( !dk.uploadOpen )
+		return;
+	dkQueueSubmitCommands( dk.queue, dkCmdBufFinishList( dk.uploadCmd ) );
+	dkQueueSignalFence( dk.queue, &dk.uploadFence, true );
+	dk.uploadFenceValid = qtrue;
+	dk.uploadOpen = qfalse;
+}
+
+static byte *DKR_StagingAlloc( uint32_t size, DkGpuAddr *address )
+{
+	uint32_t at;
+
+	if ( size > DKR_STAGING_SIZE )
+		return NULL;
+	DKR_UploadBegin();
+	at = DKR_ALIGN( dk.stagingUsed, 256 );
+	if ( at + size > DKR_STAGING_SIZE )
+	{
+		/* full: what was recorded runs first (loading only) */
+		DKR_FlushUploads();
+		DKR_UploadBegin();
+		at = 0;
+	}
+	dk.stagingUsed = at + size;
+	*address = dkMemBlockGetGpuAddr( dk.stagingMemory ) + at;
+	return dk.staging + at;
+}
+
+/*
+===============================================================================
+images
+===============================================================================
+*/
+
+static void DKR_Defer( DkMemBlock memory )
+{
+	dkr_deferred_t *d;
+
+	if ( !memory )
+		return;
+	if ( dk.numDeferred == DKR_MAX_DEFERRED )
+	{
+		/* never at the rates images are remade; better a stall than a leak */
+		DKR_FlushUploads();
+		dkQueueWaitIdle( dk.queue );
+		while ( dk.numDeferred )
+			dkMemBlockDestroy( dk.deferred[--dk.numDeferred].memory );
+	}
+	d = &dk.deferred[dk.numDeferred++];
+	d->frame  = dk.frameCount + DKR_MAX_SLOTS + 1;
+	d->memory = memory;
+}
+
+static void DKR_RunDeferred( void )
+{
+	unsigned i = 0;
+
+	while ( i < dk.numDeferred )
+	{
+		if ( (int)( dk.frameCount - dk.deferred[i].frame ) < 0 )
+		{
+			i++;
+			continue;
+		}
+		dkMemBlockDestroy( dk.deferred[i].memory );
+		dk.deferred[i] = dk.deferred[--dk.numDeferred];
+	}
+}
+
+static void DKR_WriteDescriptor( int texnum )
+{
+	dkr_image_t *img = &dk.images[texnum];
+	DkImageView view;
+
+	dkImageViewDefaults( &view, &img->image );
+	/* GL_RGB reads alpha as 1, GL_LUMINANCE also spreads red */
+	if ( img->components == 1 )
+		view.swizzle[1] = view.swizzle[2] = DkImageSwizzle_Red;
+	if ( img->components != 4 )
+		view.swizzle[3] = DkImageSwizzle_One;
+	dkImageDescriptorInitialize( &dk.imageDescriptors[texnum], &view, false, false );
+	/* the GPU's descriptor cache forgets it before the next draw */
+	if ( dk.recording )
+		dkCmdBufBarrier( dk.slot->cmd, DkBarrier_None, DkInvalidateFlags_Descriptors );
+	else
+		dk.descriptorsChanged = qtrue;
+}
+
+static void DKR_FillImage( dkr_image_t *img, const byte *rgba )
+{
+	DkImageView view;
+	DkImageRect rect;
+	DkCopyBuf src;
+	DkGpuAddr address;
+	byte *dst;
+	uint32_t size = (uint32_t)img->width * img->height * 4;
+	int level, w, h;
+
+	dst = DKR_StagingAlloc( size, &address );
+	if ( !dst )
+		return;
+	memcpy( dst, rgba, size );
+	dkImageViewDefaults( &view, &img->image );
+	view.mipLevelOffset = 0;
+	view.mipLevelCount  = 1;
+	src.addr        = address;
+	src.rowLength   = 0;
+	src.imageHeight = 0;
+	memset( &rect, 0, sizeof( rect ) );
+	rect.width  = (uint32_t)img->width;
+	rect.height = (uint32_t)img->height;
+	rect.depth  = 1;
+	dkCmdBufCopyBufferToImage( dk.uploadCmd, &src, &view, &rect, 0 );
+
+	/* the chain, each level blitted from the one above */
+	w = img->width;
+	h = img->height;
+	for ( level = 1; level < img->levels; level++ )
+	{
+		DkImageView from, to;
+		DkImageRect fromRect, toRect;
+
+		dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+		dkImageViewDefaults( &from, &img->image );
+		from.mipLevelOffset = (uint8_t)( level - 1 );
+		from.mipLevelCount  = 1;
+		dkImageViewDefaults( &to, &img->image );
+		to.mipLevelOffset = (uint8_t)level;
+		to.mipLevelCount  = 1;
+		memset( &fromRect, 0, sizeof( fromRect ) );
+		fromRect.width  = (uint32_t)w;
+		fromRect.height = (uint32_t)h;
+		fromRect.depth  = 1;
+		w = w > 1 ? w >> 1 : 1;
+		h = h > 1 ? h >> 1 : 1;
+		memset( &toRect, 0, sizeof( toRect ) );
+		toRect.width  = (uint32_t)w;
+		toRect.height = (uint32_t)h;
+		toRect.depth  = 1;
+		dkCmdBufBlitImage( dk.uploadCmd, &from, &fromRect, &to, &toRect, DkBlitFlag_FilterLinear, 0 );
+	}
+	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+}
+
+static qboolean DKR_MakeImage( dkr_image_t *img, qboolean ownMemory )
+{
+	DkImageLayoutMaker maker;
+	DkImageLayout layout;
+	DkMemBlock block;
+	uint32_t size, align, offset = 0;
+
+	dkImageLayoutMakerDefaults( &maker, dk.device );
+	maker.flags         = DkImageFlags_Usage2DEngine;
+	maker.format        = DkImageFormat_RGBA8_Unorm;
+	maker.dimensions[0] = (uint32_t)img->width;
+	maker.dimensions[1] = (uint32_t)img->height;
+	maker.mipLevels     = (uint32_t)img->levels;
+	dkImageLayoutInitialize( &layout, &maker );
+	size  = (uint32_t)dkImageLayoutGetSize( &layout );
+	align = dkImageLayoutGetAlignment( &layout );
+	img->ownMemory = NULL;
+	if ( ownMemory )
+	{
+		/* an image made again is one that changes size, a cinematic's:
+		 * its memory is its own so that it can go */
+		img->ownMemory = DKR_MakeBlock( size, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
+		if ( !img->ownMemory )
+			return qfalse;
+		block = img->ownMemory;
+	}
+	else if ( !DKR_ImageAlloc( size, align, &block, &offset ) )
+	{
+		ri.Printf( PRINT_WARNING, "deko3d: out of image memory\n" );
+		return qfalse;
+	}
+	dkImageInitialize( &img->image, &layout, block, offset );
+	img->valid = qtrue;
+	return qtrue;
+}
+
+static void DKR_UploadImage( int texnum, const byte *rgba, int width, int height,
+		qboolean mipmap, int components )
+{
+	dkr_image_t *img = &dk.images[texnum];
+	qboolean remade;
+	int levels = 1;
+
+	if ( mipmap )
+	{
+		int m = width > height ? width : height;
+		while ( m > 1 )
+		{
+			m >>= 1;
+			levels++;
+		}
+	}
+	remade = img->valid;
+	if ( remade && img->width == width && img->height == height && img->levels == levels &&
+		img->components == components )
+	{
+		DKR_FillImage( img, rgba );
+		return;
+	}
+	if ( remade )
+		DKR_Defer( img->ownMemory );
+	img->width      = width;
+	img->height     = height;
+	img->levels     = levels;
+	img->components = components;
+	img->mipmap     = mipmap;
+	if ( !DKR_MakeImage( img, remade ) )
+	{
+		memset( img, 0, sizeof( *img ) );
+		return;
+	}
+	DKR_WriteDescriptor( texnum );
+	DKR_FillImage( img, rgba );
+}
+
+static void DKR_UpdateImage( int texnum, const byte *rgba, int width, int height )
+{
+	dkr_image_t *img = &dk.images[texnum];
+
+	if ( !img->valid || img->width != width || img->height != height )
+	{
+		DKR_UploadImage( texnum, rgba, width, height, qfalse, img->components ? img->components : 4 );
+		return;
+	}
+	DKR_FillImage( img, rgba );
+}
+
+static void DKR_FreeImages( void )
+{
+	unsigned i;
+
+	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
+		if ( dk.images[i].ownMemory )
+			dkMemBlockDestroy( dk.images[i].ownMemory );
+	memset( dk.images, 0, sizeof( dk.images ) );
+	while ( dk.numDeferred )
+		dkMemBlockDestroy( dk.deferred[--dk.numDeferred].memory );
+	for ( i = 0; i < dk.numImageBlocks; i++ )
+		dkMemBlockDestroy( dk.imageBlocks[i].block );
+	dk.numImageBlocks = 0;
+}
+
+static void DKR_DestroyImages( void )
+{
+	DKR_FlushUploads();
+	dkQueueWaitIdle( dk.queue );
+	DKR_FreeImages();
+	dk.boundTexture = ~(DkResHandle)0;
+}
+
+/*
+===============================================================================
+world VBO
+===============================================================================
+*/
+
+static void DKR_DestroyWorldVbo( void )
+{
+	if ( !dk.worldVbo )
+		return;
+	/* only at a map change or shutdown, the frame dropped first */
+	DKR_FlushUploads();
+	dkQueueWaitIdle( dk.queue );
+	dkMemBlockDestroy( dk.worldVbo );
+	dk.worldVbo = NULL;
+}
+
+static qboolean DKR_CreateWorldVbo( const void *data, int size )
+{
+	DKR_DestroyWorldVbo();
+	/* written once by the CPU, read from then on by the GPU only */
+	dk.worldVbo = DKR_MakeBlock( (uint32_t)size, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	if ( !dk.worldVbo )
+		return qfalse;
+	memcpy( dkMemBlockGetCpuAddr( dk.worldVbo ), data, (size_t)size );
+	dk.worldVboSize = (uint32_t)size;
+	return qtrue;
+}
+
+static qboolean DKR_HaveWorldVbo( void )
+{
+	return dk.worldVbo != NULL;
+}
+
+/*
+===============================================================================
+frames
+===============================================================================
+*/
+
+static qboolean DKR_MakeRing( dkr_ring_t *ring, uint32_t size )
+{
+	/* cached: the stages compute their colours and texture coordinates in
+	 * it and read them back as they go; flushed at submit */
+	ring->block = DKR_MakeBlock( size, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached );
+	if ( !ring->block )
+	{
+		HWR_RingReset( &ring->r, NULL, 0 );
+		return qfalse;
+	}
+	ring->address = dkMemBlockGetGpuAddr( ring->block );
+	HWR_RingReset( &ring->r, (byte *)dkMemBlockGetCpuAddr( ring->block ), size );
+	return qtrue;
+}
+
+static void DKR_FreeRing( dkr_ring_t *ring )
+{
+	if ( ring->block )
+		dkMemBlockDestroy( ring->block );
+	memset( ring, 0, sizeof( *ring ) );
+}
+
+static void DKR_RenewRing( dkr_ring_t *ring, uint32_t initial )
+{
+	if ( ring->r.overflowed )
+	{
+		uint32_t size = (uint32_t)ring->r.size * 2;
+
+		DKR_FreeRing( ring );
+		if ( !DKR_MakeRing( ring, size ) )
+			DKR_MakeRing( ring, initial );
+	}
+	HWR_RingReset( &ring->r, ring->r.mapped, ring->r.size );
+}
+
+static void DKR_DestroySlots( void )
+{
+	unsigned i;
+
+	for ( i = 0; i < DKR_MAX_SLOTS; i++ )
+	{
+		dkr_slot_t *s = &dk.slots[i];
+
+		if ( s->cmd )
+			dkCmdBufDestroy( s->cmd );
+		if ( s->cmdMemory )
+			dkMemBlockDestroy( s->cmdMemory );
+		if ( s->colorMemory )
+			dkMemBlockDestroy( s->colorMemory );
+		DKR_FreeRing( &s->vring );
+		DKR_FreeRing( &s->iring );
+	}
+	memset( dk.slots, 0, sizeof( dk.slots ) );
+	dk.slot     = NULL;
+	dk.slotMask = 0;
+}
+
+static qboolean DKR_MakeSlots( uint32_t mask )
+{
+	DkImageLayoutMaker maker;
+	DkImageLayout layout;
+	DkCmdBufMaker cmdMaker;
+	unsigned i;
+
+	dkImageLayoutMakerDefaults( &maker, dk.device );
+	maker.flags         = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine | DkImageFlags_HwCompression;
+	maker.format        = DkImageFormat_RGBA8_Unorm;
+	maker.dimensions[0] = (uint32_t)dk.width;
+	maker.dimensions[1] = (uint32_t)dk.height;
+	dkImageLayoutInitialize( &layout, &maker );
+	for ( i = 0; i < DKR_MAX_SLOTS; i++ )
+	{
+		dkr_slot_t *s = &dk.slots[i];
+
+		if ( !( mask & ( 1u << i ) ) )
+			continue;
+		s->colorMemory = DKR_MakeBlock( (uint32_t)dkImageLayoutGetSize( &layout ),
+			DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
+		if ( !s->colorMemory )
+			return qfalse;
+		dkImageInitialize( &s->color, &layout, s->colorMemory, 0 );
+		s->cmdMemory = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+		dkCmdBufMakerDefaults( &cmdMaker, dk.device );
+		if ( !s->cmdMemory || !( s->cmd = dkCmdBufCreate( &cmdMaker ) ) )
+			return qfalse;
+		if ( !DKR_MakeRing( &s->vring, DKR_RING_SIZE ) || !DKR_MakeRing( &s->iring, DKR_INDEX_RING_SIZE ) )
+			return qfalse;
+	}
+	dk.slotMask = mask;
+	return qtrue;
+}
+
+static void DKR_BeginFrame( void )
+{
+	DkImageView colorView, depthView;
+	uint32_t index, mask;
+	dkr_slot_t *s;
+	DkShader const *shaders[2];
+	DkMultisampleState ms;
+
+	mask = dk.di->get_sync_index_mask( dk.di->handle );
+	if ( mask != dk.slotMask )
+	{
+		dkQueueWaitIdle( dk.queue );
+		DKR_DestroySlots();
+		if ( !DKR_MakeSlots( mask ) )
+		{
+			ri.Printf( PRINT_WARNING, "deko3d: making the frame resources failed\n" );
+			DKR_DestroySlots();
+			return;
+		}
+	}
+	index = dk.di->get_sync_index( dk.di->handle );
+	if ( index >= DKR_MAX_SLOTS || !dk.slots[index].cmd )
+		return;
+	s = &dk.slots[index];
+	/* the frontend is done with this slot's image, and the GPU with what
+	 * drew it: usually long since */
+	dk.di->wait_sync_index( dk.di->handle );
+	if ( s->fenceValid )
+		dkFenceWait( &s->fence, -1 );
+	dk.frameCount++;
+	DKR_RunDeferred();
+
+	DKR_RenewRing( &s->vring, DKR_RING_SIZE );
+	DKR_RenewRing( &s->iring, DKR_INDEX_RING_SIZE );
+	if ( !s->vring.block || !s->iring.block )
+		return;
+
+	dkCmdBufClear( s->cmd );
+	dkCmdBufAddMemory( s->cmd, s->cmdMemory, 0, DKR_CMD_SIZE );
+	if ( dk.descriptorsChanged )
+	{
+		dkCmdBufBarrier( s->cmd, DkBarrier_None, DkInvalidateFlags_Descriptors );
+		dk.descriptorsChanged = qfalse;
+	}
+	dkImageViewDefaults( &colorView, &s->color );
+	dkImageViewDefaults( &depthView, &dk.depth );
+	dkCmdBufBindRenderTarget( s->cmd, &colorView, &depthView );
+	{
+		DkViewport v = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+		DkScissor sc = { 0, 0, 0, 0 };
+
+		v.width   = (float)dk.width;
+		v.height  = (float)dk.height;
+		sc.width  = (uint32_t)dk.width;
+		sc.height = (uint32_t)dk.height;
+		dkCmdBufSetViewports( s->cmd, 0, &v, 1 );
+		dkCmdBufSetScissors( s->cmd, 0, &sc, 1 );
+	}
+	dkCmdBufClearColorFloat( s->cmd, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f );
+	dkCmdBufClearDepthStencil( s->cmd, true, 1.0f, 0xff, 0 );
+	shaders[0] = &dk.shaders[0];
+	shaders[1] = &dk.shaders[1];
+	dkCmdBufBindShaders( s->cmd, DkStageFlag_GraphicsMask, shaders, 2 );
+	dkCmdBufBindUniformBuffer( s->cmd, DkStage_Vertex, 0, dk.uboAddress, DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT ) );
+	dkCmdBufBindImageDescriptorSet( s->cmd, dk.imageDescriptorAddress, DKR_IMAGE_DESCRIPTORS );
+	dkCmdBufBindSamplerDescriptorSet( s->cmd, dk.samplerDescriptorAddress, HWR_SAMPLERS );
+	dkMultisampleStateDefaults( &ms );
+	dkCmdBufBindMultisampleState( s->cmd, &ms );
+	{
+		/* position, colour, texture coordinates: one buffer each */
+		DkVtxAttribState attribs[3];
+
+		memset( attribs, 0, sizeof( attribs ) );
+		attribs[0].bufferId = 0; attribs[0].size = DkVtxAttribSize_3x32; attribs[0].type = DkVtxAttribType_Float;
+		attribs[1].bufferId = 1; attribs[1].size = DkVtxAttribSize_4x8;  attribs[1].type = DkVtxAttribType_Unorm;
+		attribs[2].bufferId = 2; attribs[2].size = DkVtxAttribSize_2x32; attribs[2].type = DkVtxAttribType_Float;
+		dkCmdBufBindVtxAttribState( s->cmd, attribs, 3 );
+	}
+	/* every draw's indexes are in this one buffer */
+	dkCmdBufBindIdxBuffer( s->cmd, DkIdxFormat_Uint32, s->iring.address );
+
+	dk.slot          = s;
+	dk.recording     = qtrue;
+	dk.boundTexture  = ~(DkResHandle)0;
+	dk.boundKeyValid = qfalse;
+	memset( dk.boundBuffers, 0, sizeof( dk.boundBuffers ) );
+	memset( dk.boundStrides, 0xff, sizeof( dk.boundStrides ) );
+	hwr.vring     = &s->vring.r;
+	hwr.iring     = &s->iring.r;
+	hwr.frameOpen = qtrue;
+}
+
+static qboolean DKR_Present( void )
+{
+	struct retro_deko3d_image frame;
+	dkr_slot_t *s = dk.slot;
+
+	if ( !dk.recording )
+		return qfalse;
+	dk.recording = qfalse;
+	/* what the CPU wrote this frame, out of its cache for the GPU */
+	if ( s->vring.r.used )
+		dkMemBlockFlushCpuCache( s->vring.block, 0, (uint32_t)s->vring.r.used );
+	if ( s->iring.r.used )
+		dkMemBlockFlushCpuCache( s->iring.block, 0, (uint32_t)s->iring.r.used );
+	/* the textures it draws with go first */
+	DKR_FlushUploads();
+	dkQueueSubmitCommands( dk.queue, dkCmdBufFinishList( s->cmd ) );
+	dkQueueSignalFence( dk.queue, &s->fence, true );
+	s->fenceValid = qtrue;
+
+	frame.image        = &s->color;
+	frame.x            = 0;
+	frame.y            = 0;
+	frame.width        = (unsigned)dk.width;
+	frame.height       = (unsigned)dk.height;
+	frame.image_width  = (unsigned)dk.width;
+	frame.image_height = (unsigned)dk.height;
+	dk.di->set_image( dk.di->handle, &frame, &s->fence );
+	return qtrue;
+}
+
+/* A frame recorded and not handed over: its commands are dropped. */
+static void DKR_DiscardFrame( void )
+{
+	if ( !dk.recording )
+		return;
+	dkCmdBufClear( dk.slot->cmd );
+	dk.recording = qfalse;
+}
+
+/*
+===============================================================================
+drawing
+===============================================================================
+*/
+
+static const DkBlendFactor dkr_blendFactors[] = {
+	DkBlendFactor_Zero, DkBlendFactor_One,
+	DkBlendFactor_SrcColor, DkBlendFactor_InvSrcColor,
+	DkBlendFactor_DstColor, DkBlendFactor_InvDstColor,
+	DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha,
+	DkBlendFactor_DstAlpha, DkBlendFactor_InvDstAlpha,
+	DkBlendFactor_SrcAlphaSaturate
+};
+
+/* GL's clip space to the device's: depth 0..1; y up and the origin lower
+ * left as GL's, so nothing else changes */
+static const float dkr_clipCorrection[16] = {
+	1.0f, 0.0f, 0.0f, 0.0f,
+	0.0f, 1.0f, 0.0f, 0.0f,
+	0.0f, 0.0f, 0.5f, 0.0f,
+	0.0f, 0.0f, 0.5f, 1.0f
+};
+
+/* Binds the state a pipeline key stands for. */
+static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
+{
+	DkRasterizerState raster;
+	DkColorState color;
+	DkColorWriteState write;
+	DkBlendState blend;
+	DkDepthStencilState depth;
+	int cull = HWR_KEY_CULL( key );
+
+	dkRasterizerStateDefaults( &raster );
+	raster.cullMode = cull == HWR_CULL_FRONT ? DkFace_Front : cull == HWR_CULL_BACK ? DkFace_Back : DkFace_None;
+	raster.frontFace = DkFrontFace_CCW;
+	raster.depthBiasEnableMask = ( key & HWR_KEY_POLYOFFSET ) ? DkPolygonFlag_All : 0;
+	dkCmdBufBindRasterizerState( cmd, &raster );
+
+	dkColorStateDefaults( &color );
+	dkColorStateSetBlendEnable( &color, 0, ( key & HWR_KEY_BLEND_MASK ) != 0 );
+	switch ( HWR_KEY_ATEST( key ) )
+	{
+	case 1:  color.alphaCompareOp = DkCompareOp_Greater; dkCmdBufSetAlphaRef( cmd, 0.0f ); break;
+	case 2:  color.alphaCompareOp = DkCompareOp_Less;    dkCmdBufSetAlphaRef( cmd, 0.5f ); break;
+	case 3:  color.alphaCompareOp = DkCompareOp_Gequal;  dkCmdBufSetAlphaRef( cmd, 0.5f ); break;
+	default: color.alphaCompareOp = DkCompareOp_Always; break;
+	}
+	dkCmdBufBindColorState( cmd, &color );
+	dkColorWriteStateDefaults( &write );
+	dkCmdBufBindColorWriteState( cmd, &write );
+	if ( key & HWR_KEY_BLEND_MASK )
+	{
+		DkBlendFactor src = dkr_blendFactors[HWR_BlendFactor( key, qtrue )];
+		DkBlendFactor dst = dkr_blendFactors[HWR_BlendFactor( key, qfalse )];
+		DkBlendFactor srcA = src == DkBlendFactor_SrcAlphaSaturate ? DkBlendFactor_One : src;
+
+		dkBlendStateDefaults( &blend );
+		dkBlendStateSetOps( &blend, DkBlendOp_Add, DkBlendOp_Add );
+		dkBlendStateSetFactors( &blend, src, dst, srcA, dst );
+		dkCmdBufBindBlendState( cmd, 0, &blend );
+	}
+
+	dkDepthStencilStateDefaults( &depth );
+	depth.depthTestEnable  = ( key & HWR_KEY_NODEPTHTEST ) ? 0 : 1;
+	depth.depthWriteEnable = ( key & HWR_KEY_DEPTHMASK ) ? 1 : 0;
+	depth.depthCompareOp   = ( key & HWR_KEY_DEPTHEQUAL ) ? DkCompareOp_Equal : DkCompareOp_Lequal;
+	dkCmdBufBindDepthStencilState( cmd, &depth );
+}
+
+static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
+{
+	DkCmdBuf cmd;
+	dkr_image_t *img;
+	DkBufExtents buffers[3];
+	uint32_t strides[3], key;
+	int i;
+
+	if ( !dk.recording )
+		return;
+	cmd = dk.slot->cmd;
+	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
+	if ( !dk.images[i].valid )
+		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+	img = &dk.images[i];
+	if ( !img->valid )
+		return;
+
+	key = HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines );
+	/* the primitive is the draw's own; the rest is state */
+	key &= ~HWR_KEY_LINES;
+	if ( !dk.boundKeyValid || key != dk.boundKey )
+	{
+		DKR_BindKey( cmd, key );
+		dk.boundKey      = key;
+		dk.boundKeyValid = qtrue;
+	}
+	{
+		DkResHandle handle = dkMakeTextureHandle( (uint32_t)i, (uint32_t)HWR_Sampler( i, img->mipmap ) );
+
+		if ( handle != dk.boundTexture )
+		{
+			dkCmdBufBindTexture( cmd, DkStage_Fragment, 0, handle );
+			dk.boundTexture = handle;
+		}
+	}
+
+	if ( hwr.dirty )
+	{
+		if ( hwr.dirty & HWR_DIRTY_VIEWPORT )
+		{
+			/* the origin is lower left, as GL's */
+			DkViewport v;
+
+			v.x      = (float)hwr.viewport[0];
+			v.y      = (float)hwr.viewport[1];
+			v.width  = (float)hwr.viewport[2];
+			v.height = (float)hwr.viewport[3];
+			v.near   = hwr.depthRange[0];
+			v.far    = hwr.depthRange[1];
+			dkCmdBufSetViewports( cmd, 0, &v, 1 );
+		}
+		if ( hwr.dirty & HWR_DIRTY_SCISSOR )
+		{
+			DkScissor sc;
+			int x = hwr.scissor[0], y = hwr.scissor[1], w = hwr.scissor[2], h = hwr.scissor[3];
+
+			if ( x < 0 ) { w += x; x = 0; }
+			if ( y < 0 ) { h += y; y = 0; }
+			if ( x + w > dk.width )  w = dk.width - x;
+			if ( y + h > dk.height ) h = dk.height - y;
+			sc.x      = (uint32_t)x;
+			sc.y      = (uint32_t)y;
+			sc.width  = (uint32_t)( w > 0 ? w : 0 );
+			sc.height = (uint32_t)( h > 0 ? h : 0 );
+			dkCmdBufSetScissors( cmd, 0, &sc, 1 );
+		}
+		if ( hwr.dirty & HWR_DIRTY_BIAS )
+			dkCmdBufSetDepthBias( cmd, hwr.offsetUnits, 0.0f, hwr.offsetFactor );
+		if ( hwr.dirty & ( HWR_DIRTY_MVP | HWR_DIRTY_TCSCALE ) )
+		{
+			dkr_constants_t c;
+
+			HWR_ComputeMvp( dkr_clipCorrection, c.mvp );
+			c.tcScale[0] = hwr.tcScale[0];
+			c.tcScale[1] = hwr.tcScale[1];
+			c.tcScale[2] = c.tcScale[3] = 1.0f;
+			dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( c ), DK_UNIFORM_BUF_ALIGNMENT ),
+				0, sizeof( c ), &c );
+		}
+		hwr.dirty = 0;
+	}
+
+	for ( i = 0; i < 3; i++ )
+	{
+		if ( hwr.src[i] == HWR_SRC_WORLD )
+		{
+			buffers[i].addr = dkMemBlockGetGpuAddr( dk.worldVbo ) + hwr.offset[i];
+			buffers[i].size = dk.worldVboSize - (uint32_t)hwr.offset[i];
+		}
+		else
+		{
+			buffers[i].addr = dk.slot->vring.address + hwr.offset[i];
+			buffers[i].size = (uint32_t)( dk.slot->vring.r.size - hwr.offset[i] );
+		}
+	}
+	if ( hwr.layout == HWR_LAYOUT_STREAM )
+	{
+		strides[0] = 16;
+		strides[1] = 4;
+		strides[2] = 8;
+	}
+	else
+	{
+		strides[0] = sizeof( worldVert_t );
+		strides[1] = hwr.layout == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
+		strides[2] = sizeof( worldVert_t );
+	}
+	if ( memcmp( strides, dk.boundStrides, sizeof( strides ) ) )
+	{
+		DkVtxBufferState state[3];
+
+		for ( i = 0; i < 3; i++ )
+		{
+			state[i].stride  = strides[i];
+			state[i].divisor = 0;
+		}
+		dkCmdBufBindVtxBufferState( cmd, state, 3 );
+		memcpy( dk.boundStrides, strides, sizeof( strides ) );
+	}
+	if ( memcmp( buffers, dk.boundBuffers, sizeof( buffers ) ) )
+	{
+		dkCmdBufBindVtxBuffers( cmd, 0, buffers, 3 );
+		memcpy( dk.boundBuffers, buffers, sizeof( buffers ) );
+	}
+
+	dkCmdBufDrawIndexed( cmd, lines ? DkPrimitive_Lines : DkPrimitive_Triangles, (uint32_t)numIndexes, 1,
+		(uint32_t)( indexOffset >> 2 ), 0, 0 );
+}
+
+/* Clears what the scissor lets through, as glClear does. */
+static void DKR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a )
+{
+	if ( hwr.dirty & HWR_DIRTY_SCISSOR )
+	{
+		DkScissor sc;
+		int x = hwr.scissor[0], y = hwr.scissor[1], w = hwr.scissor[2], h = hwr.scissor[3];
+
+		if ( x < 0 ) { w += x; x = 0; }
+		if ( y < 0 ) { h += y; y = 0; }
+		if ( x + w > dk.width )  w = dk.width - x;
+		if ( y + h > dk.height ) h = dk.height - y;
+		sc.x = (uint32_t)x; sc.y = (uint32_t)y;
+		sc.width = (uint32_t)( w > 0 ? w : 0 ); sc.height = (uint32_t)( h > 0 ? h : 0 );
+		dkCmdBufSetScissors( dk.slot->cmd, 0, &sc, 1 );
+		hwr.dirty &= ~HWR_DIRTY_SCISSOR;
+	}
+	if ( color )
+		dkCmdBufClearColorFloat( dk.slot->cmd, 0, DkColorMask_RGBA, r, g, b, a );
+	if ( depth )
+		dkCmdBufClearDepthStencil( dk.slot->cmd, true, 1.0f, 0, 0 );
+}
+
+/* deko3d has nothing to make ahead: state is bound as it changes. */
+static void DKR_Precreate( uint32_t key )
+{
+	(void)key;
+}
+
+static void DKR_SavePipelineCache( void )
+{
+}
+
+/*
+===============================================================================
+init and shutdown
+===============================================================================
+*/
+
+void DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface )
+{
+	dk.di = iface;
+}
+
+qboolean DKR_HaveInterface( void )
+{
+	return dk.di != NULL;
+}
+
+static qboolean DKR_MakeShaders( void )
+{
+	static const struct { const unsigned char *code; uint32_t size; } dksh[2] = {
+		{ dkr_dksh_vsh, sizeof( dkr_dksh_vsh ) },
+		{ dkr_dksh_fsh, sizeof( dkr_dksh_fsh ) }
+	};
+	uint32_t offsets[2], total = 0;
+	int i;
+
+	for ( i = 0; i < 2; i++ )
+	{
+		offsets[i] = total;
+		total = DKR_ALIGN( total + dksh[i].size, DK_SHADER_CODE_ALIGNMENT );
+	}
+	dk.codeMemory = DKR_MakeBlock( total, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached |
+		DkMemBlockFlags_Code );
+	if ( !dk.codeMemory )
+		return qfalse;
+	for ( i = 0; i < 2; i++ )
+	{
+		DkShaderMaker maker;
+
+		memcpy( (byte *)dkMemBlockGetCpuAddr( dk.codeMemory ) + offsets[i], dksh[i].code, dksh[i].size );
+		dkShaderMakerDefaults( &maker, dk.codeMemory, offsets[i] );
+		dkShaderInitialize( &dk.shaders[i], &maker );
+		if ( !dkShaderIsValid( &dk.shaders[i] ) )
+			return qfalse;
+	}
+	return qtrue;
+}
+
+/* The constants, the image and sampler descriptors, the samplers */
+static qboolean DKR_MakeData( void )
+{
+	/* GL_NEAREST .. GL_LINEAR_MIPMAP_LINEAR as minifying filters, the
+	 * magnifying one from GL_TextureMode's table, then plain linear */
+	static const struct { DkFilter min, mag; DkMipFilter mip; } modes[HWR_FILTERS] = {
+		{ DkFilter_Nearest, DkFilter_Nearest, DkMipFilter_None    },
+		{ DkFilter_Linear,  DkFilter_Linear,  DkMipFilter_None    },
+		{ DkFilter_Nearest, DkFilter_Nearest, DkMipFilter_Nearest },
+		{ DkFilter_Linear,  DkFilter_Linear,  DkMipFilter_Nearest },
+		{ DkFilter_Nearest, DkFilter_Nearest, DkMipFilter_Linear  },
+		{ DkFilter_Linear,  DkFilter_Linear,  DkMipFilter_Linear  },
+		{ DkFilter_Linear,  DkFilter_Linear,  DkMipFilter_None    }
+	};
+	uint32_t ubo = DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT );
+	uint32_t images = DKR_ALIGN( ubo, DK_IMAGE_DESCRIPTOR_ALIGNMENT );
+	uint32_t samplers = DKR_ALIGN( images + DKR_IMAGE_DESCRIPTORS * sizeof( DkImageDescriptor ),
+		DK_SAMPLER_DESCRIPTOR_ALIGNMENT );
+	uint32_t total = samplers + HWR_SAMPLERS * sizeof( DkSamplerDescriptor );
+	byte *cpu;
+	DkGpuAddr gpu;
+	int i, clamp;
+
+	dk.dataMemory = DKR_MakeBlock( total, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	if ( !dk.dataMemory )
+		return qfalse;
+	cpu = (byte *)dkMemBlockGetCpuAddr( dk.dataMemory );
+	gpu = dkMemBlockGetGpuAddr( dk.dataMemory );
+	dk.uboAddress               = gpu;
+	dk.imageDescriptors         = (DkImageDescriptor *)( cpu + images );
+	dk.imageDescriptorAddress   = gpu + images;
+	dk.samplerDescriptors       = (DkSamplerDescriptor *)( cpu + samplers );
+	dk.samplerDescriptorAddress = gpu + samplers;
+	memset( cpu, 0, total );
+
+	for ( clamp = 0; clamp < 2; clamp++ )
+		for ( i = 0; i < HWR_FILTERS; i++ )
+		{
+			DkSampler s;
+			DkWrapMode mode = clamp ? DkWrapMode_ClampToEdge : DkWrapMode_Repeat;
+
+			dkSamplerDefaults( &s );
+			s.minFilter   = modes[i].min;
+			s.magFilter   = modes[i].mag;
+			s.mipFilter   = modes[i].mip;
+			s.wrapMode[0] = s.wrapMode[1] = s.wrapMode[2] = mode;
+			dkSamplerDescriptorInitialize( &dk.samplerDescriptors[clamp * HWR_FILTERS + i], &s );
+		}
+	return qtrue;
+}
+
+static qboolean DKR_MakeDepth( void )
+{
+	DkImageLayoutMaker maker;
+	DkImageLayout layout;
+
+	dkImageLayoutMakerDefaults( &maker, dk.device );
+	maker.flags         = DkImageFlags_UsageRender | DkImageFlags_HwCompression;
+	maker.format        = DkImageFormat_Z24S8;
+	maker.dimensions[0] = (uint32_t)dk.width;
+	maker.dimensions[1] = (uint32_t)dk.height;
+	dkImageLayoutInitialize( &layout, &maker );
+	dk.depthMemory = DKR_MakeBlock( (uint32_t)dkImageLayoutGetSize( &layout ),
+		DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
+	if ( !dk.depthMemory )
+		return qfalse;
+	dkImageInitialize( &dk.depth, &layout, dk.depthMemory, 0 );
+	return qtrue;
+}
+
+static qboolean DKR_MakeUploads( void )
+{
+	DkCmdBufMaker maker;
+
+	dk.stagingMemory = DKR_MakeBlock( DKR_STAGING_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	dk.uploadCmdMemory = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	dkCmdBufMakerDefaults( &maker, dk.device );
+	if ( !dk.stagingMemory || !dk.uploadCmdMemory || !( dk.uploadCmd = dkCmdBufCreate( &maker ) ) )
+		return qfalse;
+	dk.staging = (byte *)dkMemBlockGetCpuAddr( dk.stagingMemory );
+	return qtrue;
+}
+
+static void DKR_Destroy( void )
+{
+	if ( !dk.device )
+		return;
+	if ( dk.queue )
+	{
+		DKR_FlushUploads();
+		dkQueueWaitIdle( dk.queue );
+	}
+	DKR_DestroySlots();
+	DKR_FreeImages();
+	if ( dk.worldVbo )
+		dkMemBlockDestroy( dk.worldVbo );
+	if ( dk.uploadCmd )
+		dkCmdBufDestroy( dk.uploadCmd );
+	if ( dk.uploadCmdMemory )
+		dkMemBlockDestroy( dk.uploadCmdMemory );
+	if ( dk.stagingMemory )
+		dkMemBlockDestroy( dk.stagingMemory );
+	if ( dk.dataMemory )
+		dkMemBlockDestroy( dk.dataMemory );
+	if ( dk.codeMemory )
+		dkMemBlockDestroy( dk.codeMemory );
+	if ( dk.depthMemory )
+		dkMemBlockDestroy( dk.depthMemory );
+	if ( dk.queue )
+		dkQueueDestroy( dk.queue );
+	{
+		const struct retro_hw_render_interface_deko3d *di = dk.di;
+
+		memset( &dk, 0, sizeof( dk ) );
+		dk.di = di;
+	}
+}
+
+static void DKR_Shutdown( void )
+{
+	DKR_Destroy();
+}
+
+static const hwr_backend_t dkr_backend = {
+	"deko3d",
+	DKR_BeginFrame,
+	DKR_Present,
+	DKR_DiscardFrame,
+	DKR_Draw,
+	DKR_Clear,
+	DKR_UploadImage,
+	DKR_UpdateImage,
+	DKR_DestroyImages,
+	DKR_CreateWorldVbo,
+	DKR_DestroyWorldVbo,
+	DKR_HaveWorldVbo,
+	DKR_Precreate,
+	DKR_SavePipelineCache,
+	DKR_Shutdown,
+	NULL
+};
+
+const hwr_backend_t *DKR_Init( int width, int height )
+{
+	DkQueueMaker queue;
+
+	if ( dk.device )
+		return &dkr_backend;
+	if ( !dk.di || !dk.di->device )
+	{
+		ri.Printf( PRINT_WARNING, "deko3d: the frontend gave no deko3d interface\n" );
+		return NULL;
+	}
+	dk.device = dk.di->device;
+	dk.width  = width;
+	dk.height = height;
+	dkQueueMakerDefaults( &queue, dk.device );
+	queue.flags = DkQueueFlags_Graphics;
+	dk.queue = dkQueueCreate( &queue );
+	if ( !dk.queue || !DKR_MakeShaders() || !DKR_MakeData() || !DKR_MakeDepth() || !DKR_MakeUploads() )
+	{
+		ri.Printf( PRINT_WARNING, "deko3d: creating the renderer's objects failed\n" );
+		DKR_Destroy();
+		return NULL;
+	}
+	Q_strncpyz( glConfig.renderer_string, "deko3d", sizeof( glConfig.renderer_string ) );
+	Q_strncpyz( glConfig.version_string, "deko3d", sizeof( glConfig.version_string ) );
+	Q_strncpyz( glConfig.vendor_string, "NVIDIA", sizeof( glConfig.vendor_string ) );
+	glConfig.maxTextureSize = 4096;
+	ri.Printf( PRINT_ALL, "deko3d renderer\n" );
+	return &dkr_backend;
+}
+
+void DKR_ContextDestroyed( void )
+{
+	if ( dk.device )
+	{
+		HWR_Lost();
+		DKR_Destroy();
+	}
+	dk.di = NULL;
+}
+
+#endif /* HAVE_DEKO3D */
