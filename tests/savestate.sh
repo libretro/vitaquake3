@@ -20,7 +20,7 @@ done
 printf 'set bot_enable 1\nset g_spSkill 4\nwait 5\nmap aggressor\nwait 60\naddbot Angelyss 4\naddbot Dark 4\naddbot Rai 4\naddbot Tanisha 4\n' \
 	> "$out/ss_bots/baseoa/autoexec.cfg"
 
-if nm -D "$core" | grep -q __asan_init; then
+if nm -D "$core" 2>/dev/null | grep -q __asan_init; then
 	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
 	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"

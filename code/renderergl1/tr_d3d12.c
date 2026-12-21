@@ -15,8 +15,8 @@ stages read their colours and texture coordinates back as they compute
 them. Every image's view is in one shader-visible heap and every sampler
 in another, so a draw names its texture by a descriptor table offset.
 Pipeline states are made when a shader is loaded, from a pipeline library
-kept in the save directory, never mid-game. Shaders are DXIL, built ahead
-of time.
+kept in the save directory, never mid-game. Mip chains are made on the
+GPU, a compute pass per level. Shaders are DXIL, built ahead of time.
 
 This file is part of Quake III Arena source code, under the GNU General
 Public License, version 2 or later.
@@ -45,6 +45,7 @@ Public License, version 2 or later.
 #define d3d_dxil_ps_atest1 d3d_dxbc_ps_atest1
 #define d3d_dxil_ps_atest2 d3d_dxbc_ps_atest2
 #define d3d_dxil_ps_atest3 d3d_dxbc_ps_atest3
+#define d3d_dxil_cs_mip    d3d_dxbc_cs_mip
 #else
 #include "tr_d3d_dxil.h"
 #endif
@@ -90,7 +91,9 @@ typedef HRESULT ( WINAPI *d3d12r_serialize_root_signature_t )( const D3D12_ROOT_
 #define D3D12R_STAGING_SIZE     ( 32u << 20 )
 #define D3D12R_PIPELINE_TABLE   4096
 #define D3D12R_MAX_DEFERRED     64
-#define D3D12R_SRV_COUNT        ( HWR_MAX_IMAGES + D3D12R_MAX_DEFERRED )
+#define D3D12R_MIP_DESCRIPTORS  512     /* a source and a target per level made */
+#define D3D12R_SRV_COUNT        ( HWR_MAX_IMAGES + D3D12R_MAX_DEFERRED + D3D12R_MIP_DESCRIPTORS )
+#define D3D12R_MIP_FIRST        ( HWR_MAX_IMAGES + D3D12R_MAX_DEFERRED )
 #define D3D12R_CACHE_NAME       "vitaquake3_d3d12_pipelines.bin"
 
 /* the frame's buffers: committed, persistently mapped */
@@ -193,6 +196,12 @@ static struct
 	ID3D12CommandAllocator   *uploadAllocator;
 	ID3D12GraphicsCommandList *uploadList;
 	qboolean                  uploadOpen;
+
+	/* mip chains: a compute pass per level, its views in the heap's last
+	 * places, used again once the upload list that used them has run */
+	ID3D12RootSignature      *mipRootSignature;
+	ID3D12PipelineState      *mipPso;
+	unsigned                  mipDescriptorsUsed;
 
 	ID3D12Resource           *worldVbo;
 	UINT64                    worldVboSize;
@@ -322,8 +331,11 @@ static qboolean D3D12R_UploadBegin( void )
 	/* the last upload list has run: its allocator is free */
 	D3D12R_WaitFence( d3d.stagingFence );
 	ID3D12CommandAllocator_Reset( d3d.uploadAllocator );
-	if ( FAILED( ID3D12GraphicsCommandList_Reset( d3d.uploadList, d3d.uploadAllocator, NULL ) ) )
+	if ( FAILED( ID3D12GraphicsCommandList_Reset( d3d.uploadList, d3d.uploadAllocator, d3d.mipPso ) ) )
 		return qfalse;
+	ID3D12GraphicsCommandList_SetDescriptorHeaps( d3d.uploadList, 1, &d3d.srvHeap );
+	ID3D12GraphicsCommandList_SetComputeRootSignature( d3d.uploadList, d3d.mipRootSignature );
+	d3d.mipDescriptorsUsed = 0;
 	d3d.uploadOpen = qtrue;
 	return qtrue;
 }
@@ -724,81 +736,119 @@ static void D3D12R_Defer( ID3D12Resource *res, unsigned srv )
 	d->srv        = srv;
 }
 
-/* The next mip level, a 2x2 box as GL's mipmap generation makes it */
-static void D3D12R_Downsample( const byte *in, int w, int h, byte *out )
+static void D3D12R_SubresourceBarrier( ID3D12Resource *res, UINT sub,
+		D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after )
 {
-	int x, y, c, ow = w > 1 ? w >> 1 : 1, oh = h > 1 ? h >> 1 : 1;
+	D3D12_RESOURCE_BARRIER b;
 
-	for ( y = 0; y < oh; y++ )
-		for ( x = 0; x < ow; x++ )
-			for ( c = 0; c < 4; c++ )
-			{
-				int x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
-				int y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
+	memset( &b, 0, sizeof( b ) );
+	b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	b.Transition.pResource   = res;
+	b.Transition.Subresource = sub;
+	b.Transition.StateBefore = before;
+	b.Transition.StateAfter  = after;
+	ID3D12GraphicsCommandList_ResourceBarrier( d3d.uploadList, 1, &b );
+}
 
-				out[( y * ow + x ) * 4 + c] = (byte)( ( in[( y0 * w + x0 ) * 4 + c] + in[( y0 * w + x1 ) * 4 + c] +
-					in[( y1 * w + x0 ) * 4 + c] + in[( y1 * w + x1 ) * 4 + c] + 2 ) >> 2 );
-			}
+/* Level l of img from level l - 1, on the GPU: the source level is made a
+ * shader resource, the level an unordered access target, then a shader
+ * resource too. */
+static void D3D12R_MakeMip( d3d12r_image_t *img, int l, int w, int h )
+{
+	D3D12_SHADER_RESOURCE_VIEW_DESC srv;
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uav;
+	D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+	D3D12_GPU_DESCRIPTOR_HANDLE gpu;
+	float texel[2];
+	unsigned at;
+
+	if ( d3d.mipDescriptorsUsed + 2 > D3D12R_MIP_DESCRIPTORS )
+	{
+		/* the views run out mid-load: what was recorded runs first */
+		D3D12R_FlushUploads();
+		D3D12R_UploadBegin();
+	}
+	at = D3D12R_MIP_FIRST + d3d.mipDescriptorsUsed;
+	d3d.mipDescriptorsUsed += 2;
+
+	memset( &srv, 0, sizeof( srv ) );
+	srv.Format                    = DXGI_FORMAT_R8G8B8A8_UNORM;
+	srv.ViewDimension             = D3D12_SRV_DIMENSION_TEXTURE2D;
+	srv.Shader4ComponentMapping   = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srv.Texture2D.MostDetailedMip = (UINT)( l - 1 );
+	srv.Texture2D.MipLevels       = 1;
+	cpu.ptr = d3d.srvCpu.ptr + (SIZE_T)at * d3d.srvStep;
+	ID3D12Device_CreateShaderResourceView( d3d.device, img->texture, &srv, cpu );
+	memset( &uav, 0, sizeof( uav ) );
+	uav.Format             = DXGI_FORMAT_R8G8B8A8_UNORM;
+	uav.ViewDimension      = D3D12_UAV_DIMENSION_TEXTURE2D;
+	uav.Texture2D.MipSlice = (UINT)l;
+	cpu.ptr += d3d.srvStep;
+	ID3D12Device_CreateUnorderedAccessView( d3d.device, img->texture, NULL, &uav, cpu );
+
+	D3D12R_SubresourceBarrier( img->texture, (UINT)( l - 1 ), l == 1 ? D3D12_RESOURCE_STATE_COPY_DEST
+		: D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE );
+	D3D12R_SubresourceBarrier( img->texture, (UINT)l, D3D12_RESOURCE_STATE_COPY_DEST,
+		D3D12_RESOURCE_STATE_UNORDERED_ACCESS );
+	gpu.ptr = d3d.srvGpu.ptr + (UINT64)at * d3d.srvStep;
+	ID3D12GraphicsCommandList_SetComputeRootDescriptorTable( d3d.uploadList, 1, gpu );
+	texel[0] = 1.0f / (float)w;
+	texel[1] = 1.0f / (float)h;
+	ID3D12GraphicsCommandList_SetComputeRoot32BitConstants( d3d.uploadList, 0, 2, texel, 0 );
+	ID3D12GraphicsCommandList_Dispatch( d3d.uploadList, (UINT)( w + 7 ) / 8, (UINT)( h + 7 ) / 8, 1 );
 }
 
 static void D3D12R_FillImage( d3d12r_image_t *img, const byte *rgba, qboolean defined )
 {
-	ID3D12GraphicsCommandList *list;
-	const byte *level = rgba;
-	byte *scratch = NULL;
-	int l, w = img->width, h = img->height;
+	D3D12_TEXTURE_COPY_LOCATION dst, src;
+	UINT pitch = ( (UINT)img->width * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1 ) &
+		~(UINT)( D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1 );
+	UINT64 offset;
+	byte *dstp = D3D12R_StagingAlloc( (size_t)pitch * img->height, &offset );
+	int l, y, w, h;
 
-	for ( l = 0; l < img->levels; l++ )
+	if ( !dstp )
+		return;
+	/* every level is a copy target until it is made */
+	if ( defined )
+		D3D12R_Barrier( d3d.uploadList, img->texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_COPY_DEST );
+	for ( y = 0; y < img->height; y++ )
+		memcpy( dstp + (size_t)y * pitch, rgba + (size_t)y * img->width * 4, (size_t)img->width * 4 );
+	memset( &dst, 0, sizeof( dst ) );
+	dst.pResource        = img->texture;
+	dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	dst.SubresourceIndex = 0;
+	memset( &src, 0, sizeof( src ) );
+	src.pResource = d3d.staging;
+	src.Type      = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	src.PlacedFootprint.Offset             = offset;
+	src.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
+	src.PlacedFootprint.Footprint.Width    = (UINT)img->width;
+	src.PlacedFootprint.Footprint.Height   = (UINT)img->height;
+	src.PlacedFootprint.Footprint.Depth    = 1;
+	src.PlacedFootprint.Footprint.RowPitch = pitch;
+	ID3D12GraphicsCommandList_CopyTextureRegion( d3d.uploadList, &dst, 0, 0, 0, &src, NULL );
+
+	if ( img->levels == 1 )
 	{
-		D3D12_TEXTURE_COPY_LOCATION dst, src;
-		UINT pitch = ( (UINT)w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1 ) &
-			~(UINT)( D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1 );
-		UINT64 offset;
-		byte *dstp = D3D12R_StagingAlloc( (size_t)pitch * h, &offset );
-		int y;
-
-		if ( !dstp )
-			break;
-		if ( l == 0 )
-			D3D12R_Barrier( d3d.uploadList, img->texture, defined ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-				: D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_DEST );
-		for ( y = 0; y < h; y++ )
-			memcpy( dstp + (size_t)y * pitch, level + (size_t)y * w * 4, (size_t)w * 4 );
-		list = d3d.uploadList;
-		memset( &dst, 0, sizeof( dst ) );
-		dst.pResource        = img->texture;
-		dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		dst.SubresourceIndex = (UINT)l;
-		memset( &src, 0, sizeof( src ) );
-		src.pResource = d3d.staging;
-		src.Type      = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-		src.PlacedFootprint.Offset             = offset;
-		src.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
-		src.PlacedFootprint.Footprint.Width    = (UINT)w;
-		src.PlacedFootprint.Footprint.Height   = (UINT)h;
-		src.PlacedFootprint.Footprint.Depth    = 1;
-		src.PlacedFootprint.Footprint.RowPitch = pitch;
-		ID3D12GraphicsCommandList_CopyTextureRegion( list, &dst, 0, 0, 0, &src, NULL );
-
-		if ( l + 1 < img->levels )
-		{
-			/* the next level, made here from this one */
-			byte *next = (byte *)ri.Hunk_AllocateTempMemory( ( w > 1 ? w >> 1 : 1 ) * ( h > 1 ? h >> 1 : 1 ) * 4 );
-
-			D3D12R_Downsample( level, w, h, next );
-			if ( scratch )
-				ri.Hunk_FreeTempMemory( scratch );
-			scratch = next;
-			level   = next;
-			w = w > 1 ? w >> 1 : 1;
-			h = h > 1 ? h >> 1 : 1;
-		}
-	}
-	if ( scratch )
-		ri.Hunk_FreeTempMemory( scratch );
-	if ( d3d.uploadOpen )
 		D3D12R_Barrier( d3d.uploadList, img->texture, D3D12_RESOURCE_STATE_COPY_DEST,
 			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+		return;
+	}
+	w = img->width;
+	h = img->height;
+	for ( l = 1; l < img->levels; l++ )
+	{
+		w = w > 1 ? w >> 1 : 1;
+		h = h > 1 ? h >> 1 : 1;
+		D3D12R_MakeMip( img, l, w, h );
+	}
+	/* the last level made, then all of them, for drawing */
+	D3D12R_SubresourceBarrier( img->texture, (UINT)( img->levels - 1 ), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+		D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE );
+	D3D12R_Barrier( d3d.uploadList, img->texture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 }
 
 static qboolean D3D12R_MakeImage( d3d12r_image_t *img )
@@ -825,6 +875,9 @@ static qboolean D3D12R_MakeImage( d3d12r_image_t *img )
 	desc.Format           = DXGI_FORMAT_R8G8B8A8_UNORM;
 	desc.SampleDesc.Count = 1;
 	desc.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+	/* the mip levels are written by a compute pass */
+	if ( img->levels > 1 )
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	hr = ID3D12Device_CreateCommittedResource( d3d.device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
 		D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void **)&img->texture );
 	if ( FAILED( hr ) )
@@ -906,7 +959,7 @@ static void D3D12R_ResetSrvFree( void )
 	unsigned i;
 
 	d3d.numSrvFree = 0;
-	for ( i = D3D12R_SRV_COUNT; i-- > 0; )
+	for ( i = D3D12R_MIP_FIRST; i-- > 0; )
 		d3d.srvFree[d3d.numSrvFree++] = i;
 }
 
@@ -1437,6 +1490,73 @@ static qboolean D3D12R_MakeRootSignature( void )
 	return SUCCEEDED( hr );
 }
 
+/* The mip pass: two root constants (1 / the level's size), a table of the
+ * source level's view and the target's, and a bilinear clamped sampler
+ * kept in the root signature. */
+static qboolean D3D12R_MakeMipPipeline( void )
+{
+	D3D12_DESCRIPTOR_RANGE ranges[2];
+	D3D12_ROOT_PARAMETER params[2];
+	D3D12_STATIC_SAMPLER_DESC sampler;
+	D3D12_ROOT_SIGNATURE_DESC desc;
+	D3D12_COMPUTE_PIPELINE_STATE_DESC pso;
+	ID3DBlob *blob = NULL, *errors = NULL;
+	d3d12r_serialize_root_signature_t serialize;
+	HMODULE dll = GetModuleHandleA( "d3d12.dll" );
+	HRESULT hr;
+
+	serialize = dll ? (d3d12r_serialize_root_signature_t)(void *)GetProcAddress( dll, "D3D12SerializeRootSignature" ) : NULL;
+	if ( !serialize )
+		return qfalse;
+	memset( ranges, 0, sizeof( ranges ) );
+	ranges[0].RangeType                         = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+	ranges[0].NumDescriptors                    = 1;
+	ranges[1].RangeType                         = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+	ranges[1].NumDescriptors                    = 1;
+	ranges[1].OffsetInDescriptorsFromTableStart = 1;
+	memset( params, 0, sizeof( params ) );
+	params[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+	params[0].Constants.Num32BitValues = 2;
+	params[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
+	params[1].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+	params[1].DescriptorTable.NumDescriptorRanges = 2;
+	params[1].DescriptorTable.pDescriptorRanges   = ranges;
+	params[1].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_ALL;
+	memset( &sampler, 0, sizeof( sampler ) );
+	sampler.Filter           = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+	sampler.AddressU         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+	sampler.AddressV         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+	sampler.AddressW         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+	sampler.ComparisonFunc   = D3D12_COMPARISON_FUNC_NEVER;
+	sampler.MaxLOD           = D3D12_FLOAT32_MAX;
+	sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+	memset( &desc, 0, sizeof( desc ) );
+	desc.NumParameters     = 2;
+	desc.pParameters       = params;
+	desc.NumStaticSamplers = 1;
+	desc.pStaticSamplers   = &sampler;
+	hr = serialize( &desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors );
+	D3D12R_RELEASE( errors );
+	if ( FAILED( hr ) )
+		return qfalse;
+	hr = ID3D12Device_CreateRootSignature( d3d.device, 0, ID3D10Blob_GetBufferPointer( blob ),
+		ID3D10Blob_GetBufferSize( blob ), &IID_ID3D12RootSignature, (void **)&d3d.mipRootSignature );
+	D3D12R_RELEASE( blob );
+	if ( FAILED( hr ) )
+		return qfalse;
+	memset( &pso, 0, sizeof( pso ) );
+	pso.pRootSignature     = d3d.mipRootSignature;
+	pso.CS.pShaderBytecode = d3d_dxil_cs_mip;
+	pso.CS.BytecodeLength  = sizeof( d3d_dxil_cs_mip );
+	hr = ID3D12Device_CreateComputePipelineState( d3d.device, &pso, &IID_ID3D12PipelineState, (void **)&d3d.mipPso );
+	if ( FAILED( hr ) )
+	{
+		D3D12R_Fail( "CreateComputePipelineState", hr );
+		return qfalse;
+	}
+	return qtrue;
+}
+
 static qboolean D3D12R_MakeSamplers( void )
 {
 	static const struct { D3D12_FILTER filter; qboolean mips; } modes[HWR_FILTERS] = {
@@ -1500,6 +1620,8 @@ static void D3D12R_Destroy( void )
 	D3D12R_RELEASE( d3d.uploadList );
 	D3D12R_RELEASE( d3d.uploadAllocator );
 	D3D12R_RELEASE( d3d.rootSignature );
+	D3D12R_RELEASE( d3d.mipPso );
+	D3D12R_RELEASE( d3d.mipRootSignature );
 	D3D12R_RELEASE( d3d.depth );
 	D3D12R_RELEASE( d3d.rtvHeap );
 	D3D12R_RELEASE( d3d.dsvHeap );
@@ -1578,7 +1700,8 @@ const hwr_backend_t *D3D12R_Init( int width, int height )
 	d3d.samplerGpu  = D3D12R_GpuStart( d3d.samplerHeap );
 	D3D12R_ResetSrvFree();
 
-	if ( !D3D12R_MakeDepth() || !D3D12R_MakeRootSignature() || !D3D12R_MakeSamplers() )
+	if ( !D3D12R_MakeDepth() || !D3D12R_MakeRootSignature() || !D3D12R_MakeSamplers() ||
+		!D3D12R_MakeMipPipeline() )
 		goto fail;
 	d3d.staging = D3D12R_MakeBuffer( D3D12R_STAGING_SIZE, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, qfalse );
 	if ( !d3d.staging || FAILED( ID3D12Resource_Map( d3d.staging, 0, &none, &mapped ) ) )

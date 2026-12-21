@@ -15,7 +15,7 @@ cc -O2 -Wall -I"$here/../code/libretro-common/include" -I"$here/../code/khronos"
 for p in "$data"/*.pk3; do ln -sf "$p" "$out/quit/baseoa/"; done
 ln -sf "$vm" "$out/quit/baseoa/zzz-vm.pk3"
 printf 'set bot_enable 0\nwait 5\nmap aggressor\nwait 60\nquit\n' > "$out/quit/baseoa/autoexec.cfg"
-if nm -D "$core" | grep -q __asan_init; then
+if nm -D "$core" 2>/dev/null | grep -q __asan_init; then
 	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
 	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"
