@@ -3122,7 +3122,13 @@ void IN_Frame( void )
          if (rsy < -analog_deadzone)
             rsy = rsy + analog_deadzone;
       } else rsy = 0;
-	  Com_QueueEvent(time, SE_MOUSE, rsx / slowdown, rsy / slowdown, 0, NULL);
+	  rsx /= slowdown;
+	  rsy /= slowdown;
+	  /* Nothing for a stick at rest: the menus take every pointer event,
+	   * a still one too, as the pointer hovering, and would pull the
+	   * highlight back under it each frame, undoing D-pad navigation. */
+	  if (rsx || rsy)
+		  Com_QueueEvent(time, SE_MOUSE, rsx, rsy, 0, NULL);
 	}
 
 	/* RetroKeyboard + Mouse: feed relative mouse motion as look. Deltas are
