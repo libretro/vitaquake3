@@ -53,6 +53,33 @@ static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 static const byte vkr_white[4] = { 255, 255, 255, 255 };
 #endif
 
+/*
+==================
+RB_StreamStageVars
+
+With the Vulkan backend, the next pass's colours and texture coordinates
+(bundle 0) are computed straight into the memory the GPU draws them from;
+otherwise, or with no room there, into tess's own storage. Every pass
+that computes them starts here.
+==================
+*/
+static void RB_StreamStageVars( qboolean colors, qboolean texcoords ) {
+	tess.svars.colors = tess.svarsStorage.colors;
+	tess.svars.texcoords[0] = tess.svarsStorage.texcoords[0];
+	tess.svars.texcoords[1] = tess.svarsStorage.texcoords[1];
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		color4ub_t *c = colors ? (color4ub_t *)VKR_StreamColors( tess.numVertexes ) : NULL;
+		vec2_t *st = texcoords ? (vec2_t *)VKR_StreamTexCoords( tess.numVertexes ) : NULL;
+
+		if ( c )
+			tess.svars.colors = c;
+		if ( st )
+			tess.svars.texcoords[0] = st;
+	}
+#endif
+}
+
 
 /*
 =============================================================
@@ -324,8 +351,10 @@ static void ProjectDlightTexture_scalar( void ) {
 	float	*texCoords;
 	byte	*colors;
 	byte	clipBits[SHADER_MAX_VERTEXES];
-	float	texCoordsArray[SHADER_MAX_VERTEXES][2];
-	byte	colorArray[SHADER_MAX_VERTEXES][4];
+	float	texCoordsStorage[SHADER_MAX_VERTEXES][2];
+	byte	colorStorage[SHADER_MAX_VERTEXES][4];
+	float	(*texCoordsArray)[2];
+	byte	(*colorArray)[4];
 	glIndex_t	hitIndexes[SHADER_MAX_INDEXES];
 	int		numIndexes;
 	float	scale;
@@ -343,6 +372,20 @@ static void ProjectDlightTexture_scalar( void ) {
 		if ( !( tess.dlightBits & ( 1 << l ) ) ) {
 			continue;	// this surface definitely doesn't have any of this light
 		}
+		texCoordsArray = texCoordsStorage;
+		colorArray = colorStorage;
+#ifdef HAVE_VULKAN
+		/* computed where the GPU reads them, as RB_StreamStageVars */
+		if ( vkr_active ) {
+			float (*st)[2] = (float (*)[2])VKR_StreamTexCoords( tess.numVertexes );
+			byte (*c)[4] = (byte (*)[4])VKR_StreamColors( tess.numVertexes );
+
+			if ( st && c ) {
+				texCoordsArray = st;
+				colorArray = c;
+			}
+		}
+#endif
 		texCoords = texCoordsArray[0];
 		colors = colorArray[0];
 
@@ -505,6 +548,7 @@ static void RB_FogPass( void ) {
 
 	fog = tr.world->fogs + tess.fogNum;
 
+	RB_StreamStageVars( qtrue, qtrue );
 	for ( i = 0; i < tess.numVertexes; i++ ) {
 		* ( int * )&tess.svars.colors[i] = fog->colorInt;
 	}
@@ -869,6 +913,7 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			break;
 		}
 
+		RB_StreamStageVars( qtrue, qtrue );
 		ComputeColors( pStage );
 		ComputeTexCoords( pStage );
 
@@ -1029,6 +1074,7 @@ void RB_StageIteratorVertexLitTexture( void )
 	//
 	// compute colors
 	//
+	RB_StreamStageVars( qtrue, qfalse );
 	RB_CalcDiffuseColor( ( unsigned char * ) tess.svars.colors );
 
 	//

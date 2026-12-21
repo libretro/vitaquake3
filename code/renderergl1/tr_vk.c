@@ -223,6 +223,12 @@ static struct
 	int                       indexCount;
 	VkDeviceSize              indexOffset;
 
+	/* colours and texture coordinates computed straight into the ring */
+	const void               *streamColors;
+	VkDeviceSize              streamColorsOffset;
+	const void               *streamTexCoords;
+	VkDeviceSize              streamTexCoordsOffset;
+
 	/* this draw's arrays: ring offsets, or the world VBO */
 	VkBuffer                  vertexBuffers[3];
 	VkDeviceSize              vertexOffsets[3];
@@ -1522,6 +1528,12 @@ static qboolean VKR_MakeRing( vkr_ring_t *ring, VkDeviceSize size )
 	ring->size = size;
 	ring->used = 0;
 	ring->overflowed = qfalse;
+	/* cached: the stages compute their colours and texture coordinates in
+	 * it and read them back as they go (alpha after colour, tcMods, fog) */
+	if ( VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+			VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &ring->buffer, &ring->memory, &ring->mapped ) )
+		return qtrue;
 	return VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
 		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 		&ring->buffer, &ring->memory, &ring->mapped );
@@ -1662,6 +1674,7 @@ static void VKR_BeginFrame( void )
 	}
 	s->ring.used = 0;
 	vkr.batch++;
+	vkr.streamColors = vkr.streamTexCoords = NULL;
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
 	memset( &begin, 0, sizeof( begin ) );
@@ -1777,6 +1790,32 @@ void VKR_ArrayXyz( const float *xyz, int stride, int count )
 	vkr.vertexOffsets[0] = offset;
 }
 
+void *VKR_StreamColors( int count )
+{
+	VkDeviceSize offset = 0;
+	void *dst;
+
+	if ( !VKR_Ready() || count <= 0 )
+		return NULL;
+	dst = VKR_RingAlloc( (VkDeviceSize)count * 4, &offset );
+	vkr.streamColors       = dst;
+	vkr.streamColorsOffset = offset;
+	return dst;
+}
+
+void *VKR_StreamTexCoords( int count )
+{
+	VkDeviceSize offset = 0;
+	void *dst;
+
+	if ( !VKR_Ready() || count <= 0 )
+		return NULL;
+	dst = VKR_RingAlloc( (VkDeviceSize)count * 8, &offset );
+	vkr.streamTexCoords       = dst;
+	vkr.streamTexCoordsOffset = offset;
+	return dst;
+}
+
 void VKR_ArrayColors( const byte *rgba, int count )
 {
 	VkDeviceSize offset;
@@ -1784,6 +1823,13 @@ void VKR_ArrayColors( const byte *rgba, int count )
 
 	if ( !VKR_Ready() || count <= 0 )
 		return;
+	if ( rgba == vkr.streamColors )
+	{
+		/* computed in place: nothing to copy */
+		vkr.vertexBuffers[1] = vkr.slot->ring.buffer;
+		vkr.vertexOffsets[1] = vkr.streamColorsOffset;
+		return;
+	}
 	dst = VKR_RingAlloc( (VkDeviceSize)count * 4, &offset );
 	if ( !dst )
 		return;
@@ -1818,6 +1864,12 @@ void VKR_ArrayTexCoords( const float *st, int stride, int count )
 
 	if ( !VKR_Ready() || count <= 0 )
 		return;
+	if ( st == vkr.streamTexCoords && stride == 8 )
+	{
+		vkr.vertexBuffers[2] = vkr.slot->ring.buffer;
+		vkr.vertexOffsets[2] = vkr.streamTexCoordsOffset;
+		return;
+	}
 	dst = (float *)VKR_RingAlloc( (VkDeviceSize)count * 8, &offset );
 	if ( !dst )
 		return;

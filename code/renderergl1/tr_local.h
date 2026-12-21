@@ -1219,11 +1219,20 @@ TESSELATOR/SHADER DECLARATIONS
 */
 typedef byte color4ub_t[4];
 
+/* Where a stage's colours and texture coordinates are computed: storage
+ * of tess's own, or with the Vulkan backend the memory the GPU reads them
+ * from (RB_StreamStageVars). */
 typedef struct stageVars
+{
+	color4ub_t	*colors;
+	vec2_t		*texcoords[NUM_TEXTURE_BUNDLES];
+} stageVars_t;
+
+typedef struct stageVarsStorage
 {
 	color4ub_t	colors[SHADER_MAX_VERTEXES];
 	vec2_t		texcoords[NUM_TEXTURE_BUNDLES][SHADER_MAX_VERTEXES];
-} stageVars_t;
+} stageVarsStorage_t;
 
 
 typedef struct shaderCommands_s 
@@ -1235,7 +1244,8 @@ typedef struct shaderCommands_s
 	color4ub_t	vertexColors[SHADER_MAX_VERTEXES] QALIGN(16);
 	int			vertexDlightBits[SHADER_MAX_VERTEXES] QALIGN(16);
 
-	stageVars_t	svars QALIGN(16);
+	stageVars_t	svars;
+	stageVarsStorage_t	svarsStorage QALIGN(16);
 
 	color4ub_t	constantColor255[SHADER_MAX_VERTEXES] QALIGN(16);
 

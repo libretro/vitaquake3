@@ -80,6 +80,11 @@ void     VKR_Clear( qboolean color, qboolean depth, float r, float g, float b, f
 /* ---- vertex arrays, copied for the GPU as they are given ---- */
 
 void     VKR_ArrayXyz( const float *xyz, int stride, int count );
+/* Room in this frame's memory for count colours or texture coordinates to
+ * be computed into; given to VKR_ArrayColors or VKR_ArrayTexCoords (stride
+ * 8) after, nothing is copied. NULL when there is no room. */
+void    *VKR_StreamColors( int count );
+void    *VKR_StreamTexCoords( int count );
 void     VKR_ArrayColors( const byte *rgba, int count );
 void     VKR_ArrayColorConst( const byte *rgba, int count );
 void     VKR_ArrayTexCoords( const float *st, int stride, int count );
