@@ -187,6 +187,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "enabled"
    },
    {
+      "vitaquakeiii_menu_nav",
+      "Gamepad Menu Navigation",
+      NULL,
+      "In menus, the D-pad and left analog stick move the highlight from item to item, A selects and B goes back, with no on-screen pointer to steer. Held directions repeat. Disabled: menu input from the gamepad is passed on unchanged as in-game keys.",
+      NULL,
+      NULL,
+      {
+         { "disabled",  "Disabled" },
+         { "enabled",   "Enabled" },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
       "vitaquakeiii_strict_paks",
       "Strict Pak Checking",
       NULL,
@@ -340,6 +354,20 @@ struct retro_core_option_v2_definition option_defs_it[] = {
       "Inverti Asse Y",
       NULL,
       "Inverte l'asse Y dell'analogico destro.",
+      NULL,
+      NULL,
+      {
+         { "disabled",  "Disattivato" },
+         { "enabled",   "Attivato" },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
+      "vitaquakeiii_menu_nav",
+      "Navigazione Menu col Gamepad",
+      NULL,
+      "Nei menu, la croce direzionale e l'analogico sinistro spostano la selezione da una voce all'altra, A conferma e B torna indietro, senza dover guidare un puntatore. Le direzioni tenute premute si ripetono. Disattivato: l'input del gamepad nei menu resta quello di gioco.",
       NULL,
       NULL,
       {

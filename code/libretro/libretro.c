@@ -102,6 +102,7 @@ static int audio_sample_rate = SAMPLE_RATE_DEFAULT;
 
 int framerate = 165;
 static int invert_y_axis = 1;
+static int in_gp_menu_nav = 1;	/* gamepad drives menus by keys (option) */
 static int16_t audio_buffer[AUDIO_BUFFER_SIZE * 2];   /* interleaved L,R int16 */
 static float   audio_buffer_f[AUDIO_BUFFER_SIZE * 2]; /* interleaved L,R float */
 static unsigned audio_batch_frames_max = AUDIO_BUFFER_SIZE; /* backpressure cap, stereo frames */
@@ -1454,6 +1455,13 @@ static void update_variables(bool startup)
 		else
 			invert_y_axis = -1;
 	}
+
+	var.key = "vitaquakeiii_menu_nav";
+	var.value = NULL;
+	in_gp_menu_nav = 1;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+			&& strcmp(var.value, "disabled") == 0)
+		in_gp_menu_nav = 0;
 
 	// We need setup sequence to be finished to change Cvar values
 	if (!startup) {
@@ -2924,13 +2932,190 @@ void GLimp_EndFrame( void )
 IN_Frame
 ===============
 */
-uint32_t oldkeys, oldanalogs;
+uint32_t oldkeys;
 static int in_mouse_prev[4];	/* edge state of mouse_btn in Sys_SetKeys */
 void Key_Event(int key, int value, int time){
 	Com_QueueEvent(time, SE_KEY, key, value, 0, NULL);
 }
 
-int16_t old_ret;
+/* Gamepad input.
+ *
+ * In game every button and every left-stick direction is a Quake key, which
+ * the gamepad layouts bind to actions. While a menu has key focus (the UI
+ * catches keys and no console is over it) and the menu navigation option is
+ * on, the gamepad drives the menus the way a keyboard does instead of
+ * through the pointer: the D-pad and the left stick send the arrow keys,
+ * which move the highlight from item to item and change sliders and spin
+ * controls; A sends Enter, B Escape, L and R Page Up and Page Down for
+ * lists; the other buttons send nothing, as their in-game keys would
+ * activate the highlighted item. A held direction repeats, timed in frames
+ * (retro_run calls), never by a clock. The stick is read on its dominant
+ * axis only, with hysteresis, so a diagonal or a wobble does not step twice.
+ *
+ * A button held while the menu opens or closes has its key released and
+ * sends nothing more until it is pressed again, so one press never acts in
+ * both the menu and the game. */
+#define IN_GP_SRC_LSTICK_LEFT   16
+#define IN_GP_SRC_LSTICK_RIGHT  17
+#define IN_GP_SRC_LSTICK_UP     18
+#define IN_GP_SRC_LSTICK_DOWN   19
+#define IN_GP_SRC_COUNT         20
+/* menu stick thresholds: a step past half range, released under 3/8 */
+#define IN_GP_STICK_PRESS       (ANALOG_RANGE / 2)
+#define IN_GP_STICK_RELEASE     (ANALOG_RANGE * 3 / 8)
+
+/* indexed by RETRO_DEVICE_ID_JOYPAD_*, then the IN_GP_SRC_LSTICK_* */
+static const int in_gp_game_keys[IN_GP_SRC_COUNT] = {
+	K_AUX1, K_AUX3, K_ENTER, K_ESCAPE,                    /* B Y Select Start */
+	K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW,    /* D-pad */
+	K_AUX2, K_AUX4, K_AUX5, K_AUX6,                       /* A X L R */
+	0, 0, 0, 0,                                           /* L2 R2 L3 R3 */
+	K_AUX7, K_AUX8, K_AUX9, K_AUX10                       /* left stick */
+};
+static const int in_gp_menu_keys[IN_GP_SRC_COUNT] = {
+	K_ESCAPE, 0, K_ENTER, K_ESCAPE,
+	K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW,
+	K_ENTER, 0, K_PGUP, K_PGDN,
+	0, 0, 0, 0,
+	K_LEFTARROW, K_RIGHTARROW, K_UPARROW, K_DOWNARROW
+};
+
+typedef struct in_gp_port_s
+{
+	uint32_t down_mask;                   /* sources down last frame */
+	int held_key[IN_GP_SRC_COUNT];        /* key each holds down, 0 none */
+	int repeat_wait[IN_GP_SRC_COUNT];     /* frames to its next repeat */
+	int stick_dir;                        /* menu stick source, -1 none */
+	int menu_last;                        /* menu had focus last frame */
+} in_gp_port_t;
+
+static in_gp_port_t in_gp_ports[MAX_PADS];
+
+static int in_gp_menu_active(void)
+{
+	int catcher;
+
+	if (!in_gp_menu_nav)
+		return 0;
+	catcher = Key_GetCatcher();
+	return (catcher & KEYCATCH_UI) && !(catcher & KEYCATCH_CONSOLE);
+}
+
+static int in_gp_is_arrow(int key)
+{
+	return key == K_UPARROW || key == K_DOWNARROW
+		|| key == K_LEFTARROW || key == K_RIGHTARROW;
+}
+
+/* The left stick as sources: in game each axis past the deadzone, as the
+ * layouts expect; in a menu one direction at a time. */
+static uint32_t in_gp_stick_mask(in_gp_port_t *gp, int port, int menu)
+{
+	int lsx = input_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+			RETRO_DEVICE_ID_ANALOG_X);
+	int lsy = input_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+			RETRO_DEVICE_ID_ANALOG_Y);
+	int ax  = lsx < 0 ? -lsx : lsx;
+	int ay  = lsy < 0 ? -lsy : lsy;
+	uint32_t mask = 0;
+
+	if (!menu)
+	{
+		gp->stick_dir = -1;
+		if (lsx > analog_deadzone)
+			mask |= 1u << IN_GP_SRC_LSTICK_RIGHT;
+		if (lsx < -analog_deadzone)
+			mask |= 1u << IN_GP_SRC_LSTICK_LEFT;
+		if (lsy > analog_deadzone)
+			mask |= 1u << IN_GP_SRC_LSTICK_DOWN;
+		if (lsy < -analog_deadzone)
+			mask |= 1u << IN_GP_SRC_LSTICK_UP;
+		return mask;
+	}
+
+	/* keep the held direction while it stays past the release threshold */
+	switch (gp->stick_dir)
+	{
+		case IN_GP_SRC_LSTICK_LEFT:  if (-lsx < IN_GP_STICK_RELEASE) gp->stick_dir = -1; break;
+		case IN_GP_SRC_LSTICK_RIGHT: if ( lsx < IN_GP_STICK_RELEASE) gp->stick_dir = -1; break;
+		case IN_GP_SRC_LSTICK_UP:    if (-lsy < IN_GP_STICK_RELEASE) gp->stick_dir = -1; break;
+		case IN_GP_SRC_LSTICK_DOWN:  if ( lsy < IN_GP_STICK_RELEASE) gp->stick_dir = -1; break;
+		default:                     gp->stick_dir = -1; break;
+	}
+	if (gp->stick_dir < 0 && (ax >= IN_GP_STICK_PRESS || ay >= IN_GP_STICK_PRESS))
+	{
+		if (ax > ay)
+			gp->stick_dir = lsx > 0 ? IN_GP_SRC_LSTICK_RIGHT : IN_GP_SRC_LSTICK_LEFT;
+		else
+			gp->stick_dir = lsy > 0 ? IN_GP_SRC_LSTICK_DOWN : IN_GP_SRC_LSTICK_UP;
+	}
+	if (gp->stick_dir >= 0)
+		mask = 1u << gp->stick_dir;
+	return mask;
+}
+
+static void in_gp_frame(int port, int time)
+{
+	in_gp_port_t *gp = &in_gp_ports[port];
+	int menu         = in_gp_menu_active();
+	const int *keys  = menu ? in_gp_menu_keys : in_gp_game_keys;
+	/* repeat after 2/5 s, then 10 a second, counted in frames */
+	int delay        = framerate > 5 ? framerate * 2 / 5 : 2;
+	int interval     = framerate > 20 ? framerate / 10 : 2;
+	uint32_t mask    = 0;
+	int src;
+
+	if (libretro_supports_bitmasks)
+		mask = (uint16_t)input_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+	else
+	{
+		for (src = RETRO_DEVICE_ID_JOYPAD_B; src <= RETRO_DEVICE_ID_JOYPAD_R3; src++)
+			if (input_cb(port, RETRO_DEVICE_JOYPAD, 0, src))
+				mask |= 1u << src;
+	}
+	/* the stick moves only port 0, as the layouts describe */
+	if (port == 0)
+		mask |= in_gp_stick_mask(gp, port, menu);
+
+	for (src = 0; src < IN_GP_SRC_COUNT; src++)
+	{
+		int down = (mask >> src) & 1;
+		int was  = (gp->down_mask >> src) & 1;
+		int held = gp->held_key[src];
+
+		if (held && menu != gp->menu_last)
+		{
+			/* the menu opened or closed under a held button */
+			Key_Event(held, 0, time);
+			held = 0;
+		}
+		if (down && !was)
+		{
+			held = keys[src];
+			if (held)
+				Key_Event(held, 1, time);
+			gp->repeat_wait[src] = delay;
+		}
+		else if (down)
+		{
+			if (held && menu && in_gp_is_arrow(held)
+					&& --gp->repeat_wait[src] <= 0)
+			{
+				Key_Event(held, 1, time);
+				gp->repeat_wait[src] = interval;
+			}
+		}
+		else if (held)
+		{
+			Key_Event(held, 0, time);
+			held = 0;
+		}
+		gp->held_key[src] = held;
+	}
+	gp->down_mask = mask;
+	gp->menu_last = menu;
+}
+
 void Sys_SetKeys(int time){
 	int port;
 
@@ -2952,72 +3137,8 @@ void Sys_SetKeys(int time){
 		case RETRO_DEVICE_JOYPAD:
 		case RETRO_DEVICE_JOYPAD_ALT:
 		case RETRO_DEVICE_MODERN:
-		{
-			unsigned i;
-			int16_t ret    = 0;
-			if (libretro_supports_bitmasks)
-				ret = input_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
-			else
-			{
-				for (i=RETRO_DEVICE_ID_JOYPAD_B; i <= RETRO_DEVICE_ID_JOYPAD_R3; ++i)
-				{
-					if (input_cb(port, RETRO_DEVICE_JOYPAD, 0, i))
-						ret |= (1 << i);
-				}
-			}
-
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_UP)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_UP)))
-				Key_Event(K_UPARROW, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_UP)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_UP)))
-				Key_Event(K_UPARROW, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)))
-				Key_Event(K_DOWNARROW, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)))
-				Key_Event(K_DOWNARROW, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)))
-				Key_Event(K_LEFTARROW, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)))
-				Key_Event(K_LEFTARROW, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)))
-				Key_Event(K_RIGHTARROW, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)))
-				Key_Event(K_RIGHTARROW, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_START)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_START)))
-				Key_Event(K_ESCAPE, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_START)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_START)))
-				Key_Event(K_ESCAPE, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)))
-				Key_Event(K_ENTER, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)))
-				Key_Event(K_ENTER, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)))
-				Key_Event(K_AUX3, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)))
-				Key_Event(K_AUX3, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_X)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_X)))
-				Key_Event(K_AUX4, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_X)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_X)))
-				Key_Event(K_AUX4, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)))
-				Key_Event(K_AUX1, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)))
-				Key_Event(K_AUX1, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)))
-				Key_Event(K_AUX2, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)))
-				Key_Event(K_AUX2, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)))
-				Key_Event(K_AUX5, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)))
-				Key_Event(K_AUX5, 0, time);
-			if ((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)) && !(old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)))
-				Key_Event(K_AUX6, 1, time);
-			else if (!(ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)) && (old_ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)))
-				Key_Event(K_AUX6, 0, time);
-			
-			old_ret = ret;
-		}
-		break;
+			in_gp_frame(port, time);
+			break;
 		case RETRO_DEVICE_KEYBOARD:
 		{
 			/* RetroKeyboard + Mouse. The keyboard is handled event-driven by
@@ -3052,55 +3173,16 @@ void Sys_SetKeys(int time){
 	}
 }
 
-// Left analog virtual values
-#define LANALOG_LEFT  0x01
-#define LANALOG_RIGHT 0x02
-#define LANALOG_UP    0x04
-#define LANALOG_DOWN  0x08
-
 int old_x = - 1, old_y;
 
 void IN_Frame( void )
 {
 	int time = com_frameTime;
-	Sys_SetKeys(time);
-	int lsx, lsy, rsx, rsy;
-	
-	uint32_t virt_buttons = 0x00;
-	
-	if (quake_devices[0] != RETRO_DEVICE_NONE && quake_devices[0] != RETRO_DEVICE_KEYBOARD) {
-      // Emulating keys with left analog (TODO: Replace this dirty hack with a serious implementation)
-      lsx = input_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-               RETRO_DEVICE_ID_ANALOG_X);
-      lsy = input_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-               RETRO_DEVICE_ID_ANALOG_Y);
+	int rsx, rsy;
 
-      if (lsx > analog_deadzone || lsx < -analog_deadzone) {
-         if (lsx > analog_deadzone)
-            virt_buttons += LANALOG_RIGHT;
-         if (lsx < -analog_deadzone)
-            virt_buttons += LANALOG_LEFT;
-	  }
-	  
-	  if (lsy > analog_deadzone || lsy < -analog_deadzone) {
-         if (lsy > analog_deadzone)
-            virt_buttons += LANALOG_UP;
-         if (lsy < -analog_deadzone)
-            virt_buttons += LANALOG_DOWN;
-      }
-	
-	  if (virt_buttons != oldanalogs){
-		if((virt_buttons & LANALOG_LEFT) != (oldanalogs & LANALOG_LEFT))
-			Key_Event(K_AUX7, (virt_buttons & LANALOG_LEFT) == LANALOG_LEFT, time);
-		if((virt_buttons & LANALOG_RIGHT) != (oldanalogs & LANALOG_RIGHT))
-			Key_Event(K_AUX8, (virt_buttons & LANALOG_RIGHT) == LANALOG_RIGHT, time);
-		if((virt_buttons & LANALOG_UP) != (oldanalogs & LANALOG_UP))
-			Key_Event(K_AUX10, (virt_buttons & LANALOG_UP) == LANALOG_UP, time);
-		if((virt_buttons & LANALOG_DOWN) != (oldanalogs & LANALOG_DOWN))
-			Key_Event(K_AUX9, (virt_buttons & LANALOG_DOWN) == LANALOG_DOWN, time);
-	  }
-	  oldanalogs = virt_buttons;
-	  
+	Sys_SetKeys(time);
+
+	if (quake_devices[0] != RETRO_DEVICE_NONE && quake_devices[0] != RETRO_DEVICE_KEYBOARD) {
 	  int slowdown = 1024 * (framerate / 60.0f);
 	  
 	  // Right stick Look
@@ -4317,8 +4399,7 @@ SS_REGIONS( SS_Libretro ) {
 	SS_VAR( frame_time_us );
 	SS_VAR( frame_ms_remainder );
 	SS_VAR( oldkeys );
-	SS_VAR( oldanalogs );
-	SS_VAR( old_ret );
+	SS_VAR( in_gp_ports );
 	SS_VAR( old_x );
 	SS_VAR( old_y );
 	SS_VAR( in_mouse_prev );
