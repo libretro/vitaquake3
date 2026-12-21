@@ -366,6 +366,31 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 	int s, t;
 
 	GL_Bind( image );
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		/* the whole grid once; the strips index into it */
+		byte color[4];
+		const int numPoints = ( SKY_SUBDIVISIONS + 1 ) * ( SKY_SUBDIVISIONS + 1 );
+
+		color[0] = color[1] = color[2] = (byte)( tr.identityLight * 255 );
+		color[3] = 255;
+		VKR_ArrayXyz( s_skyPoints[0][0], 12, numPoints );
+		VKR_ArrayColorConst( color, numPoints );
+		VKR_ArrayTexCoords( s_skyTexCoords[0][0], 8, numPoints );
+		for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
+		{
+			glIndex_t strip[(SKY_SUBDIVISIONS+1)*2];
+			int		numindices = 0;
+			for ( s = mins[0]+HALF_SKY_SUBDIVISIONS; s <= maxs[0]+HALF_SKY_SUBDIVISIONS; s++ )
+			{
+				strip[numindices++] = t * (SKY_SUBDIVISIONS+1) + s;
+				strip[numindices++] = (t+1) * (SKY_SUBDIVISIONS+1) + s;
+			}
+			VKR_DrawStrip( numindices, strip );
+		}
+		return;
+	}
+#endif
 	qglDisableClientState(GL_COLOR_ARRAY);
 	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
 	/* Strips index straight into the sky grid. */
@@ -708,8 +733,16 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 		return;
 	}
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetModelview( backEnd.viewParms.world.modelMatrix );
+		VKR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
+	} else
+#endif
+	{
 	qglLoadMatrixf( backEnd.viewParms.world.modelMatrix );
 	qglTranslatef (backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2]);
+	}
 
 	dist = 	backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
 	size = dist * scale;
@@ -722,7 +755,7 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	VectorScale( vec2, size, vec2 );
 
 	// farthest depth range
-	qglDepthRange( 1.0, 1.0 );
+	RB_SetDepthRange( 1.0, 1.0 );
 
 	RB_BeginSurface( shader, 0 );
 
@@ -731,7 +764,7 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	RB_EndSurface();
 
 	// back to normal depth range
-	qglDepthRange( 0.0, 1.0 );
+	RB_SetDepthRange( 0.0, 1.0 );
 }
 
 
@@ -760,13 +793,26 @@ void RB_StageIteratorSky( void ) {
 	// front of everything to allow developers to see how
 	// much sky is getting sucked in
 	if ( r_showsky->integer ) {
-		qglDepthRange( 0.0, 0.0 );
+		RB_SetDepthRange( 0.0, 0.0 );
 	} else {
-		qglDepthRange( 1.0, 1.0 );
+		RB_SetDepthRange( 1.0, 1.0 );
 	}
 
 	// draw the outer skybox
 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			float saved[16];
+
+			VKR_GetModelview( saved );
+			GL_State( 0 );
+			GL_Cull( CT_FRONT_SIDED );
+			VKR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
+			DrawSkyBox( tess.shader );
+			VKR_SetModelview( saved );
+		} else
+#endif
+		{
 		qglColor4f( tr.identityLight, tr.identityLight, tr.identityLight, 1 );
 		
 		qglPushMatrix ();
@@ -777,6 +823,7 @@ void RB_StageIteratorSky( void ) {
 		DrawSkyBox( tess.shader );
 
 		qglPopMatrix();
+		}
 	}
 
 	// generate the vertexes for all the clouds, which will be drawn
@@ -789,7 +836,7 @@ void RB_StageIteratorSky( void ) {
 
 
 	// back to normal depth range
-	qglDepthRange( 0.0, 1.0 );
+	RB_SetDepthRange( 0.0, 1.0 );
 
 	// note that sky was drawn so we will draw a sun later
 	backEnd.skyRenderedThisView = qtrue;

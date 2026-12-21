@@ -21,6 +21,12 @@ else
 					$(CORE_DIR)/code/renderergl1
    RENDERER_INCS := $(CORE_DIR)/code/renderercommon \
 					$(CORE_DIR)/code/renderergl1
+   # renderergl1's Vulkan backend (tr_vk.c), chosen at run time: the
+   # frontend's device, the Vulkan headers in the tree, no loader linked
+   ifeq ($(HAVE_VULKAN), 1)
+      COREDEFINES   += -DHAVE_VULKAN
+      RENDERER_INCS += $(CORE_DIR)/code/khronos
+   endif
 endif
 
 SOURCES    := 	$(RENDERER_DIRS) \
@@ -71,6 +77,9 @@ SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 ifneq ($(RENDERER_GL2), 1)
 SYSTEM += 	$(LIBRETRO_COMM_DIR)/glsym/rglgen.c \
 				$(LIBRETRO_COMM_DIR)/glsym/glsym_gl.c
+ifeq ($(HAVE_VULKAN), 1)
+SYSTEM += 	$(LIBRETRO_COMM_DIR)/vulkan/vulkan_symbol_wrapper.c
+endif
 endif
 				
 SOURCES_C  += $(SYSTEM)

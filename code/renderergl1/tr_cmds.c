@@ -313,6 +313,13 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 			ri.Cvar_Set( "r_measureOverdraw", "0" );
 			r_measureOverdraw->modified = qfalse;
 		}
+#ifdef HAVE_VULKAN
+		else if ( vkr_active )
+		{
+			ri.Printf( PRINT_ALL, "Warning: no overdraw measurement in the Vulkan renderer\n" );
+			ri.Cvar_Set( "r_measureOverdraw", "0" );
+		}
+#endif
 		else
 		{
 			R_IssuePendingRenderCommands();
@@ -329,6 +336,9 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 		// this is only reached if it was on and is now off
 		if ( r_measureOverdraw->modified ) {
 			R_IssuePendingRenderCommands();
+#ifdef HAVE_VULKAN
+			if ( !vkr_active )
+#endif
 			qglDisable( GL_STENCIL_TEST );
 		}
 		r_measureOverdraw->modified = qfalse;
@@ -365,8 +375,13 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 			if(r_anaglyphMode->modified)
 			{
 				// clear both, front and backbuffer.
+#ifdef HAVE_VULKAN
+				if ( !vkr_active )
+#endif
+				{
 				qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 				qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+				}
 				
 				//->qglDrawBuffer(GL_FRONT);
 				//->qglClear(GL_COLOR_BUFFER_BIT);
@@ -417,6 +432,9 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 
 			if(r_anaglyphMode->modified)
 			{
+#ifdef HAVE_VULKAN
+				if ( !vkr_active )
+#endif
 				qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 				r_anaglyphMode->modified = qfalse;
 			}

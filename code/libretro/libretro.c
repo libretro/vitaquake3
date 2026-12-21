@@ -27,6 +27,20 @@
 #ifndef RENDERER_GL2
 #include "glsm.h"
 #endif
+#ifdef HAVE_VULKAN
+#include <libretro_vulkan.h>
+
+/* the Vulkan backend of renderergl1 (tr_vk.c) */
+extern qboolean vkr_active;
+void VKR_SetInterface( const struct retro_hw_render_interface_vulkan *iface );
+void VKR_ContextDestroyed( void );
+void VKR_SetCacheDir( const char *dir );
+qboolean VKR_Present( void );
+
+/* The frontend gave a Vulkan context: renderergl1 draws with Vulkan. */
+static bool vk_context = false;
+static struct retro_hw_render_callback vk_hw_render;
+#endif
 
 #define SAMPLE_RATE_DEFAULT	48000
 /* One-frame linear output buffer, in stereo sample-pairs. Sized for the
@@ -563,9 +577,84 @@ static bool context_framebuffer_lock(void *data)
     return false;
 }
 
+#ifdef HAVE_VULKAN
+static void vk_context_reset(void)
+{
+	struct retro_hw_render_interface_vulkan *vulkan = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&vulkan) || !vulkan)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no Vulkan interface.\n");
+		return;
+	}
+	if (vulkan->interface_type != RETRO_HW_RENDER_INTERFACE_VULKAN ||
+		vulkan->interface_version != RETRO_HW_RENDER_INTERFACE_VULKAN_VERSION)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's Vulkan interface is version %u, not %u.\n",
+			vulkan->interface_version, RETRO_HW_RENDER_INTERFACE_VULKAN_VERSION);
+		return;
+	}
+	VKR_SetInterface(vulkan);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+static void vk_context_destroy(void)
+{
+	/* the device goes once this returns */
+	VKR_ContextDestroyed();
+	context_needs_reinit = true;
+}
+
+/* Vulkan when the core option asks for it, or on Auto when the frontend
+ * draws with Vulkan itself; OpenGL otherwise, or if the frontend refuses. */
+static bool initialize_vulkan(void)
+{
+	struct retro_variable var;
+	bool want = false;
+
+	var.key   = "vitaquakeiii_renderer";
+	var.value = NULL;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+		!strcmp(var.value, "vulkan"))
+		want = true;
+	else if (!var.value || !strcmp(var.value, "auto"))
+	{
+		unsigned preferred = RETRO_HW_CONTEXT_NONE;
+
+		if (environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred) &&
+			preferred == RETRO_HW_CONTEXT_VULKAN)
+			want = true;
+	}
+	if (!want)
+		return false;
+
+	memset(&vk_hw_render, 0, sizeof(vk_hw_render));
+	vk_hw_render.context_type    = RETRO_HW_CONTEXT_VULKAN;
+	vk_hw_render.version_major   = VK_API_VERSION_1_0;
+	vk_hw_render.context_reset   = vk_context_reset;
+	vk_hw_render.context_destroy = vk_context_destroy;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &vk_hw_render))
+	{
+		log_cb(RETRO_LOG_WARN, "vitaQuakeIII: the frontend refused a Vulkan context; using OpenGL.\n");
+		return false;
+	}
+	log_cb(RETRO_LOG_INFO, "vitaQuakeIII: Vulkan context requested\n");
+	vk_context = true;
+	return true;
+}
+#endif
+
 bool initialize_opengl(void)
 {
    glsm_ctx_params_t params = {0};
+
+#ifdef HAVE_VULKAN
+   if (initialize_vulkan())
+      return true;
+#endif
 
    params.context_type     = RETRO_HW_CONTEXT_OPENGL;
    params.context_reset    = context_reset;
@@ -590,6 +679,13 @@ bool initialize_opengl(void)
 
 void destroy_opengl(void)
 {
+#ifdef HAVE_VULKAN
+   if (vk_context)
+   {
+      vk_context = false;
+      return;
+   }
+#endif
    if (!glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL))
    {
       log_cb(RETRO_LOG_ERROR, "Could not destroy glsm context.\n");
@@ -1553,6 +1649,11 @@ bool retro_load_game(const struct retro_game_info *info)
 	
 
 	extract_directory(g_rom_dir, g_rom_dir, sizeof(g_rom_dir));
+
+#ifdef HAVE_VULKAN
+	/* the Vulkan pipeline cache lives with the saves */
+	VKR_SetCacheDir(g_save_dir);
+#endif
 	
 	BASEGAME = (char*)malloc(256);
 	
@@ -1594,11 +1695,16 @@ void retro_run(void)
 		GLimp_BindDefaultFramebuffer();
 	}
 #else
+#ifdef HAVE_VULKAN
+   if (!vk_context)
+#endif
+   {
    if (!libretro_shared_context)
       glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
 	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, hw_render.get_current_framebuffer());
 	qglEnable(GL_TEXTURE_2D);
 	qglEnableClientState(GL_VERTEX_ARRAY);
+   }
 #endif
 
 	/* Advance the frame clock by exactly one frame quantum and publish it to
@@ -1671,6 +1777,9 @@ void retro_run(void)
 	
 	Com_Frame();
 #ifndef RENDERER_GL2
+#ifdef HAVE_VULKAN
+   if (!vk_context)
+#endif
    if (!libretro_shared_context)
       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 #endif
@@ -2404,6 +2513,11 @@ void GLimp_Init( qboolean coreContext)
 	}else if (glConfig.vidWidth != cur_width){ // Changed resolution in game, restarting the game
 
 	}
+#ifdef HAVE_VULKAN
+	/* the renderer's Vulkan backend fills in the rest */
+	if (vk_context)
+		return;
+#endif
 	qglEnableClientState(GL_VERTEX_ARRAY);
 	
 	strncpy(glConfig.vendor_string, "unknown", sizeof(glConfig.vendor_string));
@@ -2426,6 +2540,13 @@ Responsible for doing a swapbuffers
 */
 void GLimp_EndFrame( void )
 {
+#ifdef HAVE_VULKAN
+   if (vk_context)
+   {
+      video_cb(VKR_Present() ? RETRO_HW_FRAME_BUFFER_VALID : NULL, scr_width, scr_height, 0);
+      return;
+   }
+#endif
    if (!libretro_shared_context)
       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);

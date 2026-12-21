@@ -184,6 +184,19 @@ static void InitOpenGL( void )
 	//		- r_gamma
 	//
 	
+#ifdef HAVE_VULKAN
+	/* the frontend gave a Vulkan context, not a GL one */
+	if ( VKR_HaveInterface() )
+	{
+		if ( glConfig.vidWidth == 0 )
+			GLimp_Init( qfalse );
+		if ( !vkr_active && !VKR_Init( glConfig.vidWidth, glConfig.vidHeight ) )
+			ri.Error( ERR_FATAL, "Vulkan renderer: initialisation failed" );
+		GL_SetDefaultState();
+		return;
+	}
+#endif
+
 	if ( glConfig.vidWidth == 0 )
 	{
 		GLimp_Init( qfalse );
@@ -648,6 +661,16 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 */
 void GL_SetDefaultState( void )
 {
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		GL_TextureMode( r_textureMode->string );
+		glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
+		VKR_SetState( glState.glStateBits );
+		glState.faceCulling = CT_TWO_SIDED;
+		VKR_SetCull( VKR_CULL_NONE );
+		return;
+	}
+#endif
 	qglClearDepth( 1.0f );
 
 	qglCullFace(GL_FRONT);
@@ -1066,6 +1089,9 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 	// shut down platform specific OpenGL stuff
 	if ( destroyWindow ) {
+#ifdef HAVE_VULKAN
+		VKR_Shutdown();
+#endif
 		GLimp_Shutdown();
 
 		Com_Memset( &glConfig, 0, sizeof( glConfig ) );
@@ -1091,6 +1117,10 @@ void RE_EndRegistration( void ) {
 	if (!ri.Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
+#ifdef HAVE_VULKAN
+	/* the pipelines the map's shaders brought, for next time */
+	VKR_SavePipelineCache();
+#endif
 }
 
 

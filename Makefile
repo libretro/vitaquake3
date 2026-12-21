@@ -60,6 +60,7 @@ ifeq ($(platform), unix)
       SHARED := -shared -Wl,--version-script=$(CORE_DIR)/link.T -Wl,--no-undefined
    endif
    LDFLAGS += -lGL
+   HAVE_VULKAN ?= 1
 else ifeq ($(platform), webos)
    # LG webOS: Linux with OpenGL ES only, so the OpenGL ES renderer
    # (Makefile.common) and no libGL to link.
@@ -78,6 +79,7 @@ else ifneq (,$(findstring osx,$(platform)))
    fpic := -fPIC
    SHARED := -dynamiclib
    LDFLAGS += -framework OpenGL
+   HAVE_VULKAN ?= 1
 
    ifeq ($(CROSS_COMPILE),1)
 		TARGET_RULE   = -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
@@ -167,6 +169,7 @@ else
    TARGET := $(TARGET_NAME)_libretro.dll
    SHARED := -shared -static-libgcc -static-libstdc++ -s -Wl,--version-script=$(CORE_DIR)/link.T -Wl,--no-undefined
    LDFLAGS += -lwsock32 -lws2_32 -lopengl32
+   HAVE_VULKAN ?= 1
 endif
 
 LDFLAGS += $(LIBM)

@@ -39,6 +39,23 @@ struct retro_core_option_v2_category option_cats_us[] = {
 };
 
 struct retro_core_option_v2_definition option_defs_us[] = {
+#ifdef HAVE_VULKAN
+   {
+      "vitaquakeiii_renderer",
+      "Renderer (restart)",
+      NULL,
+      "Which graphics API draws the game. Auto uses Vulkan when the frontend's video driver is Vulkan and OpenGL otherwise. Requires a restart.",
+      NULL,
+      NULL,
+      {
+         { "auto",   "Auto" },
+         { "opengl", "OpenGL" },
+         { "vulkan", "Vulkan" },
+         { NULL, NULL },
+      },
+      "auto"
+   },
+#endif
    {
       "vitaquakeiii_framerate",
       "Framerate (restart)",

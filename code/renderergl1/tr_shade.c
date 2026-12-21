@@ -40,8 +40,18 @@ without compiled vertex arrays.
 ==================
 */
 static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_DrawElements( numIndexes, indexes );
+		return;
+	}
+#endif
 	qglDrawElements(GL_TRIANGLES, numIndexes, GL_UNSIGNED_INT, indexes);
 }
+
+#ifdef HAVE_VULKAN
+static const byte vkr_white[4] = { 255, 255, 255, 255 };
+#endif
 
 
 /*
@@ -99,6 +109,18 @@ Draws triangle outlines for debugging
 */
 static void DrawTris (shaderCommands_t *input) {
 	GL_Bind( tr.whiteImage );
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
+		RB_SetDepthRange( 0, 0 );
+		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+		VKR_ArrayColorConst( vkr_white, input->numVertexes );
+		VKR_ArrayTexCoordConst( input->numVertexes );
+		VKR_DrawTriangleEdges( input->numIndexes, input->indexes );
+		RB_SetDepthRange( 0, 1 );
+		return;
+	}
+#endif
 	qglColor4f (1,1,1, 1);
 
 	GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
@@ -131,6 +153,29 @@ static void DrawNormals (shaderCommands_t *input) {
 	vec3_t	temp;
 
 	GL_Bind( tr.whiteImage );
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		vec3_t lines[64][2];
+		int    n = 0;
+
+		RB_SetDepthRange( 0, 0 );	// never occluded
+		GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
+		for (i = 0 ; i < input->numVertexes ; i++) {
+			VectorCopy(input->xyz[i], lines[n][0]);
+			VectorMA(input->xyz[i], 2, input->normal[i], temp);
+			VectorCopy(temp, lines[n][1]);
+			if (++n == 64 || i == input->numVertexes - 1) {
+				VKR_ArrayXyz( lines[0][0], 12, n * 2 );
+				VKR_ArrayColorConst( vkr_white, n * 2 );
+				VKR_ArrayTexCoordConst( n * 2 );
+				VKR_DrawLines( n * 2, NULL );
+				n = 0;
+			}
+		}
+		RB_SetDepthRange( 0, 1 );
+		return;
+	}
+#endif
 	qglColor4f (1,1,1, 1);
 	qglDepthRange( 0, 0 );	// never occluded
 	GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
@@ -210,6 +255,17 @@ static void DrawMultitextured( shaderCommands_t *input, int stage ) {
 
 	// this is an ugly hack to work around a GeForce driver
 	// bug with multitexture and clip planes
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
+		R_BindAnimatedImage( &pStage->bundle[0] );
+		R_DrawElements( input->numIndexes, input->indexes );
+		VKR_ArrayTexCoords( input->svars.texcoords[1][0], 8, input->numVertexes );
+		R_BindAnimatedImage( &pStage->bundle[1] );
+		R_DrawElements( input->numIndexes, input->indexes );
+		return;
+	}
+#endif
 	if ( backEnd.viewParms.isPortal ) {
 		qglPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
 	}
@@ -389,12 +445,21 @@ static void ProjectDlightTexture_scalar( void ) {
 			continue;
 		}
 		
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			VKR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
+			VKR_ArrayColors( colorArray[0], tess.numVertexes );
+			VKR_ArrayTexCoords( texCoordsArray[0], 8, tess.numVertexes );
+		} else
+#endif
+		{
 		qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 		qglEnableClientState( GL_COLOR_ARRAY );
 
 		qglVertexPointer(3, GL_FLOAT, 16, tess.xyz);
 		qglColorPointer(4, GL_UNSIGNED_BYTE, 0, colorArray);
 		qglTexCoordPointer(2, GL_FLOAT, 0, texCoordsArray);
+		}
 
 		GL_Bind( tr.dlightImage );
 		// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
@@ -426,8 +491,13 @@ static void RB_FogPass( void ) {
 	fog_t		*fog;
 	int			i;
 
+#ifdef HAVE_VULKAN
+	if ( !vkr_active )
+#endif
+	{
 	qglEnableClientState( GL_COLOR_ARRAY );
 	qglEnableClientState( GL_TEXTURE_COORD_ARRAY);
+	}
 
 	fog = tr.world->fogs + tess.fogNum;
 
@@ -445,9 +515,18 @@ static void RB_FogPass( void ) {
 		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 	}
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
+		VKR_ArrayColors( tess.svars.colors[0], tess.numVertexes );
+		VKR_ArrayTexCoords( tess.svars.texcoords[0][0], 8, tess.numVertexes );
+	} else
+#endif
+	{
 	qglVertexPointer(3, GL_FLOAT, 16, tess.xyz);
 	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svars.colors);
 	qglTexCoordPointer(2, GL_FLOAT, 0, tess.svars.texcoords[0]);
+	}
 
 	R_DrawElements( tess.numIndexes, tess.indexes );
 }
@@ -789,11 +868,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		ComputeColors( pStage );
 		ComputeTexCoords( pStage );
 
-		//if ( !setArraysOnce )
-		//{
+#ifdef HAVE_VULKAN
+		if ( vkr_active )
+			VKR_ArrayColors( input->svars.colors[0], input->numVertexes );
+		else
+#endif
+		{
 			qglEnableClientState( GL_COLOR_ARRAY );
 			qglColorPointer(4, GL_UNSIGNED_BYTE, 0, input->svars.colors);
-		//}
+		}
 
 		//
 		// do multitexture
@@ -804,10 +887,12 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		}
 		else
 		{
-			//if ( !setArraysOnce )
-			//{
+#ifdef HAVE_VULKAN
+			if ( vkr_active )
+				VKR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
+			else
+#endif
 				qglTexCoordPointer(2, GL_FLOAT, 0, input->svars.texcoords[0]);
-			//}
 
 			//
 			// set state
@@ -856,6 +941,13 @@ void RB_StageIteratorGeneric( void )
 	//
 	GL_Cull( shader->cullType );
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
+		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+	} else
+#endif
+	{
 	// set polygon offset if necessary
 	if ( shader->polygonOffset )
 	{
@@ -867,6 +959,7 @@ void RB_StageIteratorGeneric( void )
 	// lock XYZ
 	//
 	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
+	}
 
 	//->if (qglLockArraysEXT)
 	//->{
@@ -906,6 +999,11 @@ void RB_StageIteratorGeneric( void )
 	//
 	// reset polygon offset
 	//
+#ifdef HAVE_VULKAN
+	if ( vkr_active )
+		VKR_SetPolygonOffset( qfalse, 0, 0 );
+	else
+#endif
 	if ( shader->polygonOffset )
 	{
 		qglDisable( GL_POLYGON_OFFSET_FILL );
@@ -947,12 +1045,21 @@ void RB_StageIteratorVertexLitTexture( void )
 	//
 	// set arrays and lock
 	//
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_ArrayColors( tess.svars.colors[0], input->numVertexes );
+		VKR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
+		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+	} else
+#endif
+	{
 	qglEnableClientState( GL_COLOR_ARRAY);
 	qglEnableClientState( GL_TEXTURE_COORD_ARRAY);
 
 	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svars.colors);
 	qglTexCoordPointer(2, GL_FLOAT, 16, tess.texCoords[0][0]);
 	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
+	}
 
 	//->if ( qglLockArraysEXT )
 	//->{
@@ -1018,6 +1125,25 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	// set color, pointers, and lock
 	//
 	GL_State( GLS_DEFAULT );
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+		VKR_ArrayColors( tess.constantColor255[0], input->numVertexes );
+		VKR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
+		R_BindAnimatedImage( &tess.xstages[0]->bundle[0] );
+		R_DrawElements( input->numIndexes, input->indexes );
+		VKR_ArrayTexCoords( tess.texCoords[0][1], 16, input->numVertexes );
+		R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
+		R_DrawElements( input->numIndexes, input->indexes );
+		if ( tess.dlightBits && tess.shader->sort <= SS_OPAQUE ) {
+			ProjectDlightTexture();
+		}
+		if ( tess.fogNum && tess.shader->fogPass ) {
+			RB_FogPass();
+		}
+		return;
+	}
+#endif
 	qglEnableClientState( GL_COLOR_ARRAY );
 	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
 	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.constantColor255);
@@ -1190,10 +1316,67 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 	}
 }
 
+#ifdef HAVE_VULKAN
+/* As below, from the world VBO in device memory: nothing is copied. */
+static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
+	VKR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP ? (int)offsetof( worldVert_t, lightmap )
+		: (int)offsetof( worldVert_t, st ), constColor );
+	if ( bundle->numTexMods )
+		VKR_SetTexCoordScale( bundle->texMods[0].scale[0], bundle->texMods[0].scale[1] );
+	else
+		VKR_SetTexCoordScale( 1, 1 );
+	R_BindAnimatedImage( (textureBundle_t *)bundle );
+}
+
+static void RB_VkStageIteratorStaticVbo( void ) {
+	shader_t *shader = tess.shader;
+	int stage;
+
+	GL_Cull( shader->cullType );
+
+	if ( shader->optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitexture ) {
+		GL_State( GLS_DEFAULT );
+		RB_VkVboBundle( &tess.xstages[0]->bundle[0], vkr_white );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+		RB_VkVboBundle( &tess.xstages[0]->bundle[1], vkr_white );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+	} else {
+		VKR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
+
+		for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ ) {
+			shaderStage_t *pStage = tess.xstages[stage];
+			const byte *color;
+
+			if ( !pStage ) {
+				break;
+			}
+			color = pStage->vboVertexColor ? NULL : pStage->vboColor;
+
+			GL_State( pStage->stateBits );
+			RB_VkVboBundle( &pStage->bundle[0], color );
+			R_DrawElements( tess.numIndexes, tess.indexes );
+			if ( pStage->bundle[1].image[0] != 0 ) {
+				RB_VkVboBundle( &pStage->bundle[1], color );
+				R_DrawElements( tess.numIndexes, tess.indexes );
+			}
+		}
+
+		VKR_SetPolygonOffset( qfalse, 0, 0 );
+	}
+	VKR_SetTexCoordScale( 1, 1 );
+}
+#endif
+
 void RB_StageIteratorStaticVbo( void ) {
 	shader_t *shader = tess.shader;
 	int stage;
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		RB_VkStageIteratorStaticVbo();
+		return;
+	}
+#endif
 	qglBindBuffer( GL_ARRAY_BUFFER, tr.worldVbo );
 	qglVertexPointer( 3, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( xyz ) );
 

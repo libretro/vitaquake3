@@ -471,6 +471,31 @@ void RB_RenderFlares (void) {
 		return;		// none visible
 	}
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		float modelview[16], projection[16];
+
+		VKR_SetClipPlane( NULL );
+		VKR_GetModelview( modelview );
+		VKR_GetProjection( projection );
+		VKR_SetModelview( identity );
+		VKR_SetOrtho( backEnd.viewParms.viewportX, backEnd.viewParms.viewportX + backEnd.viewParms.viewportWidth,
+				  backEnd.viewParms.viewportY, backEnd.viewParms.viewportY + backEnd.viewParms.viewportHeight,
+				  -99999, 99999 );
+		for ( f = r_activeFlares ; f ; f = f->next ) {
+			if ( f->frameSceneNum == backEnd.viewParms.frameSceneNum
+				&& f->inPortal == backEnd.viewParms.isPortal
+				&& f->drawIntensity ) {
+				RB_RenderFlare( f );
+			}
+		}
+		VKR_SetProjection( projection );
+		VKR_SetModelview( modelview );
+		return;
+	}
+#endif
+
 	if ( backEnd.viewParms.isPortal ) {
 		qglDisable (GL_CLIP_PLANE0);
 	}

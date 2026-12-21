@@ -145,6 +145,13 @@ void RB_ShadowFinish( void ) {
 	if ( glConfig.stencilBits < 4 ) {
 		return;
 	}
+#ifdef HAVE_VULKAN
+	/* nothing writes stencil in this renderer, so nothing is darkened:
+	 * the Vulkan path draws without a stencil buffer */
+	if ( vkr_active ) {
+		return;
+	}
+#endif
 	qglEnable( GL_STENCIL_TEST );
 	qglStencilFunc( GL_NOTEQUAL, 0, 255 );
 

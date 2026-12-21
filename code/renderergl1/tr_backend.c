@@ -57,6 +57,12 @@ void GL_Bind( image_t *image ) {
 			image->frameUsed = tr.frameCount;
 		}
 		glState.currenttextures[glState.currenttmu] = texnum;
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			VKR_BindImage( texnum );
+			return;
+		}
+#endif
 		qglBindTexture (GL_TEXTURE_2D, texnum);
 	}
 }
@@ -101,6 +107,20 @@ void GL_Cull( int cullType ) {
 
 	glState.faceCulling = cullType;
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		if ( cullType == CT_TWO_SIDED ) {
+			VKR_SetCull( VKR_CULL_NONE );
+		} else {
+			qboolean cullFront = ( cullType == CT_FRONT_SIDED );
+			if ( backEnd.viewParms.isMirror )
+				cullFront = !cullFront;
+			VKR_SetCull( cullFront ? VKR_CULL_FRONT : VKR_CULL_BACK );
+		}
+		return;
+	}
+#endif
+
 	if ( cullType == CT_TWO_SIDED ) 
 	{
 		qglDisable( GL_CULL_FACE );
@@ -132,6 +152,11 @@ void GL_TexEnv( int env )
 
 	glState.texEnv[glState.currenttmu] = env;
 
+#ifdef HAVE_VULKAN
+	/* the Vulkan path always modulates, which is all the renderer asks for */
+	if ( vkr_active )
+		return;
+#endif
 
 	switch ( env )
 	{
@@ -167,6 +192,14 @@ void GL_State( unsigned long stateBits )
 	{
 		return;
 	}
+
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetState( stateBits );
+		glState.glStateBits = stateBits;
+		return;
+	}
+#endif
 
 	//
 	// check depthFunc bits
@@ -345,6 +378,46 @@ void GL_State( unsigned long stateBits )
 
 
 /*
+** RB_SetModelview, RB_SetProjection, RB_SetDepthRange
+**
+** The matrices and depth range, for whichever backend draws.
+*/
+void RB_SetModelview( const float *m )
+{
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetModelview( m );
+		return;
+	}
+#endif
+	qglLoadMatrixf( m );
+}
+
+void RB_SetProjection( const float *m )
+{
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetProjection( m );
+		return;
+	}
+#endif
+	qglMatrixMode( GL_PROJECTION );
+	qglLoadMatrixf( m );
+	qglMatrixMode( GL_MODELVIEW );
+}
+
+void RB_SetDepthRange( float zNear, float zFar )
+{
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetDepthRange( zNear, zFar );
+		return;
+	}
+#endif
+	qglDepthRange( zNear, zFar );
+}
+
+/*
 ================
 RB_Hyperspace
 
@@ -359,14 +432,31 @@ static void RB_Hyperspace( void ) {
 	}
 
 	c = ( backEnd.refdef.time & 255 ) / 255.0f;
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_Clear( qtrue, qfalse, c, c, c, 1 );
+	} else
+#endif
+	{
 	qglClearColor( c, c, c, 1 );
 	qglClear( GL_COLOR_BUFFER_BIT );
+	}
 
 	backEnd.isHyperspace = qtrue;
 }
 
 
 static void SetViewportAndScissor( void ) {
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetProjection( backEnd.viewParms.projectionMatrix );
+		VKR_SetViewport( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
+			backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
+		VKR_SetScissor( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
+			backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
+		return;
+	}
+#endif
 	qglMatrixMode(GL_PROJECTION);
 	qglLoadMatrixf( backEnd.viewParms.projectionMatrix );
 	qglMatrixMode(GL_MODELVIEW);
@@ -411,12 +501,27 @@ void RB_BeginDrawingView (void) {
 	if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
+#ifdef HAVE_VULKAN
+		if ( !vkr_active )
+#endif
+		{
 #ifdef _DEBUG
 		qglClearColor( 0.8f, 0.7f, 0.4f, 1.0f );	// FIXME: get color of sky
 #else
 		qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );	// FIXME: get color of sky
 #endif
+		}
 	}
+#ifdef HAVE_VULKAN
+	/* no stencil: nothing in this renderer writes it */
+	if ( vkr_active ) {
+#ifdef _DEBUG
+		VKR_Clear( ( clearBits & GL_COLOR_BUFFER_BIT ) != 0, qtrue, 0.8f, 0.7f, 0.4f, 1.0f );
+#else
+		VKR_Clear( ( clearBits & GL_COLOR_BUFFER_BIT ) != 0, qtrue, 0.0f, 0.0f, 0.0f, 1.0f );
+#endif
+	} else
+#endif
 	qglClear( clearBits );
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
@@ -449,10 +554,23 @@ void RB_BeginDrawingView (void) {
 		plane2[2] = DotProduct (backEnd.viewParms.or.axis[2], plane);
 		plane2[3] = DotProduct (plane, backEnd.viewParms.or.origin) - plane[3];
 
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			VKR_SetModelview( s_flipMatrix );
+			VKR_SetClipPlane( plane2 );
+			return;
+		}
+#endif
 		qglLoadMatrixf( s_flipMatrix );
 		qglClipPlane (GL_CLIP_PLANE0, plane2);
 		qglEnable (GL_CLIP_PLANE0);
 	} else {
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			VKR_SetClipPlane( NULL );
+			return;
+		}
+#endif
 		qglDisable (GL_CLIP_PLANE0);
 	}
 }
@@ -559,7 +677,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
 			}
 
-			qglLoadMatrixf( backEnd.or.modelMatrix );
+			RB_SetModelview( backEnd.or.modelMatrix );
 
 			//
 			// change depthrange. Also change projection matrix so first person weapon does not look like coming
@@ -576,9 +694,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 							if(oldDepthRange)
 							{
 								// was not a crosshair but now is, change back proj matrix
-								qglMatrixMode(GL_PROJECTION);
-								qglLoadMatrixf(backEnd.viewParms.projectionMatrix);
-								qglMatrixMode(GL_MODELVIEW);
+								RB_SetProjection(backEnd.viewParms.projectionMatrix);
 							}
 						}
 						else
@@ -587,25 +703,21 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 
 							R_SetupProjection(&temp, r_znear->value, qfalse);
 
-							qglMatrixMode(GL_PROJECTION);
-							qglLoadMatrixf(temp.projectionMatrix);
-							qglMatrixMode(GL_MODELVIEW);
+							RB_SetProjection(temp.projectionMatrix);
 						}
 					}
 
 					if(!oldDepthRange)
-						qglDepthRange (0, 0.3);
+						RB_SetDepthRange (0, 0.3f);
 				}
 				else
 				{
 					if(!wasCrosshair && backEnd.viewParms.stereoFrame != STEREO_CENTER)
 					{
-						qglMatrixMode(GL_PROJECTION);
-						qglLoadMatrixf(backEnd.viewParms.projectionMatrix);
-						qglMatrixMode(GL_MODELVIEW);
+						RB_SetProjection(backEnd.viewParms.projectionMatrix);
 					}
 
-					qglDepthRange (0, 1);
+					RB_SetDepthRange (0, 1);
 				}
 
 				oldDepthRange = depthRange;
@@ -627,9 +739,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	}
 
 	// go back to the world modelview matrix
-	qglLoadMatrixf( backEnd.viewParms.world.modelMatrix );
+	RB_SetModelview( backEnd.viewParms.world.modelMatrix );
 	if ( depthRange ) {
-		qglDepthRange (0, 1);
+		RB_SetDepthRange (0, 1);
 	}
 
 	if (r_drawSun->integer) {
@@ -662,6 +774,24 @@ void	RB_SetGL2D (void) {
 	backEnd.projection2D = qtrue;
 
 	// set 2D virtual screen size
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+
+		VKR_SetViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+		VKR_SetScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+		VKR_SetOrtho( 0, glConfig.vidWidth, glConfig.vidHeight, 0, 0, 1 );
+		VKR_SetModelview( identity );
+		VKR_SetClipPlane( NULL );
+		GL_State( GLS_DEPTHTEST_DISABLE |
+				  GLS_SRCBLEND_SRC_ALPHA |
+				  GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+		GL_Cull( CT_TWO_SIDED );
+		backEnd.refdef.time = ri.Milliseconds();
+		backEnd.refdef.floatTime = backEnd.refdef.time * 0.001;
+		return;
+	}
+#endif
 	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
 	qglScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
 	qglMatrixMode(GL_PROJECTION);
@@ -744,6 +874,19 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		x+w, y+h, 0.0f,
 		x, y+h, 0.0f
 	};
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		byte color[4];
+
+		color[0] = color[1] = color[2] = (byte)( tr.identityLight * 255 );
+		color[3] = 255;
+		VKR_ArrayXyz( vertices, 12, 4 );
+		VKR_ArrayColorConst( color, 4 );
+		VKR_ArrayTexCoords( texcoords, 8, 4 );
+		VKR_DrawFan( 4 );
+		return;
+	}
+#endif
 	qglColor4f( tr.identityLight, tr.identityLight, tr.identityLight, 1 );
 	
 	qglVertexPointer(3, GL_FLOAT, 0, vertices);
@@ -755,6 +898,23 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 void RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty) {
 
 	GL_Bind( tr.scratchImage[client] );
+
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		image_t *image = tr.scratchImage[client];
+
+		if ( cols != image->width || rows != image->height ) {
+			image->width = image->uploadWidth = cols;
+			image->height = image->uploadHeight = rows;
+			/* GL_RGB, as the GL path keeps it */
+			VKR_UploadImage( image->texnum, data, cols, rows, qfalse, 3 );
+			VKR_SetImageClamp( image->texnum, qtrue );
+		} else if ( dirty ) {
+			VKR_UpdateImage( image->texnum, data, cols, rows );
+		}
+		return;
+	}
+#endif
 
 	/* Respecify only on a size change; otherwise update in place, and only
 	 * when the decoder produced a new frame. */
@@ -905,8 +1065,15 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 	// clear screen for debugging
 	if ( r_clear->integer ) {
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			VKR_Clear( qtrue, qtrue, 1, 0, 0.5f, 1 );
+		} else
+#endif
+		{
 		qglClearColor( 1, 0, 0.5, 1 );
 		qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+		}
 	}
 
 	return (const void *)(cmd + 1);
@@ -932,9 +1099,16 @@ void RB_ShowImages( void ) {
 		RB_SetGL2D();
 	}
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_Clear( qtrue, qfalse, 0, 0, 0, 1 );
+	} else
+#endif
+	{
 	qglClear( GL_COLOR_BUFFER_BIT );
 
 	qglFinish();
+	}
 
 	start = ri.Milliseconds();
 
@@ -954,6 +1128,9 @@ void RB_ShowImages( void ) {
 
 		GL_Bind( image );
 		
+#ifdef HAVE_VULKAN
+		if ( !vkr_active )
+#endif
 		qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
 	
 		float texcoord[] = {
@@ -966,12 +1143,26 @@ void RB_ShowImages( void ) {
 			x, y+h, 0.0f
 		};
 	
+#ifdef HAVE_VULKAN
+		if ( vkr_active ) {
+			static const byte white[4] = { 255, 255, 255, 255 };
+
+			VKR_ArrayXyz( vertex, 12, 4 );
+			VKR_ArrayColorConst( white, 4 );
+			VKR_ArrayTexCoords( texcoord, 8, 4 );
+			VKR_DrawFan( 4 );
+			continue;
+		}
+#endif
 		qglVertexPointer(3, GL_FLOAT, 0, vertex);
 		qglTexCoordPointer(2, GL_FLOAT, 0, texcoord);
 		qglDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 		
 	}
 
+#ifdef HAVE_VULKAN
+	if ( !vkr_active )
+#endif
 	qglFinish();
 
 	end = ri.Milliseconds();
@@ -988,6 +1179,10 @@ RB_ColorMask
 const void *RB_ColorMask(const void *data)
 {
 	const colorMaskCommand_t *cmd = data;
+#ifdef HAVE_VULKAN
+	/* anaglyph stereo: not in the Vulkan path, which draws every channel */
+	if ( !vkr_active )
+#endif
 	qglColorMask(cmd->rgba[0], cmd->rgba[1], cmd->rgba[2], cmd->rgba[3]);
 	return (const void *)(cmd + 1);
 }
@@ -1009,6 +1204,11 @@ const void *RB_ClearDepth(const void *data)
 	if (r_showImages->integer)
 		RB_ShowImages();
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active )
+		VKR_Clear( qfalse, qtrue, 0, 0, 0, 0 );
+	else
+#endif
 	qglClear(GL_DEPTH_BUFFER_BIT);
 	
 	return (const void *)(cmd + 1);

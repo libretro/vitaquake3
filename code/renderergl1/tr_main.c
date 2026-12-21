@@ -1302,6 +1302,34 @@ void R_DebugPolygon( int color, int numPoints, float *points ) {
 
 	GL_State( GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		static const byte white[4] = { 255, 255, 255, 255 };
+		byte shade[4];
+		glIndex_t edges[2 * 64];
+		int i, n = numPoints < 64 ? numPoints : 64;
+
+		shade[0] = ( color & 1 ) ? 255 : 0;
+		shade[1] = ( ( color >> 1 ) & 1 ) ? 255 : 0;
+		shade[2] = ( ( color >> 2 ) & 1 ) ? 255 : 0;
+		shade[3] = 255;
+		VKR_ArrayXyz( points, 12, n );
+		VKR_ArrayColorConst( shade, n );
+		VKR_ArrayTexCoordConst( n );
+		VKR_DrawFan( n );
+
+		GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
+		RB_SetDepthRange( 0, 0 );
+		VKR_ArrayColorConst( white, n );
+		for ( i = 0; i < n; i++ ) {
+			edges[i * 2]     = i;
+			edges[i * 2 + 1] = ( i + 1 ) % n;
+		}
+		VKR_DrawLines( n * 2, edges );
+		RB_SetDepthRange( 0, 1 );
+		return;
+	}
+#endif
 	// draw solid shade
 
 	qglColor4f( color&1, (color>>1)&1, (color>>2)&1, 1 );

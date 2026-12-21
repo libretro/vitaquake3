@@ -110,6 +110,14 @@ void GL_TextureMode( const char *string ) {
 	gl_filter_min = modes[i].minimize;
 	gl_filter_max = modes[i].maximize;
 
+#ifdef HAVE_VULKAN
+	/* a sampler chosen at draw time: no image is touched */
+	if ( vkr_active ) {
+		VKR_TextureMode( i );
+		return;
+	}
+#endif
+
 	// change all the existing mipmap texture objects
 	for ( i = 0 ; i < tr.numImages ; i++ ) {
 		glt = tr.images[ i ];
@@ -447,6 +455,17 @@ Upload32
 
 ===============
 */
+#ifdef HAVE_VULKAN
+static int VKR_Components( GLenum internalFormat )
+{
+	if ( internalFormat == GL_LUMINANCE )
+		return 1;
+	if ( internalFormat == GL_RGB )
+		return 3;
+	return 4;
+}
+#endif
+
 static void Upload32( unsigned *data, 
 						  int width, int height, 
 						  qboolean mipmap, 
@@ -601,6 +620,12 @@ static void Upload32( unsigned *data,
 		( scaled_height == height ) ) {
 		if (!mipmap)
 		{
+#ifdef HAVE_VULKAN
+			if ( vkr_active )
+				VKR_UploadImage( glState.currenttextures[glState.currenttmu], (const byte *)data,
+					scaled_width, scaled_height, qfalse, VKR_Components( internalFormat ) );
+			else
+#endif
 			qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 			*pUploadWidth = scaled_width;
 			*pUploadHeight = scaled_height;
@@ -633,6 +658,16 @@ static void Upload32( unsigned *data,
 	*format = internalFormat;
 
 	/* R_MipMap shrinks in place, so data now holds the level to upload. */
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		/* the mips are made on the GPU, as glGenerateMipmap makes them */
+		VKR_UploadImage( glState.currenttextures[glState.currenttmu], (const byte *)data,
+			scaled_width, scaled_height, mipmap, VKR_Components( internalFormat ) );
+		if ( resampledBuffer != 0 )
+			ri.Hunk_FreeTempMemory( resampledBuffer );
+		return;
+	}
+#endif
 	qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data );
 
 	if (mipmap)
@@ -641,6 +676,13 @@ static void Upload32( unsigned *data,
 	}
 done:
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		if ( resampledBuffer != 0 )
+			ri.Hunk_FreeTempMemory( resampledBuffer );
+		return;
+	}
+#endif
 	if (mipmap)
 	{
 		qglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter_min);
@@ -685,6 +727,12 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 	}
 
 	image = tr.images[tr.numImages] = ri.Hunk_Alloc( sizeof( image_t ), h_low );
+#ifdef HAVE_VULKAN
+	/* the Vulkan backend finds its image by this, 1 and up */
+	if ( vkr_active )
+		image->texnum = tr.numImages + 1;
+	else
+#endif
 	qglGenTextures(1, &image->texnum);
 	tr.numImages++;
 
@@ -722,11 +770,19 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 								&image->uploadWidth,
 								&image->uploadHeight );
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_SetImageClamp( image->texnum, glWrapClampMode == GL_CLAMP );
+		glState.currenttextures[glState.currenttmu] = 0;
+	} else
+#endif
+	{
 	qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode );
 	qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );
 
 	glState.currenttextures[glState.currenttmu] = 0;
 	qglBindTexture( GL_TEXTURE_2D, 0 );
+	}
 
 	if ( image->TMU == 1 ) {
 		GL_SelectTexture( 0 );
@@ -1198,6 +1254,15 @@ R_DeleteTextures
 void R_DeleteTextures( void ) {
 	int		i;
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		VKR_DestroyImages();
+		Com_Memset( tr.images, 0, sizeof( tr.images ) );
+		tr.numImages = 0;
+		Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
+		return;
+	}
+#endif
 	for ( i=0; i<tr.numImages ; i++ ) {
 		qglDeleteTextures( 1, &tr.images[i]->texnum );
 	}

@@ -1120,6 +1120,11 @@ void	GL_CheckErrors( void );
 void	GL_State( unsigned long stateVector );
 void	GL_TexEnv( int env );
 void	GL_Cull( int cullType );
+/* the modelview and projection matrices and depth range, for whichever
+ * backend draws */
+void	RB_SetModelview( const float *m );
+void	RB_SetProjection( const float *m );
+void	RB_SetDepthRange( float zNear, float zFar );
 
 #define GLS_SRCBLEND_ZERO						0x00000001
 #define GLS_SRCBLEND_ONE						0x00000002
@@ -1617,5 +1622,6 @@ size_t RE_SaveJPGToBuffer(byte *buffer, size_t bufSize, int quality,
 void RE_TakeVideoFrame( int width, int height,
 		byte *captureBuffer, byte *encodeBuffer, qboolean motionJpeg );
 
+#include "tr_vk.h"
 
 #endif //TR_LOCAL_H

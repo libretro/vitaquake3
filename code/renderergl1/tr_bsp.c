@@ -1904,7 +1904,13 @@ void R_BuildWorldVbo( void ) {
 		}
 	}
 
-	if ( !numVerts || !qglGenBuffers || !qglBindBuffer || !qglBufferData || !qglDeleteBuffers ) {
+	if ( !numVerts ) {
+		return;
+	}
+#ifdef HAVE_VULKAN
+	if ( !vkr_active )
+#endif
+	if ( !qglGenBuffers || !qglBindBuffer || !qglBufferData || !qglDeleteBuffers ) {
 		return;
 	}
 
@@ -1960,10 +1966,18 @@ void R_BuildWorldVbo( void ) {
 		}
 	}
 
+#ifdef HAVE_VULKAN
+	if ( vkr_active ) {
+		if ( VKR_CreateWorldVbo( verts, numVerts * (int)sizeof( *verts ) ) )
+			tr.worldVbo = 1;
+	} else
+#endif
+	{
 	qglGenBuffers( 1, &tr.worldVbo );
 	qglBindBuffer( GL_ARRAY_BUFFER, tr.worldVbo );
 	qglBufferData( GL_ARRAY_BUFFER, numVerts * sizeof( *verts ), verts, GL_STATIC_DRAW );
 	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+	}
 
 	ri.Hunk_FreeTempMemory( verts );
 }
@@ -1975,6 +1989,11 @@ R_FreeWorldVbo
 */
 void R_FreeWorldVbo( void ) {
 	if ( tr.worldVbo ) {
+#ifdef HAVE_VULKAN
+		if ( vkr_active )
+			VKR_DestroyWorldVbo();
+		else
+#endif
 		qglDeleteBuffers( 1, &tr.worldVbo );
 		tr.worldVbo = 0;
 	}
