@@ -610,28 +610,41 @@ static void vk_context_destroy(void)
 	context_needs_reinit = true;
 }
 
-/* Vulkan when the core option asks for it, or on Auto when the frontend
- * draws with Vulkan itself; OpenGL otherwise, or if the frontend refuses. */
-static bool initialize_vulkan(void)
+/* The Renderer core option: 0 Auto, 1 OpenGL, 2 Vulkan. */
+static int renderer_option(void)
 {
 	struct retro_variable var;
-	bool want = false;
 
 	var.key   = "vitaquakeiii_renderer";
 	var.value = NULL;
-	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
-		!strcmp(var.value, "vulkan"))
-		want = true;
-	else if (!var.value || !strcmp(var.value, "auto"))
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
+		return 0;
+	if (!strcmp(var.value, "opengl"))
+		return 1;
+	if (!strcmp(var.value, "vulkan"))
+		return 2;
+	return 0;
+}
+
+/* Vulkan when the core option asks for it, or on Auto when the frontend
+ * draws with Vulkan itself; OpenGL otherwise, or if the frontend refuses.
+ * The frontend's answer counts even when the call returns false: RetroArch
+ * with driver switching off names its driver and returns false, meaning it
+ * will not switch - and the context to ask for is that driver's. */
+static bool initialize_vulkan(bool fallback)
+{
+	int option = renderer_option();
+
+	if (option == 1)
+		return false;
+	if (option == 0 && !fallback)
 	{
 		unsigned preferred = RETRO_HW_CONTEXT_NONE;
 
-		if (environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred) &&
-			preferred == RETRO_HW_CONTEXT_VULKAN)
-			want = true;
+		environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred);
+		if (preferred != RETRO_HW_CONTEXT_VULKAN)
+			return false;
 	}
-	if (!want)
-		return false;
 
 	memset(&vk_hw_render, 0, sizeof(vk_hw_render));
 	vk_hw_render.context_type    = RETRO_HW_CONTEXT_VULKAN;
@@ -640,7 +653,8 @@ static bool initialize_vulkan(void)
 	vk_hw_render.context_destroy = vk_context_destroy;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &vk_hw_render))
 	{
-		log_cb(RETRO_LOG_WARN, "vitaQuakeIII: the frontend refused a Vulkan context; using OpenGL.\n");
+		if (!fallback)
+			log_cb(RETRO_LOG_WARN, "vitaQuakeIII: the frontend refused a Vulkan context; trying OpenGL.\n");
 		return false;
 	}
 	log_cb(RETRO_LOG_INFO, "vitaQuakeIII: Vulkan context requested\n");
@@ -654,7 +668,7 @@ bool initialize_opengl(void)
    glsm_ctx_params_t params = {0};
 
 #ifdef HAVE_VULKAN
-   if (initialize_vulkan())
+   if (initialize_vulkan(false))
       return true;
 #endif
 
@@ -667,6 +681,15 @@ bool initialize_opengl(void)
 
    if (!glsm_ctl(GLSM_CTL_STATE_CONTEXT_INIT, &params))
    {
+#ifdef HAVE_VULKAN
+      /* A frontend that would not say what it draws with and refuses GL:
+       * on Auto, Vulkan is the other way in. */
+      if (initialize_vulkan(true))
+      {
+         log_cb(RETRO_LOG_INFO, "vitaQuakeIII: the frontend refused OpenGL; using Vulkan.\n");
+         return true;
+      }
+#endif
       log_cb(RETRO_LOG_ERROR, "Could not setup glsm.\n");
       return false;
    }

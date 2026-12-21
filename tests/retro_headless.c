@@ -18,6 +18,9 @@
  * driver does: the frontend's device (lavapipe will do), the libretro Vulkan
  * interface with HEADLESS_VULKAN sync indexes (2 if not a number), and the
  * Khronos validation layer, whose every error fails the run.
+ * HEADLESS_PREFERRED=switch-off answers GET_PREFERRED_HW_RENDER and returns
+ * false, as RetroArch does with driver switching off; =none does not
+ * answer at all. Either way the core must still come up on Vulkan.
  * HEADLESS_CONTEXT_RESET=N then loses the device before frame N and gives
  * the core a new one, as a frontend reinitialising its video driver does.
  *
@@ -341,11 +344,13 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_SHUTDOWN:
 		shutdown_requested = 1;
 		return true;
-	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-		if (!vk_mode)
+	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: {
+		const char *pref = getenv("HEADLESS_PREFERRED");
+		if (!vk_mode || (pref && !strcmp(pref, "none")))
 			return false;
 		*(unsigned *)data = RETRO_HW_CONTEXT_VULKAN;
-		return true;
+		return !(pref && !strcmp(pref, "switch-off"));
+	}
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		if (!vk_mode || !vk_dev)
 			return false;

@@ -78,6 +78,8 @@ jobs:
           HEADLESS_VULKAN=3 sh tests/savestate.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkss"
           HEADLESS_VULKAN=2 sh tests/determinism.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkdet"
           # the frontend's device lost and made again mid-map
+          HEADLESS_VULKAN=2 HEADLESS_PREFERRED=switch-off sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkswitchoff"
+          HEADLESS_VULKAN=2 HEADLESS_PREFERRED=none sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vknopref"
           HEADLESS_VULKAN=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkreset"
 
   windows-cross:
