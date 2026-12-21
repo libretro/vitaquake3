@@ -3,8 +3,9 @@
 Vulkan backend of renderergl1. See tr_vk.h.
 
 Per frontend sync index (a "slot") the core keeps a colour image, a command
-buffer and a ring of host-visible memory that vertexes and indexes are
-copied into as they are drawn. One depth image serves every slot: frames run
+buffer and two rings of host-visible memory, one for vertexes and one for
+indexes, that tess and the stages write straight into. The index ring is
+bound once a frame; each draw names where its indexes start. One depth image serves every slot: frames run
 on one queue in order. Textures and the world VBO are uploaded through a
 staging buffer in two halves, each with its own command buffer and fence,
 submitted before the frame that draws with them.
@@ -32,6 +33,7 @@ Public License, version 2 or later.
 
 #define VKR_MAX_SLOTS          16
 #define VKR_RING_SIZE          ( 16u << 20 )
+#define VKR_INDEX_RING_SIZE    ( 4u << 20 )
 #define VKR_STAGING_HALF       ( 8u << 20 )
 #define VKR_BLOCK_SIZE         ( 64u << 20 )
 #define VKR_MAX_BLOCKS         64
@@ -77,8 +79,20 @@ typedef struct
 	VkImageView     colorView;
 	VkFramebuffer   framebuffer;
 	vkr_ring_t      ring;
+	vkr_ring_t      indexRing;
 	struct retro_vulkan_image handoff;
 } vkr_slot_t;
+
+/* Indexes written straight into the index ring: room for up to "room",
+ * given back to the ring when the first draw says how many there are. */
+typedef struct
+{
+	const void     *ptr;
+	VkDeviceSize    offset;
+	VkDeviceSize    end;       /* the ring's head after reserving */
+	int             room;
+	qboolean        trimmed;
+} vkr_index_room_t;
 
 typedef struct
 {
@@ -215,9 +229,16 @@ static struct
 	VkPipeline                boundPipeline;
 	VkDescriptorSet           boundTex;
 	VkDescriptorSet           boundSampler;
+	VkBuffer                  boundVertexBuffers[3];
+	VkDeviceSize              boundVertexOffsets[3];
 
-	/* where tess.indexes went in this batch's ring, so that the stages,
-	 * fog and debug passes over it share one copy */
+	/* tess.indexes in the index ring, and the one-draw lists (strips, fans,
+	 * lines, the dlight pass) written there too */
+	vkr_index_room_t          tessIndexes;
+	vkr_index_room_t          scratchIndexes;
+
+	/* where indexes kept elsewhere went in this batch's ring, so that the
+	 * stages, fog and debug passes over them share one copy */
 	unsigned                  batch;
 	unsigned                  indexBatch;
 	int                       indexCount;
@@ -1420,8 +1441,11 @@ static void VKR_DiscardFrame( void )
 	vkEndCommandBuffer( vkr.slot->cmd );
 	vkr.frameOpen = qfalse;
 	tess.xyz = tess.xyzStorage;
+	tess.indexes = tess.indexStorage;
 	vkr.xyzReserved = NULL;
 	vkr.xyzReservedEnd = 0;
+	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
+	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
 }
 
 void VKR_DestroyImages( void )
@@ -1523,6 +1547,9 @@ static void VKR_DestroySlots( void )
 		if ( s->ring.memory )
 			vkUnmapMemory( vkr.device, s->ring.memory );
 		VKR_DestroyBuffer( &s->ring.buffer, &s->ring.memory );
+		if ( s->indexRing.memory )
+			vkUnmapMemory( vkr.device, s->indexRing.memory );
+		VKR_DestroyBuffer( &s->indexRing.buffer, &s->indexRing.memory );
 		if ( s->pool )
 			vkDestroyCommandPool( vkr.device, s->pool, NULL );
 	}
@@ -1634,12 +1661,28 @@ static qboolean VKR_MakeSlots( uint32_t mask )
 		if ( vkCreateFramebuffer( vkr.device, &fb, NULL, &s->framebuffer ) != VK_SUCCESS )
 			return qfalse;
 
-		if ( !VKR_MakeRing( &s->ring, VKR_RING_SIZE ) )
+		if ( !VKR_MakeRing( &s->ring, VKR_RING_SIZE ) ||
+			!VKR_MakeRing( &s->indexRing, VKR_INDEX_RING_SIZE ) )
 			return qfalse;
 		vkr.numSlots++;
 	}
 	vkr.slotMask = mask;
 	return qtrue;
+}
+
+/* A ring that ran out last time this slot drew comes back twice the size. */
+static void VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
+{
+	if ( ring->overflowed )
+	{
+		VkDeviceSize size = ring->size * 2;
+
+		vkUnmapMemory( vkr.device, ring->memory );
+		VKR_DestroyBuffer( &ring->buffer, &ring->memory );
+		if ( !VKR_MakeRing( ring, size ) )
+			VKR_MakeRing( ring, initial );
+	}
+	ring->used = 0;
 }
 
 static void VKR_BeginFrame( void )
@@ -1672,20 +1715,14 @@ static void VKR_BeginFrame( void )
 	VKR_RunDeferred();
 
 	s = &vkr.slots[index];
-	if ( s->ring.overflowed )
-	{
-		VkDeviceSize size = s->ring.size * 2;
-
-		vkUnmapMemory( vkr.device, s->ring.memory );
-		VKR_DestroyBuffer( &s->ring.buffer, &s->ring.memory );
-		if ( !VKR_MakeRing( &s->ring, size ) )
-			VKR_MakeRing( &s->ring, VKR_RING_SIZE );
-	}
-	s->ring.used = 0;
+	VKR_RenewRing( &s->ring, VKR_RING_SIZE );
+	VKR_RenewRing( &s->indexRing, VKR_INDEX_RING_SIZE );
 	vkr.batch++;
 	vkr.streamColors = vkr.streamTexCoords = NULL;
 	vkr.xyzReserved = NULL;
 	vkr.xyzReservedEnd = 0;
+	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
+	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
 	memset( &begin, 0, sizeof( begin ) );
@@ -1706,6 +1743,8 @@ static void VKR_BeginFrame( void )
 	pass.pClearValues             = clear;
 	vkCmdBeginRenderPass( s->cmd, &pass, VK_SUBPASS_CONTENTS_INLINE );
 	vkCmdSetDepthBias( s->cmd, 0.0f, 0.0f, 0.0f );
+	/* every draw's indexes are in this one buffer */
+	vkCmdBindIndexBuffer( s->cmd, s->indexRing.buffer, 0, VK_INDEX_TYPE_UINT32 );
 
 	vkr.slot          = s;
 	vkr.frameOpen     = qtrue;
@@ -1713,6 +1752,7 @@ static void VKR_BeginFrame( void )
 	vkr.boundPipeline = VK_NULL_HANDLE;
 	vkr.boundTex      = VK_NULL_HANDLE;
 	vkr.boundSampler  = VK_NULL_HANDLE;
+	memset( vkr.boundVertexBuffers, 0, sizeof( vkr.boundVertexBuffers ) );
 	vkr.dirty |= VKR_DIRTY_VIEWPORT | VKR_DIRTY_SCISSOR | VKR_DIRTY_MVP | VKR_DIRTY_TCSCALE | VKR_DIRTY_BIAS;
 }
 
@@ -1732,8 +1772,11 @@ qboolean VKR_Present( void )
 	vkr.frameOpen = qfalse;
 	/* tess must not go on writing into this frame's memory */
 	tess.xyz = tess.xyzStorage;
+	tess.indexes = tess.indexStorage;
 	vkr.xyzReserved = NULL;
 	vkr.xyzReservedEnd = 0;
+	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
+	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
 
 	/* the textures it draws with go first */
 	VKR_FlushUploads();
@@ -1748,16 +1791,18 @@ drawing
 ===============================================================================
 */
 
-static byte *VKR_RingAlloc( VkDeviceSize size, VkDeviceSize *offset )
+static qboolean VKR_Ready( void );
+
+static byte *VKR_RingTake( vkr_ring_t *ring, VkDeviceSize size, VkDeviceSize align,
+	VkDeviceSize *offset, const char *what )
 {
-	vkr_ring_t *ring = &vkr.slot->ring;
-	VkDeviceSize at = ( ring->used + 15 ) & ~(VkDeviceSize)15;
+	VkDeviceSize at = ( ring->used + align - 1 ) & ~( align - 1 );
 
 	if ( at + size > ring->size )
 	{
 		/* grows before this slot's next frame; this one loses the draw */
 		if ( !ring->overflowed )
-			ri.Printf( PRINT_DEVELOPER, "Vulkan: vertex ring full (%u KB)\n",
+			ri.Printf( PRINT_DEVELOPER, "Vulkan: %s ring full (%u KB)\n", what,
 				(unsigned)( ring->size >> 10 ) );
 		ring->overflowed = qtrue;
 		return NULL;
@@ -1765,6 +1810,65 @@ static byte *VKR_RingAlloc( VkDeviceSize size, VkDeviceSize *offset )
 	ring->used = at + size;
 	*offset = at;
 	return ring->mapped + at;
+}
+
+static byte *VKR_RingAlloc( VkDeviceSize size, VkDeviceSize *offset )
+{
+	return VKR_RingTake( &vkr.slot->ring, size, 16, offset, "vertex" );
+}
+
+/* Room for up to "count" indexes in the index ring; a room before it that
+ * no draw used, still at the ring's head, goes back first. */
+static uint32_t *VKR_IndexRoom( vkr_index_room_t *r, int count )
+{
+	vkr_ring_t *ring = &vkr.slot->indexRing;
+	VkDeviceSize offset = 0;
+	byte *dst;
+
+	if ( r->ptr && !r->trimmed && ring->used == r->end )
+		ring->used = r->offset;
+	dst = VKR_RingTake( ring, (VkDeviceSize)count * 4, 4, &offset, "index" );
+	r->ptr     = dst;
+	r->offset  = offset;
+	r->end     = dst ? offset + (VkDeviceSize)count * 4 : 0;
+	r->room    = dst ? count : 0;
+	r->trimmed = qfalse;
+	return (uint32_t *)dst;
+}
+
+/* The first draw from a room gives back what it did not use; later ones
+ * fit in what is left. */
+static qboolean VKR_IndexRoomDraw( vkr_index_room_t *r, int numIndexes, VkDeviceSize *offset )
+{
+	vkr_ring_t *ring = &vkr.slot->indexRing;
+
+	if ( numIndexes > r->room )
+		return qfalse;
+	if ( !r->trimmed )
+	{
+		if ( ring->used == r->end )
+		{
+			ring->used = r->offset + (VkDeviceSize)numIndexes * 4;
+			r->room    = numIndexes;
+		}
+		r->trimmed = qtrue;
+	}
+	*offset = r->offset;
+	return qtrue;
+}
+
+glIndex_t *VKR_ReserveIndexes( void )
+{
+	if ( !VKR_Ready() )
+		return NULL;
+	return (glIndex_t *)VKR_IndexRoom( &vkr.tessIndexes, SHADER_MAX_INDEXES );
+}
+
+glIndex_t *VKR_ScratchIndexes( int count )
+{
+	if ( !VKR_Ready() || count <= 0 )
+		return NULL;
+	return (glIndex_t *)VKR_IndexRoom( &vkr.scratchIndexes, count );
 }
 
 static qboolean VKR_Ready( void )
@@ -2071,7 +2175,13 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		vkr.dirty = 0;
 	}
 
-	vkCmdBindVertexBuffers( cmd, 0, 3, vkr.vertexBuffers, vkr.vertexOffsets );
+	if ( memcmp( vkr.vertexBuffers, vkr.boundVertexBuffers, sizeof( vkr.vertexBuffers ) ) ||
+		memcmp( vkr.vertexOffsets, vkr.boundVertexOffsets, sizeof( vkr.vertexOffsets ) ) )
+	{
+		vkCmdBindVertexBuffers( cmd, 0, 3, vkr.vertexBuffers, vkr.vertexOffsets );
+		memcpy( vkr.boundVertexBuffers, vkr.vertexBuffers, sizeof( vkr.vertexBuffers ) );
+		memcpy( vkr.boundVertexOffsets, vkr.vertexOffsets, sizeof( vkr.vertexOffsets ) );
+	}
 	return qtrue;
 }
 
@@ -2087,11 +2197,18 @@ static void VKR_DrawIndexed( const uint32_t *indexes, int numIndexes, qboolean l
 
 	if ( !VKR_Ready() || numIndexes <= 0 || !vkr.vertexBuffers[0] )
 		return;
-	if ( indexes == tess.indexes && vkr.indexBatch == vkr.batch && vkr.indexCount == numIndexes )
+	if ( indexes && indexes == vkr.tessIndexes.ptr &&
+		VKR_IndexRoomDraw( &vkr.tessIndexes, numIndexes, &offset ) )
+		;	/* written in place */
+	else if ( indexes && indexes == vkr.scratchIndexes.ptr &&
+		VKR_IndexRoomDraw( &vkr.scratchIndexes, numIndexes, &offset ) )
+		;
+	else if ( indexes == tess.indexes && vkr.indexBatch == vkr.batch && vkr.indexCount == numIndexes )
 		offset = vkr.indexOffset;
 	else
 	{
-		dst = (uint32_t *)VKR_RingAlloc( (VkDeviceSize)numIndexes * 4, &offset );
+		dst = (uint32_t *)VKR_RingTake( &vkr.slot->indexRing, (VkDeviceSize)numIndexes * 4, 4,
+			&offset, "index" );
 		if ( !dst )
 			return;
 		memcpy( dst, indexes, (size_t)numIndexes * 4 );
@@ -2104,8 +2221,7 @@ static void VKR_DrawIndexed( const uint32_t *indexes, int numIndexes, qboolean l
 	}
 	if ( !VKR_PrepareDraw( lines ) )
 		return;
-	vkCmdBindIndexBuffer( vkr.slot->cmd, vkr.slot->ring.buffer, offset, VK_INDEX_TYPE_UINT32 );
-	vkCmdDrawIndexed( vkr.slot->cmd, (uint32_t)numIndexes, 1, 0, 0, 0 );
+	vkCmdDrawIndexed( vkr.slot->cmd, (uint32_t)numIndexes, 1, (uint32_t)( offset >> 2 ), 0, 0 );
 	vkr.drawn = qtrue;
 }
 
@@ -2118,10 +2234,12 @@ void VKR_DrawElements( int numIndexes, const glIndex_t *indexes )
  * of draws use them. */
 void VKR_DrawStrip( int numIndexes, const glIndex_t *indexes )
 {
-	uint32_t list[( SHADER_MAX_VERTEXES + 2 ) * 3];
+	uint32_t *list;
 	int i, n = 0;
 
-	for ( i = 2; i < numIndexes && n + 3 <= (int)( sizeof( list ) / sizeof( list[0] ) ); i++ )
+	if ( numIndexes < 3 || !( list = VKR_ScratchIndexes( ( numIndexes - 2 ) * 3 ) ) )
+		return;
+	for ( i = 2; i < numIndexes; i++ )
 	{
 		/* keep the winding of every other triangle as GL does */
 		if ( i & 1 )
@@ -2141,10 +2259,12 @@ void VKR_DrawStrip( int numIndexes, const glIndex_t *indexes )
 
 void VKR_DrawFan( int numVertexes )
 {
-	uint32_t list[64 * 3];
+	uint32_t *list;
 	int i, n = 0;
 
-	for ( i = 2; i < numVertexes && n + 3 <= (int)( sizeof( list ) / sizeof( list[0] ) ); i++ )
+	if ( numVertexes < 3 || !( list = VKR_ScratchIndexes( ( numVertexes - 2 ) * 3 ) ) )
+		return;
+	for ( i = 2; i < numVertexes; i++ )
 	{
 		list[n++] = 0;
 		list[n++] = (uint32_t)( i - 1 );
@@ -2155,40 +2275,33 @@ void VKR_DrawFan( int numVertexes )
 
 void VKR_DrawLines( int numIndexes, const glIndex_t *indexes )
 {
-	uint32_t list[256];
-	int i, done, n;
+	uint32_t *list;
+	int i;
 
 	if ( indexes )
 	{
 		VKR_DrawIndexed( indexes, numIndexes, qtrue );
 		return;
 	}
-	for ( done = 0; done < numIndexes; done += n )
-	{
-		n = numIndexes - done;
-		if ( n > 256 )
-			n = 256;
-		for ( i = 0; i < n; i++ )
-			list[i] = (uint32_t)( done + i );
-		VKR_DrawIndexed( list, n, qtrue );
-	}
+	if ( !( list = VKR_ScratchIndexes( numIndexes ) ) )
+		return;
+	for ( i = 0; i < numIndexes; i++ )
+		list[i] = (uint32_t)i;
+	VKR_DrawIndexed( list, numIndexes, qtrue );
 }
 
 void VKR_DrawTriangleEdges( int numIndexes, const glIndex_t *indexes )
 {
-	uint32_t list[256 * 6];
+	uint32_t *list;
 	int i, n = 0;
 
+	if ( numIndexes < 3 || !( list = VKR_ScratchIndexes( numIndexes / 3 * 6 ) ) )
+		return;
 	for ( i = 0; i + 2 < numIndexes; i += 3 )
 	{
 		list[n++] = indexes[i];     list[n++] = indexes[i + 1];
 		list[n++] = indexes[i + 1]; list[n++] = indexes[i + 2];
 		list[n++] = indexes[i + 2]; list[n++] = indexes[i];
-		if ( n == (int)( sizeof( list ) / sizeof( list[0] ) ) )
-		{
-			VKR_DrawIndexed( list, n, qtrue );
-			n = 0;
-		}
 	}
 	VKR_DrawIndexed( list, n, qtrue );
 }

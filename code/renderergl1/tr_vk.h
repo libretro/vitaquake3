@@ -84,6 +84,8 @@ void     VKR_ArrayXyz( const float *xyz, int stride, int count );
  * of them at 16 bytes; given to VKR_ArrayXyz (stride 16), nothing is
  * copied and the room the batch did not use goes back. */
 void    *VKR_ReserveXyz( void );
+glIndex_t *VKR_ReserveIndexes( void );
+glIndex_t *VKR_ScratchIndexes( int count );
 /* Room in this frame's memory for count colours or texture coordinates to
  * be computed into; given to VKR_ArrayColors or VKR_ArrayTexCoords (stride
  * 8) after, nothing is copied. NULL when there is no room. */

@@ -89,7 +89,7 @@ SURFACE SHADERS
 =============================================================
 */
 
-shaderCommands_t	tess = { { 0 }, tess.xyzStorage };
+shaderCommands_t	tess = { tess.indexStorage, { 0 }, tess.xyzStorage };
 
 /*
 =================
@@ -244,14 +244,21 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 	tess.xyz = tess.xyzStorage;
+	tess.indexes = tess.indexStorage;
 #ifdef HAVE_VULKAN
 	if ( vkr_active ) {
-		/* the surfaces write their vertexes where the GPU reads them */
+		/* the surfaces write their vertexes and indexes where the GPU
+		 * reads them */
 		vec4_t *xyz = (vec4_t *)VKR_ReserveXyz();
+		glIndex_t *indexes = VKR_ReserveIndexes();
 
 		if ( xyz ) {
 			tess.xyz = xyz;
 			tess.xyz[SHADER_MAX_VERTEXES-1][0] = 0;	/* RB_EndSurface's overflow mark */
+		}
+		if ( indexes ) {
+			tess.indexes = indexes;
+			tess.indexes[SHADER_MAX_INDEXES-1] = 0;
 		}
 		VKR_NewBatch();
 	}
@@ -364,7 +371,8 @@ static void ProjectDlightTexture_scalar( void ) {
 	byte	colorStorage[SHADER_MAX_VERTEXES][4];
 	float	(*texCoordsArray)[2];
 	byte	(*colorArray)[4];
-	glIndex_t	hitIndexes[SHADER_MAX_INDEXES];
+	glIndex_t	hitStorage[SHADER_MAX_INDEXES];
+	glIndex_t	*hitIndexes;
 	int		numIndexes;
 	float	scale;
 	float	radius;
@@ -482,6 +490,16 @@ static void ProjectDlightTexture_scalar( void ) {
 
 		// build a list of triangles that need light
 		numIndexes = 0;
+		hitIndexes = hitStorage;
+#ifdef HAVE_VULKAN
+		/* straight into the memory the GPU reads it from */
+		if ( vkr_active ) {
+			glIndex_t *room = VKR_ScratchIndexes( tess.numIndexes );
+
+			if ( room )
+				hitIndexes = room;
+		}
+#endif
 		for ( i = 0 ; i < tess.numIndexes ; i += 3 ) {
 			int		a, b, c;
 
@@ -1338,8 +1356,9 @@ void RB_EndSurface( void ) {
 	/* What the batch did not use of its room in the frame's memory went
 	 * back when it was drawn: a surface added to it without a new
 	 * RB_BeginSurface, as 2D drawing does, goes to tess's own storage. */
-	if ( vkr_active && tess.xyz != tess.xyzStorage ) {
+	if ( vkr_active && ( tess.xyz != tess.xyzStorage || tess.indexes != tess.indexStorage ) ) {
 		tess.xyz = tess.xyzStorage;
+		tess.indexes = tess.indexStorage;
 		tess.numVertexes = 0;
 	}
 #endif
