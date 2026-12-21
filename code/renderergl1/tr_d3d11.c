@@ -44,14 +44,17 @@ typedef struct
 	ID3D11ShaderResourceView *srv;
 } d3d11r_slot_t;
 
-/* a ring and the dynamic buffer it goes into */
+/* The vertex and index rings: one block of memory and the one dynamic
+ * buffer it goes into, vertexes first, so that a draw maps once */
 typedef struct
 {
-	hwr_ring_t     r;
+	hwr_ring_t     vring;
+	hwr_ring_t     iring;
+	byte          *memory;
 	ID3D11Buffer  *buffer;
-	size_t         bufferSize;
+	size_t         indexBase;      /* where the index ring starts in both */
 	qboolean       discarded;      /* mapped once this frame */
-} d3d11r_ring_t;
+} d3d11r_rings_t;
 
 typedef struct
 {
@@ -97,8 +100,7 @@ static struct
 	ID3D11Texture2D          *depth;
 	ID3D11DepthStencilView   *dsv;
 
-	d3d11r_ring_t             vring;
-	d3d11r_ring_t             iring;
+	d3d11r_rings_t            rings;
 
 	ID3D11VertexShader       *vs;
 	ID3D11PixelShader        *ps[4];
@@ -214,70 +216,86 @@ rings
 ===============================================================================
 */
 
-static qboolean D3D11R_MakeRing( d3d11r_ring_t *ring, size_t size, UINT bind )
+static qboolean D3D11R_MakeRings( size_t vertexSize, size_t indexSize )
 {
-	byte *mem = (byte *)malloc( size );
+	d3d11r_rings_t *r = &d3d.rings;
+	byte *mem = (byte *)malloc( vertexSize + indexSize );
 
 	if ( !mem )
 		return qfalse;
-	ring->buffer = D3D11R_MakeBuffer( (UINT)size, bind, D3D11_USAGE_DYNAMIC, NULL );
-	if ( !ring->buffer )
+	r->buffer = D3D11R_MakeBuffer( (UINT)( vertexSize + indexSize ),
+		D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_DYNAMIC, NULL );
+	if ( !r->buffer )
 	{
 		free( mem );
 		return qfalse;
 	}
-	ring->bufferSize = size;
-	ring->discarded  = qfalse;
-	HWR_RingReset( &ring->r, mem, size );
+	r->memory    = mem;
+	r->indexBase = vertexSize;
+	r->discarded = qfalse;
+	HWR_RingReset( &r->vring, mem, vertexSize );
+	HWR_RingReset( &r->iring, mem + vertexSize, indexSize );
 	return qtrue;
 }
 
-static void D3D11R_FreeRing( d3d11r_ring_t *ring )
+static void D3D11R_FreeRings( void )
 {
-	D3D11R_RELEASE( ring->buffer );
-	free( ring->r.mapped );
-	memset( ring, 0, sizeof( *ring ) );
+	D3D11R_RELEASE( d3d.rings.buffer );
+	free( d3d.rings.memory );
+	memset( &d3d.rings, 0, sizeof( d3d.rings ) );
 }
 
 /* A ring that ran out comes back twice the size for the next frame. */
-static void D3D11R_RenewRing( d3d11r_ring_t *ring, size_t initial, UINT bind )
+static void D3D11R_RenewRings( void )
 {
-	if ( ring->r.overflowed )
-	{
-		size_t size = ring->r.size * 2;
+	d3d11r_rings_t *r = &d3d.rings;
 
-		D3D11R_FreeRing( ring );
-		if ( !D3D11R_MakeRing( ring, size, bind ) )
-			D3D11R_MakeRing( ring, initial, bind );
+	if ( r->vring.overflowed || r->iring.overflowed )
+	{
+		size_t vertexSize = r->vring.size << ( r->vring.overflowed ? 1 : 0 );
+		size_t indexSize  = r->iring.size << ( r->iring.overflowed ? 1 : 0 );
+
+		D3D11R_FreeRings();
+		if ( !D3D11R_MakeRings( vertexSize, indexSize ) )
+			D3D11R_MakeRings( D3D11R_RING_SIZE, D3D11R_INDEX_RING_SIZE );
+		return;
 	}
-	HWR_RingReset( &ring->r, ring->r.mapped, ring->r.size );
-	ring->discarded = qfalse;
+	HWR_RingReset( &r->vring, r->vring.mapped, r->vring.size );
+	HWR_RingReset( &r->iring, r->iring.mapped, r->iring.size );
+	r->discarded = qfalse;
 }
 
-/* What was written to the ring since the last draw goes to the GPU. */
-static qboolean D3D11R_FlushRing( d3d11r_ring_t *ring )
+/* What was written to the rings since the last draw goes to the GPU, both
+ * in one map. */
+static qboolean D3D11R_FlushRings( void )
 {
+	d3d11r_rings_t *r = &d3d.rings;
 	D3D11_MAPPED_SUBRESOURCE map;
-	size_t from = ring->r.flushed, to = HWR_RingDataEnd( &ring->r );
+	size_t vfrom = r->vring.flushed, vto = HWR_RingDataEnd( &r->vring );
+	size_t ifrom = r->iring.flushed, ito = HWR_RingDataEnd( &r->iring );
 	HRESULT hr;
 
-	if ( from > to )
-		from = to;
-	if ( from == to && ring->discarded )
+	if ( vfrom > vto )
+		vfrom = vto;
+	if ( ifrom > ito )
+		ifrom = ito;
+	if ( vfrom == vto && ifrom == ito && r->discarded )
 		return qtrue;
-	if ( !ring->discarded )
-		from = 0;
-	hr = ID3D11DeviceContext_Map( d3d.ctx, (ID3D11Resource *)ring->buffer, 0,
-		ring->discarded ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &map );
+	if ( !r->discarded )
+		vfrom = ifrom = 0;
+	hr = ID3D11DeviceContext_Map( d3d.ctx, (ID3D11Resource *)r->buffer, 0,
+		r->discarded ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &map );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "Map", hr );
 		return qfalse;
 	}
-	memcpy( (byte *)map.pData + from, ring->r.mapped + from, to - from );
-	ID3D11DeviceContext_Unmap( d3d.ctx, (ID3D11Resource *)ring->buffer, 0 );
-	ring->r.flushed = to;
-	ring->discarded = qtrue;
+	memcpy( (byte *)map.pData + vfrom, r->vring.mapped + vfrom, vto - vfrom );
+	memcpy( (byte *)map.pData + r->indexBase + ifrom, r->iring.mapped + ifrom, ito - ifrom );
+	ID3D11DeviceContext_Unmap( d3d.ctx, (ID3D11Resource *)r->buffer, 0 );
+	r->vring.flushed = vto;
+	r->iring.flushed = ito;
+	r->discarded     = qtrue;
 	return qtrue;
 }
 
@@ -717,17 +735,16 @@ static void D3D11R_BeginFrame( void )
 	D3D11R_Lock();
 
 	d3d.slot = &d3d.slots[index];
-	D3D11R_RenewRing( &d3d.vring, D3D11R_RING_SIZE, D3D11_BIND_VERTEX_BUFFER );
-	D3D11R_RenewRing( &d3d.iring, D3D11R_INDEX_RING_SIZE, D3D11_BIND_INDEX_BUFFER );
-	if ( !d3d.vring.buffer || !d3d.iring.buffer )
+	D3D11R_RenewRings();
+	if ( !d3d.rings.buffer )
 		return;
 
 	ID3D11DeviceContext_ClearRenderTargetView( d3d.ctx, d3d.slot->rtv, black );
 	ID3D11DeviceContext_ClearDepthStencilView( d3d.ctx, d3d.dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
 	D3D11R_ForgetBindings();
 	d3d.recording = qtrue;
-	hwr.vring     = &d3d.vring.r;
-	hwr.iring     = &d3d.iring.r;
+	hwr.vring     = &d3d.rings.vring;
+	hwr.iring     = &d3d.rings.iring;
 	hwr.frameOpen = qtrue;
 }
 
@@ -846,7 +863,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	img = &d3d.images[i];
 	if ( !img->srv )
 		return;
-	if ( !D3D11R_FlushRing( &d3d.vring ) || !D3D11R_FlushRing( &d3d.iring ) )
+	if ( !D3D11R_FlushRings() )
 		return;
 
 	if ( !d3d.boundTargets )
@@ -854,7 +871,8 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		/* everything that does not change in a frame */
 		ID3D11DeviceContext_OMSetRenderTargets( d3d.ctx, 1, &d3d.slot->rtv, d3d.dsv );
 		ID3D11DeviceContext_IASetInputLayout( d3d.ctx, d3d.layout );
-		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.iring.buffer, DXGI_FORMAT_R32_UINT, 0 );
+		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
+			(UINT)d3d.rings.indexBase );
 		ID3D11DeviceContext_VSSetShader( d3d.ctx, d3d.vs, NULL, 0 );
 		ID3D11DeviceContext_VSSetConstantBuffers( d3d.ctx, 0, 1, &d3d.constants );
 		d3d.boundTargets = qtrue;
@@ -905,7 +923,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 	for ( i = 0; i < 3; i++ )
 	{
-		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? d3d.worldVbo : d3d.vring.buffer;
+		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? d3d.worldVbo : d3d.rings.buffer;
 		offsets[i] = (UINT)hwr.offset[i];
 	}
 	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
@@ -1188,8 +1206,7 @@ static void D3D11R_Destroy( void )
 	D3D11R_DestroySlots();
 	D3D11R_DestroyImages();
 	D3D11R_RELEASE( d3d.worldVbo );
-	D3D11R_FreeRing( &d3d.vring );
-	D3D11R_FreeRing( &d3d.iring );
+	D3D11R_FreeRings();
 	for ( i = 0; i < 256; i++ )
 		D3D11R_RELEASE( d3d.blendStates[i] );
 	for ( i = 0; i < 4; i++ )
@@ -1261,8 +1278,7 @@ const hwr_backend_t *D3D11R_Init( int width, int height )
 
 	D3D11R_Lock();
 	if ( !D3D11R_MakeDepth() || !D3D11R_MakeShaders() || !D3D11R_MakeSamplers() ||
-		!D3D11R_MakeRing( &d3d.vring, D3D11R_RING_SIZE, D3D11_BIND_VERTEX_BUFFER ) ||
-		!D3D11R_MakeRing( &d3d.iring, D3D11R_INDEX_RING_SIZE, D3D11_BIND_INDEX_BUFFER ) )
+		!D3D11R_MakeRings( D3D11R_RING_SIZE, D3D11R_INDEX_RING_SIZE ) )
 	{
 		ri.Printf( PRINT_WARNING, "Direct3D 11: creating the renderer's objects failed\n" );
 		D3D11R_Unlock();
