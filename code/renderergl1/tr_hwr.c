@@ -441,6 +441,7 @@ static void HWR_ForgetFrameMemory( void )
 	memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
 	memset( &hwr.scratchIndexes, 0, sizeof( hwr.scratchIndexes ) );
 	hwr.streamColors = hwr.streamTexCoords = NULL;
+	hwr.worldColorSet = qfalse;
 }
 
 static qboolean HWR_Ready( void )
@@ -486,6 +487,42 @@ static byte *HWR_VertexAlloc( size_t size, size_t *offset )
 	return HWR_RingTake( hwr.vring, size, 16, offset, "vertex" );
 }
 
+/* The ring's head goes back to "to": what is written there next must be
+ * handed over again. */
+static void HWR_RingGiveBack( hwr_ring_t *ring, size_t to )
+{
+	ring->used = to;
+	if ( ring->flushed > to )
+		ring->flushed = to;
+}
+
+size_t HWR_RingDataEnd( const hwr_ring_t *ring )
+{
+	const hwr_room_t *rooms[3];
+	size_t end = ring->used;
+	int i, n = 0, again;
+
+	if ( ring == hwr.vring )
+		rooms[n++] = &hwr.xyz;
+	else if ( ring == hwr.iring )
+	{
+		rooms[n++] = &hwr.tessIndexes;
+		rooms[n++] = &hwr.scratchIndexes;
+	}
+	do
+	{
+		again = 0;
+		for ( i = 0; i < n; i++ )
+			if ( rooms[i]->ptr && !rooms[i]->trimmed && rooms[i]->end == end &&
+				rooms[i]->offset < end )
+			{
+				end   = rooms[i]->offset;
+				again = 1;
+			}
+	} while ( again );
+	return end;
+}
+
 /* Room for up to "count" things of "unit" bytes; a room before it that
  * nothing used, still at the ring's head, goes back first. */
 static byte *HWR_Room( hwr_ring_t *ring, hwr_room_t *r, int count, size_t unit, size_t align,
@@ -495,7 +532,7 @@ static byte *HWR_Room( hwr_ring_t *ring, hwr_room_t *r, int count, size_t unit, 
 	byte *dst;
 
 	if ( r->ptr && !r->trimmed && ring->used == r->end )
-		ring->used = r->offset;
+		HWR_RingGiveBack( ring, r->offset );
 	dst = HWR_RingTake( ring, (size_t)count * unit, align, &offset, what );
 	r->ptr     = dst;
 	r->offset  = offset;
@@ -515,8 +552,8 @@ static qboolean HWR_RoomUse( hwr_ring_t *ring, hwr_room_t *r, int count, size_t 
 	{
 		if ( ring->used == r->end )
 		{
-			ring->used = r->offset + (size_t)count * unit;
-			r->room    = count;
+			HWR_RingGiveBack( ring, r->offset + (size_t)count * unit );
+			r->room = count;
 		}
 		r->trimmed = qtrue;
 	}
@@ -731,14 +768,23 @@ void HWR_ArrayWorld( int tcOffset, const byte *constColor )
 	hwr.offset[2] = (size_t)tcOffset;
 	if ( constColor )
 	{
-		size_t offset;
-		byte *dst = HWR_VertexAlloc( 4, &offset );
+		uint32_t c;
 
-		if ( !dst )
-			return;
-		memcpy( dst, constColor, 4 );
+		memcpy( &c, constColor, 4 );
+		if ( !hwr.worldColorSet || c != hwr.worldColor )
+		{
+			size_t offset;
+			byte *dst = HWR_VertexAlloc( 4, &offset );
+
+			if ( !dst )
+				return;
+			memcpy( dst, &c, 4 );
+			hwr.worldColor       = c;
+			hwr.worldColorOffset = offset;
+			hwr.worldColorSet    = qtrue;
+		}
 		hwr.src[1] = HWR_SRC_RING;
-		hwr.offset[1] = offset;
+		hwr.offset[1] = hwr.worldColorOffset;
 		hwr.layout = HWR_LAYOUT_WORLD_CONST;
 	}
 	else

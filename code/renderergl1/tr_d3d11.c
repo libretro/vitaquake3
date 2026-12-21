@@ -258,7 +258,7 @@ static void D3D11R_RenewRing( d3d11r_ring_t *ring, size_t initial, UINT bind )
 static qboolean D3D11R_FlushRing( d3d11r_ring_t *ring )
 {
 	D3D11_MAPPED_SUBRESOURCE map;
-	size_t from = ring->r.flushed, to = ring->r.used;
+	size_t from = ring->r.flushed, to = HWR_RingDataEnd( &ring->r );
 	HRESULT hr;
 
 	if ( from > to )

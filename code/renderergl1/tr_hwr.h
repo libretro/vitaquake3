@@ -89,7 +89,7 @@ extern qboolean hwr_active;
 /* CPU-visible memory the frame's vertexes or indexes are written to.
  * "mapped" is where the GPU reads them, or for a backend that cannot keep
  * a buffer mapped while it draws (D3D11) memory of its own that it hands
- * over from "flushed" on before each draw. */
+ * over before each draw, from "flushed" to what HWR_RingDataEnd gives. */
 typedef struct
 {
 	byte           *mapped;
@@ -150,6 +150,11 @@ typedef struct
 	size_t          streamColorsOffset;
 	const void     *streamTexCoords;
 	size_t          streamTexCoordsOffset;
+	/* the world's last constant colour this frame, so that world draws
+	 * with the same one keep their vertex bindings */
+	uint32_t        worldColor;
+	size_t          worldColorOffset;
+	qboolean        worldColorSet;
 
 	/* where indexes kept elsewhere went in this batch's ring, so that the
 	 * stages, fog and debug passes over them share one copy */
@@ -212,6 +217,9 @@ int      HWR_BlendFactor( uint32_t key, qboolean src );
 int      HWR_Sampler( int texnum, qboolean mipmapped );
 /* Sets a ring's memory; used and the rest emptied. */
 void     HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size );
+/* Where the ring's written data ends: rooms at its head that nothing has
+ * used yet are left out, as they may be given back. */
+size_t   HWR_RingDataEnd( const hwr_ring_t *ring );
 /* The state a new device starts with */
 void     HWR_ResetState( int width, int height );
 
