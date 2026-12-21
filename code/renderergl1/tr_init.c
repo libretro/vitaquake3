@@ -471,7 +471,7 @@ void R_LevelShot( void ) {
 	byte		*source, *allsource;
 	byte		*src, *dst;
 	size_t			offset = 0;
-	int			padlen;
+	int			padlen = 0;
 	int			x, y;
 	int			r, g, b;
 	float		xScale, yScale;
@@ -480,6 +480,11 @@ void R_LevelShot( void ) {
 	Com_sprintf(checkname, sizeof(checkname), "levelshots/%s.tga", tr.world->baseName);
 
 	allsource = RB_ReadPixels(0, 0, glConfig.vidWidth, glConfig.vidHeight, &offset, &padlen);
+	/* this renderer does not read the screen back */
+	if ( !allsource ) {
+		ri.Printf( PRINT_WARNING, "levelshot: reading the screen back is not supported\n" );
+		return;
+	}
 	source = allsource + offset;
 
 	buffer = ri.Hunk_AllocateTempMemory(128 * 128*3 + 18);

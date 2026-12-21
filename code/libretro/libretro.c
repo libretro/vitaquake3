@@ -2,6 +2,7 @@
 #include "../libretro-common/include/retro_dirent.h"
 #include "../libretro-common/include/features/features_cpu.h"
 #include "../libretro-common/include/file/file_path.h"
+#include "../libretro-common/include/compat/strl.h"
 #ifndef RENDERER_GL2
 #include "gl_legacy_apple.h"
 #include "../libretro-common/include/glsym/glsym.h"
@@ -1441,8 +1442,7 @@ static void extract_basename(char *buf, const char *path, size_t size)
    if (*base == '\\' || *base == '/')
       base++;
 
-   strncpy(buf, base, size - 1);
-   buf[size - 1] = '\0';
+   strlcpy(buf, base, size);
 
    ext = strrchr(buf, '.');
    if (ext)
@@ -1622,12 +1622,12 @@ bool retro_load_game(const struct retro_game_info *info)
 			char game_name[1024];
 			extract_basename(game_name, g_rom_dir, sizeof(game_name));
 			
-			// > Build final save path
-			snprintf(g_save_dir, sizeof(g_save_dir), "%s%c%s", base_save_dir, slash, game_name);
-			use_external_savedir = true;
+			// > Build final save path; one too long for it is not used
+			use_external_savedir = (size_t)snprintf(g_save_dir, sizeof(g_save_dir), "%s%c%s",
+				base_save_dir, slash, game_name) < sizeof(g_save_dir);
 			
 			// > Create save directory, if required
-			if (!path_is_directory(g_save_dir))
+			if (use_external_savedir && !path_is_directory(g_save_dir))
 			{
 				use_external_savedir = path_mkdir(g_save_dir);
 			}
@@ -2236,7 +2236,6 @@ Display an error message
 void Sys_ErrorDialog(const char *error) {
     const char *homepath = Cvar_VariableString("fs_homepath");
     const char *gamedir = Cvar_VariableString("fs_game");
-    const char *fileName = "crashlog.txt";
     char *dirpath = FS_BuildOSPath(homepath, gamedir, "");
 
     Sys_Print(va("%s\n", error));
@@ -3320,19 +3319,17 @@ qboolean Sys_IsLANAddress( netadr_t adr ) {
 			return qtrue;
 	}
 
-	// Now compare against the networks this computer is member of.
+	// Now compare against the networks this computer is member of: IPv4
+	// ones, the only kind NET_AddLocalAddress keeps.
 	for(index = 0; index < numIP; index++)
 	{
-		if(localIP[index].type == adr.type)
+		if(adr.type == NA_IP && localIP[index].type == NA_IP)
 		{
-			if(adr.type == NA_IP)
-			{
-				compareip = (byte *) &((struct sockaddr_in *) &localIP[index].addr)->sin_addr.s_addr;
-				comparemask = (byte *) &((struct sockaddr_in *) &localIP[index].netmask)->sin_addr.s_addr;
-				compareadr = adr.ip;
+			compareip = (byte *) &((struct sockaddr_in *) &localIP[index].addr)->sin_addr.s_addr;
+			comparemask = (byte *) &((struct sockaddr_in *) &localIP[index].netmask)->sin_addr.s_addr;
+			compareadr = adr.ip;
 
-				addrsize = sizeof(adr.ip);
-			}
+			addrsize = sizeof(adr.ip);
 
 			differed = qfalse;
 			for(run = 0; run < addrsize; run++)
@@ -3643,42 +3640,26 @@ static void NET_AddLocalAddress(char *ifname, struct sockaddr *addr, struct sock
 	}
 }
 
-static unsigned long myAddr;
+/* The interfaces are not looked up: one any-address entry with all mask
+ * bits set stands for them. */
 static void NET_GetLocalAddress( void ) {
-	char				hostname[256];
-	struct addrinfo	hint;
-	struct addrinfo	*res = NULL;
+	struct sockaddr_in mask4;
+	struct sockaddr_in addr;
 
 	numIP = 0;
 
-	memset(&hint, 0, sizeof(hint));
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = 5000;
+	addr.sin_addr.s_addr = INADDR_ANY;
 
-	hint.ai_family = AF_UNSPEC;
-	hint.ai_socktype = SOCK_DGRAM;
+	memset(&mask4, 0, sizeof(mask4));
+	mask4.sin_family = AF_INET;
+	memset(&mask4.sin_addr.s_addr, 0xFF, sizeof(mask4.sin_addr.s_addr));
 
-	
-	
-	if(!getaddrinfo_retro(hostname, NULL, &hint, &res))
-	{
-		struct sockaddr_in mask4;
-		struct sockaddr_in addr;
-		addr.sin_family = AF_INET;
-		addr.sin_port = 5000;
-		addr.sin_addr.s_addr = myAddr;
-		
-		/* On operating systems where it's more difficult to find out the configured interfaces, we'll just assume a
-		 * netmask with all bits set. */
+	NET_AddLocalAddress("", (struct sockaddr*)&addr, (struct sockaddr *) &mask4);
 
-		memset(&mask4, 0, sizeof(mask4));
-		mask4.sin_family = AF_INET;
-		memset(&mask4.sin_addr.s_addr, 0xFF, sizeof(mask4.sin_addr.s_addr));
-
-		// add all IPs from returned list.
-		NET_AddLocalAddress("", (struct sockaddr*)&addr, (struct sockaddr *) &mask4);
-
-		Sys_ShowIP();
-	}
-
+	Sys_ShowIP();
 }
 
 /*

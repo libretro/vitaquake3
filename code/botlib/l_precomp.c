@@ -38,6 +38,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //#define QUAKEC
 //#define MEQCC
 
+#include <compat/strl.h>
+
 #ifdef SCREWUP
 #include <stdio.h>
 #include <stdlib.h>
@@ -465,12 +467,12 @@ int PC_StringizeTokens(token_t *tokens, token_t *token)
 	token->whitespace_p = NULL;
 	token->endwhitespace_p = NULL;
 	token->string[0] = '\0';
-	strcat(token->string, "\"");
+	strlcat(token->string, "\"", MAX_TOKEN);
 	for (t = tokens; t; t = t->next)
 	{
-		strncat(token->string, t->string, MAX_TOKEN - strlen(token->string) - 1);
+		strlcat(token->string, t->string, MAX_TOKEN);
 	} //end for
-	strncat(token->string, "\"", MAX_TOKEN - strlen(token->string) - 1);
+	strlcat(token->string, "\"", MAX_TOKEN);
 	return qtrue;
 } //end of the function PC_StringizeTokens
 //============================================================================
