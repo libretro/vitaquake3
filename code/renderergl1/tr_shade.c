@@ -1407,8 +1407,7 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 #ifdef HAVE_HWR
 /* As below, from the world VBO in device memory: nothing is copied. */
 static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
-	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP ? (int)offsetof( worldVert_t, lightmap )
-		: (int)offsetof( worldVert_t, st ), constColor );
+	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP, constColor );
 	if ( bundle->numTexMods )
 		HWR_SetTexCoordScale( bundle->texMods[0].scale[0], bundle->texMods[0].scale[1] );
 	else

@@ -343,7 +343,9 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 	key |= (uint32_t)cull << HWR_KEY_CULL_SHIFT;
 	if ( polygonOffset )
 		key |= HWR_KEY_POLYOFFSET;
-	key |= (uint32_t)layout << HWR_KEY_LAYOUT_SHIFT;
+	key |= (uint32_t)HWR_LAYOUT_BASE( layout ) << HWR_KEY_LAYOUT_SHIFT;
+	if ( layout & HWR_LAYOUT_TC_LIGHTMAP )
+		key |= HWR_KEY_TC_LIGHTMAP;
 	if ( lines )
 		key |= HWR_KEY_LINES;
 	return key;
@@ -372,7 +374,11 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 	{
 		HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, HWR_LAYOUT_STREAM );
 		if ( shader->staticVbo )
+		{
 			HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, HWR_LAYOUT_WORLD_CONST );
+			HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse,
+				HWR_LAYOUT_WORLD_CONST | HWR_LAYOUT_TC_LIGHTMAP );
+		}
 	}
 
 	for ( i = 0; i < MAX_SHADER_STAGES; i++ )
@@ -383,8 +389,16 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 			break;
 		HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
 		if ( shader->staticVbo )
-			HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset,
-				stage->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST );
+		{
+			int layout = stage->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST;
+			int b;
+
+			/* each bundle drawn reads its own coordinates */
+			for ( b = 0; b < NUM_TEXTURE_BUNDLES; b++ )
+				if ( b == 0 || stage->bundle[b].image[0] )
+					HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset,
+						layout | ( stage->bundle[b].tcGen == TCGEN_LIGHTMAP ? HWR_LAYOUT_TC_LIGHTMAP : 0 ) );
+		}
 	}
 
 	/* the dynamic light and fog passes drawn over it */
@@ -758,14 +772,14 @@ void HWR_ArrayTexCoordConst( int count )
 	hwr.offset[2] = offset;
 }
 
-void HWR_ArrayWorld( int tcOffset, const byte *constColor )
+void HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor )
 {
 	if ( !HWR_Ready() || !hwr_backend->HaveWorldVbo() )
 		return;
 	hwr.src[0] = HWR_SRC_WORLD;
 	hwr.offset[0] = offsetof( worldVert_t, xyz );
 	hwr.src[2] = HWR_SRC_WORLD;
-	hwr.offset[2] = (size_t)tcOffset;
+	hwr.offset[2] = offsetof( worldVert_t, st );
 	if ( constColor )
 	{
 		uint32_t c;
@@ -793,6 +807,8 @@ void HWR_ArrayWorld( int tcOffset, const byte *constColor )
 		hwr.offset[1] = offsetof( worldVert_t, color );
 		hwr.layout = HWR_LAYOUT_WORLD;
 	}
+	if ( lightmapTc )
+		hwr.layout |= HWR_LAYOUT_TC_LIGHTMAP;
 }
 
 /*

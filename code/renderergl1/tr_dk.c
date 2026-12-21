@@ -824,7 +824,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 	key = HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines );
 	/* the primitive is the draw's own; the rest is state */
-	key &= ~HWR_KEY_LINES;
+	key &= ~( HWR_KEY_LINES | HWR_KEY_TC_LIGHTMAP );
 	if ( !dk.boundKeyValid || key != dk.boundKey )
 	{
 		DKR_BindKey( cmd, key );
@@ -900,6 +900,12 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			buffers[i].size = (uint32_t)( dk.slot->vring.r.size - hwr.offset[i] );
 		}
 	}
+	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
+	{
+		/* its attribute state is bound apart: the coordinates move with the binding */
+		buffers[2].addr += HWR_TC_LIGHTMAP_SHIFT;
+		buffers[2].size -= (uint32_t)HWR_TC_LIGHTMAP_SHIFT;
+	}
 	if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
@@ -909,7 +915,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	else
 	{
 		strides[0] = sizeof( worldVert_t );
-		strides[1] = hwr.layout == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
+		strides[1] = HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
 		strides[2] = sizeof( worldVert_t );
 	}
 	if ( memcmp( strides, dk.boundStrides, sizeof( strides ) ) )

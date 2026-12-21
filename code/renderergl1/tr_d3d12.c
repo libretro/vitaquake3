@@ -463,7 +463,7 @@ static void D3D12R_PipelineName( uint32_t key, WCHAR *name )
 
 static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 {
-	static const D3D12_INPUT_ELEMENT_DESC elements[3] = {
+	D3D12_INPUT_ELEMENT_DESC elements[3] = {
 		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "COLOR",    0, DXGI_FORMAT_R8G8B8A8_UNORM,  1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    2, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
@@ -526,6 +526,8 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		: D3D12_DEPTH_WRITE_MASK_ZERO;
 	desc.DepthStencilState.DepthFunc      = ( key & HWR_KEY_DEPTHEQUAL ) ? D3D12_COMPARISON_FUNC_EQUAL
 		: D3D12_COMPARISON_FUNC_LESS_EQUAL;
+	if ( key & HWR_KEY_TC_LIGHTMAP )
+		elements[2].AlignedByteOffset = (UINT)HWR_TC_LIGHTMAP_SHIFT;
 	desc.InputLayout.pInputElementDescs = elements;
 	desc.InputLayout.NumElements        = 3;
 	desc.PrimitiveTopologyType = ( key & HWR_KEY_LINES ) ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
@@ -1343,7 +1345,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	else
 	{
 		views[0].StrideInBytes = sizeof( worldVert_t );
-		views[1].StrideInBytes = hwr.layout == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
+		views[1].StrideInBytes = HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
 		views[2].StrideInBytes = sizeof( worldVert_t );
 	}
 	if ( memcmp( views, d3d.boundViews, sizeof( views ) ) )

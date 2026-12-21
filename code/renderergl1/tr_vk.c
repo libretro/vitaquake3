@@ -407,7 +407,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	}
 	attribs[0].location = 0; attribs[0].binding = 0; attribs[0].format = VK_FORMAT_R32G32B32_SFLOAT; attribs[0].offset = 0;
 	attribs[1].location = 1; attribs[1].binding = 1; attribs[1].format = VK_FORMAT_R8G8B8A8_UNORM;   attribs[1].offset = 0;
-	attribs[2].location = 2; attribs[2].binding = 2; attribs[2].format = VK_FORMAT_R32G32_SFLOAT;    attribs[2].offset = 0;
+	attribs[2].location = 2; attribs[2].binding = 2; attribs[2].format = VK_FORMAT_R32G32_SFLOAT;
+	attribs[2].offset = ( key & HWR_KEY_TC_LIGHTMAP ) ? (uint32_t)HWR_TC_LIGHTMAP_SHIFT : 0;
 	memset( &vertexInput, 0, sizeof( vertexInput ) );
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 	vertexInput.vertexBindingDescriptionCount   = 3;

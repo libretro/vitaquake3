@@ -38,6 +38,14 @@ extern qboolean hwr_active;
 #define HWR_LAYOUT_STREAM      0    /* xyz 16, colour 4, st 8, from the ring */
 #define HWR_LAYOUT_WORLD       1    /* all from worldVert_t */
 #define HWR_LAYOUT_WORLD_CONST 2    /* worldVert_t, one colour from the ring */
+/* Or'ed into a world layout: texture coordinates from the lightmap's. The
+ * texture coordinate stream stays bound at worldVert_t.st; a backend whose
+ * vertex layout is part of its pipelines (HWR_KEY_TC_LIGHTMAP) reads
+ * HWR_TC_LIGHTMAP_SHIFT bytes on from there, the others bind that much
+ * further on. */
+#define HWR_LAYOUT_TC_LIGHTMAP 4
+#define HWR_LAYOUT_BASE( l )   ( (l) & 3 )
+#define HWR_TC_LIGHTMAP_SHIFT  ( offsetof( worldVert_t, lightmap ) - offsetof( worldVert_t, st ) )
 
 /* Where an attribute stream is read from */
 #define HWR_SRC_RING    0
@@ -53,6 +61,7 @@ extern qboolean hwr_active;
 #define HWR_KEY_POLYOFFSET     0x00008000u
 #define HWR_KEY_LAYOUT_SHIFT   16
 #define HWR_KEY_LINES          0x00040000u
+#define HWR_KEY_TC_LIGHTMAP    0x00080000u
 
 #define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
 #define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
@@ -291,7 +300,7 @@ void     HWR_ArrayTexCoords( const float *st, int stride, int count );
 void     HWR_ArrayTexCoordConst( int count );
 /* Attributes from the world VBO: texture coordinates at tcOffset into a
  * worldVert_t, colours from it or, with constColor, that one colour. */
-void     HWR_ArrayWorld( int tcOffset, const byte *constColor );
+void     HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor );
 
 /* tess has new contents: what was copied of its indexes is stale */
 void     HWR_NewBatch( void );

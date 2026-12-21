@@ -442,7 +442,8 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 static void D3D11R_Precreate( uint32_t key )
 {
 	D3D11R_Lock();
-	D3D11R_State( key );
+	/* its input layout is bound apart: the coordinates move with the binding */
+	D3D11R_State( key & ~HWR_KEY_TC_LIGHTMAP );
 }
 
 /* D3D11 keeps no pipeline cache: its state objects are cheap to make and
@@ -835,7 +836,8 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	D3D11R_Lock();
 	state = d3d.overrideState ? d3d.overrideState
-		: D3D11R_State( HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines ) );
+		: D3D11R_State( HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines )
+			& ~HWR_KEY_TC_LIGHTMAP );
 	if ( !state )
 		return;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
@@ -906,6 +908,8 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? d3d.worldVbo : d3d.vring.buffer;
 		offsets[i] = (UINT)hwr.offset[i];
 	}
+	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
+		offsets[2] += (UINT)HWR_TC_LIGHTMAP_SHIFT;
 	if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
@@ -915,7 +919,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	else
 	{
 		strides[0] = sizeof( worldVert_t );
-		strides[1] = hwr.layout == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
+		strides[1] = HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
 		strides[2] = sizeof( worldVert_t );
 	}
 	if ( memcmp( buffers, d3d.boundBuffers, sizeof( buffers ) ) ||
