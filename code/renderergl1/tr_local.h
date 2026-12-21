@@ -1238,7 +1238,10 @@ typedef struct stageVarsStorage
 typedef struct shaderCommands_s 
 {
 	glIndex_t	indexes[SHADER_MAX_INDEXES] QALIGN(16);
-	vec4_t		xyz[SHADER_MAX_VERTEXES] QALIGN(16);
+	/* xyzStorage, or with the Vulkan backend the memory the GPU reads the
+	 * batch's vertexes from (RB_BeginSurface) */
+	vec4_t		*xyz;
+	vec4_t		xyzStorage[SHADER_MAX_VERTEXES] QALIGN(16);
 	vec4_t		normal[SHADER_MAX_VERTEXES] QALIGN(16);
 	vec2_t		texCoords[SHADER_MAX_VERTEXES][2] QALIGN(16);
 	color4ub_t	vertexColors[SHADER_MAX_VERTEXES] QALIGN(16);

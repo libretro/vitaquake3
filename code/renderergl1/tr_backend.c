@@ -1253,18 +1253,22 @@ void RB_BrightScreen( void )
 					RB_BeginSurface( tr.overbrightShader, 0 );
 					tess.xyz[tess.numVertexes][0] = 0;
 					tess.xyz[tess.numVertexes][1] = 0;
+					tess.xyz[tess.numVertexes][2] = 0;
 					tess.numVertexes++;
 
 					tess.xyz[tess.numVertexes][0] = 0;
 					tess.xyz[tess.numVertexes][1] = glConfig.vidHeight;
+					tess.xyz[tess.numVertexes][2] = 0;
 					tess.numVertexes++;
 
 					tess.xyz[tess.numVertexes][0] = glConfig.vidWidth;
 					tess.xyz[tess.numVertexes][1] = glConfig.vidHeight;
+					tess.xyz[tess.numVertexes][2] = 0;
 					tess.numVertexes++;
 
 					tess.xyz[tess.numVertexes][0] = glConfig.vidWidth;
 					tess.xyz[tess.numVertexes][1] = 0;
+					tess.xyz[tess.numVertexes][2] = 0;
 					tess.numVertexes++;
 
 

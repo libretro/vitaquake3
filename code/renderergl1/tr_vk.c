@@ -223,6 +223,12 @@ static struct
 	int                       indexCount;
 	VkDeviceSize              indexOffset;
 
+	/* the batch's vertexes, written straight into the ring: room for
+	 * SHADER_MAX_VERTEXES until the batch says how many it has */
+	const void               *xyzReserved;
+	VkDeviceSize              xyzReservedOffset;
+	VkDeviceSize              xyzReservedEnd;     /* 0 once trimmed */
+
 	/* colours and texture coordinates computed straight into the ring */
 	const void               *streamColors;
 	VkDeviceSize              streamColorsOffset;
@@ -1413,6 +1419,9 @@ static void VKR_DiscardFrame( void )
 	vkCmdEndRenderPass( vkr.slot->cmd );
 	vkEndCommandBuffer( vkr.slot->cmd );
 	vkr.frameOpen = qfalse;
+	tess.xyz = tess.xyzStorage;
+	vkr.xyzReserved = NULL;
+	vkr.xyzReservedEnd = 0;
 }
 
 void VKR_DestroyImages( void )
@@ -1675,6 +1684,8 @@ static void VKR_BeginFrame( void )
 	s->ring.used = 0;
 	vkr.batch++;
 	vkr.streamColors = vkr.streamTexCoords = NULL;
+	vkr.xyzReserved = NULL;
+	vkr.xyzReservedEnd = 0;
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
 	memset( &begin, 0, sizeof( begin ) );
@@ -1719,6 +1730,10 @@ qboolean VKR_Present( void )
 	vkCmdEndRenderPass( s->cmd );
 	vkEndCommandBuffer( s->cmd );
 	vkr.frameOpen = qfalse;
+	/* tess must not go on writing into this frame's memory */
+	tess.xyz = tess.xyzStorage;
+	vkr.xyzReserved = NULL;
+	vkr.xyzReservedEnd = 0;
 
 	/* the textures it draws with go first */
 	VKR_FlushUploads();
@@ -1773,6 +1788,20 @@ void VKR_ArrayXyz( const float *xyz, int stride, int count )
 	 * rebuilt tess: its indexes are copied afresh */
 	if ( xyz == tess.xyz[0] )
 		vkr.batch++;
+	if ( xyz == vkr.xyzReserved && stride == 16 )
+	{
+		/* written in place; what the batch did not use goes back, unless
+		 * something was taken from the ring after it */
+		vkr_ring_t *ring = &vkr.slot->ring;
+
+		if ( vkr.xyzReservedEnd && ring->used == vkr.xyzReservedEnd )
+			ring->used = vkr.xyzReservedOffset + (VkDeviceSize)count * 16;
+		vkr.xyzReservedEnd   = 0;
+		vkr.layout           = VKR_LAYOUT_STREAM;
+		vkr.vertexBuffers[0] = ring->buffer;
+		vkr.vertexOffsets[0] = vkr.xyzReservedOffset;
+		return;
+	}
 	dst = (float *)VKR_RingAlloc( (VkDeviceSize)count * 16, &offset );
 	if ( !dst )
 		return;
@@ -1788,6 +1817,23 @@ void VKR_ArrayXyz( const float *xyz, int stride, int count )
 	vkr.layout           = VKR_LAYOUT_STREAM;
 	vkr.vertexBuffers[0] = vkr.slot->ring.buffer;
 	vkr.vertexOffsets[0] = offset;
+}
+
+void *VKR_ReserveXyz( void )
+{
+	VkDeviceSize offset = 0;
+	void *dst;
+
+	if ( !VKR_Ready() )
+		return NULL;
+	/* a reservation no batch used, at the ring's end, goes back first */
+	if ( vkr.xyzReservedEnd && vkr.slot->ring.used == vkr.xyzReservedEnd )
+		vkr.slot->ring.used = vkr.xyzReservedOffset;
+	dst = VKR_RingAlloc( (VkDeviceSize)SHADER_MAX_VERTEXES * 16, &offset );
+	vkr.xyzReserved       = dst;
+	vkr.xyzReservedOffset = offset;
+	vkr.xyzReservedEnd    = dst ? offset + (VkDeviceSize)SHADER_MAX_VERTEXES * 16 : 0;
+	return dst;
 }
 
 void *VKR_StreamColors( int count )
@@ -2564,6 +2610,7 @@ static void VKR_Destroy( void )
 
 		Q_strncpyz( cacheDir, vkr.cacheDir, sizeof( cacheDir ) );
 		memset( &vkr, 0, sizeof( vkr ) );
+		tess.xyz = tess.xyzStorage;
 		vkr.vi = vi;
 		Q_strncpyz( vkr.cacheDir, cacheDir, sizeof( vkr.cacheDir ) );
 	}

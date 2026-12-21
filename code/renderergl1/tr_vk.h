@@ -80,6 +80,10 @@ void     VKR_Clear( qboolean color, qboolean depth, float r, float g, float b, f
 /* ---- vertex arrays, copied for the GPU as they are given ---- */
 
 void     VKR_ArrayXyz( const float *xyz, int stride, int count );
+/* Room in this frame's memory for a batch's vertexes, SHADER_MAX_VERTEXES
+ * of them at 16 bytes; given to VKR_ArrayXyz (stride 16), nothing is
+ * copied and the room the batch did not use goes back. */
+void    *VKR_ReserveXyz( void );
 /* Room in this frame's memory for count colours or texture coordinates to
  * be computed into; given to VKR_ArrayColors or VKR_ArrayTexCoords (stride
  * 8) after, nothing is copied. NULL when there is no room. */

@@ -89,7 +89,7 @@ SURFACE SHADERS
 =============================================================
 */
 
-shaderCommands_t	tess;
+shaderCommands_t	tess = { { 0 }, tess.xyzStorage };
 
 /*
 =================
@@ -243,9 +243,18 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
+	tess.xyz = tess.xyzStorage;
 #ifdef HAVE_VULKAN
-	if ( vkr_active )
+	if ( vkr_active ) {
+		/* the surfaces write their vertexes where the GPU reads them */
+		vec4_t *xyz = (vec4_t *)VKR_ReserveXyz();
+
+		if ( xyz ) {
+			tess.xyz = xyz;
+			tess.xyz[SHADER_MAX_VERTEXES-1][0] = 0;	/* RB_EndSurface's overflow mark */
+		}
 		VKR_NewBatch();
+	}
 #endif
 	tess.shader = state;
 	tess.fogNum = fogNum;
@@ -1324,6 +1333,16 @@ void RB_EndSurface( void ) {
 	}
 	// clear shader so we can tell we don't have any unclosed surfaces
 	tess.numIndexes = 0;
+
+#ifdef HAVE_VULKAN
+	/* What the batch did not use of its room in the frame's memory went
+	 * back when it was drawn: a surface added to it without a new
+	 * RB_BeginSurface, as 2D drawing does, goes to tess's own storage. */
+	if ( vkr_active && tess.xyz != tess.xyzStorage ) {
+		tess.xyz = tess.xyzStorage;
+		tess.numVertexes = 0;
+	}
+#endif
 
 	GLimp_LogComment( "----------\n" );
 }
