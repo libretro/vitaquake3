@@ -42,6 +42,7 @@ q_shared scratch: com_lines com_parsename com_token com_tokenline index string v
 savestate alloc: ss_nonce ss_numStatic ss_regions ss_sizeHigh ss_static
 vm config: vm_debugLevel vm_embeddedImage vm_embeddedImageLen
 vm scratch: callnum f forced_unload nullSym text
+vm_interpreted const: dispatch
 sv_bot cvar: bot_debug bot_enable bot_groundonly bot_highlightarea bot_maxdebugpolys bot_reachability
 sv_bot debug: debugpolygons
 sv_ccmds scratch: initialized
