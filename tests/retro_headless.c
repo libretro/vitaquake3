@@ -19,10 +19,21 @@
  * interface with HEADLESS_VULKAN sync indexes (2 if not a number), and the
  * Khronos validation layer, whose every error fails the run.
  * HEADLESS_CONTEXT_RESET=N then loses the device before frame N and gives
- * the core a new one, as a frontend reinitialising its video driver does. */
+ * the core a new one, as a frontend reinitialising its video driver does.
+ *
+ * HEADLESS_VFS gives the core a VFS (v3: files, paths, directories) and
+ * its content and directories as "vfs:" paths, which only that VFS can
+ * open - as Android's saf:// URIs only RetroArch's can: a file, path or
+ * directory the core reaches any other way fails the run.
+ *
+ * HEADLESS_EXPECT_SHUTDOWN: the core must ask the frontend to close the
+ * content (RETRO_ENVIRONMENT_SHUTDOWN) - after a fatal error or the quit
+ * command - and leave the process running; nothing else is required. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,6 +111,7 @@ static void (*p_glBindVertexArray)(GLuint);
 static struct retro_hw_render_callback hw;
 static int have_hw;
 static char sys_dir[1024];
+static char vfs_sys_dir[1100];
 static GLuint fbo;
 static unsigned fb_w, fb_h;
 static unsigned frame_no;
@@ -151,6 +163,128 @@ static PFN_vkCmdCopyImageToBuffer vkp_CmdCopyImageToBuffer;
 static PFN_vkQueueWaitIdle vkp_QueueWaitIdle;
 static VkDebugUtilsMessengerEXT vk_messenger;
 
+/* ---- VFS: "vfs:" paths, opened here and nowhere else ---- */
+#define VFS_PREFIX "vfs:"
+static int vfs_mode, vfs_misses;
+static int shutdown_requested;
+
+struct retro_vfs_file_handle { FILE *fp; char path[1024]; };
+struct retro_vfs_dir_handle { DIR *dir; struct dirent *ent; char path[1024]; };
+
+/* the real path, or NULL - and a miss - for a path not given as vfs: */
+static const char *vfs_real(const char *path)
+{
+	/* an empty path is nothing, from anywhere: it just fails */
+	if (path && !*path)
+		return NULL;
+	if (!path || strncmp(path, VFS_PREFIX, sizeof(VFS_PREFIX) - 1)) {
+		if (vfs_misses++ < 8)
+			fprintf(stderr, "VFS: a path not from the VFS: %s\n", path ? path : "(null)");
+		return NULL;
+	}
+	return path + sizeof(VFS_PREFIX) - 1;
+}
+
+static const char *vfs_get_path(struct retro_vfs_file_handle *h) { return h->path; }
+static struct retro_vfs_file_handle *vfs_open(const char *path, unsigned mode, unsigned hints)
+{
+	const char *real = vfs_real(path), *m;
+	struct retro_vfs_file_handle *h;
+	FILE *fp;
+	(void)hints;
+	if (!real)
+		return NULL;
+	if (mode == RETRO_VFS_FILE_ACCESS_READ)
+		m = "rb";
+	else if (mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING)
+		m = (mode & RETRO_VFS_FILE_ACCESS_READ) ? "r+b" : "r+b";
+	else if (mode == RETRO_VFS_FILE_ACCESS_WRITE)
+		m = "wb";
+	else
+		m = "w+b";
+	if (!(fp = fopen(real, m)))
+		return NULL;
+	h = calloc(1, sizeof(*h));
+	h->fp = fp;
+	snprintf(h->path, sizeof(h->path), "%s", path);
+	return h;
+}
+static int vfs_close(struct retro_vfs_file_handle *h) { fclose(h->fp); free(h); return 0; }
+static int64_t vfs_size(struct retro_vfs_file_handle *h)
+{
+	long at = ftell(h->fp), end;
+	fseek(h->fp, 0, SEEK_END);
+	end = ftell(h->fp);
+	fseek(h->fp, at, SEEK_SET);
+	return end;
+}
+static int64_t vfs_truncate(struct retro_vfs_file_handle *h, int64_t len) { (void)h; (void)len; return -1; }
+static int64_t vfs_tell(struct retro_vfs_file_handle *h) { return ftell(h->fp); }
+static int64_t vfs_seek(struct retro_vfs_file_handle *h, int64_t off, int whence)
+{
+	int w = whence == RETRO_VFS_SEEK_POSITION_CURRENT ? SEEK_CUR
+		: whence == RETRO_VFS_SEEK_POSITION_END ? SEEK_END : SEEK_SET;
+	return fseek(h->fp, (long)off, w) ? -1 : ftell(h->fp);
+}
+static int64_t vfs_read(struct retro_vfs_file_handle *h, void *s, uint64_t len) { return (int64_t)fread(s, 1, len, h->fp); }
+static int64_t vfs_write(struct retro_vfs_file_handle *h, const void *s, uint64_t len) { return (int64_t)fwrite(s, 1, len, h->fp); }
+static int vfs_flush(struct retro_vfs_file_handle *h) { return fflush(h->fp); }
+static int vfs_remove(const char *path) { const char *r = vfs_real(path); return r ? remove(r) : -1; }
+static int vfs_rename(const char *a, const char *b)
+{
+	const char *ra = vfs_real(a), *rb = vfs_real(b);
+	return ra && rb ? rename(ra, rb) : -1;
+}
+static int vfs_stat(const char *path, int32_t *size)
+{
+	const char *r = vfs_real(path);
+	struct stat st;
+	if (!r || stat(r, &st))
+		return 0;
+	if (size)
+		*size = (int32_t)st.st_size;
+	return RETRO_VFS_STAT_IS_VALID | (S_ISDIR(st.st_mode) ? RETRO_VFS_STAT_IS_DIRECTORY : 0);
+}
+static int vfs_mkdir(const char *dir)
+{
+	const char *r = vfs_real(dir);
+	struct stat st;
+	if (!r)
+		return -1;
+	if (!stat(r, &st))
+		return S_ISDIR(st.st_mode) ? -2 : -1;
+	return mkdir(r, 0755) ? -1 : 0;
+}
+static struct retro_vfs_dir_handle *vfs_opendir(const char *dir, bool hidden)
+{
+	const char *r = vfs_real(dir);
+	struct retro_vfs_dir_handle *h;
+	DIR *d;
+	(void)hidden;
+	if (!r || !(d = opendir(r)))
+		return NULL;
+	h = calloc(1, sizeof(*h));
+	h->dir = d;
+	snprintf(h->path, sizeof(h->path), "%s", r);
+	return h;
+}
+static bool vfs_readdir(struct retro_vfs_dir_handle *h) { return (h->ent = readdir(h->dir)) != NULL; }
+static const char *vfs_dirent_get_name(struct retro_vfs_dir_handle *h) { return h->ent->d_name; }
+static bool vfs_dirent_is_dir(struct retro_vfs_dir_handle *h)
+{
+	char p[2048];
+	struct stat st;
+	snprintf(p, sizeof(p), "%s/%s", h->path, h->ent->d_name);
+	return !stat(p, &st) && S_ISDIR(st.st_mode);
+}
+static int vfs_closedir(struct retro_vfs_dir_handle *h) { closedir(h->dir); free(h); return 0; }
+
+static struct retro_vfs_interface vfs_iface = {
+	vfs_get_path, vfs_open, vfs_close, vfs_size, vfs_tell, vfs_seek, vfs_read, vfs_write,
+	vfs_flush, vfs_remove, vfs_rename, vfs_truncate, vfs_stat, vfs_mkdir, vfs_opendir,
+	vfs_readdir, vfs_dirent_get_name, vfs_dirent_is_dir, vfs_closedir
+};
+
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
 {
 	va_list ap;
@@ -196,6 +330,17 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 		((struct retro_log_callback *)data)->log = log_cb;
 		return true;
+	case RETRO_ENVIRONMENT_GET_VFS_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL: {
+		struct retro_vfs_interface_info *info = data;
+		if (!vfs_mode || info->required_interface_version > 3)
+			return false;
+		info->required_interface_version = 3;
+		info->iface = &vfs_iface;
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SHUTDOWN:
+		shutdown_requested = 1;
+		return true;
 	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
 		if (!vk_mode)
 			return false;
@@ -229,7 +374,7 @@ static bool env_cb(unsigned cmd, void *data)
 		return true;
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
-		*(const char **)data = sys_dir;
+		*(const char **)data = vfs_mode ? vfs_sys_dir : sys_dir;
 		return true;
 	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
 		*(int *)data = 3;
@@ -838,6 +983,8 @@ int main(int argc, char **argv)
 	LOAD(core, retro_serialize_size); LOAD(core, retro_serialize);
 	LOAD(core, retro_unserialize);
 	frontend_ctx = getenv("HEADLESS_FRONTEND_CONTEXT") != NULL;
+	vfs_mode = getenv("HEADLESS_VFS") != NULL;
+	snprintf(vfs_sys_dir, sizeof(vfs_sys_dir), VFS_PREFIX "%s", sys_dir);
 	if (getenv("HEADLESS_CONTEXT_RESET"))
 		reset_at = (unsigned)atoi(getenv("HEADLESS_CONTEXT_RESET"));
 	if (getenv("HEADLESS_VULKAN")) {
@@ -871,7 +1018,12 @@ int main(int argc, char **argv)
 	retro_set_input_state(input_state_cb);
 	retro_init();
 
-	game.path = argv[2];
+	{
+		static char vfs_content[1100];
+
+		snprintf(vfs_content, sizeof(vfs_content), VFS_PREFIX "%s", argv[2]);
+		game.path = vfs_mode ? vfs_content : argv[2];
+	}
 	if (!retro_load_game(&game)) {
 		fprintf(stderr, "retro_load_game failed\n");
 		return 1;
@@ -1000,6 +1152,8 @@ int main(int argc, char **argv)
 	destroy_vk_context(1);
 	if (vk_mode && vk_errors)
 		fprintf(stderr, "%d Vulkan validation errors\n", vk_errors);
+	if (vfs_misses)
+		fprintf(stderr, "%d paths reached outside the VFS\n", vfs_misses);
 	free(state);
 	free(again);
 	free(end[0]);
@@ -1007,7 +1161,11 @@ int main(int argc, char **argv)
 	free(ss_hash[0]);
 	free(ss_hash[1]);
 	printf("%d frames presented, %d saved\n", frames_seen, captures);
+	if (getenv("HEADLESS_EXPECT_SHUTDOWN")) {
+		printf("shutdown %s, process still running\n", shutdown_requested ? "requested" : "NOT requested");
+		return shutdown_requested && !vfs_misses ? 0 : 1;
+	}
 	if (state_bad)
 		fprintf(stderr, "%d handed-over state problems\n", state_bad);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors ? 0 : 1;
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !vfs_misses ? 0 : 1;
 }

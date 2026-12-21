@@ -1,3 +1,4 @@
+#include <setjmp.h>
 #include "../libretro-common/include/libretro.h"
 #include "../libretro-common/include/retro_dirent.h"
 #include "../libretro-common/include/features/features_cpu.h"
@@ -840,6 +841,14 @@ Sys_Exit
 Single exit point (regular exit or in case of error)
 =================
 */
+/* A core never exits the process: that would take the frontend with it.
+ * The engine's way out - a fatal error, or the quit command - unwinds back
+ * to retro_run instead, which asks the frontend to close the content and
+ * runs nothing more until it is unloaded. */
+static jmp_buf sys_exit_jmp;
+static bool sys_exit_armed = false;
+static bool core_halted = false;
+
 static __attribute__ ((noreturn)) void Sys_Exit(int exitCode) {
     CON_Shutdown();
 
@@ -847,6 +856,13 @@ static __attribute__ ((noreturn)) void Sys_Exit(int exitCode) {
 
     Sys_PlatformExit();
 
+    if (sys_exit_armed)
+    {
+        sys_exit_armed = false;
+        environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
+        longjmp(sys_exit_jmp, 1);
+    }
+    /* outside retro_run: nowhere to return to */
     exit(exitCode);
 }
 
@@ -905,6 +921,16 @@ void Sys_Error(const char *error, ...) {
      * silently. */
     if (log_cb)
         log_cb(RETRO_LOG_ERROR, "vitaQuakeIII fatal: %s\n", string);
+    if (environ_cb)
+    {
+        struct retro_message msg;
+        char text[1100];
+
+        snprintf(text, sizeof(text), "vitaQuakeIII: %s", string);
+        msg.msg    = text;
+        msg.frames = 600;
+        environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+    }
 
     Sys_ErrorDialog(string);
 
@@ -1300,12 +1326,26 @@ void retro_set_environment(retro_environment_t cb)
     * is routed through filestream_*, so this makes the core use the frontend's
     * virtual filesystem when available, and falls back to libretro-common's
     * own vfs_implementation.c otherwise. Must run before any file access. */
+   /* Directories (the pak scan) and paths (mkdir, stat) go through it
+    * too: on Android the content is a saf:// URI only the frontend's VFS
+    * can open. A frontend without directories (v3) still gets files. */
    {
       struct retro_vfs_interface_info vfs_iface_info;
-      vfs_iface_info.required_interface_version = FILESTREAM_REQUIRED_VFS_VERSION;
+      vfs_iface_info.required_interface_version = DIRENT_REQUIRED_VFS_VERSION;
       vfs_iface_info.iface                      = NULL;
-      if (cb(RETRO_ENVIRONMENT_GET_VFS_INTERFACE, &vfs_iface_info))
+      if (!cb(RETRO_ENVIRONMENT_GET_VFS_INTERFACE, &vfs_iface_info))
+      {
+         vfs_iface_info.required_interface_version = FILESTREAM_REQUIRED_VFS_VERSION;
+         vfs_iface_info.iface                      = NULL;
+         if (!cb(RETRO_ENVIRONMENT_GET_VFS_INTERFACE, &vfs_iface_info))
+            vfs_iface_info.iface = NULL;
+      }
+      if (vfs_iface_info.iface)
+      {
          filestream_vfs_init(&vfs_iface_info);
+         path_vfs_init(&vfs_iface_info);
+         dirent_vfs_init(&vfs_iface_info);
+      }
    }
 }
 
@@ -1361,6 +1401,7 @@ static void core_teardown(void)
    if (BASEGAME) { free(BASEGAME); BASEGAME = NULL; }
 
    /* Reset one-shot guards so a second load re-runs init from scratch. */
+   core_halted            = false;
    first_boot             = true;
    first_reset            = true;
    inited                 = 0;
@@ -1683,6 +1724,17 @@ bool first_boot = true;
 
 void retro_run(void)
 {
+	if (core_halted)
+		return;
+	if (setjmp(sys_exit_jmp))
+	{
+		/* Sys_Exit: the engine has shut itself down */
+		core_halted      = true;
+		core_initialized = false;
+		return;
+	}
+	sys_exit_armed = true;
+
 #ifdef RENDERER_GL2
 	/* Draw into the frontend's framebuffer. The renderer binds it itself when
 	 * it presents from its own framebuffers, but without those - OpenGL ES
@@ -1786,6 +1838,7 @@ void retro_run(void)
 	
 	audio_process();
 	audio_callback();
+	sys_exit_armed = false;
 }
 
 /* sys_*.c */
