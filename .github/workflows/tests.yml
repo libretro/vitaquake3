@@ -56,6 +56,27 @@ jobs:
           sh tests/render_smoke.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gles"
           sh tests/frontend_context.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/glesfc" "$RUNNER_TEMP/gles"
 
+  vulkan-renderer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lavapipe, the validation layer, GL headers and OpenArena data
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libegl-dev mesa-vulkan-drivers libvulkan1 vulkan-validationlayers openarena-data openarena-088-data
+      - name: Build OpenArena QVMs
+        run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
+      - name: GL1 renderer's Vulkan backend on lavapipe (ASan, UBSan, LeakSan, validation)
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          make -j"$(nproc)" SANITIZER=address,undefined
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/vk.so"
+          HEADLESS_VULKAN=2 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vk"
+          HEADLESS_VULKAN=3 sh tests/savestate.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkss"
+          HEADLESS_VULKAN=2 sh tests/determinism.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkdet"
+          # the frontend's device lost and made again mid-map
+          HEADLESS_VULKAN=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkreset"
+
   windows-cross:
     runs-on: ubuntu-24.04
     steps:

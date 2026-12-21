@@ -1,0 +1,7 @@
+# What the Vulkan driver and the validation layer keep for themselves
+# (lavapipe's worker threads, the layer's tables): not the core's.
+leak:libvulkan_lvp.so
+leak:libVkLayer_khronos_validation.so
+leak:libLLVM
+# and the Vulkan loader's instance the harness keeps across a context reset
+leak:libvulkan.so

@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 data=/usr/share/games/openarena/baseoa
 frames=${SAVESTATE_FRAMES:-700}
 mkdir -p "$out/ss_bots/baseoa" "$out/ss_menu/baseoa"
-cc -O2 -Wall -I"$here/../code/libretro-common/include" "$here/retro_headless.c" \
+cc -O2 -Wall -I"$here/../code/libretro-common/include" -I"$here/../code/khronos" "$here/retro_headless.c" \
 	-o "$out/retro_headless" -ldl -lEGL
 for d in ss_bots ss_menu; do
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$d/baseoa/"; done
@@ -23,6 +23,7 @@ printf 'set bot_enable 1\nset g_spSkill 4\nwait 5\nmap aggressor\nwait 60\naddbo
 if nm -D "$core" | grep -q __asan_init; then
 	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
+	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
 
