@@ -432,6 +432,37 @@ void Huff_Compress(msg_t *mbuf, int offset) {
 	Com_Memcpy(mbuf->data+offset, seq, (bloc>>3));
 }
 
+/* Makes dst a copy of src. Every pointer in a huff_t points into the same
+ * huff_t, so each moves by as far as dst is from src. */
+#define HUFF_MOVED( p ) ( (p) ? (void *)( (byte *)(p) + delta ) : NULL )
+void Huff_CopyTree(huff_t *dst, const huff_t *src) {
+	ptrdiff_t	delta = (const byte *)dst - (const byte *)src;
+	int			i;
+
+	Com_Memcpy(dst, src, sizeof(*dst));
+	dst->tree     = (node_t *)HUFF_MOVED(src->tree);
+	dst->lhead    = (node_t *)HUFF_MOVED(src->lhead);
+	dst->ltail    = (node_t *)HUFF_MOVED(src->ltail);
+	dst->freelist = (node_t **)HUFF_MOVED(src->freelist);
+	for (i = 0; i < HMAX + 1; i++) {
+		dst->loc[i] = (node_t *)HUFF_MOVED(src->loc[i]);
+	}
+	for (i = 0; i < 768; i++) {
+		const node_t	*s = &src->nodeList[i];
+		node_t			*d = &dst->nodeList[i];
+
+		d->left   = (node_t *)HUFF_MOVED(s->left);
+		d->right  = (node_t *)HUFF_MOVED(s->right);
+		d->parent = (node_t *)HUFF_MOVED(s->parent);
+		d->next   = (node_t *)HUFF_MOVED(s->next);
+		d->prev   = (node_t *)HUFF_MOVED(s->prev);
+		d->head   = (node_t **)HUFF_MOVED(s->head);
+		/* a free slot holds the next free slot, also inside src */
+		dst->nodePtrs[i] = (node_t *)HUFF_MOVED(src->nodePtrs[i]);
+	}
+}
+#undef HUFF_MOVED
+
 void Huff_Init(huffman_t *huff) {
 
 	Com_Memset(&huff->compressor, 0, sizeof(huff_t));

@@ -1724,9 +1724,13 @@ void MSG_initHuffman( void ) {
 	for(i=0;i<256;i++) {
 		for (j=0;j<msg_hData[i];j++) {
 			Huff_addRef(&msgHuff.compressor,	(byte)i);			// Do update
-			Huff_addRef(&msgHuff.decompressor,	(byte)i);			// Do update
 		}
 	}
+	/* The decompressor takes the same updates, so it would come out the
+	 * same: copy it instead of making it again. Huff_Init gives only the
+	 * decompressor an ltail, its first node, which nothing changes. */
+	Huff_CopyTree(&msgHuff.decompressor, &msgHuff.compressor);
+	msgHuff.decompressor.ltail = &msgHuff.decompressor.nodeList[0];
 }
 
 /*

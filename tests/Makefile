@@ -44,17 +44,24 @@ jpeg_test: jpeg_test.c core
 		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
 		-lGL -lm -lpthread -ldl
 
-run: gl1_draw_test zone_state_test vm_call_test jpeg_test
+huffman_test: huffman_test.c core
+	$(CC) $(TEST_CFLAGS) -c huffman_test.c -o huffman_test.o
+	$(CC) $(SANITIZE) -o $@ huffman_test.o \
+		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
+		-lGL -lm -lpthread -ldl
+
+run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test
 	./gl1_draw_test
 	./zone_state_test
 	./vm_call_test
 	./jpeg_test
+	./huffman_test
 	sh ./jpeg_sources.sh $(CORE_DIR)
 	sh ./savestate_globals.sh $(CORE_DIR)
 	sh ./no_glfinish.sh $(CORE_DIR)
 
 clean:
 	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o \
-		jpeg_test jpeg_test.o
+		jpeg_test jpeg_test.o huffman_test huffman_test.o
 
 .PHONY: all core run clean
