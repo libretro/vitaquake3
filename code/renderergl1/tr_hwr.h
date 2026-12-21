@@ -326,7 +326,23 @@ void     VKR_ContextDestroyed( void );
 const hwr_backend_t *VKR_Init( int width, int height );
 #endif
 
+#ifdef HAVE_D3D11
+struct retro_hw_render_interface_d3d11;
+void     D3D11R_SetInterface( struct retro_hw_render_interface_d3d11 *iface );
+qboolean D3D11R_HaveInterface( void );
+void     D3D11R_ContextDestroyed( void );
+const hwr_backend_t *D3D11R_Init( int width, int height );
+#endif
 
+#ifdef HAVE_D3D12
+struct retro_hw_render_interface_d3d12;
+void     D3D12R_SetInterface( struct retro_hw_render_interface_d3d12 *iface );
+qboolean D3D12R_HaveInterface( void );
+/* Where the pipeline library file lives (the save directory). */
+void     D3D12R_SetCacheDir( const char *dir );
+void     D3D12R_ContextDestroyed( void );
+const hwr_backend_t *D3D12R_Init( int width, int height );
+#endif
 
 
 #endif /* HAVE_HWR */

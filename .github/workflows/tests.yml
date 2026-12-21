@@ -84,6 +84,38 @@ jobs:
           # the frontend's device lost and made again mid-map
           HEADLESS_VULKAN=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkreset"
 
+  direct3d-renderers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64, Wine (wined3d, vkd3d), lavapipe, Xvfb and OpenArena data
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 wine64 libvkd3d1 xvfb mesa-vulkan-drivers libvulkan1 openarena-data openarena-088-data
+      - name: Build OpenArena QVMs
+        run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
+      - name: GL1 renderer's Direct3D 11 and 12 backends, under Wine
+        # Direct3D 11 is wined3d on llvmpipe, Direct3D 12 vkd3d on lavapipe;
+        # vkd3d runs no DXIL, so this build's Direct3D 12 draws with the DXBC
+        env:
+          WINE: /usr/lib/wine/wine64
+          WINEDEBUG: -all
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          make -j"$(nproc)" platform=win CC=x86_64-w64-mingw32-gcc D3D12_TEST_DXBC=1
+          cp vitaquake3_libretro.dll "$RUNNER_TEMP/d3d.dll"
+          xvfb-run -a sh -c '
+            set -e
+            d="$RUNNER_TEMP/d3d.dll"; vm="$RUNNER_TEMP/oa-vm.pk3"; o="$RUNNER_TEMP"
+            HEADLESS_D3D11=2 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11"
+            HEADLESS_D3D11=1 HEADLESS_D3D11_V1=1 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11v1"
+            HEADLESS_D3D11=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11reset"
+            HEADLESS_D3D11=3 sh tests/savestate.sh "$d" "$vm" "$o/d3d11ss"
+            HEADLESS_D3D12=2 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12"
+            HEADLESS_D3D12=1 HEADLESS_D3D12_V1=1 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12v1"
+            HEADLESS_D3D12=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12reset"
+            HEADLESS_D3D12=3 sh tests/savestate.sh "$d" "$vm" "$o/d3d12ss"'
+
   windows-cross:
     runs-on: ubuntu-24.04
     steps:

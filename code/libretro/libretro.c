@@ -51,6 +51,30 @@ void VKR_SetCacheDir( const char *dir );
 #ifdef HAVE_HWR
 void HWR_EndRun( void );
 #endif
+#ifdef HAVE_D3D11
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <libretro_d3d11.h>
+
+void D3D11R_SetInterface( struct retro_hw_render_interface_d3d11 *iface );
+void D3D11R_ContextDestroyed( void );
+
+/* asks the frontend for version 2 of the interface */
+static struct retro_hw_render_context_negotiation_interface_d3d11 d3d11_negotiation;
+#endif
+#ifdef HAVE_D3D12
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <libretro_d3d12.h>
+
+void D3D12R_SetInterface( struct retro_hw_render_interface_d3d12 *iface );
+void D3D12R_SetCacheDir( const char *dir );
+void D3D12R_ContextDestroyed( void );
+
+static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiation;
+#endif
 
 #define SAMPLE_RATE_DEFAULT	48000
 /* One-frame linear output buffer, in stereo sample-pairs. Sized for the
@@ -620,7 +644,106 @@ static void vk_context_destroy(void)
 
 #endif /* HAVE_VULKAN */
 
+#ifdef HAVE_D3D11
+static void d3d11_context_reset(void)
+{
+	struct retro_hw_render_interface_d3d11 *d3d11 = NULL;
 
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&d3d11) || !d3d11)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no Direct3D 11 interface.\n");
+		return;
+	}
+	if (d3d11->interface_type != RETRO_HW_RENDER_INTERFACE_D3D11 ||
+		d3d11->interface_version < RETRO_HW_RENDER_INTERFACE_D3D11_VERSION ||
+		d3d11->interface_version > RETRO_HW_RENDER_INTERFACE_D3D11_VERSION_2)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's Direct3D 11 interface is version %u.\n",
+			d3d11->interface_version);
+		return;
+	}
+	D3D11R_SetInterface(d3d11);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+	/* the frontend has the immediate context back once this returns */
+	HWR_EndRun();
+}
+
+static void d3d11_context_destroy(void)
+{
+	D3D11R_ContextDestroyed();
+	context_needs_reinit = true;
+}
+
+/* Version 2, where the frontend has it: the frame handed over without a
+ * copy, the context shared with a frontend that presents from another
+ * thread. Without it, version 1. */
+static void d3d11_negotiate(void)
+{
+	struct retro_hw_render_context_negotiation_interface probe;
+
+	probe.interface_type    = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D11;
+	probe.interface_version = 0;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT, &probe) ||
+		probe.interface_version < 1)
+		return;
+	d3d11_negotiation.interface_type               = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D11;
+	d3d11_negotiation.interface_version            = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D11_VERSION;
+	d3d11_negotiation.max_render_interface_version = RETRO_HW_RENDER_INTERFACE_D3D11_VERSION_2;
+	environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE, &d3d11_negotiation);
+}
+#endif /* HAVE_D3D11 */
+
+#ifdef HAVE_D3D12
+static void d3d12_context_reset(void)
+{
+	struct retro_hw_render_interface_d3d12 *d3d12 = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&d3d12) || !d3d12)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no Direct3D 12 interface.\n");
+		return;
+	}
+	if (d3d12->interface_type != RETRO_HW_RENDER_INTERFACE_D3D12 ||
+		d3d12->interface_version < RETRO_HW_RENDER_INTERFACE_D3D12_VERSION ||
+		d3d12->interface_version > RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's Direct3D 12 interface is version %u.\n",
+			d3d12->interface_version);
+		return;
+	}
+	D3D12R_SetInterface(d3d12);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+static void d3d12_context_destroy(void)
+{
+	D3D12R_ContextDestroyed();
+	context_needs_reinit = true;
+}
+
+/* Version 2, where the frontend has it: a texture per sync index handed
+ * over with a fence, not copied. Without it, version 1. */
+static void d3d12_negotiate(void)
+{
+	struct retro_hw_render_context_negotiation_interface probe;
+
+	probe.interface_type    = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12;
+	probe.interface_version = 0;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT, &probe) ||
+		probe.interface_version < 1)
+		return;
+	d3d12_negotiation.interface_type               = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12;
+	d3d12_negotiation.interface_version            = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12_VERSION;
+	d3d12_negotiation.max_render_interface_version = RETRO_HW_RENDER_INTERFACE_D3D12_VERSION_2;
+	environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE, &d3d12_negotiation);
+}
+#endif /* HAVE_D3D12 */
 
 
 #ifdef HAVE_HWR
@@ -640,6 +763,14 @@ static enum retro_hw_context_type renderer_option(void)
 	if (!strcmp(var.value, "vulkan"))
 		return RETRO_HW_CONTEXT_VULKAN;
 #endif
+#ifdef HAVE_D3D11
+	if (!strcmp(var.value, "d3d11"))
+		return RETRO_HW_CONTEXT_D3D11;
+#endif
+#ifdef HAVE_D3D12
+	if (!strcmp(var.value, "d3d12"))
+		return RETRO_HW_CONTEXT_D3D12;
+#endif
 	return RETRO_HW_CONTEXT_NONE;
 }
 
@@ -648,6 +779,8 @@ static const char *context_name(enum retro_hw_context_type type)
 	switch (type)
 	{
 	case RETRO_HW_CONTEXT_VULKAN: return "Vulkan";
+	case RETRO_HW_CONTEXT_D3D11:  return "Direct3D 11";
+	case RETRO_HW_CONTEXT_D3D12:  return "Direct3D 12";
 	default:                      return "?";
 	}
 }
@@ -666,6 +799,22 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 		hwr_hw_render.context_destroy = vk_context_destroy;
 		break;
 #endif
+#ifdef HAVE_D3D11
+	case RETRO_HW_CONTEXT_D3D11:
+		hwr_hw_render.version_major   = 11;
+		hwr_hw_render.version_minor   = 0;
+		hwr_hw_render.context_reset   = d3d11_context_reset;
+		hwr_hw_render.context_destroy = d3d11_context_destroy;
+		break;
+#endif
+#ifdef HAVE_D3D12
+	case RETRO_HW_CONTEXT_D3D12:
+		hwr_hw_render.version_major   = 12;
+		hwr_hw_render.version_minor   = 0;
+		hwr_hw_render.context_reset   = d3d12_context_reset;
+		hwr_hw_render.context_destroy = d3d12_context_destroy;
+		break;
+#endif
 	default:
 		return false;
 	}
@@ -677,12 +826,26 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 		return false;
 	}
 	log_cb(RETRO_LOG_INFO, "vitaQuakeIII: %s context requested\n", context_name(type));
+#ifdef HAVE_D3D11
+	if (type == RETRO_HW_CONTEXT_D3D11)
+		d3d11_negotiate();
+#endif
+#ifdef HAVE_D3D12
+	if (type == RETRO_HW_CONTEXT_D3D12)
+		d3d12_negotiate();
+#endif
 	hwr_context = true;
 	return true;
 }
 
 /* The contexts this build can draw with other than OpenGL */
 static const enum retro_hw_context_type hwr_contexts[] = {
+#ifdef HAVE_D3D11
+	RETRO_HW_CONTEXT_D3D11,
+#endif
+#ifdef HAVE_D3D12
+	RETRO_HW_CONTEXT_D3D12,
+#endif
 #ifdef HAVE_VULKAN
 	RETRO_HW_CONTEXT_VULKAN,
 #endif
@@ -1777,6 +1940,10 @@ bool retro_load_game(const struct retro_game_info *info)
 #ifdef HAVE_VULKAN
 	/* the Vulkan pipeline cache lives with the saves */
 	VKR_SetCacheDir(g_save_dir);
+#endif
+#ifdef HAVE_D3D12
+	/* and the Direct3D 12 pipeline library */
+	D3D12R_SetCacheDir(g_save_dir);
 #endif
 	
 	BASEGAME = (char*)malloc(256);

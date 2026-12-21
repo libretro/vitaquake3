@@ -10,8 +10,8 @@ core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
 here=$(cd "$(dirname "$0")" && pwd)
 data=/usr/share/games/openarena/baseoa
 mkdir -p "$out/menu/baseoa" "$out/map/baseoa"
-cc -O2 -Wall -I"$here/../code/libretro-common/include" -I"$here/../code/khronos" "$here/retro_headless.c" \
-	-o "$out/retro_headless" -ldl -lEGL
+. "$here/harness.sh"
+build_harness "$out"
 for d in menu map; do
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$d/baseoa/"; done
 	# Sorts after pak6-*, whose vm/ entries are Debian's native-module stubs.
@@ -25,6 +25,6 @@ if nm -D "$core" | grep -q __asan_init; then
 	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
-"$out/retro_headless" "$core" "$out/menu/baseoa/pak0.pk3" $menu_frames "$out/menu_" $((menu_frames - 1))
-"$out/retro_headless" "$core" "$out/map/baseoa/pak0.pk3" $map_frames "$out/map_" $((map_frames - 1))
+$harness "$core" "$out/menu/baseoa/pak0.pk3" $menu_frames "$out/menu_" $((menu_frames - 1))
+$harness "$core" "$out/map/baseoa/pak0.pk3" $map_frames "$out/map_" $((map_frames - 1))
 echo "ok   $(basename "$core") renders the menu and a map"

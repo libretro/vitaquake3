@@ -170,6 +170,8 @@ else
    SHARED := -shared -static-libgcc -static-libstdc++ -s -Wl,--version-script=$(CORE_DIR)/link.T -Wl,--no-undefined
    LDFLAGS += -lwsock32 -lws2_32 -lopengl32
    HAVE_VULKAN ?= 1
+   HAVE_D3D11 ?= 1
+   HAVE_D3D12 ?= 1
 endif
 
 LDFLAGS += $(LIBM)

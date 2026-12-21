@@ -53,6 +53,12 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #ifdef HAVE_VULKAN
          { "vulkan", "Vulkan" },
 #endif
+#ifdef HAVE_D3D11
+         { "d3d11",  "Direct3D 11" },
+#endif
+#ifdef HAVE_D3D12
+         { "d3d12",  "Direct3D 12" },
+#endif
          { NULL, NULL },
       },
       "auto"

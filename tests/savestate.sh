@@ -11,8 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 data=/usr/share/games/openarena/baseoa
 frames=${SAVESTATE_FRAMES:-700}
 mkdir -p "$out/ss_bots/baseoa" "$out/ss_menu/baseoa"
-cc -O2 -Wall -I"$here/../code/libretro-common/include" -I"$here/../code/khronos" "$here/retro_headless.c" \
-	-o "$out/retro_headless" -ldl -lEGL
+. "$here/harness.sh"
+build_harness "$out"
 for d in ss_bots ss_menu; do
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$d/baseoa/"; done
 	ln -sf "$vm" "$out/$d/baseoa/zzz-vm.pk3"
@@ -29,26 +29,26 @@ fi
 
 # The bots fight from about frame 150 on; replay a stretch of it.
 from=$((frames * 4 / 7)); to=$((frames - 1))
-HEADLESS_SAVESTATE=$from:$to "$out/retro_headless" "$core" \
+HEADLESS_SAVESTATE=$from:$to $harness "$core" \
 	"$out/ss_bots/baseoa/pak0.pk3" $frames "$out/ss_bots_" > "$out/ss_bots.log" 2>&1 \
 	|| { cat "$out/ss_bots.log"; echo "FAIL bot match savestate replay"; exit 1; }
 grep savestate: "$out/ss_bots.log"
 
 # Saved in the menu, before the autoexec's map change: must not load in game.
-HEADLESS_SAVESTATE=3:199 HEADLESS_SAVESTATE_STALE=1 "$out/retro_headless" "$core" \
+HEADLESS_SAVESTATE=3:199 HEADLESS_SAVESTATE_STALE=1 $harness "$core" \
 	"$out/ss_bots/baseoa/pak0.pk3" 200 "$out/ss_stale_" > "$out/ss_stale.log" 2>&1 \
 	|| { cat "$out/ss_stale.log"; echo "FAIL a state from before a map change"; exit 1; }
 grep savestate: "$out/ss_stale.log"
 
-HEADLESS_SAVESTATE=60:119 "$out/retro_headless" "$core" \
+HEADLESS_SAVESTATE=60:119 $harness "$core" \
 	"$out/ss_menu/baseoa/pak0.pk3" 120 "$out/ss_menu_" > "$out/ss_menu.log" 2>&1 \
 	|| { cat "$out/ss_menu.log"; echo "FAIL menu savestate replay"; exit 1; }
 grep savestate: "$out/ss_menu.log"
 # Run-ahead: every frame of the fight saved, run unseen, loaded and rerun.
 ra=$((frames * 5 / 7))
-"$out/retro_headless" "$core" "$out/ss_bots/baseoa/pak0.pk3" $ra "$out/ra_plain_" \
+$harness "$core" "$out/ss_bots/baseoa/pak0.pk3" $ra "$out/ra_plain_" \
 	> "$out/ra_plain.log" 2>&1 || { cat "$out/ra_plain.log"; echo "FAIL plain run"; exit 1; }
-HEADLESS_RUNAHEAD=$((ra * 3 / 5)):$((ra - 1)) "$out/retro_headless" "$core" \
+HEADLESS_RUNAHEAD=$((ra * 3 / 5)):$((ra - 1)) $harness "$core" \
 	"$out/ss_bots/baseoa/pak0.pk3" $ra "$out/ra_ahead_" > "$out/ra_ahead.log" 2>&1 \
 	|| { cat "$out/ra_ahead.log"; echo "FAIL run-ahead run"; exit 1; }
 grep runahead: "$out/ra_ahead.log"

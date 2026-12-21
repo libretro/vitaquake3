@@ -31,23 +31,52 @@
  *
  * HEADLESS_EXPECT_SHUTDOWN: the core must ask the frontend to close the
  * content (RETRO_ENVIRONMENT_SHUTDOWN) - after a fatal error or the quit
- * command - and leave the process running; nothing else is required. */
+ * command - and leave the process running; nothing else is required.
+ *
+ * Built for Windows (and run under Wine), it offers Direct3D instead:
+ * HEADLESS_D3D11=N the libretro D3D11 interface, version 2 with N sync
+ * indexes if the core asks for it (HEADLESS_D3D11_V1 offers only version
+ * 1); HEADLESS_D3D12=N likewise D3D12's (HEADLESS_D3D12_V1), reading each
+ * frame on its own queue after the core's fence. The harness checks that the core holds the context lock when it
+ * hands a frame over and never across video_refresh, and after each frame
+ * leaves state of its own on the context, as a frontend drawing on it
+ * would. */
 
 #define _GNU_SOURCE
+#ifdef _WIN32
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <windows.h>
+#include <direct.h>
+#define dlopen(path, flags) ((void *)LoadLibraryA(path))
+#define dlsym(lib, sym)     ((void *)GetProcAddress((HMODULE)(lib), (sym)))
+static const char *dlerror(void) { return "LoadLibrary failed"; }
+#define mkdir(path, mode)   _mkdir(path)
+#define S_ISDIR(m)          (((m) & _S_IFMT) == _S_IFDIR)
+#else
 #include <dlfcn.h>
+#endif
 #include <dirent.h>
 #include <sys/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 #include "libretro.h"
 #define VK_NO_PROTOTYPES
 #include <libretro_vulkan.h>
+#ifdef _WIN32
+#include <initguid.h>
+#include <libretro_d3d11.h>
+#include <libretro_d3d12.h>
+#endif
 
-#ifndef EGL_PLATFORM_SURFACELESS_MESA
+#if !defined(_WIN32) && !defined(EGL_PLATFORM_SURFACELESS_MESA)
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
 #endif
 
@@ -325,7 +354,421 @@ static void vki_unlock_queue(void *h) { (void)h; }
 static void vki_set_signal_semaphore(void *h, VkSemaphore s) { (void)h; (void)s; }
 
 static uintptr_t get_fb(void) { return fbo; }
+#ifdef _WIN32
+static retro_proc_address_t get_proc(const char *sym) { (void)sym; return NULL; }
+#else
 static retro_proc_address_t get_proc(const char *sym) { return (retro_proc_address_t)eglGetProcAddress(sym); }
+#endif
+
+#ifdef _WIN32
+/* ---- Direct3D 11: the libretro interface, versions 1 and 2 ---- */
+static int d3d11_mode, d3d11_v1_only;
+static unsigned d3d11_slots = 2, d3d11_index, d3d11_max_version = 1;
+static int d3d11_locked, d3d11_used, d3d11_errors;
+static ID3D11Device *d3d11_dev;
+static ID3D11DeviceContext *d3d11_ctx;
+static ID3D11Texture2D *d3d11_frame, *d3d11_staging;
+static ID3D11Texture2D *d3d11_junk_tex;
+static ID3D11RenderTargetView *d3d11_junk_rtv;
+static struct retro_hw_render_interface_d3d11 d3d11_iface;
+
+static bool d3d11i_lock(void *h)
+{
+	int used = d3d11_used;
+	(void)h;
+	if (d3d11_locked++ == 0)
+		d3d11_used = 0;
+	return used != 0;
+}
+static void d3d11i_unlock(void *h)
+{
+	(void)h;
+	if (d3d11_locked <= 0) {
+		if (d3d11_errors++ < 8)
+			fprintf(stderr, "D3D11: unlock_context without the lock\n");
+		return;
+	}
+	d3d11_locked--;
+}
+static void d3d11i_set_texture(void *h, ID3D11Texture2D *t)
+{
+	(void)h;
+	if (!d3d11_locked && d3d11_errors++ < 8)
+		fprintf(stderr, "D3D11: set_texture without the lock\n");
+	d3d11_frame = t;
+}
+static unsigned d3d11i_get_sync_index(void *h) { (void)h; return d3d11_index; }
+static unsigned d3d11i_get_sync_index_mask(void *h) { (void)h; return (1u << d3d11_slots) - 1; }
+static void d3d11i_wait_sync_index(void *h)
+{
+	(void)h;
+	if (d3d11_locked && d3d11_errors++ < 8)
+		fprintf(stderr, "D3D11: wait_sync_index with the lock held\n");
+}
+
+static int make_d3d11_context(void)
+{
+	static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0 };
+	D3D_FEATURE_LEVEL got;
+	D3D11_TEXTURE2D_DESC desc;
+	HRESULT hr;
+
+	hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, levels, 1, D3D11_SDK_VERSION,
+		&d3d11_dev, &got, &d3d11_ctx);
+	if (FAILED(hr)) {
+		fprintf(stderr, "D3D11CreateDevice failed (0x%08lx)\n", (unsigned long)hr);
+		return 1;
+	}
+	memset(&desc, 0, sizeof(desc));
+	desc.Width = fb_w;
+	desc.Height = fb_h;
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_STAGING;
+	desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	ID3D11Device_CreateTexture2D(d3d11_dev, &desc, NULL, &d3d11_staging);
+	/* what the frontend's own drawing leaves bound */
+	desc.Width = desc.Height = 16;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.CPUAccessFlags = 0;
+	desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+	ID3D11Device_CreateTexture2D(d3d11_dev, &desc, NULL, &d3d11_junk_tex);
+	ID3D11Device_CreateRenderTargetView(d3d11_dev, (ID3D11Resource *)d3d11_junk_tex, NULL, &d3d11_junk_rtv);
+
+	memset(&d3d11_iface, 0, sizeof(d3d11_iface));
+	d3d11_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D11;
+	d3d11_iface.interface_version = d3d11_v1_only || d3d11_max_version < 2 ? 1 : 2;
+	d3d11_iface.handle = &d3d11_iface;
+	d3d11_iface.device = d3d11_dev;
+	d3d11_iface.context = d3d11_ctx;
+	d3d11_iface.featureLevel = got;
+	d3d11_iface.lock_context = d3d11i_lock;
+	d3d11_iface.unlock_context = d3d11i_unlock;
+	d3d11_iface.set_texture = d3d11i_set_texture;
+	d3d11_iface.get_sync_index = d3d11i_get_sync_index;
+	d3d11_iface.get_sync_index_mask = d3d11i_get_sync_index_mask;
+	d3d11_iface.wait_sync_index = d3d11i_wait_sync_index;
+	if (d3d11_iface.interface_version < 2)
+		d3d11_slots = 1;
+	printf("context: Direct3D 11, feature level %x, interface version %u, %u sync indexes\n",
+		(unsigned)got, d3d11_iface.interface_version, d3d11_slots);
+	return 0;
+}
+
+static void destroy_d3d11_context(void)
+{
+	if (!d3d11_dev)
+		return;
+	ID3D11DeviceContext_ClearState(d3d11_ctx);
+	ID3D11RenderTargetView_Release(d3d11_junk_rtv);
+	ID3D11Texture2D_Release(d3d11_junk_tex);
+	ID3D11Texture2D_Release(d3d11_staging);
+	ID3D11DeviceContext_Release(d3d11_ctx);
+	ID3D11Device_Release(d3d11_dev);
+	d3d11_dev = NULL;
+	d3d11_frame = NULL;
+	d3d11_index = 0;
+}
+
+/* The frame: version 2's set_texture, or version 1's pixel shader slot 0 */
+static ID3D11Resource *d3d11_frame_resource(void)
+{
+	ID3D11ShaderResourceView *srv = NULL;
+	ID3D11Resource *res = NULL;
+
+	if (d3d11_iface.interface_version >= 2)
+		return (ID3D11Resource *)d3d11_frame;
+	ID3D11DeviceContext_PSGetShaderResources(d3d11_ctx, 0, 1, &srv);
+	if (!srv)
+		return NULL;
+	ID3D11ShaderResourceView_GetResource(srv, &res);
+	ID3D11ShaderResourceView_Release(srv);
+	ID3D11Resource_Release(res);	/* the core keeps it alive */
+	return res;
+}
+
+static void d3d11_read(unsigned w, unsigned h, unsigned char *px)
+{
+	D3D11_MAPPED_SUBRESOURCE map;
+	ID3D11Resource *frame = d3d11_frame_resource();
+	unsigned y;
+
+	memset(px, 0, (size_t)w * h * 4);
+	if (!frame)
+		return;
+	ID3D11DeviceContext_CopyResource(d3d11_ctx, (ID3D11Resource *)d3d11_staging, frame);
+	if (FAILED(ID3D11DeviceContext_Map(d3d11_ctx, (ID3D11Resource *)d3d11_staging, 0, D3D11_MAP_READ, 0, &map)))
+		return;
+	for (y = 0; y < h; y++)
+		memcpy(px + (size_t)y * w * 4, (const unsigned char *)map.pData + (size_t)y * map.RowPitch, (size_t)w * 4);
+	ID3D11DeviceContext_Unmap(d3d11_ctx, (ID3D11Resource *)d3d11_staging, 0);
+}
+
+/* What a frontend's own drawing leaves on the one immediate context */
+static void d3d11_leave_state(void)
+{
+	static const float red[4] = { 1, 0, 0, 1 };
+	D3D11_VIEWPORT vp = { 0, 0, 3, 3, 0, 0.5f };
+	D3D11_RECT r = { 0, 0, 1, 1 };
+
+	/* version 1 reads the frame where the core left it, before this */
+	ID3D11DeviceContext_ClearState(d3d11_ctx);
+	ID3D11DeviceContext_OMSetRenderTargets(d3d11_ctx, 1, &d3d11_junk_rtv, NULL);
+	ID3D11DeviceContext_ClearRenderTargetView(d3d11_ctx, d3d11_junk_rtv, red);
+	ID3D11DeviceContext_RSSetViewports(d3d11_ctx, 1, &vp);
+	ID3D11DeviceContext_RSSetScissorRects(d3d11_ctx, 1, &r);
+	ID3D11DeviceContext_IASetPrimitiveTopology(d3d11_ctx, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+	d3d11_used = 1;
+}
+
+
+/* ---- Direct3D 12: the libretro interface, versions 1 and 2 ---- */
+static int d3d12_mode, d3d12_v1_only, d3d12_errors;
+static unsigned d3d12_slots = 2, d3d12_index, d3d12_max_version = 1;
+static ID3D12Device *d3d12_dev;
+static ID3D12CommandQueue *d3d12_queue;
+static ID3D12CommandAllocator *d3d12_alloc;
+static ID3D12GraphicsCommandList *d3d12_list;
+static ID3D12Fence *d3d12_fence;
+static UINT64 d3d12_fence_value, d3d12_slot_fence[8];
+static HANDLE d3d12_event;
+static ID3D12Resource *d3d12_readback, *d3d12_copy;
+static ID3D12Resource *d3d12_frame;
+static ID3D12Fence *d3d12_frame_fence;
+static UINT64 d3d12_frame_value;
+static UINT d3d12_pitch;
+static struct retro_hw_render_interface_d3d12 d3d12_iface;
+
+static void d3d12_wait(UINT64 v)
+{
+	if (ID3D12Fence_GetCompletedValue(d3d12_fence) >= v)
+		return;
+	ID3D12Fence_SetEventOnCompletion(d3d12_fence, v, d3d12_event);
+	WaitForSingleObject(d3d12_event, INFINITE);
+}
+
+static void d3d12i_set_texture(void *h, ID3D12Resource *t, DXGI_FORMAT f)
+{
+	(void)h; (void)f;
+	if (d3d12_iface.interface_version >= 2 && d3d12_errors++ < 8)
+		fprintf(stderr, "D3D12: set_texture on version 2\n");
+	d3d12_frame = t;
+	d3d12_frame_fence = NULL;
+}
+static void d3d12i_set_texture_fenced(void *h, ID3D12Resource *t, DXGI_FORMAT f, ID3D12Fence *fence, UINT64 v)
+{
+	(void)h;
+	if (f != DXGI_FORMAT_R8G8B8A8_UNORM && d3d12_errors++ < 8)
+		fprintf(stderr, "D3D12: frame in format %d\n", (int)f);
+	d3d12_frame = t;
+	d3d12_frame_fence = fence;
+	d3d12_frame_value = v;
+}
+static unsigned d3d12i_get_sync_index(void *h) { (void)h; return d3d12_index; }
+static unsigned d3d12i_get_sync_index_mask(void *h) { (void)h; return (1u << d3d12_slots) - 1; }
+static void d3d12i_wait_sync_index(void *h) { (void)h; d3d12_wait(d3d12_slot_fence[d3d12_index]); }
+
+static int make_d3d12_context(void)
+{
+	D3D12_COMMAND_QUEUE_DESC q;
+	D3D12_HEAP_PROPERTIES heap;
+	D3D12_RESOURCE_DESC desc;
+	HRESULT hr;
+
+	hr = D3D12CreateDevice(NULL, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&d3d12_dev);
+	if (FAILED(hr)) {
+		fprintf(stderr, "D3D12CreateDevice failed (0x%08lx)\n", (unsigned long)hr);
+		return 1;
+	}
+	memset(&q, 0, sizeof(q));
+	q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+	ID3D12Device_CreateCommandQueue(d3d12_dev, &q, &IID_ID3D12CommandQueue, (void **)&d3d12_queue);
+	ID3D12Device_CreateCommandAllocator(d3d12_dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void **)&d3d12_alloc);
+	ID3D12Device_CreateCommandList(d3d12_dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, d3d12_alloc, NULL,
+		&IID_ID3D12GraphicsCommandList, (void **)&d3d12_list);
+	ID3D12GraphicsCommandList_Close(d3d12_list);
+	ID3D12Device_CreateFence(d3d12_dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&d3d12_fence);
+	d3d12_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+	d3d12_pitch = (fb_w * 4 + 255) & ~255u;
+	memset(&heap, 0, sizeof(heap));
+	heap.Type = D3D12_HEAP_TYPE_READBACK;
+	memset(&desc, 0, sizeof(desc));
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	desc.Width = (UINT64)d3d12_pitch * fb_h;
+	desc.Height = 1;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.SampleDesc.Count = 1;
+	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+	ID3D12Device_CreateCommittedResource(d3d12_dev, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void **)&d3d12_readback);
+	/* version 1's copy, as a frontend makes it */
+	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = fb_w;
+	desc.Height = fb_h;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+	ID3D12Device_CreateCommittedResource(d3d12_dev, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void **)&d3d12_copy);
+
+	memset(&d3d12_iface, 0, sizeof(d3d12_iface));
+	d3d12_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D12;
+	d3d12_iface.interface_version = d3d12_v1_only || d3d12_max_version < 2 ? 1 : 2;
+	d3d12_iface.handle = &d3d12_iface;
+	d3d12_iface.device = d3d12_dev;
+	d3d12_iface.queue = d3d12_queue;
+	d3d12_iface.required_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	d3d12_iface.set_texture = d3d12i_set_texture;
+	d3d12_iface.get_sync_index = d3d12i_get_sync_index;
+	d3d12_iface.get_sync_index_mask = d3d12i_get_sync_index_mask;
+	d3d12_iface.wait_sync_index = d3d12i_wait_sync_index;
+	d3d12_iface.set_texture_fenced = d3d12i_set_texture_fenced;
+	if (d3d12_iface.interface_version < 2)
+		d3d12_slots = 1;
+	printf("context: Direct3D 12, interface version %u, %u sync indexes\n",
+		d3d12_iface.interface_version, d3d12_slots);
+	return 0;
+}
+
+static void destroy_d3d12_context(void)
+{
+	if (!d3d12_dev)
+		return;
+	d3d12_fence_value++;
+	ID3D12CommandQueue_Signal(d3d12_queue, d3d12_fence, d3d12_fence_value);
+	d3d12_wait(d3d12_fence_value);
+	ID3D12Resource_Release(d3d12_copy);
+	ID3D12Resource_Release(d3d12_readback);
+	ID3D12GraphicsCommandList_Release(d3d12_list);
+	ID3D12CommandAllocator_Release(d3d12_alloc);
+	ID3D12Fence_Release(d3d12_fence);
+	ID3D12CommandQueue_Release(d3d12_queue);
+	ID3D12Device_Release(d3d12_dev);
+	CloseHandle(d3d12_event);
+	d3d12_dev = NULL;
+	d3d12_frame = NULL;
+	d3d12_index = 0;
+	d3d12_fence_value = 0;
+	memset(d3d12_slot_fence, 0, sizeof(d3d12_slot_fence));
+}
+
+static void d3d12_barrier(ID3D12Resource *r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b)
+{
+	D3D12_RESOURCE_BARRIER rb;
+	memset(&rb, 0, sizeof(rb));
+	rb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	rb.Transition.pResource = r;
+	rb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+	rb.Transition.StateBefore = a;
+	rb.Transition.StateAfter = b;
+	ID3D12GraphicsCommandList_ResourceBarrier(d3d12_list, 1, &rb);
+}
+
+/* The frontend's frame: waits for the core's fence on its queue, then
+ * reads the texture - into host memory when the harness wants it, and for
+ * version 1 into a copy first, as a frontend must. */
+static void d3d12_present(unsigned w, unsigned h, int read)
+{
+	D3D12_TEXTURE_COPY_LOCATION dst, src;
+	ID3D12CommandList *lists[1];
+	ID3D12Resource *from = d3d12_frame;
+
+	if (!d3d12_frame)
+		return;
+	if (d3d12_frame_fence)
+		ID3D12CommandQueue_Wait(d3d12_queue, d3d12_frame_fence, d3d12_frame_value);
+	ID3D12CommandAllocator_Reset(d3d12_alloc);
+	ID3D12GraphicsCommandList_Reset(d3d12_list, d3d12_alloc, NULL);
+	if (d3d12_iface.interface_version < 2) {
+		d3d12_barrier(d3d12_frame, d3d12_iface.required_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+		ID3D12GraphicsCommandList_CopyResource(d3d12_list, d3d12_copy, d3d12_frame);
+		d3d12_barrier(d3d12_frame, D3D12_RESOURCE_STATE_COPY_SOURCE, d3d12_iface.required_state);
+		d3d12_barrier(d3d12_copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+		from = d3d12_copy;
+	} else
+		d3d12_barrier(from, d3d12_iface.required_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+	if (read) {
+		memset(&dst, 0, sizeof(dst));
+		dst.pResource = d3d12_readback;
+		dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		dst.PlacedFootprint.Footprint.Width = w;
+		dst.PlacedFootprint.Footprint.Height = h;
+		dst.PlacedFootprint.Footprint.Depth = 1;
+		dst.PlacedFootprint.Footprint.RowPitch = d3d12_pitch;
+		memset(&src, 0, sizeof(src));
+		src.pResource = from;
+		src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		ID3D12GraphicsCommandList_CopyTextureRegion(d3d12_list, &dst, 0, 0, 0, &src, NULL);
+	}
+	if (d3d12_iface.interface_version < 2)
+		d3d12_barrier(d3d12_copy, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+	else
+		d3d12_barrier(from, D3D12_RESOURCE_STATE_COPY_SOURCE, d3d12_iface.required_state);
+	ID3D12GraphicsCommandList_Close(d3d12_list);
+	lists[0] = (ID3D12CommandList *)d3d12_list;
+	ID3D12CommandQueue_ExecuteCommandLists(d3d12_queue, 1, lists);
+	d3d12_fence_value++;
+	ID3D12CommandQueue_Signal(d3d12_queue, d3d12_fence, d3d12_fence_value);
+	d3d12_slot_fence[d3d12_index] = d3d12_fence_value;
+	/* the harness's one list is reused next frame: it must be done */
+	d3d12_wait(d3d12_fence_value);
+	d3d12_index = (d3d12_index + 1) % d3d12_slots;
+}
+
+static void d3d12_read(unsigned w, unsigned h, unsigned char *px)
+{
+	D3D12_RANGE range = { 0, 0 };
+	void *p = NULL;
+	unsigned y;
+
+	range.End = (SIZE_T)d3d12_pitch * h;
+	memset(px, 0, (size_t)w * h * 4);
+	if (FAILED(ID3D12Resource_Map(d3d12_readback, 0, &range, &p)))
+		return;
+	for (y = 0; y < h; y++)
+		memcpy(px + (size_t)y * w * 4, (const unsigned char *)p + (size_t)y * d3d12_pitch, (size_t)w * 4);
+	range.End = 0;
+	ID3D12Resource_Unmap(d3d12_readback, 0, &range);
+}
+
+static int d3d_errors(void) { return d3d11_errors + d3d12_errors; }
+#else
+static int d3d_errors(void) { return 0; }
+#endif /* _WIN32 */
+
+
+/* the context a non-GL mode offers; RETRO_HW_CONTEXT_NONE in GL mode */
+static unsigned offered_context(void)
+{
+	if (vk_mode)
+		return RETRO_HW_CONTEXT_VULKAN;
+#ifdef _WIN32
+	if (d3d11_mode)
+		return RETRO_HW_CONTEXT_D3D11;
+	if (d3d12_mode)
+		return RETRO_HW_CONTEXT_D3D12;
+#endif
+	return RETRO_HW_CONTEXT_NONE;
+}
+static int d3d_mode(void) { return offered_context() != RETRO_HW_CONTEXT_NONE && !vk_mode; }
+/* what SET_HW_RENDER takes: the offered API, or in GL mode any GL type */
+static unsigned offered_context_or_gl(unsigned asked)
+{
+	unsigned offered = offered_context();
+	if (offered != RETRO_HW_CONTEXT_NONE)
+		return offered;
+	switch (asked) {
+	case RETRO_HW_CONTEXT_OPENGL: case RETRO_HW_CONTEXT_OPENGLES2: case RETRO_HW_CONTEXT_OPENGL_CORE:
+	case RETRO_HW_CONTEXT_OPENGLES3: case RETRO_HW_CONTEXT_OPENGLES_VERSION:
+		return asked;
+	default:
+		return RETRO_HW_CONTEXT_NONE;
+	}
+}
 
 static bool env_cb(unsigned cmd, void *data)
 {
@@ -346,20 +789,60 @@ static bool env_cb(unsigned cmd, void *data)
 		return true;
 	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: {
 		const char *pref = getenv("HEADLESS_PREFERRED");
-		if (!vk_mode || (pref && !strcmp(pref, "none")))
+		if (offered_context() == RETRO_HW_CONTEXT_NONE || (pref && !strcmp(pref, "none")))
 			return false;
-		*(unsigned *)data = RETRO_HW_CONTEXT_VULKAN;
+		*(unsigned *)data = offered_context();
 		return !(pref && !strcmp(pref, "switch-off"));
 	}
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+#ifdef _WIN32
+		if (d3d11_mode) {
+			if (!d3d11_dev)
+				return false;
+			*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&d3d11_iface;
+			return true;
+		}
+		if (d3d12_mode) {
+			if (!d3d12_dev)
+				return false;
+			*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&d3d12_iface;
+			return true;
+		}
+#endif
 		if (!vk_mode || !vk_dev)
 			return false;
 		*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&vk_iface;
 		return true;
+	case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT & ~RETRO_ENVIRONMENT_EXPERIMENTAL: {
+		struct retro_hw_render_context_negotiation_interface *probe = data;
+		probe->interface_version = 0;
+#ifdef _WIN32
+		if (probe->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D11 && !d3d11_v1_only)
+			probe->interface_version = 1;
+		if (probe->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12 && !d3d12_v1_only)
+			probe->interface_version = 1;
+#endif
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL: {
+#ifdef _WIN32
+		const struct retro_hw_render_context_negotiation_interface_d3d11 *n = data;
+		if (n->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D11 && !d3d11_v1_only) {
+			d3d11_max_version = n->max_render_interface_version;
+			return true;
+		}
+		if (n->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_D3D12 && !d3d12_v1_only) {
+			d3d12_max_version = ((const struct retro_hw_render_context_negotiation_interface_d3d12 *)data)->max_render_interface_version;
+			return true;
+		}
+#endif
+		return false;
+	}
 	case RETRO_ENVIRONMENT_SET_HW_RENDER: {
 		struct retro_hw_render_callback *cb = data;
-		/* Take the first context type asked for; Vulkan only when offered. */
-		if (have_hw || (vk_mode != (cb->context_type == RETRO_HW_CONTEXT_VULKAN)))
+		/* Take the first context type asked for; another API only when
+		 * offered. */
+		if (have_hw || (unsigned)cb->context_type != offered_context_or_gl(cb->context_type))
 			return false;
 		hw = *cb;
 		cb->get_current_framebuffer = get_fb;
@@ -400,6 +883,16 @@ static void vk_read(unsigned w, unsigned h, unsigned char *px)
 
 static void read_frame(unsigned w, unsigned h, unsigned char *px)
 {
+#ifdef _WIN32
+	if (d3d11_mode) {
+		d3d11_read(w, h, px);
+		return;
+	}
+	if (d3d12_mode) {
+		d3d12_read(w, h, px);
+		return;
+	}
+#endif
 	if (vk_mode) {
 		vk_read(w, h, px);
 		return;
@@ -421,7 +914,7 @@ static void save_ppm(unsigned w, unsigned h)
 	fprintf(f, "P6\n%u %u\n255\n", w, h);
 	for (y = 0; y < h; y++) {
 		/* GL rows are bottom-up unless the core renders top-down. */
-		const unsigned char *row = px + (size_t)(!vk_mode && hw.bottom_left_origin ? h - 1 - y : y) * w * 4;
+		const unsigned char *row = px + (size_t)(!vk_mode && !d3d_mode() && hw.bottom_left_origin ? h - 1 - y : y) * w * 4;
 		for (x = 0; x < w; x++)
 			fwrite(row + x * 4, 1, 3, f);
 	}
@@ -570,6 +1063,18 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 				read = 1;
 		vk_frame(w, h, read);
 	}
+#ifdef _WIN32
+	if (d3d11_mode && d3d11_locked && d3d11_errors++ < 8)
+		fprintf(stderr, "D3D11: video_refresh with the context lock held\n");
+	if (d3d12_mode) {
+		int read = ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to;
+
+		for (i = 0; i < nwant; i++)
+			if ((unsigned)want[i] == frame_no && !ra_hidden && !(ss_pass == 1 && frame_no < ss_to))
+				read = 1;
+		d3d12_present(w, h, read);
+	}
+#endif
 	if (frontend_ctx)
 		check_handed_state();
 	frames_seen++;
@@ -582,6 +1087,12 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 			save_ppm(w, h);
 	if (frontend_ctx)
 		leave_state();
+#ifdef _WIN32
+	if (d3d11_mode) {
+		d3d11_leave_state();
+		d3d11_index = (d3d11_index + 1) % d3d11_slots;
+	}
+#endif
 }
 
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
@@ -592,6 +1103,13 @@ static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id) {
 #define LOAD(lib, name) do { *(void **)&name = dlsym(lib, #name); if (!name) { fprintf(stderr, "missing %s\n", #name); return 1; } } while (0)
 #define GLPROC(var, sym) do { *(void **)&var = (void *)eglGetProcAddress(sym); if (!var) { fprintf(stderr, "no %s\n", sym); return 1; } } while (0)
 
+#ifdef _WIN32
+static int make_context(void)
+{
+	fprintf(stderr, "no OpenGL in the Windows harness\n");
+	return 1;
+}
+#else
 static int make_context(void)
 {
 	EGLDisplay dpy;
@@ -691,6 +1209,7 @@ static int make_context(void)
 	printf("context: %s, %s\n", p_glGetString(GL_RENDERER), p_glGetString(GL_VERSION));
 	return 0;
 }
+#endif
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL vk_debug(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
 		VkDebugUtilsMessageTypeFlagsEXT type, const VkDebugUtilsMessengerCallbackDataEXT *d, void *user)
@@ -746,7 +1265,11 @@ static int make_vk_context(void)
 	uint32_t n = 1, i, nl = 64;
 	int validation = 0;
 	float prio = 1.0f;
+#ifdef _WIN32
+	void *lib = dlopen("vulkan-1.dll", 0);
+#else
 	void *lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
 
 	if (!lib || !(*(void **)&vk_gipa = dlsym(lib, "vkGetInstanceProcAddr"))) {
 		fprintf(stderr, "no Vulkan loader\n");
@@ -998,6 +1521,22 @@ int main(int argc, char **argv)
 		if (vk_slots < 1 || vk_slots > 8)
 			vk_slots = 2;
 	}
+#ifdef _WIN32
+	if (getenv("HEADLESS_D3D11")) {
+		d3d11_mode = 1;
+		d3d11_slots = (unsigned)atoi(getenv("HEADLESS_D3D11"));
+		if (d3d11_slots < 1 || d3d11_slots > 8)
+			d3d11_slots = 2;
+		d3d11_v1_only = getenv("HEADLESS_D3D11_V1") != NULL;
+	}
+	if (getenv("HEADLESS_D3D12")) {
+		d3d12_mode = 1;
+		d3d12_slots = (unsigned)atoi(getenv("HEADLESS_D3D12"));
+		if (d3d12_slots < 1 || d3d12_slots > 8)
+			d3d12_slots = 2;
+		d3d12_v1_only = getenv("HEADLESS_D3D12_V1") != NULL;
+	}
+#endif
 	if (getenv("HEADLESS_RUNAHEAD")
 		&& (sscanf(getenv("HEADLESS_RUNAHEAD"), "%u:%u", &ra_from, &ra_to) != 2
 			|| ra_from >= ra_to || ra_to > frames)) {
@@ -1040,8 +1579,14 @@ int main(int argc, char **argv)
 	retro_get_system_av_info(&av);
 	fb_w = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
+#ifdef _WIN32
+	if (d3d11_mode ? make_d3d11_context() : d3d12_mode ? make_d3d12_context()
+			: vk_mode ? make_vk_context() : make_context())
+		return 1;
+#else
 	if (vk_mode ? make_vk_context() : make_context())
 		return 1;
+#endif
 	if (hw.context_reset)
 		hw.context_reset();
 
@@ -1122,6 +1667,28 @@ int main(int argc, char **argv)
 				return 1;
 			}
 		}
+#ifdef _WIN32
+		if (d3d11_mode && reset_at && frame_no == reset_at && !ss_pass) {
+			if (hw.context_destroy)
+				hw.context_destroy();
+			destroy_d3d11_context();
+			if (make_d3d11_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			printf("context: reset before frame %u\n", frame_no);
+		}
+		if (d3d12_mode && reset_at && frame_no == reset_at && !ss_pass) {
+			if (hw.context_destroy)
+				hw.context_destroy();
+			destroy_d3d12_context();
+			if (make_d3d12_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			printf("context: reset before frame %u\n", frame_no);
+		}
+#endif
 		if (vk_mode && reset_at && frame_no == reset_at && !ss_pass) {
 			/* the frontend's video driver goes and comes back */
 			if (hw.context_destroy)
@@ -1155,6 +1722,14 @@ int main(int argc, char **argv)
 	retro_unload_game();
 	retro_deinit();
 	destroy_vk_context(1);
+#ifdef _WIN32
+	destroy_d3d11_context();
+	destroy_d3d12_context();
+	if (d3d11_errors)
+		fprintf(stderr, "%d Direct3D 11 interface errors\n", d3d11_errors);
+	if (d3d12_errors)
+		fprintf(stderr, "%d Direct3D 12 interface errors\n", d3d12_errors);
+#endif
 	if (vk_mode && vk_errors)
 		fprintf(stderr, "%d Vulkan validation errors\n", vk_errors);
 	if (vfs_misses)
@@ -1172,5 +1747,5 @@ int main(int argc, char **argv)
 	}
 	if (state_bad)
 		fprintf(stderr, "%d handed-over state problems\n", state_bad);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !vfs_misses ? 0 : 1;
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !d3d_errors() && !vfs_misses ? 0 : 1;
 }

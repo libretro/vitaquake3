@@ -27,6 +27,19 @@ else
       COREDEFINES   += -DHAVE_VULKAN
       RENDERER_INCS += $(CORE_DIR)/code/khronos
    endif
+   # Direct3D 11 (tr_d3d11.c): the frontend's device, the Windows SDK's
+   # headers, no DLL linked; its shaders come built (tr_d3d_dxbc.h)
+   ifeq ($(HAVE_D3D11), 1)
+      COREDEFINES   += -DHAVE_D3D11
+   endif
+   # Direct3D 12 (tr_d3d12.c): the same, with DXIL shaders (tr_d3d_dxil.h)
+   ifeq ($(HAVE_D3D12), 1)
+      COREDEFINES   += -DHAVE_D3D12
+      # tests under Wine, whose vkd3d runs no DXIL: the DXBC instead
+      ifeq ($(D3D12_TEST_DXBC), 1)
+         COREDEFINES += -DD3D12R_TEST_DXBC
+      endif
+   endif
 endif
 
 SOURCES    := 	$(RENDERER_DIRS) \

@@ -8,8 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 data=/usr/share/games/openarena/baseoa
 frames=${DETERMINISM_FRAMES:-900}
 mkdir -p "$out/bots/baseoa"
-cc -O2 -Wall -I"$here/../code/libretro-common/include" -I"$here/../code/khronos" "$here/retro_headless.c" \
-	-o "$out/retro_headless" -ldl -lEGL
+. "$here/harness.sh"
+build_harness "$out"
 for p in "$data"/*.pk3; do ln -sf "$p" "$out/bots/baseoa/"; done
 ln -sf "$vm" "$out/bots/baseoa/zzz-vm.pk3"
 printf 'set bot_enable 1\nset g_spSkill 4\nwait 5\nmap aggressor\nwait 60\naddbot Angelyss 4\naddbot Dark 4\naddbot Rai 4\naddbot Tanisha 4\n' \
@@ -22,7 +22,7 @@ if nm -D "$core" | grep -q __asan_init; then
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 fi
 for run in a b; do
-	"$out/retro_headless" "$core" "$out/bots/baseoa/pak0.pk3" $frames "$out/bots_${run}_" \
+	$harness "$core" "$out/bots/baseoa/pak0.pk3" $frames "$out/bots_${run}_" \
 		$((frames / 2)) $((frames - 1)) > "$out/bots_$run.log" 2>&1
 	# Different wall-clock seconds, so a time-based seed cannot pass.
 	[ $run = b ] || sleep 2
