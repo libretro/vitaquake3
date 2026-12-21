@@ -355,8 +355,8 @@ static void RB_SurfaceBeam( void )
 
 	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		static const byte red[4] = { 255, 0, 0, 255 };
 		glIndex_t	strip[(NUM_BEAM_SEGS + 1) * 2];
 
@@ -364,10 +364,10 @@ static void RB_SurfaceBeam( void )
 			strip[i * 2]     = i % NUM_BEAM_SEGS;
 			strip[i * 2 + 1] = NUM_BEAM_SEGS + i % NUM_BEAM_SEGS;
 		}
-		VKR_ArrayXyz( points[0], 12, NUM_BEAM_SEGS * 2 );
-		VKR_ArrayColorConst( red, NUM_BEAM_SEGS * 2 );
-		VKR_ArrayTexCoordConst( NUM_BEAM_SEGS * 2 );
-		VKR_DrawStrip( (NUM_BEAM_SEGS + 1) * 2, strip );
+		HWR_ArrayXyz( points[0], 12, NUM_BEAM_SEGS * 2 );
+		HWR_ArrayColorConst( red, NUM_BEAM_SEGS * 2 );
+		HWR_ArrayTexCoordConst( NUM_BEAM_SEGS * 2 );
+		HWR_DrawStrip( (NUM_BEAM_SEGS + 1) * 2, strip );
 		return;
 	}
 #endif
@@ -1255,16 +1255,16 @@ Draws x/y/z lines from the origin for orientation debugging
 static void RB_SurfaceAxis( void ) {
 	GL_Bind( tr.whiteImage );
 	GL_State( GLS_DEFAULT );
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		/* one pixel wide: wide lines are a device feature */
 		static const float verts[] = { 0,0,0, 16,0,0, 0,0,0, 0,16,0, 0,0,0, 0,0,16 };
 		static const byte clrs[] = { 255,0,0,0, 255,0,0,0, 0,255,0,0, 0,255,0,0, 0,0,255,0, 0,0,255,0 };
 
-		VKR_ArrayXyz( verts, 12, 6 );
-		VKR_ArrayColors( clrs, 6 );
-		VKR_ArrayTexCoordConst( 6 );
-		VKR_DrawLines( 6, NULL );
+		HWR_ArrayXyz( verts, 12, 6 );
+		HWR_ArrayColors( clrs, 6 );
+		HWR_ArrayTexCoordConst( 6 );
+		HWR_DrawLines( 6, NULL );
 		return;
 	}
 #endif

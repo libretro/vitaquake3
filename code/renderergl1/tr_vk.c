@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Vulkan backend of renderergl1. See tr_vk.h.
+Vulkan backend of renderergl1. See tr_hwr.h.
 
 Per frontend sync index (a "slot") the core keeps a colour image, a command
 buffer and two rings of host-visible memory, one for vertexes and one for
@@ -28,7 +28,6 @@ Public License, version 2 or later.
 #include <libretro_vulkan.h>
 #include <streams/file_stream.h>
 
-#include "tr_vk.h"
 #include "tr_vk_spirv.h"
 
 #define VKR_MAX_SLOTS          16
@@ -37,37 +36,15 @@ Public License, version 2 or later.
 #define VKR_STAGING_HALF       ( 8u << 20 )
 #define VKR_BLOCK_SIZE         ( 64u << 20 )
 #define VKR_MAX_BLOCKS         64
-#define VKR_MAX_IMAGES         ( MAX_DRAWIMAGES + 1 )
 #define VKR_PIPELINE_TABLE     4096
 #define VKR_MAX_DEFERRED       64
-#define VKR_FILTERS            7    /* the six GL modes, then linear without mips */
-#define VKR_SAMPLERS           ( VKR_FILTERS * 2 )
 #define VKR_CACHE_NAME         "vitaquake3_vulkan_pipelines.bin"
-
-/* pipeline key */
-#define VKR_KEY_BLEND_MASK     0x000000ffu
-#define VKR_KEY_DEPTHMASK      0x00000100u
-#define VKR_KEY_NODEPTHTEST    0x00000200u
-#define VKR_KEY_DEPTHEQUAL     0x00000400u
-#define VKR_KEY_ATEST_SHIFT    11
-#define VKR_KEY_CULL_SHIFT     13
-#define VKR_KEY_POLYOFFSET     0x00008000u
-#define VKR_KEY_LAYOUT_SHIFT   16
-#define VKR_KEY_LINES          0x00040000u
-
-/* vertex layouts */
-#define VKR_LAYOUT_STREAM      0    /* xyz 16, colour 4, st 8, from the ring */
-#define VKR_LAYOUT_WORLD       1    /* all from worldVert_t */
-#define VKR_LAYOUT_WORLD_CONST 2    /* worldVert_t, one colour */
 
 typedef struct
 {
 	VkBuffer        buffer;
 	VkDeviceMemory  memory;
-	byte           *mapped;
-	VkDeviceSize    size;
-	VkDeviceSize    used;
-	qboolean        overflowed;
+	hwr_ring_t      r;
 } vkr_ring_t;
 
 typedef struct
@@ -83,17 +60,6 @@ typedef struct
 	struct retro_vulkan_image handoff;
 } vkr_slot_t;
 
-/* Indexes written straight into the index ring: room for up to "room",
- * given back to the ring when the first draw says how many there are. */
-typedef struct
-{
-	const void     *ptr;
-	VkDeviceSize    offset;
-	VkDeviceSize    end;       /* the ring's head after reserving */
-	int             room;
-	qboolean        trimmed;
-} vkr_index_room_t;
-
 typedef struct
 {
 	VkImage          image;
@@ -104,7 +70,6 @@ typedef struct
 	int              levels;
 	int              components;
 	qboolean         mipmap;
-	qboolean         clamp;
 	qboolean         defined;
 } vkr_image_t;
 
@@ -146,12 +111,6 @@ typedef struct
 	float            tcScale[4];
 } vkr_push_t;
 
-#define VKR_DIRTY_VIEWPORT   1
-#define VKR_DIRTY_SCISSOR    2
-#define VKR_DIRTY_MVP        4
-#define VKR_DIRTY_TCSCALE    8
-#define VKR_DIRTY_BIAS       16
-
 static struct
 {
 	const struct retro_hw_render_interface_vulkan *vi;
@@ -171,16 +130,15 @@ static struct
 	uint32_t                  slotMask;
 	unsigned                  numSlots;
 	vkr_slot_t               *slot;        /* this frame's */
-	qboolean                  frameOpen;
-	qboolean                  drawn;       /* drawn since the pass cleared */
+	qboolean                  recording;
 	unsigned                  frameCount;
 
 	VkDescriptorSetLayout     texLayout;
 	VkDescriptorSetLayout     samplerLayout;
 	VkPipelineLayout          pipelineLayout;
 	VkDescriptorPool          descPool;
-	VkSampler                 samplers[VKR_SAMPLERS];
-	VkDescriptorSet           samplerSets[VKR_SAMPLERS];
+	VkSampler                 samplers[HWR_SAMPLERS];
+	VkDescriptorSet           samplerSets[HWR_SAMPLERS];
 	VkShaderModule            vertShader;
 	VkShaderModule            fragShader;
 	VkPipelineCache           pipelineCache;
@@ -190,12 +148,11 @@ static struct
 	vkr_pipeline_slot_t       pipelines[VKR_PIPELINE_TABLE];
 	unsigned                  numPipelines;
 
-	vkr_image_t               images[VKR_MAX_IMAGES];
+	vkr_image_t               images[HWR_MAX_IMAGES];
 	vkr_block_t               blocks[VKR_MAX_BLOCKS];
 	unsigned                  numBlocks;
 	vkr_deferred_t            deferred[VKR_MAX_DEFERRED];
 	unsigned                  numDeferred;
-	int                       textureMode;
 
 	/* uploads */
 	VkCommandPool             uploadPool;
@@ -209,60 +166,14 @@ static struct
 	VkBuffer                  worldVbo;
 	VkDeviceMemory            worldVboMemory;
 
-	/* GL-like state */
-	float                     proj[16];
-	float                     modelview[16];
-	qboolean                  clipEnabled;
-	float                     clipPlane[4];     /* in eye space */
-	int                       viewport[4];
-	int                       scissor[4];
-	float                     depthRange[2];
-	unsigned long             stateBits;
-	int                       cull;
-	qboolean                  polygonOffset;
-	float                     offsetFactor, offsetUnits;
-	int                       texnum;
-	float                     tcScale[2];
-	unsigned                  dirty;
-
 	/* what the command buffer has bound */
 	VkPipeline                boundPipeline;
 	VkDescriptorSet           boundTex;
 	VkDescriptorSet           boundSampler;
 	VkBuffer                  boundVertexBuffers[3];
 	VkDeviceSize              boundVertexOffsets[3];
-
-	/* tess.indexes in the index ring, and the one-draw lists (strips, fans,
-	 * lines, the dlight pass) written there too */
-	vkr_index_room_t          tessIndexes;
-	vkr_index_room_t          scratchIndexes;
-
-	/* where indexes kept elsewhere went in this batch's ring, so that the
-	 * stages, fog and debug passes over them share one copy */
-	unsigned                  batch;
-	unsigned                  indexBatch;
-	int                       indexCount;
-	VkDeviceSize              indexOffset;
-
-	/* the batch's vertexes, written straight into the ring: room for
-	 * SHADER_MAX_VERTEXES until the batch says how many it has */
-	const void               *xyzReserved;
-	VkDeviceSize              xyzReservedOffset;
-	VkDeviceSize              xyzReservedEnd;     /* 0 once trimmed */
-
-	/* colours and texture coordinates computed straight into the ring */
-	const void               *streamColors;
-	VkDeviceSize              streamColorsOffset;
-	const void               *streamTexCoords;
-	VkDeviceSize              streamTexCoordsOffset;
-
-	/* this draw's arrays: ring offsets, or the world VBO */
-	VkBuffer                  vertexBuffers[3];
-	VkDeviceSize              vertexOffsets[3];
-	int                       layout;
 } vkr;
 
-qboolean vkr_active;
 
 /*
 ===============================================================================
@@ -403,48 +314,6 @@ matrices
 ===============================================================================
 */
 
-/* out = a * b, column-major as GL keeps them */
-static void VKR_MatMul( const float *a, const float *b, float *out )
-{
-	int r, c;
-
-	for ( c = 0; c < 4; c++ )
-		for ( r = 0; r < 4; r++ )
-			out[c * 4 + r] = a[0 * 4 + r] * b[c * 4 + 0] + a[1 * 4 + r] * b[c * 4 + 1] +
-				a[2 * 4 + r] * b[c * 4 + 2] + a[3 * 4 + r] * b[c * 4 + 3];
-}
-
-static qboolean VKR_MatInvert( const float *m, float *out )
-{
-	float inv[16], det;
-	int i;
-
-	inv[0]  =  m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
-	inv[4]  = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
-	inv[8]  =  m[4]*m[9]*m[15]  - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
-	inv[12] = -m[4]*m[9]*m[14]  + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
-	inv[1]  = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
-	inv[5]  =  m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
-	inv[9]  = -m[0]*m[9]*m[15]  + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
-	inv[13] =  m[0]*m[9]*m[14]  - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
-	inv[2]  =  m[1]*m[6]*m[15]  - m[1]*m[7]*m[14]  - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7]  - m[13]*m[3]*m[6];
-	inv[6]  = -m[0]*m[6]*m[15]  + m[0]*m[7]*m[14]  + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7]  + m[12]*m[3]*m[6];
-	inv[10] =  m[0]*m[5]*m[15]  - m[0]*m[7]*m[13]  - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7]  - m[12]*m[3]*m[5];
-	inv[14] = -m[0]*m[5]*m[14]  + m[0]*m[6]*m[13]  + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6]  + m[12]*m[2]*m[5];
-	inv[3]  = -m[1]*m[6]*m[11]  + m[1]*m[7]*m[10]  + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7]   + m[9]*m[3]*m[6];
-	inv[7]  =  m[0]*m[6]*m[11]  - m[0]*m[7]*m[10]  - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7]   - m[8]*m[3]*m[6];
-	inv[11] = -m[0]*m[5]*m[11]  + m[0]*m[7]*m[9]   + m[4]*m[1]*m[11] - m[4]*m[3]*m[9]  - m[8]*m[1]*m[7]   + m[8]*m[3]*m[5];
-	inv[15] =  m[0]*m[5]*m[10]  - m[0]*m[6]*m[9]   - m[4]*m[1]*m[10] + m[4]*m[2]*m[9]  + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
-
-	det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-	if ( det == 0.0f )
-		return qfalse;
-	det = 1.0f / det;
-	for ( i = 0; i < 16; i++ )
-		out[i] = inv[i] * det;
-	return qtrue;
-}
-
 /* GL's clip space to Vulkan's: y down, depth 0..1 */
 static const float vkr_clipCorrection[16] = {
 	1.0f,  0.0f, 0.0f, 0.0f,
@@ -453,176 +322,11 @@ static const float vkr_clipCorrection[16] = {
 	0.0f,  0.0f, 0.5f, 1.0f
 };
 
-static void VKR_ComputeMvp( float *mvp )
-{
-	float proj[16], vkProj[16];
-
-	memcpy( proj, vkr.proj, sizeof( proj ) );
-
-	/* GL's user clip plane, as an oblique near plane (Lengyel): no device
-	 * feature needed. Only for perspective views with the eye behind the
-	 * plane, which is what a portal or mirror gives. */
-	if ( vkr.clipEnabled && proj[11] != 0.0f && vkr.clipPlane[3] < 0.0f )
-	{
-		const float *c = vkr.clipPlane;
-		float q[4], d, s;
-
-		q[0] = ( ( c[0] > 0.0f ? 1.0f : c[0] < 0.0f ? -1.0f : 0.0f ) + proj[8] ) / proj[0];
-		q[1] = ( ( c[1] > 0.0f ? 1.0f : c[1] < 0.0f ? -1.0f : 0.0f ) + proj[9] ) / proj[5];
-		q[2] = -1.0f;
-		q[3] = ( 1.0f + proj[10] ) / proj[14];
-		d = c[0] * q[0] + c[1] * q[1] + c[2] * q[2] + c[3] * q[3];
-		if ( d != 0.0f )
-		{
-			s = 2.0f / d;
-			proj[2]  = c[0] * s;
-			proj[6]  = c[1] * s;
-			proj[10] = c[2] * s + 1.0f;
-			proj[14] = c[3] * s;
-		}
-	}
-
-	VKR_MatMul( vkr_clipCorrection, proj, vkProj );
-	VKR_MatMul( vkProj, vkr.modelview, mvp );
-}
-
 /*
 ===============================================================================
 state
 ===============================================================================
 */
-
-void VKR_SetProjection( const float *m )
-{
-	memcpy( vkr.proj, m, sizeof( vkr.proj ) );
-	vkr.dirty |= VKR_DIRTY_MVP;
-}
-
-void VKR_SetModelview( const float *m )
-{
-	memcpy( vkr.modelview, m, sizeof( vkr.modelview ) );
-	vkr.dirty |= VKR_DIRTY_MVP;
-}
-
-void VKR_GetModelview( float *m )
-{
-	memcpy( m, vkr.modelview, sizeof( vkr.modelview ) );
-}
-
-void VKR_GetProjection( float *m )
-{
-	memcpy( m, vkr.proj, sizeof( vkr.proj ) );
-}
-
-void VKR_TranslateModelview( float x, float y, float z )
-{
-	float *m = vkr.modelview;
-	int r;
-
-	for ( r = 0; r < 4; r++ )
-		m[12 + r] += m[r] * x + m[4 + r] * y + m[8 + r] * z;
-	vkr.dirty |= VKR_DIRTY_MVP;
-}
-
-void VKR_SetOrtho( float left, float right, float bottom, float top, float zNear, float zFar )
-{
-	float m[16];
-
-	memset( m, 0, sizeof( m ) );
-	m[0]  = 2.0f / ( right - left );
-	m[5]  = 2.0f / ( top - bottom );
-	m[10] = -2.0f / ( zFar - zNear );
-	m[12] = -( right + left ) / ( right - left );
-	m[13] = -( top + bottom ) / ( top - bottom );
-	m[14] = -( zFar + zNear ) / ( zFar - zNear );
-	m[15] = 1.0f;
-	VKR_SetProjection( m );
-}
-
-void VKR_SetClipPlane( const double *plane )
-{
-	float inv[16];
-	int j;
-
-	vkr.dirty |= VKR_DIRTY_MVP;
-	if ( !plane || !VKR_MatInvert( vkr.modelview, inv ) )
-	{
-		vkr.clipEnabled = qfalse;
-		return;
-	}
-	/* to eye space, as glClipPlane does: the plane times the inverse */
-	for ( j = 0; j < 4; j++ )
-		vkr.clipPlane[j] = (float)( plane[0] * inv[j * 4 + 0] + plane[1] * inv[j * 4 + 1] +
-			plane[2] * inv[j * 4 + 2] + plane[3] * inv[j * 4 + 3] );
-	vkr.clipEnabled = qtrue;
-}
-
-void VKR_SetViewport( int x, int y, int width, int height )
-{
-	vkr.viewport[0] = x;
-	vkr.viewport[1] = y;
-	vkr.viewport[2] = width;
-	vkr.viewport[3] = height;
-	vkr.dirty |= VKR_DIRTY_VIEWPORT;
-}
-
-void VKR_SetScissor( int x, int y, int width, int height )
-{
-	vkr.scissor[0] = x;
-	vkr.scissor[1] = y;
-	vkr.scissor[2] = width;
-	vkr.scissor[3] = height;
-	vkr.dirty |= VKR_DIRTY_SCISSOR;
-}
-
-void VKR_SetDepthRange( float zNear, float zFar )
-{
-	vkr.depthRange[0] = zNear;
-	vkr.depthRange[1] = zFar;
-	vkr.dirty |= VKR_DIRTY_VIEWPORT;
-}
-
-void VKR_SetState( unsigned long stateBits )
-{
-	vkr.stateBits = stateBits;
-}
-
-void VKR_SetCull( int cull )
-{
-	vkr.cull = cull;
-}
-
-void VKR_SetPolygonOffset( qboolean enable, float factor, float units )
-{
-	vkr.polygonOffset = enable;
-	if ( enable && ( factor != vkr.offsetFactor || units != vkr.offsetUnits ) )
-	{
-		vkr.offsetFactor = factor;
-		vkr.offsetUnits  = units;
-		vkr.dirty |= VKR_DIRTY_BIAS;
-	}
-}
-
-void VKR_BindImage( int texnum )
-{
-	vkr.texnum = texnum;
-}
-
-void VKR_SetTexCoordScale( float s, float t )
-{
-	if ( s != vkr.tcScale[0] || t != vkr.tcScale[1] )
-	{
-		vkr.tcScale[0] = s;
-		vkr.tcScale[1] = t;
-		vkr.dirty |= VKR_DIRTY_TCSCALE;
-	}
-}
-
-void VKR_TextureMode( int mode )
-{
-	if ( mode >= 0 && mode < 6 )
-		vkr.textureMode = mode;
-}
 
 /*
 ===============================================================================
@@ -630,63 +334,18 @@ pipelines
 ===============================================================================
 */
 
-static VkBlendFactor VKR_BlendFactor( unsigned bits, qboolean src )
-{
-	if ( src )
-	{
-		switch ( bits & GLS_SRCBLEND_BITS )
-		{
-		case GLS_SRCBLEND_ZERO:                return VK_BLEND_FACTOR_ZERO;
-		case GLS_SRCBLEND_ONE:                 return VK_BLEND_FACTOR_ONE;
-		case GLS_SRCBLEND_DST_COLOR:           return VK_BLEND_FACTOR_DST_COLOR;
-		case GLS_SRCBLEND_ONE_MINUS_DST_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
-		case GLS_SRCBLEND_SRC_ALPHA:           return VK_BLEND_FACTOR_SRC_ALPHA;
-		case GLS_SRCBLEND_ONE_MINUS_SRC_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-		case GLS_SRCBLEND_DST_ALPHA:           return VK_BLEND_FACTOR_DST_ALPHA;
-		case GLS_SRCBLEND_ONE_MINUS_DST_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-		case GLS_SRCBLEND_ALPHA_SATURATE:      return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
-		default:                               return VK_BLEND_FACTOR_ONE;
-		}
-	}
-	switch ( bits & GLS_DSTBLEND_BITS )
-	{
-	case GLS_DSTBLEND_ZERO:                return VK_BLEND_FACTOR_ZERO;
-	case GLS_DSTBLEND_ONE:                 return VK_BLEND_FACTOR_ONE;
-	case GLS_DSTBLEND_SRC_COLOR:           return VK_BLEND_FACTOR_SRC_COLOR;
-	case GLS_DSTBLEND_ONE_MINUS_SRC_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
-	case GLS_DSTBLEND_SRC_ALPHA:           return VK_BLEND_FACTOR_SRC_ALPHA;
-	case GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-	case GLS_DSTBLEND_DST_ALPHA:           return VK_BLEND_FACTOR_DST_ALPHA;
-	case GLS_DSTBLEND_ONE_MINUS_DST_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-	default:                               return VK_BLEND_FACTOR_ZERO;
-	}
-}
+static const VkBlendFactor vkr_blendFactors[] = {
+	VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE,
+	VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+	VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
+	VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+	VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
+	VK_BLEND_FACTOR_SRC_ALPHA_SATURATE
+};
 
-static uint32_t VKR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int layout,
-		qboolean lines )
+static VkBlendFactor VKR_BlendFactor( uint32_t key, qboolean src )
 {
-	uint32_t key = (uint32_t)( stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) );
-
-	if ( stateBits & GLS_DEPTHMASK_TRUE )
-		key |= VKR_KEY_DEPTHMASK;
-	if ( stateBits & GLS_DEPTHTEST_DISABLE )
-		key |= VKR_KEY_NODEPTHTEST;
-	if ( stateBits & GLS_DEPTHFUNC_EQUAL )
-		key |= VKR_KEY_DEPTHEQUAL;
-	switch ( stateBits & GLS_ATEST_BITS )
-	{
-	case GLS_ATEST_GT_0:  key |= 1u << VKR_KEY_ATEST_SHIFT; break;
-	case GLS_ATEST_LT_80: key |= 2u << VKR_KEY_ATEST_SHIFT; break;
-	case GLS_ATEST_GE_80: key |= 3u << VKR_KEY_ATEST_SHIFT; break;
-	default: break;
-	}
-	key |= (uint32_t)cull << VKR_KEY_CULL_SHIFT;
-	if ( polygonOffset )
-		key |= VKR_KEY_POLYOFFSET;
-	key |= (uint32_t)layout << VKR_KEY_LAYOUT_SHIFT;
-	if ( lines )
-		key |= VKR_KEY_LINES;
-	return key;
+	return vkr_blendFactors[HWR_BlendFactor( key, src )];
 }
 
 static VkPipeline VKR_CreatePipeline( uint32_t key )
@@ -694,8 +353,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	VkPipelineShaderStageCreateInfo        stages[2];
 	VkSpecializationMapEntry               specEntry;
 	VkSpecializationInfo                   spec;
-	int                                    alphaTest = (int)( ( key >> VKR_KEY_ATEST_SHIFT ) & 3 );
-	int                                    layout    = (int)( ( key >> VKR_KEY_LAYOUT_SHIFT ) & 3 );
+	int                                    alphaTest = HWR_KEY_ATEST( key );
+	int                                    layout    = HWR_KEY_LAYOUT( key );
 	VkVertexInputBindingDescription        bindings[3];
 	VkVertexInputAttributeDescription      attribs[3];
 	VkPipelineVertexInputStateCreateInfo   vertexInput;
@@ -734,7 +393,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	bindings[1].binding = 1;
 	bindings[2].binding = 2;
 	bindings[0].inputRate = bindings[1].inputRate = bindings[2].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-	if ( layout == VKR_LAYOUT_STREAM )
+	if ( layout == HWR_LAYOUT_STREAM )
 	{
 		bindings[0].stride = 16;
 		bindings[1].stride = 4;
@@ -743,7 +402,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	else
 	{
 		bindings[0].stride = sizeof( worldVert_t );
-		bindings[1].stride = layout == VKR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
+		bindings[1].stride = layout == HWR_LAYOUT_WORLD ? sizeof( worldVert_t ) : 0;
 		bindings[2].stride = sizeof( worldVert_t );
 	}
 	attribs[0].location = 0; attribs[0].binding = 0; attribs[0].format = VK_FORMAT_R32G32B32_SFLOAT; attribs[0].offset = 0;
@@ -758,7 +417,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
 	inputAssembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-	inputAssembly.topology = ( key & VKR_KEY_LINES ) ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+	inputAssembly.topology = ( key & HWR_KEY_LINES ) ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
 		: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
 	memset( &viewportState, 0, sizeof( viewportState ) );
@@ -769,16 +428,16 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	memset( &raster, 0, sizeof( raster ) );
 	raster.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
 	raster.polygonMode = VK_POLYGON_MODE_FILL;
-	switch ( ( key >> VKR_KEY_CULL_SHIFT ) & 3 )
+	switch ( HWR_KEY_CULL( key ) )
 	{
-	case VKR_CULL_FRONT: raster.cullMode = VK_CULL_MODE_FRONT_BIT; break;
-	case VKR_CULL_BACK:  raster.cullMode = VK_CULL_MODE_BACK_BIT;  break;
+	case HWR_CULL_FRONT: raster.cullMode = VK_CULL_MODE_FRONT_BIT; break;
+	case HWR_CULL_BACK:  raster.cullMode = VK_CULL_MODE_BACK_BIT;  break;
 	default:             raster.cullMode = VK_CULL_MODE_NONE;      break;
 	}
 	/* GL's counter-clockwise front faces: the y flip keeps the picture, and
 	 * with it how a triangle winds on screen */
 	raster.frontFace       = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-	raster.depthBiasEnable = ( key & VKR_KEY_POLYOFFSET ) ? VK_TRUE : VK_FALSE;
+	raster.depthBiasEnable = ( key & HWR_KEY_POLYOFFSET ) ? VK_TRUE : VK_FALSE;
 	raster.lineWidth       = 1.0f;
 
 	memset( &multisample, 0, sizeof( multisample ) );
@@ -787,16 +446,16 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 
 	memset( &depthStencil, 0, sizeof( depthStencil ) );
 	depthStencil.sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-	depthStencil.depthTestEnable  = ( key & VKR_KEY_NODEPTHTEST ) ? VK_FALSE : VK_TRUE;
-	depthStencil.depthWriteEnable = ( key & VKR_KEY_DEPTHMASK ) ? VK_TRUE : VK_FALSE;
-	depthStencil.depthCompareOp   = ( key & VKR_KEY_DEPTHEQUAL ) ? VK_COMPARE_OP_EQUAL
+	depthStencil.depthTestEnable  = ( key & HWR_KEY_NODEPTHTEST ) ? VK_FALSE : VK_TRUE;
+	depthStencil.depthWriteEnable = ( key & HWR_KEY_DEPTHMASK ) ? VK_TRUE : VK_FALSE;
+	depthStencil.depthCompareOp   = ( key & HWR_KEY_DEPTHEQUAL ) ? VK_COMPARE_OP_EQUAL
 		: VK_COMPARE_OP_LESS_OR_EQUAL;
 	depthStencil.maxDepthBounds   = 1.0f;
 
 	memset( &blendAttachment, 0, sizeof( blendAttachment ) );
 	blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
 		VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-	if ( key & VKR_KEY_BLEND_MASK )
+	if ( key & HWR_KEY_BLEND_MASK )
 	{
 		blendAttachment.blendEnable         = VK_TRUE;
 		blendAttachment.srcColorBlendFactor = VKR_BlendFactor( key, qtrue );
@@ -874,68 +533,6 @@ static VkPipeline VKR_Pipeline( uint32_t key )
 	return VK_NULL_HANDLE;
 }
 
-static void VKR_PrecreateBits( unsigned long bits, int cullType, qboolean polygonOffset, int layout )
-{
-	if ( cullType == CT_TWO_SIDED )
-	{
-		VKR_Pipeline( VKR_Key( bits, VKR_CULL_NONE, polygonOffset, layout, qfalse ) );
-		return;
-	}
-	/* a mirror view culls the other side */
-	VKR_Pipeline( VKR_Key( bits, VKR_CULL_FRONT, polygonOffset, layout, qfalse ) );
-	VKR_Pipeline( VKR_Key( bits, VKR_CULL_BACK, polygonOffset, layout, qfalse ) );
-}
-
-void VKR_PrecreatePipelines( const shader_t *shader )
-{
-	int i;
-
-	if ( !vkr_active || !vkr.device || !shader )
-		return;
-
-	if ( shader->optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitexture )
-	{
-		VKR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, VKR_LAYOUT_STREAM );
-		if ( shader->staticVbo )
-			VKR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, VKR_LAYOUT_WORLD_CONST );
-	}
-
-	for ( i = 0; i < MAX_SHADER_STAGES; i++ )
-	{
-		const shaderStage_t *stage = shader->stages[i];
-
-		if ( !stage || !stage->active )
-			break;
-		VKR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, VKR_LAYOUT_STREAM );
-		if ( shader->staticVbo )
-			VKR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset,
-				stage->vboVertexColor ? VKR_LAYOUT_WORLD : VKR_LAYOUT_WORLD_CONST );
-	}
-
-	/* the dynamic light and fog passes drawn over it */
-	if ( shader->sort <= SS_OPAQUE )
-	{
-		VKR_PrecreateBits( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-			shader->cullType, shader->polygonOffset, VKR_LAYOUT_STREAM );
-		VKR_PrecreateBits( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-			shader->cullType, shader->polygonOffset, VKR_LAYOUT_STREAM );
-	}
-	if ( shader->fogPass )
-		VKR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
-			shader->cullType, shader->polygonOffset, VKR_LAYOUT_STREAM );
-}
-
-/* The ones drawn outside any shader's stages */
-static void VKR_PrecreateFixedPipelines( void )
-{
-	/* 2D, cinematics, the image list */
-	VKR_PrecreateBits( GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA,
-		CT_TWO_SIDED, qfalse, VKR_LAYOUT_STREAM );
-	/* the sky box */
-	VKR_PrecreateBits( 0, CT_FRONT_SIDED, qfalse, VKR_LAYOUT_STREAM );
-}
-
 static void VKR_LoadPipelineCache( void )
 {
 	VkPipelineCacheCreateInfo info;
@@ -969,7 +566,7 @@ static void VKR_LoadPipelineCache( void )
 	vkr.pipelineCacheDirty = qfalse;
 }
 
-void VKR_SavePipelineCache( void )
+static void VKR_SavePipelineCache( void )
 {
 	size_t size = 0;
 	void *data;
@@ -1329,15 +926,13 @@ static qboolean VKR_MakeImage( vkr_image_t *img, qboolean ownMemory )
 	return qtrue;
 }
 
-void VKR_UploadImage( int texnum, const byte *rgba, int width, int height,
+static void VKR_UploadImage( int texnum, const byte *rgba, int width, int height,
 		qboolean mipmap, int components )
 {
 	vkr_image_t *img;
 	int levels = 1;
 	qboolean remade;
 
-	if ( !vkr_active || !vkr.device || texnum <= 0 || texnum >= VKR_MAX_IMAGES )
-		return;
 	img = &vkr.images[texnum];
 	if ( mipmap )
 	{
@@ -1374,12 +969,10 @@ void VKR_UploadImage( int texnum, const byte *rgba, int width, int height,
 	VKR_FillImage( img, rgba );
 }
 
-void VKR_UpdateImage( int texnum, const byte *rgba, int width, int height )
+static void VKR_UpdateImage( int texnum, const byte *rgba, int width, int height )
 {
 	vkr_image_t *img;
 
-	if ( !vkr_active || !vkr.device || texnum <= 0 || texnum >= VKR_MAX_IMAGES )
-		return;
 	img = &vkr.images[texnum];
 	if ( !img->image || img->width != width || img->height != height )
 	{
@@ -1389,18 +982,12 @@ void VKR_UpdateImage( int texnum, const byte *rgba, int width, int height )
 	VKR_FillImage( img, rgba );
 }
 
-void VKR_SetImageClamp( int texnum, qboolean clamp )
-{
-	if ( texnum > 0 && texnum < VKR_MAX_IMAGES )
-		vkr.images[texnum].clamp = clamp;
-}
-
 static void VKR_FreeImages( void )
 {
 	int i;
 	unsigned b;
 
-	for ( i = 0; i < VKR_MAX_IMAGES; i++ )
+	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
 	{
 		vkr_image_t *img = &vkr.images[i];
 
@@ -1432,26 +1019,18 @@ static void VKR_FreeImages( void )
 static qboolean VKR_AllocSamplerSets( void );
 
 /* A frame recorded and not yet handed over is dropped: what it drew with
- * is about to go. The next VKR_Present starts another. */
+ * is about to go. The next frame starts another. */
 static void VKR_DiscardFrame( void )
 {
-	if ( !vkr.frameOpen )
+	if ( !vkr.recording )
 		return;
 	vkCmdEndRenderPass( vkr.slot->cmd );
 	vkEndCommandBuffer( vkr.slot->cmd );
-	vkr.frameOpen = qfalse;
-	tess.xyz = tess.xyzStorage;
-	tess.indexes = tess.indexStorage;
-	vkr.xyzReserved = NULL;
-	vkr.xyzReservedEnd = 0;
-	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
-	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
+	vkr.recording = qfalse;
 }
 
-void VKR_DestroyImages( void )
+static void VKR_DestroyImages( void )
 {
-	if ( !vkr_active || !vkr.device )
-		return;
 	VKR_DiscardFrame();
 	VKR_FlushUploads();
 	vkDeviceWaitIdle( vkr.device );
@@ -1466,12 +1045,12 @@ world VBO
 ===============================================================================
 */
 
-qboolean VKR_CreateWorldVbo( const void *data, int size )
+static void VKR_DestroyWorldVbo( void );
+
+static qboolean VKR_CreateWorldVbo( const void *data, int size )
 {
 	int done, n;
 
-	if ( !vkr_active || !vkr.device )
-		return qfalse;
 	VKR_DestroyWorldVbo();
 	if ( !VKR_CreateBuffer( (VkDeviceSize)size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
 			VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -1511,15 +1090,19 @@ qboolean VKR_CreateWorldVbo( const void *data, int size )
 	return qtrue;
 }
 
-void VKR_DestroyWorldVbo( void )
+static void VKR_DestroyWorldVbo( void )
 {
 	if ( !vkr.worldVbo )
 		return;
-	/* only at a map change or shutdown */
-	VKR_DiscardFrame();
+	/* only at a map change or shutdown, the frame dropped first */
 	VKR_FlushUploads();
 	vkDeviceWaitIdle( vkr.device );
 	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
+}
+
+static qboolean VKR_HaveWorldVbo( void )
+{
+	return vkr.worldVbo != VK_NULL_HANDLE;
 }
 
 /*
@@ -1561,18 +1144,22 @@ static void VKR_DestroySlots( void )
 
 static qboolean VKR_MakeRing( vkr_ring_t *ring, VkDeviceSize size )
 {
-	ring->size = size;
-	ring->used = 0;
-	ring->overflowed = qfalse;
+	byte *mapped = NULL;
+
 	/* cached: the stages compute their colours and texture coordinates in
 	 * it and read them back as they go (alpha after colour, tcMods, fog) */
-	if ( VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+	if ( !VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
 			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-			VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &ring->buffer, &ring->memory, &ring->mapped ) )
-		return qtrue;
-	return VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-		&ring->buffer, &ring->memory, &ring->mapped );
+			VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &ring->buffer, &ring->memory, &mapped ) &&
+		!VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+			&ring->buffer, &ring->memory, &mapped ) )
+	{
+		HWR_RingReset( &ring->r, NULL, 0 );
+		return qfalse;
+	}
+	HWR_RingReset( &ring->r, mapped, (size_t)size );
+	return qtrue;
 }
 
 static qboolean VKR_MakeSlots( uint32_t mask )
@@ -1673,16 +1260,16 @@ static qboolean VKR_MakeSlots( uint32_t mask )
 /* A ring that ran out last time this slot drew comes back twice the size. */
 static void VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
 {
-	if ( ring->overflowed )
+	if ( ring->r.overflowed )
 	{
-		VkDeviceSize size = ring->size * 2;
+		VkDeviceSize size = (VkDeviceSize)ring->r.size * 2;
 
 		vkUnmapMemory( vkr.device, ring->memory );
 		VKR_DestroyBuffer( &ring->buffer, &ring->memory );
 		if ( !VKR_MakeRing( ring, size ) )
 			VKR_MakeRing( ring, initial );
 	}
-	ring->used = 0;
+	HWR_RingReset( &ring->r, ring->r.mapped, ring->r.size );
 }
 
 static void VKR_BeginFrame( void )
@@ -1717,12 +1304,6 @@ static void VKR_BeginFrame( void )
 	s = &vkr.slots[index];
 	VKR_RenewRing( &s->ring, VKR_RING_SIZE );
 	VKR_RenewRing( &s->indexRing, VKR_INDEX_RING_SIZE );
-	vkr.batch++;
-	vkr.streamColors = vkr.streamTexCoords = NULL;
-	vkr.xyzReserved = NULL;
-	vkr.xyzReservedEnd = 0;
-	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
-	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
 	memset( &begin, 0, sizeof( begin ) );
@@ -1747,36 +1328,25 @@ static void VKR_BeginFrame( void )
 	vkCmdBindIndexBuffer( s->cmd, s->indexRing.buffer, 0, VK_INDEX_TYPE_UINT32 );
 
 	vkr.slot          = s;
-	vkr.frameOpen     = qtrue;
-	vkr.drawn         = qfalse;
+	vkr.recording     = qtrue;
 	vkr.boundPipeline = VK_NULL_HANDLE;
 	vkr.boundTex      = VK_NULL_HANDLE;
 	vkr.boundSampler  = VK_NULL_HANDLE;
 	memset( vkr.boundVertexBuffers, 0, sizeof( vkr.boundVertexBuffers ) );
-	vkr.dirty |= VKR_DIRTY_VIEWPORT | VKR_DIRTY_SCISSOR | VKR_DIRTY_MVP | VKR_DIRTY_TCSCALE | VKR_DIRTY_BIAS;
+	hwr.vring     = &s->ring.r;
+	hwr.iring     = &s->indexRing.r;
+	hwr.frameOpen = qtrue;
 }
 
-qboolean VKR_Present( void )
+static qboolean VKR_Present( void )
 {
-	vkr_slot_t *s;
+	vkr_slot_t *s = vkr.slot;
 
-	if ( !vkr_active || !vkr.device )
+	if ( !vkr.recording )
 		return qfalse;
-	if ( !vkr.frameOpen )
-		VKR_BeginFrame();
-	if ( !vkr.frameOpen )
-		return qfalse;
-	s = vkr.slot;
 	vkCmdEndRenderPass( s->cmd );
 	vkEndCommandBuffer( s->cmd );
-	vkr.frameOpen = qfalse;
-	/* tess must not go on writing into this frame's memory */
-	tess.xyz = tess.xyzStorage;
-	tess.indexes = tess.indexStorage;
-	vkr.xyzReserved = NULL;
-	vkr.xyzReservedEnd = 0;
-	memset( &vkr.tessIndexes, 0, sizeof( vkr.tessIndexes ) );
-	memset( &vkr.scratchIndexes, 0, sizeof( vkr.scratchIndexes ) );
+	vkr.recording = qfalse;
 
 	/* the textures it draws with go first */
 	VKR_FlushUploads();
@@ -1791,306 +1361,15 @@ drawing
 ===============================================================================
 */
 
-static qboolean VKR_Ready( void );
-
-static byte *VKR_RingTake( vkr_ring_t *ring, VkDeviceSize size, VkDeviceSize align,
-	VkDeviceSize *offset, const char *what )
-{
-	VkDeviceSize at = ( ring->used + align - 1 ) & ~( align - 1 );
-
-	if ( at + size > ring->size )
-	{
-		/* grows before this slot's next frame; this one loses the draw */
-		if ( !ring->overflowed )
-			ri.Printf( PRINT_DEVELOPER, "Vulkan: %s ring full (%u KB)\n", what,
-				(unsigned)( ring->size >> 10 ) );
-		ring->overflowed = qtrue;
-		return NULL;
-	}
-	ring->used = at + size;
-	*offset = at;
-	return ring->mapped + at;
-}
-
-static byte *VKR_RingAlloc( VkDeviceSize size, VkDeviceSize *offset )
-{
-	return VKR_RingTake( &vkr.slot->ring, size, 16, offset, "vertex" );
-}
-
-/* Room for up to "count" indexes in the index ring; a room before it that
- * no draw used, still at the ring's head, goes back first. */
-static uint32_t *VKR_IndexRoom( vkr_index_room_t *r, int count )
-{
-	vkr_ring_t *ring = &vkr.slot->indexRing;
-	VkDeviceSize offset = 0;
-	byte *dst;
-
-	if ( r->ptr && !r->trimmed && ring->used == r->end )
-		ring->used = r->offset;
-	dst = VKR_RingTake( ring, (VkDeviceSize)count * 4, 4, &offset, "index" );
-	r->ptr     = dst;
-	r->offset  = offset;
-	r->end     = dst ? offset + (VkDeviceSize)count * 4 : 0;
-	r->room    = dst ? count : 0;
-	r->trimmed = qfalse;
-	return (uint32_t *)dst;
-}
-
-/* The first draw from a room gives back what it did not use; later ones
- * fit in what is left. */
-static qboolean VKR_IndexRoomDraw( vkr_index_room_t *r, int numIndexes, VkDeviceSize *offset )
-{
-	vkr_ring_t *ring = &vkr.slot->indexRing;
-
-	if ( numIndexes > r->room )
-		return qfalse;
-	if ( !r->trimmed )
-	{
-		if ( ring->used == r->end )
-		{
-			ring->used = r->offset + (VkDeviceSize)numIndexes * 4;
-			r->room    = numIndexes;
-		}
-		r->trimmed = qtrue;
-	}
-	*offset = r->offset;
-	return qtrue;
-}
-
-glIndex_t *VKR_ReserveIndexes( void )
-{
-	if ( !VKR_Ready() )
-		return NULL;
-	return (glIndex_t *)VKR_IndexRoom( &vkr.tessIndexes, SHADER_MAX_INDEXES );
-}
-
-glIndex_t *VKR_ScratchIndexes( int count )
-{
-	if ( !VKR_Ready() || count <= 0 )
-		return NULL;
-	return (glIndex_t *)VKR_IndexRoom( &vkr.scratchIndexes, count );
-}
-
-static qboolean VKR_Ready( void )
-{
-	if ( !vkr_active || !vkr.device )
-		return qfalse;
-	if ( !vkr.frameOpen )
-		VKR_BeginFrame();
-	return vkr.frameOpen;
-}
-
-void VKR_ArrayXyz( const float *xyz, int stride, int count )
-{
-	VkDeviceSize offset;
-	float *dst;
-	int i;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return;
-	/* the stage iterators start here, after deforms and the sky have
-	 * rebuilt tess: its indexes are copied afresh */
-	if ( xyz == tess.xyz[0] )
-		vkr.batch++;
-	if ( xyz == vkr.xyzReserved && stride == 16 )
-	{
-		/* written in place; what the batch did not use goes back, unless
-		 * something was taken from the ring after it */
-		vkr_ring_t *ring = &vkr.slot->ring;
-
-		if ( vkr.xyzReservedEnd && ring->used == vkr.xyzReservedEnd )
-			ring->used = vkr.xyzReservedOffset + (VkDeviceSize)count * 16;
-		vkr.xyzReservedEnd   = 0;
-		vkr.layout           = VKR_LAYOUT_STREAM;
-		vkr.vertexBuffers[0] = ring->buffer;
-		vkr.vertexOffsets[0] = vkr.xyzReservedOffset;
-		return;
-	}
-	dst = (float *)VKR_RingAlloc( (VkDeviceSize)count * 16, &offset );
-	if ( !dst )
-		return;
-	if ( stride == 16 )
-		memcpy( dst, xyz, (size_t)count * 16 );
-	else
-		for ( i = 0; i < count; i++, dst += 4, xyz = (const float *)( (const byte *)xyz + stride ) )
-		{
-			dst[0] = xyz[0];
-			dst[1] = xyz[1];
-			dst[2] = xyz[2];
-		}
-	vkr.layout           = VKR_LAYOUT_STREAM;
-	vkr.vertexBuffers[0] = vkr.slot->ring.buffer;
-	vkr.vertexOffsets[0] = offset;
-}
-
-void *VKR_ReserveXyz( void )
-{
-	VkDeviceSize offset = 0;
-	void *dst;
-
-	if ( !VKR_Ready() )
-		return NULL;
-	/* a reservation no batch used, at the ring's end, goes back first */
-	if ( vkr.xyzReservedEnd && vkr.slot->ring.used == vkr.xyzReservedEnd )
-		vkr.slot->ring.used = vkr.xyzReservedOffset;
-	dst = VKR_RingAlloc( (VkDeviceSize)SHADER_MAX_VERTEXES * 16, &offset );
-	vkr.xyzReserved       = dst;
-	vkr.xyzReservedOffset = offset;
-	vkr.xyzReservedEnd    = dst ? offset + (VkDeviceSize)SHADER_MAX_VERTEXES * 16 : 0;
-	return dst;
-}
-
-void *VKR_StreamColors( int count )
-{
-	VkDeviceSize offset = 0;
-	void *dst;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return NULL;
-	dst = VKR_RingAlloc( (VkDeviceSize)count * 4, &offset );
-	vkr.streamColors       = dst;
-	vkr.streamColorsOffset = offset;
-	return dst;
-}
-
-void *VKR_StreamTexCoords( int count )
-{
-	VkDeviceSize offset = 0;
-	void *dst;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return NULL;
-	dst = VKR_RingAlloc( (VkDeviceSize)count * 8, &offset );
-	vkr.streamTexCoords       = dst;
-	vkr.streamTexCoordsOffset = offset;
-	return dst;
-}
-
-void VKR_ArrayColors( const byte *rgba, int count )
-{
-	VkDeviceSize offset;
-	byte *dst;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return;
-	if ( rgba == vkr.streamColors )
-	{
-		/* computed in place: nothing to copy */
-		vkr.vertexBuffers[1] = vkr.slot->ring.buffer;
-		vkr.vertexOffsets[1] = vkr.streamColorsOffset;
-		return;
-	}
-	dst = VKR_RingAlloc( (VkDeviceSize)count * 4, &offset );
-	if ( !dst )
-		return;
-	memcpy( dst, rgba, (size_t)count * 4 );
-	vkr.vertexBuffers[1] = vkr.slot->ring.buffer;
-	vkr.vertexOffsets[1] = offset;
-}
-
-void VKR_ArrayColorConst( const byte *rgba, int count )
-{
-	VkDeviceSize offset;
-	uint32_t *dst, c;
-	int i;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return;
-	dst = (uint32_t *)VKR_RingAlloc( (VkDeviceSize)count * 4, &offset );
-	if ( !dst )
-		return;
-	memcpy( &c, rgba, 4 );
-	for ( i = 0; i < count; i++ )
-		dst[i] = c;
-	vkr.vertexBuffers[1] = vkr.slot->ring.buffer;
-	vkr.vertexOffsets[1] = offset;
-}
-
-void VKR_ArrayTexCoords( const float *st, int stride, int count )
-{
-	VkDeviceSize offset;
-	float *dst;
-	int i;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return;
-	if ( st == vkr.streamTexCoords && stride == 8 )
-	{
-		vkr.vertexBuffers[2] = vkr.slot->ring.buffer;
-		vkr.vertexOffsets[2] = vkr.streamTexCoordsOffset;
-		return;
-	}
-	dst = (float *)VKR_RingAlloc( (VkDeviceSize)count * 8, &offset );
-	if ( !dst )
-		return;
-	if ( stride == 8 )
-		memcpy( dst, st, (size_t)count * 8 );
-	else
-		for ( i = 0; i < count; i++, dst += 2, st = (const float *)( (const byte *)st + stride ) )
-		{
-			dst[0] = st[0];
-			dst[1] = st[1];
-		}
-	vkr.vertexBuffers[2] = vkr.slot->ring.buffer;
-	vkr.vertexOffsets[2] = offset;
-}
-
-void VKR_ArrayTexCoordConst( int count )
-{
-	VkDeviceSize offset;
-	byte *dst;
-
-	if ( !VKR_Ready() || count <= 0 )
-		return;
-	dst = VKR_RingAlloc( (VkDeviceSize)count * 8, &offset );
-	if ( !dst )
-		return;
-	memset( dst, 0, (size_t)count * 8 );
-	vkr.vertexBuffers[2] = vkr.slot->ring.buffer;
-	vkr.vertexOffsets[2] = offset;
-}
-
-void VKR_ArrayWorld( int tcOffset, const byte *constColor )
-{
-	if ( !VKR_Ready() || !vkr.worldVbo )
-		return;
-	vkr.vertexBuffers[0] = vkr.worldVbo;
-	vkr.vertexOffsets[0] = offsetof( worldVert_t, xyz );
-	vkr.vertexBuffers[2] = vkr.worldVbo;
-	vkr.vertexOffsets[2] = (VkDeviceSize)tcOffset;
-	if ( constColor )
-	{
-		VkDeviceSize offset;
-		byte *dst = VKR_RingAlloc( 4, &offset );
-
-		if ( !dst )
-			return;
-		memcpy( dst, constColor, 4 );
-		vkr.vertexBuffers[1] = vkr.slot->ring.buffer;
-		vkr.vertexOffsets[1] = offset;
-		vkr.layout = VKR_LAYOUT_WORLD_CONST;
-	}
-	else
-	{
-		vkr.vertexBuffers[1] = vkr.worldVbo;
-		vkr.vertexOffsets[1] = offsetof( worldVert_t, color );
-		vkr.layout = VKR_LAYOUT_WORLD;
-	}
-}
-
 static void VKR_ToVulkanRect( const int *gl, VkRect2D *r )
 {
-	int x = gl[0], y = vkr.height - ( gl[1] + gl[3] ), w = gl[2], h = gl[3];
+	int x, y, w, h;
 
-	/* the GL rectangle, flipped, within the image */
-	if ( x < 0 ) { w += x; x = 0; }
-	if ( y < 0 ) { h += y; y = 0; }
-	if ( x + w > vkr.width )  w = vkr.width - x;
-	if ( y + h > vkr.height ) h = vkr.height - y;
+	HWR_TopDownRect( gl, &x, &y, &w, &h );
 	r->offset.x      = x;
 	r->offset.y      = y;
-	r->extent.width  = (uint32_t)( w > 0 ? w : 0 );
-	r->extent.height = (uint32_t)( h > 0 ? h : 0 );
+	r->extent.width  = (uint32_t)w;
+	r->extent.height = (uint32_t)h;
 }
 
 static qboolean VKR_PrepareDraw( qboolean lines )
@@ -2101,7 +1380,11 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	VkDescriptorSet sets[2];
 	int sampler;
 
-	pipeline = VKR_Pipeline( VKR_Key( vkr.stateBits, vkr.cull, vkr.polygonOffset, vkr.layout, lines ) );
+	VkBuffer buffers[3];
+	VkDeviceSize offsets[3];
+	int i;
+
+	pipeline = VKR_Pipeline( HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines ) );
 	if ( !pipeline )
 		return qfalse;
 	if ( pipeline != vkr.boundPipeline )
@@ -2110,17 +1393,13 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		vkr.boundPipeline = pipeline;
 	}
 
-	img = &vkr.images[vkr.texnum > 0 && vkr.texnum < VKR_MAX_IMAGES ? vkr.texnum : 0];
-	if ( !img->set )
-		img = &vkr.images[tr.defaultImage ? tr.defaultImage->texnum : 0];
+	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
+	if ( !vkr.images[i].set )
+		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+	img = &vkr.images[i];
 	if ( !img->set )
 		return qfalse;
-	if ( img->mipmap )
-		sampler = vkr.textureMode;
-	else
-		sampler = VKR_FILTERS - 1;
-	if ( img->clamp )
-		sampler += VKR_FILTERS;
+	sampler = HWR_Sampler( i, img->mipmap );
 	sets[0] = img->set;
 	sets[1] = vkr.samplerSets[sampler];
 	if ( sets[0] != vkr.boundTex || sets[1] != vkr.boundSampler )
@@ -2135,195 +1414,74 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		vkr.boundSampler = sets[1];
 	}
 
-	if ( vkr.dirty )
+	if ( hwr.dirty )
 	{
-		if ( vkr.dirty & VKR_DIRTY_VIEWPORT )
+		if ( hwr.dirty & HWR_DIRTY_VIEWPORT )
 		{
 			VkViewport v;
-			v.x        = (float)vkr.viewport[0];
-			v.y        = (float)( vkr.height - ( vkr.viewport[1] + vkr.viewport[3] ) );
-			v.width    = (float)vkr.viewport[2];
-			v.height   = (float)vkr.viewport[3];
-			v.minDepth = vkr.depthRange[0];
-			v.maxDepth = vkr.depthRange[1];
+			v.x        = (float)hwr.viewport[0];
+			v.y        = (float)( hwr.height - ( hwr.viewport[1] + hwr.viewport[3] ) );
+			v.width    = (float)hwr.viewport[2];
+			v.height   = (float)hwr.viewport[3];
+			v.minDepth = hwr.depthRange[0];
+			v.maxDepth = hwr.depthRange[1];
 			vkCmdSetViewport( cmd, 0, 1, &v );
 		}
-		if ( vkr.dirty & VKR_DIRTY_SCISSOR )
+		if ( hwr.dirty & HWR_DIRTY_SCISSOR )
 		{
 			VkRect2D r;
-			VKR_ToVulkanRect( vkr.scissor, &r );
+			VKR_ToVulkanRect( hwr.scissor, &r );
 			vkCmdSetScissor( cmd, 0, 1, &r );
 		}
-		if ( vkr.dirty & VKR_DIRTY_BIAS )
-			vkCmdSetDepthBias( cmd, vkr.offsetUnits, 0.0f, vkr.offsetFactor );
-		if ( vkr.dirty & VKR_DIRTY_MVP )
+		if ( hwr.dirty & HWR_DIRTY_BIAS )
+			vkCmdSetDepthBias( cmd, hwr.offsetUnits, 0.0f, hwr.offsetFactor );
+		if ( hwr.dirty & HWR_DIRTY_MVP )
 		{
 			float mvp[16];
-			VKR_ComputeMvp( mvp );
+			HWR_ComputeMvp( vkr_clipCorrection, mvp );
 			vkCmdPushConstants( cmd, vkr.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
 				0, sizeof( mvp ), mvp );
 		}
-		if ( vkr.dirty & VKR_DIRTY_TCSCALE )
+		if ( hwr.dirty & HWR_DIRTY_TCSCALE )
 		{
 			float tc[4];
-			tc[0] = vkr.tcScale[0];
-			tc[1] = vkr.tcScale[1];
+			tc[0] = hwr.tcScale[0];
+			tc[1] = hwr.tcScale[1];
 			tc[2] = tc[3] = 1.0f;
 			vkCmdPushConstants( cmd, vkr.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
 				offsetof( vkr_push_t, tcScale ), sizeof( tc ), tc );
 		}
-		vkr.dirty = 0;
+		hwr.dirty = 0;
 	}
 
-	if ( memcmp( vkr.vertexBuffers, vkr.boundVertexBuffers, sizeof( vkr.vertexBuffers ) ) ||
-		memcmp( vkr.vertexOffsets, vkr.boundVertexOffsets, sizeof( vkr.vertexOffsets ) ) )
+	for ( i = 0; i < 3; i++ )
 	{
-		vkCmdBindVertexBuffers( cmd, 0, 3, vkr.vertexBuffers, vkr.vertexOffsets );
-		memcpy( vkr.boundVertexBuffers, vkr.vertexBuffers, sizeof( vkr.vertexBuffers ) );
-		memcpy( vkr.boundVertexOffsets, vkr.vertexOffsets, sizeof( vkr.vertexOffsets ) );
+		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? vkr.worldVbo : vkr.slot->ring.buffer;
+		offsets[i] = (VkDeviceSize)hwr.offset[i];
+	}
+	if ( memcmp( buffers, vkr.boundVertexBuffers, sizeof( buffers ) ) ||
+		memcmp( offsets, vkr.boundVertexOffsets, sizeof( offsets ) ) )
+	{
+		vkCmdBindVertexBuffers( cmd, 0, 3, buffers, offsets );
+		memcpy( vkr.boundVertexBuffers, buffers, sizeof( buffers ) );
+		memcpy( vkr.boundVertexOffsets, offsets, sizeof( offsets ) );
 	}
 	return qtrue;
 }
 
-void VKR_NewBatch( void )
+static void VKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 {
-	vkr.batch++;
-}
-
-static void VKR_DrawIndexed( const uint32_t *indexes, int numIndexes, qboolean lines )
-{
-	VkDeviceSize offset;
-	uint32_t *dst;
-
-	if ( !VKR_Ready() || numIndexes <= 0 || !vkr.vertexBuffers[0] )
-		return;
-	if ( indexes && indexes == vkr.tessIndexes.ptr &&
-		VKR_IndexRoomDraw( &vkr.tessIndexes, numIndexes, &offset ) )
-		;	/* written in place */
-	else if ( indexes && indexes == vkr.scratchIndexes.ptr &&
-		VKR_IndexRoomDraw( &vkr.scratchIndexes, numIndexes, &offset ) )
-		;
-	else if ( indexes == tess.indexes && vkr.indexBatch == vkr.batch && vkr.indexCount == numIndexes )
-		offset = vkr.indexOffset;
-	else
-	{
-		dst = (uint32_t *)VKR_RingTake( &vkr.slot->indexRing, (VkDeviceSize)numIndexes * 4, 4,
-			&offset, "index" );
-		if ( !dst )
-			return;
-		memcpy( dst, indexes, (size_t)numIndexes * 4 );
-		if ( indexes == tess.indexes )
-		{
-			vkr.indexBatch  = vkr.batch;
-			vkr.indexCount  = numIndexes;
-			vkr.indexOffset = offset;
-		}
-	}
 	if ( !VKR_PrepareDraw( lines ) )
 		return;
-	vkCmdDrawIndexed( vkr.slot->cmd, (uint32_t)numIndexes, 1, (uint32_t)( offset >> 2 ), 0, 0 );
-	vkr.drawn = qtrue;
+	vkCmdDrawIndexed( vkr.slot->cmd, (uint32_t)numIndexes, 1, (uint32_t)( indexOffset >> 2 ), 0, 0 );
 }
 
-void VKR_DrawElements( int numIndexes, const glIndex_t *indexes )
-{
-	VKR_DrawIndexed( indexes, numIndexes, qfalse );
-}
-
-/* Strips and fans become lists: every pipeline draws lists, and a handful
- * of draws use them. */
-void VKR_DrawStrip( int numIndexes, const glIndex_t *indexes )
-{
-	uint32_t *list;
-	int i, n = 0;
-
-	if ( numIndexes < 3 || !( list = VKR_ScratchIndexes( ( numIndexes - 2 ) * 3 ) ) )
-		return;
-	for ( i = 2; i < numIndexes; i++ )
-	{
-		/* keep the winding of every other triangle as GL does */
-		if ( i & 1 )
-		{
-			list[n++] = indexes[i - 1];
-			list[n++] = indexes[i - 2];
-		}
-		else
-		{
-			list[n++] = indexes[i - 2];
-			list[n++] = indexes[i - 1];
-		}
-		list[n++] = indexes[i];
-	}
-	VKR_DrawIndexed( list, n, qfalse );
-}
-
-void VKR_DrawFan( int numVertexes )
-{
-	uint32_t *list;
-	int i, n = 0;
-
-	if ( numVertexes < 3 || !( list = VKR_ScratchIndexes( ( numVertexes - 2 ) * 3 ) ) )
-		return;
-	for ( i = 2; i < numVertexes; i++ )
-	{
-		list[n++] = 0;
-		list[n++] = (uint32_t)( i - 1 );
-		list[n++] = (uint32_t)i;
-	}
-	VKR_DrawIndexed( list, n, qfalse );
-}
-
-void VKR_DrawLines( int numIndexes, const glIndex_t *indexes )
-{
-	uint32_t *list;
-	int i;
-
-	if ( indexes )
-	{
-		VKR_DrawIndexed( indexes, numIndexes, qtrue );
-		return;
-	}
-	if ( !( list = VKR_ScratchIndexes( numIndexes ) ) )
-		return;
-	for ( i = 0; i < numIndexes; i++ )
-		list[i] = (uint32_t)i;
-	VKR_DrawIndexed( list, numIndexes, qtrue );
-}
-
-void VKR_DrawTriangleEdges( int numIndexes, const glIndex_t *indexes )
-{
-	uint32_t *list;
-	int i, n = 0;
-
-	if ( numIndexes < 3 || !( list = VKR_ScratchIndexes( numIndexes / 3 * 6 ) ) )
-		return;
-	for ( i = 0; i + 2 < numIndexes; i += 3 )
-	{
-		list[n++] = indexes[i];     list[n++] = indexes[i + 1];
-		list[n++] = indexes[i + 1]; list[n++] = indexes[i + 2];
-		list[n++] = indexes[i + 2]; list[n++] = indexes[i];
-	}
-	VKR_DrawIndexed( list, n, qtrue );
-}
-
-void VKR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a )
+static void VKR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a )
 {
 	VkClearAttachment att[2];
 	VkClearRect rect;
 	uint32_t n = 0;
 
-	if ( !VKR_Ready() )
-		return;
-	/* the render pass cleared to black and far depth as it began: with
-	 * nothing drawn since, a clear to the same over all of it is done */
-	VKR_ToVulkanRect( vkr.scissor, &rect.rect );
-	if ( !vkr.drawn && rect.rect.offset.x == 0 && rect.rect.offset.y == 0 &&
-		(int)rect.rect.extent.width == vkr.width && (int)rect.rect.extent.height == vkr.height )
-	{
-		depth = qfalse;
-		if ( r == 0.0f && g == 0.0f && b == 0.0f && a == 1.0f )
-			color = qfalse;
-	}
 	memset( att, 0, sizeof( att ) );
 	if ( color )
 	{
@@ -2341,13 +1499,10 @@ void VKR_Clear( qboolean color, qboolean depth, float r, float g, float b, float
 		att[n].clearValue.depthStencil.depth = 1.0f;
 		n++;
 	}
-	if ( !n )
-		return;
 	/* glClear clears what the scissor lets through */
+	VKR_ToVulkanRect( hwr.scissor, &rect.rect );
 	rect.baseArrayLayer = 0;
 	rect.layerCount     = 1;
-	if ( !rect.rect.extent.width || !rect.rect.extent.height )
-		return;
 	vkCmdClearAttachments( vkr.slot->cmd, n, att, 1, &rect );
 }
 
@@ -2374,23 +1529,23 @@ void VKR_SetCacheDir( const char *dir )
 
 static qboolean VKR_AllocSamplerSets( void )
 {
-	VkDescriptorSetLayout layouts[VKR_SAMPLERS];
+	VkDescriptorSetLayout layouts[HWR_SAMPLERS];
 	VkDescriptorSetAllocateInfo alloc;
-	VkDescriptorImageInfo desc[VKR_SAMPLERS];
-	VkWriteDescriptorSet writes[VKR_SAMPLERS];
+	VkDescriptorImageInfo desc[HWR_SAMPLERS];
+	VkWriteDescriptorSet writes[HWR_SAMPLERS];
 	int i;
 
-	for ( i = 0; i < VKR_SAMPLERS; i++ )
+	for ( i = 0; i < HWR_SAMPLERS; i++ )
 		layouts[i] = vkr.samplerLayout;
 	memset( &alloc, 0, sizeof( alloc ) );
 	alloc.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 	alloc.descriptorPool     = vkr.descPool;
-	alloc.descriptorSetCount = VKR_SAMPLERS;
+	alloc.descriptorSetCount = HWR_SAMPLERS;
 	alloc.pSetLayouts        = layouts;
 	if ( vkAllocateDescriptorSets( vkr.device, &alloc, vkr.samplerSets ) != VK_SUCCESS )
 		return qfalse;
 	memset( writes, 0, sizeof( writes ) );
-	for ( i = 0; i < VKR_SAMPLERS; i++ )
+	for ( i = 0; i < HWR_SAMPLERS; i++ )
 	{
 		desc[i].sampler     = vkr.samplers[i];
 		desc[i].imageView   = VK_NULL_HANDLE;
@@ -2401,7 +1556,7 @@ static qboolean VKR_AllocSamplerSets( void )
 		writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER;
 		writes[i].pImageInfo      = &desc[i];
 	}
-	vkUpdateDescriptorSets( vkr.device, VKR_SAMPLERS, writes, 0, NULL );
+	vkUpdateDescriptorSets( vkr.device, HWR_SAMPLERS, writes, 0, NULL );
 	return qtrue;
 }
 
@@ -2409,7 +1564,7 @@ static qboolean VKR_MakeSamplers( void )
 {
 	/* GL_NEAREST .. GL_LINEAR_MIPMAP_LINEAR as minifying filters, the
 	 * magnifying one from GL_TextureMode's table, then plain linear */
-	static const struct { VkFilter min, mag; VkSamplerMipmapMode mip; qboolean mips; } modes[VKR_FILTERS] = {
+	static const struct { VkFilter min, mag; VkSamplerMipmapMode mip; qboolean mips; } modes[HWR_FILTERS] = {
 		{ VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, qfalse },
 		{ VK_FILTER_LINEAR,  VK_FILTER_LINEAR,  VK_SAMPLER_MIPMAP_MODE_NEAREST, qfalse },
 		{ VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, qtrue  },
@@ -2422,7 +1577,7 @@ static qboolean VKR_MakeSamplers( void )
 	int i, clamp;
 
 	for ( clamp = 0; clamp < 2; clamp++ )
-		for ( i = 0; i < VKR_FILTERS; i++ )
+		for ( i = 0; i < HWR_FILTERS; i++ )
 		{
 			VkSamplerAddressMode mode = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
 				: VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -2436,7 +1591,7 @@ static qboolean VKR_MakeSamplers( void )
 			info.addressModeV = mode;
 			info.addressModeW = mode;
 			info.maxLod       = modes[i].mips ? VK_LOD_CLAMP_NONE : 0.25f;
-			if ( vkCreateSampler( vkr.device, &info, NULL, &vkr.samplers[clamp * VKR_FILTERS + i] ) != VK_SUCCESS )
+			if ( vkCreateSampler( vkr.device, &info, NULL, &vkr.samplers[clamp * HWR_FILTERS + i] ) != VK_SUCCESS )
 				return qfalse;
 		}
 	return qtrue;
@@ -2605,13 +1760,13 @@ static qboolean VKR_MakeLayouts( void )
 
 	/* every image a set, those remade while in use a second one */
 	sizes[0].type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-	sizes[0].descriptorCount = VKR_MAX_IMAGES + VKR_MAX_DEFERRED;
+	sizes[0].descriptorCount = HWR_MAX_IMAGES + VKR_MAX_DEFERRED;
 	sizes[1].type            = VK_DESCRIPTOR_TYPE_SAMPLER;
-	sizes[1].descriptorCount = VKR_SAMPLERS;
+	sizes[1].descriptorCount = HWR_SAMPLERS;
 	memset( &pool, 0, sizeof( pool ) );
 	pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 	pool.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-	pool.maxSets       = VKR_MAX_IMAGES + VKR_MAX_DEFERRED + VKR_SAMPLERS;
+	pool.maxSets       = HWR_MAX_IMAGES + VKR_MAX_DEFERRED + HWR_SAMPLERS;
 	pool.poolSizeCount = 2;
 	pool.pPoolSizes    = sizes;
 	if ( vkCreateDescriptorPool( vkr.device, &pool, NULL, &vkr.descPool ) != VK_SUCCESS )
@@ -2693,7 +1848,7 @@ static void VKR_Destroy( void )
 	if ( vkr.stagingMemory )
 		vkUnmapMemory( vkr.device, vkr.stagingMemory );
 	VKR_DestroyBuffer( &vkr.staging, &vkr.stagingMemory );
-	for ( i = 0; i < VKR_SAMPLERS; i++ )
+	for ( i = 0; i < HWR_SAMPLERS; i++ )
 		if ( vkr.samplers[i] )
 			vkDestroySampler( vkr.device, vkr.samplers[i], NULL );
 	if ( vkr.descPool )
@@ -2723,22 +1878,54 @@ static void VKR_Destroy( void )
 
 		Q_strncpyz( cacheDir, vkr.cacheDir, sizeof( cacheDir ) );
 		memset( &vkr, 0, sizeof( vkr ) );
-		tess.xyz = tess.xyzStorage;
 		vkr.vi = vi;
 		Q_strncpyz( vkr.cacheDir, cacheDir, sizeof( vkr.cacheDir ) );
 	}
 }
 
-qboolean VKR_Init( int width, int height )
+static void VKR_Shutdown( void )
+{
+	if ( !vkr.device )
+		return;
+	VKR_DiscardFrame();
+	VKR_FlushUploads();
+	VKR_Destroy();
+}
+
+static void VKR_Precreate( uint32_t key )
+{
+	VKR_Pipeline( key );
+}
+
+static const hwr_backend_t vkr_backend = {
+	"Vulkan",
+	VKR_BeginFrame,
+	VKR_Present,
+	VKR_DiscardFrame,
+	VKR_Draw,
+	VKR_Clear,
+	VKR_UploadImage,
+	VKR_UpdateImage,
+	VKR_DestroyImages,
+	VKR_CreateWorldVbo,
+	VKR_DestroyWorldVbo,
+	VKR_HaveWorldVbo,
+	VKR_Precreate,
+	VKR_SavePipelineCache,
+	VKR_Shutdown,
+	NULL
+};
+
+const hwr_backend_t *VKR_Init( int width, int height )
 {
 	VkPhysicalDeviceProperties props;
 
-	if ( vkr_active && vkr.device )
-		return qtrue;
+	if ( vkr.device )
+		return &vkr_backend;
 	if ( !vkr.vi )
 	{
 		ri.Printf( PRINT_WARNING, "Vulkan: the frontend gave no Vulkan interface\n" );
-		return qfalse;
+		return NULL;
 	}
 
 	vulkan_symbol_wrapper_init( vkr.vi->get_instance_proc_addr );
@@ -2746,7 +1933,7 @@ qboolean VKR_Init( int width, int height )
 		!vulkan_symbol_wrapper_load_core_device_symbols( vkr.vi->device ) )
 	{
 		ri.Printf( PRINT_WARNING, "Vulkan: loading the entry points failed\n" );
-		return qfalse;
+		return NULL;
 	}
 
 	vkr.device = vkr.vi->device;
@@ -2763,7 +1950,7 @@ qboolean VKR_Init( int width, int height )
 	{
 		ri.Printf( PRINT_WARNING, "Vulkan: creating the renderer's objects failed\n" );
 		VKR_Destroy();
-		return qfalse;
+		return NULL;
 	}
 	VKR_LoadPipelineCache();
 
@@ -2775,41 +1962,18 @@ qboolean VKR_Init( int width, int height )
 	glConfig.maxTextureSize = props.limits.maxImageDimension2D < 4096
 		? (int)props.limits.maxImageDimension2D : 4096;
 
-	vkr.tcScale[0] = vkr.tcScale[1] = 1.0f;
-	vkr.depthRange[1] = 1.0f;
-	vkr.viewport[2] = vkr.scissor[2] = width;
-	vkr.viewport[3] = vkr.scissor[3] = height;
-	vkr.textureMode = 3;
-	vkr_active = qtrue;
-
-	VKR_PrecreateFixedPipelines();
 	ri.Printf( PRINT_ALL, "Vulkan renderer on %s\n", props.deviceName );
-	return qtrue;
+	return &vkr_backend;
 }
 
-void VKR_Shutdown( void )
-{
-	if ( !vkr_active )
-		return;
-	if ( vkr.device )
-	{
-		VKR_DiscardFrame();
-		VKR_FlushUploads();
-		VKR_SavePipelineCache();
-		VKR_Destroy();
-	}
-	vkr_active = qfalse;
-}
-
-/* The device goes; the renderer stays in Vulkan mode, drawing nothing,
- * until the restart that follows the new context's reset makes it again.
- * Its own teardown must not fall back on GL. */
+/* The device goes; the renderer stays in this mode, drawing nothing, until
+ * the restart that follows the new context's reset makes it again. Its own
+ * teardown must not fall back on GL. */
 void VKR_ContextDestroyed( void )
 {
 	if ( vkr.device )
 	{
-		VKR_DiscardFrame();
-		VKR_SavePipelineCache();
+		HWR_Lost();
 		VKR_Destroy();
 	}
 	vkr.vi = NULL;

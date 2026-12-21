@@ -1907,8 +1907,8 @@ void R_BuildWorldVbo( void ) {
 	if ( !numVerts ) {
 		return;
 	}
-#ifdef HAVE_VULKAN
-	if ( !vkr_active )
+#ifdef HAVE_HWR
+	if ( !hwr_active )
 #endif
 	if ( !qglGenBuffers || !qglBindBuffer || !qglBufferData || !qglDeleteBuffers ) {
 		return;
@@ -1966,9 +1966,9 @@ void R_BuildWorldVbo( void ) {
 		}
 	}
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		if ( VKR_CreateWorldVbo( verts, numVerts * (int)sizeof( *verts ) ) )
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		if ( HWR_CreateWorldVbo( verts, numVerts * (int)sizeof( *verts ) ) )
 			tr.worldVbo = 1;
 	} else
 #endif
@@ -1989,9 +1989,9 @@ R_FreeWorldVbo
 */
 void R_FreeWorldVbo( void ) {
 	if ( tr.worldVbo ) {
-#ifdef HAVE_VULKAN
-		if ( vkr_active )
-			VKR_DestroyWorldVbo();
+#ifdef HAVE_HWR
+		if ( hwr_active )
+			HWR_DestroyWorldVbo();
 		else
 #endif
 		qglDeleteBuffers( 1, &tr.worldVbo );

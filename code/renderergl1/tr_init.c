@@ -184,14 +184,14 @@ static void InitOpenGL( void )
 	//		- r_gamma
 	//
 	
-#ifdef HAVE_VULKAN
-	/* the frontend gave a Vulkan context, not a GL one */
-	if ( VKR_HaveInterface() )
+#ifdef HAVE_HWR
+	/* the frontend gave a Vulkan, Direct3D or deko3d context, not a GL one */
+	if ( HWR_HaveInterface() )
 	{
 		if ( glConfig.vidWidth == 0 )
 			GLimp_Init( qfalse );
-		if ( !vkr_active && !VKR_Init( glConfig.vidWidth, glConfig.vidHeight ) )
-			ri.Error( ERR_FATAL, "Vulkan renderer: initialisation failed" );
+		if ( ( !hwr_active || !hwr_backend ) && !HWR_Init( glConfig.vidWidth, glConfig.vidHeight ) )
+			ri.Error( ERR_FATAL, "renderer: initialising the frontend's context failed" );
 		GL_SetDefaultState();
 		return;
 	}
@@ -666,13 +666,13 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 */
 void GL_SetDefaultState( void )
 {
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		GL_TextureMode( r_textureMode->string );
 		glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
-		VKR_SetState( glState.glStateBits );
+		HWR_SetState( glState.glStateBits );
 		glState.faceCulling = CT_TWO_SIDED;
-		VKR_SetCull( VKR_CULL_NONE );
+		HWR_SetCull( HWR_CULL_NONE );
 		return;
 	}
 #endif
@@ -1094,8 +1094,8 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 	// shut down platform specific OpenGL stuff
 	if ( destroyWindow ) {
-#ifdef HAVE_VULKAN
-		VKR_Shutdown();
+#ifdef HAVE_HWR
+		HWR_Shutdown();
 #endif
 		GLimp_Shutdown();
 
@@ -1122,9 +1122,9 @@ void RE_EndRegistration( void ) {
 	if (!ri.Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 	/* the pipelines the map's shaders brought, for next time */
-	VKR_SavePipelineCache();
+	HWR_SavePipelineCache();
 #endif
 }
 

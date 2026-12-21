@@ -40,16 +40,16 @@ without compiled vertex arrays.
 ==================
 */
 static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_DrawElements( numIndexes, indexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_DrawElements( numIndexes, indexes );
 		return;
 	}
 #endif
 	qglDrawElements(GL_TRIANGLES, numIndexes, GL_UNSIGNED_INT, indexes);
 }
 
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 static const byte vkr_white[4] = { 255, 255, 255, 255 };
 #endif
 
@@ -57,7 +57,7 @@ static const byte vkr_white[4] = { 255, 255, 255, 255 };
 ==================
 RB_StreamStageVars
 
-With the Vulkan backend, the next pass's colours and texture coordinates
+With a non-GL backend, the next pass's colours and texture coordinates
 (bundle 0) are computed straight into the memory the GPU draws them from;
 otherwise, or with no room there, into tess's own storage. Every pass
 that computes them starts here.
@@ -67,10 +67,10 @@ static void RB_StreamStageVars( qboolean colors, qboolean texcoords ) {
 	tess.svars.colors = tess.svarsStorage.colors;
 	tess.svars.texcoords[0] = tess.svarsStorage.texcoords[0];
 	tess.svars.texcoords[1] = tess.svarsStorage.texcoords[1];
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		color4ub_t *c = colors ? (color4ub_t *)VKR_StreamColors( tess.numVertexes ) : NULL;
-		vec2_t *st = texcoords ? (vec2_t *)VKR_StreamTexCoords( tess.numVertexes ) : NULL;
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		color4ub_t *c = colors ? (color4ub_t *)HWR_StreamColors( tess.numVertexes ) : NULL;
+		vec2_t *st = texcoords ? (vec2_t *)HWR_StreamTexCoords( tess.numVertexes ) : NULL;
 
 		if ( c )
 			tess.svars.colors = c;
@@ -136,14 +136,14 @@ Draws triangle outlines for debugging
 */
 static void DrawTris (shaderCommands_t *input) {
 	GL_Bind( tr.whiteImage );
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
 		RB_SetDepthRange( 0, 0 );
-		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
-		VKR_ArrayColorConst( vkr_white, input->numVertexes );
-		VKR_ArrayTexCoordConst( input->numVertexes );
-		VKR_DrawTriangleEdges( input->numIndexes, input->indexes );
+		HWR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+		HWR_ArrayColorConst( vkr_white, input->numVertexes );
+		HWR_ArrayTexCoordConst( input->numVertexes );
+		HWR_DrawTriangleEdges( input->numIndexes, input->indexes );
 		RB_SetDepthRange( 0, 1 );
 		return;
 	}
@@ -180,8 +180,8 @@ static void DrawNormals (shaderCommands_t *input) {
 	vec3_t	temp;
 
 	GL_Bind( tr.whiteImage );
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		vec3_t lines[64][2];
 		int    n = 0;
 
@@ -192,10 +192,10 @@ static void DrawNormals (shaderCommands_t *input) {
 			VectorMA(input->xyz[i], 2, input->normal[i], temp);
 			VectorCopy(temp, lines[n][1]);
 			if (++n == 64 || i == input->numVertexes - 1) {
-				VKR_ArrayXyz( lines[0][0], 12, n * 2 );
-				VKR_ArrayColorConst( vkr_white, n * 2 );
-				VKR_ArrayTexCoordConst( n * 2 );
-				VKR_DrawLines( n * 2, NULL );
+				HWR_ArrayXyz( lines[0][0], 12, n * 2 );
+				HWR_ArrayColorConst( vkr_white, n * 2 );
+				HWR_ArrayTexCoordConst( n * 2 );
+				HWR_DrawLines( n * 2, NULL );
 				n = 0;
 			}
 		}
@@ -245,12 +245,12 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numVertexes = 0;
 	tess.xyz = tess.xyzStorage;
 	tess.indexes = tess.indexStorage;
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		/* the surfaces write their vertexes and indexes where the GPU
 		 * reads them */
-		vec4_t *xyz = (vec4_t *)VKR_ReserveXyz();
-		glIndex_t *indexes = VKR_ReserveIndexes();
+		vec4_t *xyz = (vec4_t *)HWR_ReserveXyz();
+		glIndex_t *indexes = HWR_ReserveIndexes();
 
 		if ( xyz ) {
 			tess.xyz = xyz;
@@ -260,7 +260,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 			tess.indexes = indexes;
 			tess.indexes[SHADER_MAX_INDEXES-1] = 0;
 		}
-		VKR_NewBatch();
+		HWR_NewBatch();
 	}
 #endif
 	tess.shader = state;
@@ -302,12 +302,12 @@ static void DrawMultitextured( shaderCommands_t *input, int stage ) {
 
 	// this is an ugly hack to work around a GeForce driver
 	// bug with multitexture and clip planes
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
 		R_BindAnimatedImage( &pStage->bundle[0] );
 		R_DrawElements( input->numIndexes, input->indexes );
-		VKR_ArrayTexCoords( input->svars.texcoords[1][0], 8, input->numVertexes );
+		HWR_ArrayTexCoords( input->svars.texcoords[1][0], 8, input->numVertexes );
 		R_BindAnimatedImage( &pStage->bundle[1] );
 		R_DrawElements( input->numIndexes, input->indexes );
 		return;
@@ -391,11 +391,11 @@ static void ProjectDlightTexture_scalar( void ) {
 		}
 		texCoordsArray = texCoordsStorage;
 		colorArray = colorStorage;
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 		/* computed where the GPU reads them, as RB_StreamStageVars */
-		if ( vkr_active ) {
-			float (*st)[2] = (float (*)[2])VKR_StreamTexCoords( tess.numVertexes );
-			byte (*c)[4] = (byte (*)[4])VKR_StreamColors( tess.numVertexes );
+		if ( hwr_active ) {
+			float (*st)[2] = (float (*)[2])HWR_StreamTexCoords( tess.numVertexes );
+			byte (*c)[4] = (byte (*)[4])HWR_StreamColors( tess.numVertexes );
 
 			if ( st && c ) {
 				texCoordsArray = st;
@@ -491,10 +491,10 @@ static void ProjectDlightTexture_scalar( void ) {
 		// build a list of triangles that need light
 		numIndexes = 0;
 		hitIndexes = hitStorage;
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 		/* straight into the memory the GPU reads it from */
-		if ( vkr_active ) {
-			glIndex_t *room = VKR_ScratchIndexes( tess.numIndexes );
+		if ( hwr_active ) {
+			glIndex_t *room = HWR_ScratchIndexes( tess.numIndexes );
 
 			if ( room )
 				hitIndexes = room;
@@ -519,11 +519,11 @@ static void ProjectDlightTexture_scalar( void ) {
 			continue;
 		}
 		
-#ifdef HAVE_VULKAN
-		if ( vkr_active ) {
-			VKR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
-			VKR_ArrayColors( colorArray[0], tess.numVertexes );
-			VKR_ArrayTexCoords( texCoordsArray[0], 8, tess.numVertexes );
+#ifdef HAVE_HWR
+		if ( hwr_active ) {
+			HWR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
+			HWR_ArrayColors( colorArray[0], tess.numVertexes );
+			HWR_ArrayTexCoords( texCoordsArray[0], 8, tess.numVertexes );
 		} else
 #endif
 		{
@@ -565,8 +565,8 @@ static void RB_FogPass( void ) {
 	fog_t		*fog;
 	int			i;
 
-#ifdef HAVE_VULKAN
-	if ( !vkr_active )
+#ifdef HAVE_HWR
+	if ( !hwr_active )
 #endif
 	{
 	qglEnableClientState( GL_COLOR_ARRAY );
@@ -590,11 +590,11 @@ static void RB_FogPass( void ) {
 		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 	}
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
-		VKR_ArrayColors( tess.svars.colors[0], tess.numVertexes );
-		VKR_ArrayTexCoords( tess.svars.texcoords[0][0], 8, tess.numVertexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
+		HWR_ArrayColors( tess.svars.colors[0], tess.numVertexes );
+		HWR_ArrayTexCoords( tess.svars.texcoords[0][0], 8, tess.numVertexes );
 	} else
 #endif
 	{
@@ -944,9 +944,9 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		ComputeColors( pStage );
 		ComputeTexCoords( pStage );
 
-#ifdef HAVE_VULKAN
-		if ( vkr_active )
-			VKR_ArrayColors( input->svars.colors[0], input->numVertexes );
+#ifdef HAVE_HWR
+		if ( hwr_active )
+			HWR_ArrayColors( input->svars.colors[0], input->numVertexes );
 		else
 #endif
 		{
@@ -963,9 +963,9 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		}
 		else
 		{
-#ifdef HAVE_VULKAN
-			if ( vkr_active )
-				VKR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
+#ifdef HAVE_HWR
+			if ( hwr_active )
+				HWR_ArrayTexCoords( input->svars.texcoords[0][0], 8, input->numVertexes );
 			else
 #endif
 				qglTexCoordPointer(2, GL_FLOAT, 0, input->svars.texcoords[0]);
@@ -1017,10 +1017,10 @@ void RB_StageIteratorGeneric( void )
 	//
 	GL_Cull( shader->cullType );
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
-		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
+		HWR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
 	} else
 #endif
 	{
@@ -1075,9 +1075,9 @@ void RB_StageIteratorGeneric( void )
 	//
 	// reset polygon offset
 	//
-#ifdef HAVE_VULKAN
-	if ( vkr_active )
-		VKR_SetPolygonOffset( qfalse, 0, 0 );
+#ifdef HAVE_HWR
+	if ( hwr_active )
+		HWR_SetPolygonOffset( qfalse, 0, 0 );
 	else
 #endif
 	if ( shader->polygonOffset )
@@ -1122,11 +1122,11 @@ void RB_StageIteratorVertexLitTexture( void )
 	//
 	// set arrays and lock
 	//
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_ArrayColors( tess.svars.colors[0], input->numVertexes );
-		VKR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
-		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayColors( tess.svars.colors[0], input->numVertexes );
+		HWR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
+		HWR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
 	} else
 #endif
 	{
@@ -1202,14 +1202,14 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	// set color, pointers, and lock
 	//
 	GL_State( GLS_DEFAULT );
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
-		VKR_ArrayColors( tess.constantColor255[0], input->numVertexes );
-		VKR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayXyz( input->xyz[0], 16, input->numVertexes );
+		HWR_ArrayColors( tess.constantColor255[0], input->numVertexes );
+		HWR_ArrayTexCoords( tess.texCoords[0][0], 16, input->numVertexes );
 		R_BindAnimatedImage( &tess.xstages[0]->bundle[0] );
 		R_DrawElements( input->numIndexes, input->indexes );
-		VKR_ArrayTexCoords( tess.texCoords[0][1], 16, input->numVertexes );
+		HWR_ArrayTexCoords( tess.texCoords[0][1], 16, input->numVertexes );
 		R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
 		R_DrawElements( input->numIndexes, input->indexes );
 		if ( tess.dlightBits && tess.shader->sort <= SS_OPAQUE ) {
@@ -1352,11 +1352,11 @@ void RB_EndSurface( void ) {
 	// clear shader so we can tell we don't have any unclosed surfaces
 	tess.numIndexes = 0;
 
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 	/* What the batch did not use of its room in the frame's memory went
 	 * back when it was drawn: a surface added to it without a new
 	 * RB_BeginSurface, as 2D drawing does, goes to tess's own storage. */
-	if ( vkr_active && ( tess.xyz != tess.xyzStorage || tess.indexes != tess.indexStorage ) ) {
+	if ( hwr_active && ( tess.xyz != tess.xyzStorage || tess.indexes != tess.indexStorage ) ) {
 		tess.xyz = tess.xyzStorage;
 		tess.indexes = tess.indexStorage;
 		tess.numVertexes = 0;
@@ -1404,15 +1404,15 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 	}
 }
 
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 /* As below, from the world VBO in device memory: nothing is copied. */
 static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
-	VKR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP ? (int)offsetof( worldVert_t, lightmap )
+	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP ? (int)offsetof( worldVert_t, lightmap )
 		: (int)offsetof( worldVert_t, st ), constColor );
 	if ( bundle->numTexMods )
-		VKR_SetTexCoordScale( bundle->texMods[0].scale[0], bundle->texMods[0].scale[1] );
+		HWR_SetTexCoordScale( bundle->texMods[0].scale[0], bundle->texMods[0].scale[1] );
 	else
-		VKR_SetTexCoordScale( 1, 1 );
+		HWR_SetTexCoordScale( 1, 1 );
 	R_BindAnimatedImage( (textureBundle_t *)bundle );
 }
 
@@ -1429,7 +1429,7 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 		RB_VkVboBundle( &tess.xstages[0]->bundle[1], vkr_white );
 		R_DrawElements( tess.numIndexes, tess.indexes );
 	} else {
-		VKR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
+		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
 
 		for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ ) {
 			shaderStage_t *pStage = tess.xstages[stage];
@@ -1449,9 +1449,9 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 			}
 		}
 
-		VKR_SetPolygonOffset( qfalse, 0, 0 );
+		HWR_SetPolygonOffset( qfalse, 0, 0 );
 	}
-	VKR_SetTexCoordScale( 1, 1 );
+	HWR_SetTexCoordScale( 1, 1 );
 }
 #endif
 
@@ -1459,8 +1459,8 @@ void RB_StageIteratorStaticVbo( void ) {
 	shader_t *shader = tess.shader;
 	int stage;
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		RB_VkStageIteratorStaticVbo();
 		return;
 	}

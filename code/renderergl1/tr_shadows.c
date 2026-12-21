@@ -145,10 +145,10 @@ void RB_ShadowFinish( void ) {
 	if ( glConfig.stencilBits < 4 ) {
 		return;
 	}
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 	/* nothing writes stencil in this renderer, so nothing is darkened:
-	 * the Vulkan path draws without a stencil buffer */
-	if ( vkr_active ) {
+	 * the non-GL backends draw without a stencil buffer */
+	if ( hwr_active ) {
 		return;
 	}
 #endif

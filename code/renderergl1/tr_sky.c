@@ -366,17 +366,17 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 	int s, t;
 
 	GL_Bind( image );
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		/* the whole grid once; the strips index into it */
 		byte color[4];
 		const int numPoints = ( SKY_SUBDIVISIONS + 1 ) * ( SKY_SUBDIVISIONS + 1 );
 
 		color[0] = color[1] = color[2] = (byte)( tr.identityLight * 255 );
 		color[3] = 255;
-		VKR_ArrayXyz( s_skyPoints[0][0], 12, numPoints );
-		VKR_ArrayColorConst( color, numPoints );
-		VKR_ArrayTexCoords( s_skyTexCoords[0][0], 8, numPoints );
+		HWR_ArrayXyz( s_skyPoints[0][0], 12, numPoints );
+		HWR_ArrayColorConst( color, numPoints );
+		HWR_ArrayTexCoords( s_skyTexCoords[0][0], 8, numPoints );
 		for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
 		{
 			glIndex_t strip[(SKY_SUBDIVISIONS+1)*2];
@@ -386,7 +386,7 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 				strip[numindices++] = t * (SKY_SUBDIVISIONS+1) + s;
 				strip[numindices++] = (t+1) * (SKY_SUBDIVISIONS+1) + s;
 			}
-			VKR_DrawStrip( numindices, strip );
+			HWR_DrawStrip( numindices, strip );
 		}
 		return;
 	}
@@ -733,10 +733,10 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 		return;
 	}
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
-		VKR_SetModelview( backEnd.viewParms.world.modelMatrix );
-		VKR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_SetModelview( backEnd.viewParms.world.modelMatrix );
+		HWR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
 	} else
 #endif
 	{
@@ -800,16 +800,16 @@ void RB_StageIteratorSky( void ) {
 
 	// draw the outer skybox
 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
-#ifdef HAVE_VULKAN
-		if ( vkr_active ) {
+#ifdef HAVE_HWR
+		if ( hwr_active ) {
 			float saved[16];
 
-			VKR_GetModelview( saved );
+			HWR_GetModelview( saved );
 			GL_State( 0 );
 			GL_Cull( CT_FRONT_SIDED );
-			VKR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
+			HWR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
 			DrawSkyBox( tess.shader );
-			VKR_SetModelview( saved );
+			HWR_SetModelview( saved );
 		} else
 #endif
 		{

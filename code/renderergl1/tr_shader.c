@@ -2500,11 +2500,11 @@ static shader_t *FinishShader( void ) {
 
 	shader.staticVbo = R_ShaderStaticVbo();
 
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
 	{
 		shader_t *permanent = GeneratePermanentShader();
 
-		VKR_PrecreatePipelines( permanent );
+		HWR_PrecreatePipelines( permanent );
 		return permanent;
 	}
 #else

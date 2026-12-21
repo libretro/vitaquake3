@@ -29,19 +29,27 @@
 #ifndef RENDERER_GL2
 #include "glsm.h"
 #endif
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
+#define HAVE_HWR
+#endif
+#ifdef HAVE_HWR
+/* renderergl1's other backends (tr_hwr.c and one file per API) */
+qboolean HWR_Present( void );
+
+/* The frontend gave a context other than OpenGL's: renderergl1 draws with
+ * that API. */
+static bool hwr_context = false;
+static struct retro_hw_render_callback hwr_hw_render;
+#endif
 #ifdef HAVE_VULKAN
 #include <libretro_vulkan.h>
 
-/* the Vulkan backend of renderergl1 (tr_vk.c) */
-extern qboolean vkr_active;
 void VKR_SetInterface( const struct retro_hw_render_interface_vulkan *iface );
 void VKR_ContextDestroyed( void );
 void VKR_SetCacheDir( const char *dir );
-qboolean VKR_Present( void );
-
-/* The frontend gave a Vulkan context: renderergl1 draws with Vulkan. */
-static bool vk_context = false;
-static struct retro_hw_render_callback vk_hw_render;
+#endif
+#ifdef HAVE_HWR
+void HWR_EndRun( void );
 #endif
 
 #define SAMPLE_RATE_DEFAULT	48000
@@ -610,65 +618,116 @@ static void vk_context_destroy(void)
 	context_needs_reinit = true;
 }
 
-/* The Renderer core option: 0 Auto, 1 OpenGL, 2 Vulkan. */
-static int renderer_option(void)
+#endif /* HAVE_VULKAN */
+
+
+
+
+#ifdef HAVE_HWR
+/* The Renderer core option: the context it names, RETRO_HW_CONTEXT_OPENGL
+ * for OpenGL, RETRO_HW_CONTEXT_NONE for Auto. */
+static enum retro_hw_context_type renderer_option(void)
 {
 	struct retro_variable var;
 
 	var.key   = "vitaquakeiii_renderer";
 	var.value = NULL;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
-		return 0;
+		return RETRO_HW_CONTEXT_NONE;
 	if (!strcmp(var.value, "opengl"))
-		return 1;
+		return RETRO_HW_CONTEXT_OPENGL;
+#ifdef HAVE_VULKAN
 	if (!strcmp(var.value, "vulkan"))
-		return 2;
-	return 0;
+		return RETRO_HW_CONTEXT_VULKAN;
+#endif
+	return RETRO_HW_CONTEXT_NONE;
 }
 
-/* Vulkan when the core option asks for it, or on Auto when the frontend
- * draws with Vulkan itself; OpenGL otherwise, or if the frontend refuses.
- * The frontend's answer counts even when the call returns false: RetroArch
- * with driver switching off names its driver and returns false, meaning it
- * will not switch - and the context to ask for is that driver's. */
-static bool initialize_vulkan(bool fallback)
+static const char *context_name(enum retro_hw_context_type type)
 {
-	int option = renderer_option();
+	switch (type)
+	{
+	case RETRO_HW_CONTEXT_VULKAN: return "Vulkan";
+	default:                      return "?";
+	}
+}
 
-	if (option == 1)
+/* Asks the frontend for one of the contexts a backend draws with. */
+static bool request_context(enum retro_hw_context_type type, bool quiet)
+{
+	memset(&hwr_hw_render, 0, sizeof(hwr_hw_render));
+	hwr_hw_render.context_type = type;
+	switch (type)
+	{
+#ifdef HAVE_VULKAN
+	case RETRO_HW_CONTEXT_VULKAN:
+		hwr_hw_render.version_major   = VK_API_VERSION_1_0;
+		hwr_hw_render.context_reset   = vk_context_reset;
+		hwr_hw_render.context_destroy = vk_context_destroy;
+		break;
+#endif
+	default:
 		return false;
-	if (option == 0 && !fallback)
+	}
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hwr_hw_render))
+	{
+		if (!quiet)
+			log_cb(RETRO_LOG_WARN, "vitaQuakeIII: the frontend refused a %s context; trying OpenGL.\n",
+				context_name(type));
+		return false;
+	}
+	log_cb(RETRO_LOG_INFO, "vitaQuakeIII: %s context requested\n", context_name(type));
+	hwr_context = true;
+	return true;
+}
+
+/* The contexts this build can draw with other than OpenGL */
+static const enum retro_hw_context_type hwr_contexts[] = {
+#ifdef HAVE_VULKAN
+	RETRO_HW_CONTEXT_VULKAN,
+#endif
+	RETRO_HW_CONTEXT_NONE
+};
+
+/* The context the core option names, or on Auto the one the frontend
+ * draws with itself; OpenGL otherwise, or if the frontend refuses. The
+ * frontend's answer counts even when the call returns false: RetroArch
+ * with driver switching off names its driver and returns false, meaning it
+ * will not switch - and the context to ask for is that driver's. With
+ * fallback, the frontend has refused OpenGL: on Auto each of the others is
+ * tried. */
+static bool initialize_hwr(bool fallback)
+{
+	enum retro_hw_context_type option = renderer_option();
+	unsigned i;
+
+	if (option == RETRO_HW_CONTEXT_OPENGL)
+		return false;
+	if (option != RETRO_HW_CONTEXT_NONE)
+		return request_context(option, fallback);
+	if (!fallback)
 	{
 		unsigned preferred = RETRO_HW_CONTEXT_NONE;
 
 		environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred);
-		if (preferred != RETRO_HW_CONTEXT_VULKAN)
-			return false;
-	}
-
-	memset(&vk_hw_render, 0, sizeof(vk_hw_render));
-	vk_hw_render.context_type    = RETRO_HW_CONTEXT_VULKAN;
-	vk_hw_render.version_major   = VK_API_VERSION_1_0;
-	vk_hw_render.context_reset   = vk_context_reset;
-	vk_hw_render.context_destroy = vk_context_destroy;
-	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &vk_hw_render))
-	{
-		if (!fallback)
-			log_cb(RETRO_LOG_WARN, "vitaQuakeIII: the frontend refused a Vulkan context; trying OpenGL.\n");
+		for (i = 0; hwr_contexts[i] != RETRO_HW_CONTEXT_NONE; i++)
+			if (preferred == (unsigned)hwr_contexts[i])
+				return request_context(hwr_contexts[i], false);
 		return false;
 	}
-	log_cb(RETRO_LOG_INFO, "vitaQuakeIII: Vulkan context requested\n");
-	vk_context = true;
-	return true;
+	for (i = 0; hwr_contexts[i] != RETRO_HW_CONTEXT_NONE; i++)
+		if (request_context(hwr_contexts[i], true))
+			return true;
+	return false;
 }
-#endif
+#endif /* HAVE_HWR */
 
 bool initialize_opengl(void)
 {
    glsm_ctx_params_t params = {0};
 
-#ifdef HAVE_VULKAN
-   if (initialize_vulkan(false))
+#ifdef HAVE_HWR
+   if (initialize_hwr(false))
       return true;
 #endif
 
@@ -681,12 +740,13 @@ bool initialize_opengl(void)
 
    if (!glsm_ctl(GLSM_CTL_STATE_CONTEXT_INIT, &params))
    {
-#ifdef HAVE_VULKAN
+#ifdef HAVE_HWR
       /* A frontend that would not say what it draws with and refuses GL:
-       * on Auto, Vulkan is the other way in. */
-      if (initialize_vulkan(true))
+       * on Auto, the other APIs are the way in. */
+      if (initialize_hwr(true))
       {
-         log_cb(RETRO_LOG_INFO, "vitaQuakeIII: the frontend refused OpenGL; using Vulkan.\n");
+         log_cb(RETRO_LOG_INFO, "vitaQuakeIII: the frontend refused OpenGL; using %s.\n",
+            context_name(hwr_hw_render.context_type));
          return true;
       }
 #endif
@@ -704,10 +764,10 @@ bool initialize_opengl(void)
 
 void destroy_opengl(void)
 {
-#ifdef HAVE_VULKAN
-   if (vk_context)
+#ifdef HAVE_HWR
+   if (hwr_context)
    {
-      vk_context = false;
+      hwr_context = false;
       return;
    }
 #endif
@@ -1754,6 +1814,10 @@ void retro_run(void)
 		/* Sys_Exit: the engine has shut itself down */
 		core_halted      = true;
 		core_initialized = false;
+#ifdef HAVE_HWR
+		if (hwr_context)
+			HWR_EndRun();
+#endif
 		return;
 	}
 	sys_exit_armed = true;
@@ -1770,8 +1834,8 @@ void retro_run(void)
 		GLimp_BindDefaultFramebuffer();
 	}
 #else
-#ifdef HAVE_VULKAN
-   if (!vk_context)
+#ifdef HAVE_HWR
+   if (!hwr_context)
 #endif
    {
    if (!libretro_shared_context)
@@ -1852,8 +1916,8 @@ void retro_run(void)
 	
 	Com_Frame();
 #ifndef RENDERER_GL2
-#ifdef HAVE_VULKAN
-   if (!vk_context)
+#ifdef HAVE_HWR
+   if (!hwr_context)
 #endif
    if (!libretro_shared_context)
       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
@@ -1862,6 +1926,10 @@ void retro_run(void)
 	audio_process();
 	audio_callback();
 	sys_exit_armed = false;
+#ifdef HAVE_HWR
+	if (hwr_context)
+		HWR_EndRun();
+#endif
 }
 
 /* sys_*.c */
@@ -2588,9 +2656,9 @@ void GLimp_Init( qboolean coreContext)
 	}else if (glConfig.vidWidth != cur_width){ // Changed resolution in game, restarting the game
 
 	}
-#ifdef HAVE_VULKAN
-	/* the renderer's Vulkan backend fills in the rest */
-	if (vk_context)
+#ifdef HAVE_HWR
+	/* the renderer's backend fills in the rest */
+	if (hwr_context)
 		return;
 #endif
 	qglEnableClientState(GL_VERTEX_ARRAY);
@@ -2615,10 +2683,10 @@ Responsible for doing a swapbuffers
 */
 void GLimp_EndFrame( void )
 {
-#ifdef HAVE_VULKAN
-   if (vk_context)
+#ifdef HAVE_HWR
+   if (hwr_context)
    {
-      video_cb(VKR_Present() ? RETRO_HW_FRAME_BUFFER_VALID : NULL, scr_width, scr_height, 0);
+      video_cb(HWR_Present() ? RETRO_HW_FRAME_BUFFER_VALID : NULL, scr_width, scr_height, 0);
       return;
    }
 #endif

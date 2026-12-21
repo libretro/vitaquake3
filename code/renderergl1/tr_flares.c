@@ -475,16 +475,16 @@ void RB_RenderFlares (void) {
 		return;		// none visible
 	}
 
-#ifdef HAVE_VULKAN
-	if ( vkr_active ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 		float modelview[16], projection[16];
 
-		VKR_SetClipPlane( NULL );
-		VKR_GetModelview( modelview );
-		VKR_GetProjection( projection );
-		VKR_SetModelview( identity );
-		VKR_SetOrtho( backEnd.viewParms.viewportX, backEnd.viewParms.viewportX + backEnd.viewParms.viewportWidth,
+		HWR_SetClipPlane( NULL );
+		HWR_GetModelview( modelview );
+		HWR_GetProjection( projection );
+		HWR_SetModelview( identity );
+		HWR_SetOrtho( backEnd.viewParms.viewportX, backEnd.viewParms.viewportX + backEnd.viewParms.viewportWidth,
 				  backEnd.viewParms.viewportY, backEnd.viewParms.viewportY + backEnd.viewParms.viewportHeight,
 				  -99999, 99999 );
 		for ( f = r_activeFlares ; f ; f = f->next ) {
@@ -494,8 +494,8 @@ void RB_RenderFlares (void) {
 				RB_RenderFlare( f );
 			}
 		}
-		VKR_SetProjection( projection );
-		VKR_SetModelview( modelview );
+		HWR_SetProjection( projection );
+		HWR_SetModelview( modelview );
 		return;
 	}
 #endif

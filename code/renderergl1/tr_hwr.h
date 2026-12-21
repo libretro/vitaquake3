@@ -1,0 +1,334 @@
+/*
+===========================================================================
+The non-GL backends of renderergl1: what they share.
+
+The renderer's front end and its shader stages stay as they are; where the
+OpenGL path calls qgl*, the other backends' path calls HWR_* instead,
+chosen at run time by hwr_active. This layer keeps the state GL would keep
+(matrices, clip plane, viewport, scissor, state bits, the bound image) and
+the frame's memory: two rings, one for vertexes and one for indexes, that
+tess and the stages write straight into. A backend (Vulkan, Direct3D 11,
+Direct3D 12, deko3d) turns that into its API's objects and draws.
+
+This file is part of Quake III Arena source code, under the GNU General
+Public License, version 2 or later.
+===========================================================================
+*/
+
+#ifndef TR_HWR_H
+#define TR_HWR_H
+
+#if defined( HAVE_VULKAN ) || defined( HAVE_D3D11 ) || defined( HAVE_D3D12 ) || defined( HAVE_DEKO3D )
+#define HAVE_HWR
+#endif
+
+#ifdef HAVE_HWR
+
+/* A backend other than OpenGL draws. Set by HWR_Init, cleared by
+ * HWR_Shutdown. */
+extern qboolean hwr_active;
+
+/* Face culling, from GL_Cull: which faces are thrown away. */
+#define HWR_CULL_NONE   0
+#define HWR_CULL_FRONT  1
+#define HWR_CULL_BACK   2
+
+/* Vertex layouts: what the three attribute streams (position, colour,
+ * texture coordinates) come from. */
+#define HWR_LAYOUT_STREAM      0    /* xyz 16, colour 4, st 8, from the ring */
+#define HWR_LAYOUT_WORLD       1    /* all from worldVert_t */
+#define HWR_LAYOUT_WORLD_CONST 2    /* worldVert_t, one colour from the ring */
+
+/* Where an attribute stream is read from */
+#define HWR_SRC_RING    0
+#define HWR_SRC_WORLD   1
+
+/* Pipeline key: everything a pipeline (or D3D11's state objects) depends on */
+#define HWR_KEY_BLEND_MASK     0x000000ffu
+#define HWR_KEY_DEPTHMASK      0x00000100u
+#define HWR_KEY_NODEPTHTEST    0x00000200u
+#define HWR_KEY_DEPTHEQUAL     0x00000400u
+#define HWR_KEY_ATEST_SHIFT    11
+#define HWR_KEY_CULL_SHIFT     13
+#define HWR_KEY_POLYOFFSET     0x00008000u
+#define HWR_KEY_LAYOUT_SHIFT   16
+#define HWR_KEY_LINES          0x00040000u
+
+#define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
+#define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
+#define HWR_KEY_LAYOUT( key )  ( (int)( ( (key) >> HWR_KEY_LAYOUT_SHIFT ) & 3 ) )
+
+/* Blend factors, one set for every API to map from */
+#define HWR_BLEND_ZERO                 0
+#define HWR_BLEND_ONE                  1
+#define HWR_BLEND_SRC_COLOR            2
+#define HWR_BLEND_ONE_MINUS_SRC_COLOR  3
+#define HWR_BLEND_DST_COLOR            4
+#define HWR_BLEND_ONE_MINUS_DST_COLOR  5
+#define HWR_BLEND_SRC_ALPHA            6
+#define HWR_BLEND_ONE_MINUS_SRC_ALPHA  7
+#define HWR_BLEND_DST_ALPHA            8
+#define HWR_BLEND_ONE_MINUS_DST_ALPHA  9
+#define HWR_BLEND_SRC_ALPHA_SATURATE   10
+
+/* GL_TextureMode's six filters, then linear without mips (images made
+ * without them); each also clamped: the backends' sampler table. */
+#define HWR_FILTERS            7
+#define HWR_SAMPLERS           ( HWR_FILTERS * 2 )
+
+/* What changed since a backend last applied it */
+#define HWR_DIRTY_VIEWPORT   1
+#define HWR_DIRTY_SCISSOR    2
+#define HWR_DIRTY_MVP        4
+#define HWR_DIRTY_TCSCALE    8
+#define HWR_DIRTY_BIAS       16
+#define HWR_DIRTY_ALL        31
+
+#define HWR_MAX_IMAGES       ( MAX_DRAWIMAGES + 1 )
+
+/* CPU-visible memory the frame's vertexes or indexes are written to.
+ * "mapped" is where the GPU reads them, or for a backend that cannot keep
+ * a buffer mapped while it draws (D3D11) memory of its own that it hands
+ * over from "flushed" on before each draw. */
+typedef struct
+{
+	byte           *mapped;
+	size_t          size;
+	size_t          used;
+	size_t          flushed;
+	qboolean        overflowed;
+} hwr_ring_t;
+
+/* Room in a ring written in place, for up to "room" things; what is not
+ * used goes back when the first draw (or VKR_ArrayXyz) says how many. */
+typedef struct
+{
+	const void     *ptr;
+	size_t          offset;
+	size_t          end;       /* the ring's head after reserving */
+	int             room;
+	qboolean        trimmed;
+} hwr_room_t;
+
+typedef struct
+{
+	/* GL-like state */
+	float           proj[16];
+	float           modelview[16];
+	qboolean        clipEnabled;
+	float           clipPlane[4];     /* in eye space */
+	int             viewport[4];      /* GL's, bottom-up */
+	int             scissor[4];
+	float           depthRange[2];
+	unsigned long   stateBits;
+	int             cull;
+	qboolean        polygonOffset;
+	float           offsetFactor, offsetUnits;
+	int             texnum;
+	float           tcScale[2];
+	int             textureMode;
+	unsigned        dirty;
+	qboolean        clamp[HWR_MAX_IMAGES];
+
+	/* the frame */
+	int             width, height;
+	qboolean        frameOpen;
+	qboolean        drawn;            /* drawn since the frame was cleared */
+	hwr_ring_t     *vring;            /* this frame's, set by BeginFrame */
+	hwr_ring_t     *iring;
+
+	/* this draw's attribute streams */
+	int             src[3];
+	size_t          offset[3];
+	int             layout;
+
+	/* in-place memory */
+	hwr_room_t      xyz;
+	hwr_room_t      tessIndexes;
+	hwr_room_t      scratchIndexes;
+	const void     *streamColors;
+	size_t          streamColorsOffset;
+	const void     *streamTexCoords;
+	size_t          streamTexCoordsOffset;
+
+	/* where indexes kept elsewhere went in this batch's ring, so that the
+	 * stages, fog and debug passes over them share one copy */
+	unsigned        batch;
+	unsigned        indexBatch;
+	int             indexCount;
+	size_t          indexOffset;
+} hwr_state_t;
+
+extern hwr_state_t hwr;
+
+/* What a backend does. Every call is made with hwr_active set and the
+ * backend's device present. */
+typedef struct
+{
+	const char *name;
+	/* Opens a frame: sets hwr.vring and hwr.iring, emptied, and
+	 * hwr.frameOpen; marks everything dirty. Leaves frameOpen clear when it
+	 * cannot. */
+	void     (*BeginFrame)( void );
+	/* Ends the frame and hands it to the frontend; qfalse with nothing to
+	 * hand over. */
+	qboolean (*Present)( void );
+	/* Drops a frame recorded and not handed over. */
+	void     (*DiscardFrame)( void );
+	/* Draws numIndexes indexes from hwr.iring at byte offset indexOffset,
+	 * with the state and streams in hwr. */
+	void     (*Draw)( size_t indexOffset, int numIndexes, qboolean lines );
+	/* Clears the scissor rectangle, as glClear does. */
+	void     (*Clear)( qboolean color, qboolean depth, float r, float g, float b, float a );
+	void     (*UploadImage)( int texnum, const byte *rgba, int width, int height,
+	                         qboolean mipmap, int components );
+	void     (*UpdateImage)( int texnum, const byte *rgba, int width, int height );
+	void     (*DestroyImages)( void );
+	qboolean (*CreateWorldVbo)( const void *data, int size );
+	void     (*DestroyWorldVbo)( void );
+	qboolean (*HaveWorldVbo)( void );
+	/* Makes the pipeline for a key now rather than when first drawn. */
+	void     (*Precreate)( uint32_t key );
+	void     (*SavePipelineCache)( void );
+	/* Flushes and releases everything; the backend is gone after. */
+	void     (*Shutdown)( void );
+	/* retro_run is returning: the frontend may use what it shares with the
+	 * core (D3D11's immediate context). NULL when nothing is shared. */
+	void     (*EndRun)( void );
+} hwr_backend_t;
+
+extern const hwr_backend_t *hwr_backend;
+
+/* ---- shared helpers for the backends ---- */
+
+/* The view's matrix in the API's clip space: correction * projection (with
+ * GL's user clip plane folded in as an oblique near plane) * modelview. */
+void     HWR_ComputeMvp( const float *correction, float *mvp );
+/* GL's bottom-up rectangle as a top-down one inside the frame, clipped. */
+void     HWR_TopDownRect( const int *gl, int *x, int *y, int *w, int *h );
+uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int layout, qboolean lines );
+int      HWR_BlendFactor( uint32_t key, qboolean src );
+/* Which of the HWR_SAMPLERS the image texnum is drawn with */
+int      HWR_Sampler( int texnum, qboolean mipmapped );
+/* Sets a ring's memory; used and the rest emptied. */
+void     HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size );
+/* The state a new device starts with */
+void     HWR_ResetState( int width, int height );
+
+/* ---- libretro side ---- */
+
+/* Ends the frame and hands it to the frontend. The caller then calls
+ * video_cb with RETRO_HW_FRAME_BUFFER_VALID; with no device (between a
+ * lost context and the next), nothing is handed over and qfalse returned,
+ * and the frontend shows the last frame again. */
+qboolean HWR_Present( void );
+/* Whether the frontend gave a context one of the backends draws with */
+qboolean HWR_HaveInterface( void );
+/* retro_run is returning */
+void     HWR_EndRun( void );
+
+/* ---- renderer life ---- */
+
+qboolean HWR_Init( int width, int height );
+void     HWR_Shutdown( void );
+/* The backend's device went with the frontend's context: forget it. The
+ * renderer stays in this mode, drawing nothing, until the restart. */
+void     HWR_Lost( void );
+void     HWR_SavePipelineCache( void );
+/* The pipelines a shader's stages, and the fog and dynamic light passes
+ * over it, can be drawn with: made when the shader is, not mid-game. */
+void     HWR_PrecreatePipelines( const shader_t *shader );
+
+/* ---- state, as GL keeps it ---- */
+
+void     HWR_SetProjection( const float *m );
+void     HWR_SetModelview( const float *m );
+void     HWR_GetModelview( float *m );
+void     HWR_GetProjection( float *m );
+void     HWR_TranslateModelview( float x, float y, float z );
+void     HWR_SetOrtho( float left, float right, float bottom, float top, float zNear, float zFar );
+/* GL's glClipPlane: the plane in the coordinates of the current modelview;
+ * NULL turns clipping off. */
+void     HWR_SetClipPlane( const double *plane );
+/* Viewport and scissor, in GL's bottom-up window coordinates. */
+void     HWR_SetViewport( int x, int y, int width, int height );
+void     HWR_SetScissor( int x, int y, int width, int height );
+void     HWR_SetDepthRange( float zNear, float zFar );
+void     HWR_SetState( unsigned long stateBits );
+void     HWR_SetCull( int cull );
+void     HWR_SetPolygonOffset( qboolean enable, float factor, float units );
+void     HWR_BindImage( int texnum );
+void     HWR_SetTexCoordScale( float s, float t );
+void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
+
+/* ---- vertex arrays ---- */
+
+void     HWR_ArrayXyz( const float *xyz, int stride, int count );
+/* Room in this frame's memory for a batch's vertexes, SHADER_MAX_VERTEXES
+ * of them at 16 bytes; given to HWR_ArrayXyz (stride 16), nothing is
+ * copied and the room the batch did not use goes back. */
+void    *HWR_ReserveXyz( void );
+/* The same for a batch's indexes, SHADER_MAX_INDEXES of them, and for a
+ * list drawn once (count of them); given to a draw, nothing is copied. */
+glIndex_t *HWR_ReserveIndexes( void );
+glIndex_t *HWR_ScratchIndexes( int count );
+/* Room in this frame's memory for count colours or texture coordinates to
+ * be computed into; given to HWR_ArrayColors or HWR_ArrayTexCoords (stride
+ * 8) after, nothing is copied. NULL when there is no room. */
+void    *HWR_StreamColors( int count );
+void    *HWR_StreamTexCoords( int count );
+void     HWR_ArrayColors( const byte *rgba, int count );
+void     HWR_ArrayColorConst( const byte *rgba, int count );
+void     HWR_ArrayTexCoords( const float *st, int stride, int count );
+void     HWR_ArrayTexCoordConst( int count );
+/* Attributes from the world VBO: texture coordinates at tcOffset into a
+ * worldVert_t, colours from it or, with constColor, that one colour. */
+void     HWR_ArrayWorld( int tcOffset, const byte *constColor );
+
+/* tess has new contents: what was copied of its indexes is stale */
+void     HWR_NewBatch( void );
+void     HWR_DrawElements( int numIndexes, const glIndex_t *indexes );
+void     HWR_DrawStrip( int numIndexes, const glIndex_t *indexes );
+void     HWR_DrawFan( int numVertexes );
+/* Lines: pairs of indexes, or with indexes NULL, of vertexes in order. */
+void     HWR_DrawLines( int numIndexes, const glIndex_t *indexes );
+/* The edges of triangles, as GL's polygon mode GL_LINE draws them. */
+void     HWR_DrawTriangleEdges( int numIndexes, const glIndex_t *indexes );
+
+/* ---- images ---- */
+
+/* (Re)defines texnum's image from 32-bit RGBA, components 1 (grey), 3
+ * (opaque) or 4, with a full mip chain when mipmap is set. */
+void     HWR_UploadImage( int texnum, const byte *rgba, int width, int height,
+                          qboolean mipmap, int components );
+/* Replaces the pixels of an image of the same size. */
+void     HWR_UpdateImage( int texnum, const byte *rgba, int width, int height );
+void     HWR_SetImageClamp( int texnum, qboolean clamp );
+void     HWR_DestroyImages( void );
+/* GL_TextureMode's filter, 0..5 as GL_NEAREST..GL_LINEAR_MIPMAP_LINEAR. */
+void     HWR_TextureMode( int mode );
+
+/* ---- world VBO ---- */
+
+qboolean HWR_CreateWorldVbo( const void *data, int size );
+void     HWR_DestroyWorldVbo( void );
+
+/* ---- the backends ---- */
+
+#ifdef HAVE_VULKAN
+struct retro_hw_render_interface_vulkan;
+void     VKR_SetInterface( const struct retro_hw_render_interface_vulkan *iface );
+qboolean VKR_HaveInterface( void );
+/* Where the pipeline cache file lives (the save directory). */
+void     VKR_SetCacheDir( const char *dir );
+/* The frontend's context is about to go: release everything made on it. */
+void     VKR_ContextDestroyed( void );
+const hwr_backend_t *VKR_Init( int width, int height );
+#endif
+
+
+
+
+#endif /* HAVE_HWR */
+
+#endif /* TR_HWR_H */
