@@ -1227,6 +1227,25 @@ void	Huff_Decompress(msg_t *buf, int offset);
 void	Huff_Init(huffman_t *huff);
 void	Huff_addRef(huff_t* huff, byte ch);
 void	Huff_CopyTree(huff_t *dst, const huff_t *src);
+
+/* A huff_t as indexes instead of pointers, to keep a built tree as data:
+ * 0 for NULL, n+1 for nodeList[n], -(n+1) for nodePtrs[n]. */
+typedef struct {
+	short	left, right, parent, next, prev, head;
+	short	symbol;
+	int		weight;
+} huffTableNode_t;
+
+typedef struct {
+	short			tree, lhead, ltail, freelist;
+	short			blocNode, blocPtrs;
+	short			loc[HMAX+1];
+	short			nodePtrs[768];
+	huffTableNode_t	nodes[768];
+} huffTable_t;
+
+void	Huff_SaveTree(huffTable_t *table, const huff_t *huff);
+void	Huff_LoadTree(huff_t *huff, const huffTable_t *table);
 int		Huff_Receive (node_t *node, int *ch, byte *fin);
 void	Huff_transmit (huff_t *huff, int ch, byte *fout, int maxoffset);
 void	Huff_offsetReceive (node_t *node, int *ch, byte *fin, int *offset, int maxoffset);

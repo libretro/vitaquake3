@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "q_shared.h"
 #include "qcommon.h"
+#include "msg_huffman_table.h"
 
 static huffman_t		msgHuff;
 
@@ -1716,19 +1717,14 @@ int msg_hData[256] = {
 13504,			// 255
 };
 
+/* The compressor msg_hData's counts make, a quarter of a million Huffman
+ * updates, is loaded from msg_huffman_table.h, which tests/huffman_test
+ * writes from those counts and checks. The decompressor takes the same
+ * updates, so it would come out the same: it is a copy. Huff_Init gives
+ * only the decompressor an ltail, its first node, which nothing changes. */
 void MSG_initHuffman( void ) {
-	int i,j;
-
 	msgInit = qtrue;
-	Huff_Init(&msgHuff);
-	for(i=0;i<256;i++) {
-		for (j=0;j<msg_hData[i];j++) {
-			Huff_addRef(&msgHuff.compressor,	(byte)i);			// Do update
-		}
-	}
-	/* The decompressor takes the same updates, so it would come out the
-	 * same: copy it instead of making it again. Huff_Init gives only the
-	 * decompressor an ltail, its first node, which nothing changes. */
+	Huff_LoadTree(&msgHuff.compressor, &msg_huffTable);
 	Huff_CopyTree(&msgHuff.decompressor, &msgHuff.compressor);
 	msgHuff.decompressor.ltail = &msgHuff.decompressor.nodeList[0];
 }

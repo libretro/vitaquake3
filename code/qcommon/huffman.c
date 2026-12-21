@@ -463,6 +463,89 @@ void Huff_CopyTree(huff_t *dst, const huff_t *src) {
 }
 #undef HUFF_MOVED
 
+static short Huff_Index(const huff_t *huff, const void *p) {
+	const byte	*b = (const byte *)p;
+
+	if (!p) {
+		return 0;
+	}
+	if (b >= (const byte *)huff->nodeList && b < (const byte *)(huff->nodeList + 768)) {
+		return (short)((const node_t *)p - huff->nodeList + 1);
+	}
+	return (short)-((node_t *const *)p - huff->nodePtrs + 1);
+}
+
+static void *Huff_Pointer(huff_t *huff, short index) {
+	if (index > 0) {
+		return &huff->nodeList[index - 1];
+	}
+	if (index < 0) {
+		return &huff->nodePtrs[-index - 1];
+	}
+	return NULL;
+}
+
+/* Keeps a tree as data, every pointer in it as an index (huffTable_t). */
+void Huff_SaveTree(huffTable_t *table, const huff_t *huff) {
+	int	i;
+
+	Com_Memset(table, 0, sizeof(*table));
+	table->tree     = Huff_Index(huff, huff->tree);
+	table->lhead    = Huff_Index(huff, huff->lhead);
+	table->ltail    = Huff_Index(huff, huff->ltail);
+	table->freelist = Huff_Index(huff, huff->freelist);
+	table->blocNode = (short)huff->blocNode;
+	table->blocPtrs = (short)huff->blocPtrs;
+	for (i = 0; i < HMAX + 1; i++) {
+		table->loc[i] = Huff_Index(huff, huff->loc[i]);
+	}
+	for (i = 0; i < 768; i++) {
+		const node_t		*n = &huff->nodeList[i];
+		huffTableNode_t		*t = &table->nodes[i];
+
+		/* a slot holds a node, or on the free list the next free slot */
+		table->nodePtrs[i] = Huff_Index(huff, huff->nodePtrs[i]);
+		t->left   = Huff_Index(huff, n->left);
+		t->right  = Huff_Index(huff, n->right);
+		t->parent = Huff_Index(huff, n->parent);
+		t->next   = Huff_Index(huff, n->next);
+		t->prev   = Huff_Index(huff, n->prev);
+		t->head   = Huff_Index(huff, n->head);
+		t->symbol = (short)n->symbol;
+		t->weight = n->weight;
+	}
+}
+
+/* Makes the tree Huff_SaveTree kept, as it was. */
+void Huff_LoadTree(huff_t *huff, const huffTable_t *table) {
+	int	i;
+
+	Com_Memset(huff, 0, sizeof(*huff));
+	huff->tree     = (node_t *)Huff_Pointer(huff, table->tree);
+	huff->lhead    = (node_t *)Huff_Pointer(huff, table->lhead);
+	huff->ltail    = (node_t *)Huff_Pointer(huff, table->ltail);
+	huff->freelist = (node_t **)Huff_Pointer(huff, table->freelist);
+	huff->blocNode = table->blocNode;
+	huff->blocPtrs = table->blocPtrs;
+	for (i = 0; i < HMAX + 1; i++) {
+		huff->loc[i] = (node_t *)Huff_Pointer(huff, table->loc[i]);
+	}
+	for (i = 0; i < 768; i++) {
+		const huffTableNode_t	*t = &table->nodes[i];
+		node_t					*n = &huff->nodeList[i];
+
+		huff->nodePtrs[i] = (node_t *)Huff_Pointer(huff, table->nodePtrs[i]);
+		n->left   = (node_t *)Huff_Pointer(huff, t->left);
+		n->right  = (node_t *)Huff_Pointer(huff, t->right);
+		n->parent = (node_t *)Huff_Pointer(huff, t->parent);
+		n->next   = (node_t *)Huff_Pointer(huff, t->next);
+		n->prev   = (node_t *)Huff_Pointer(huff, t->prev);
+		n->head   = (node_t **)Huff_Pointer(huff, t->head);
+		n->symbol = t->symbol;
+		n->weight = t->weight;
+	}
+}
+
 void Huff_Init(huffman_t *huff) {
 
 	Com_Memset(&huff->compressor, 0, sizeof(huff_t));
