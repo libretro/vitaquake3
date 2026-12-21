@@ -34,7 +34,7 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
-#include "../zlib/zlib.h"
+#include <encodings/deflate.h>
 #include "embedded_ui_qvm.h"
 
 
@@ -60,27 +60,24 @@ VM_DisarmEmbeddedUI after the VM has been loaded.
 */
 static qboolean VM_ArmEmbeddedUI( void )
 {
-	z_stream strm;
-	Bytef    *buf = (Bytef *)Z_Malloc( embedded_ui_qvm_len );
-	int       zret;
+	unsigned char *buf = (unsigned char *)Z_Malloc( embedded_ui_qvm_len );
+	void          *inflater = rinflate_new( 15 ); /* zlib-wrapped */
+	size_t         wrote    = 0;
+	int            ret;
 
-	Com_Memset( &strm, 0, sizeof( strm ) );
-	strm.next_in   = (Bytef *)embedded_ui_qvm_z;
-	strm.avail_in  = embedded_ui_qvm_z_len;
-	strm.next_out  = buf;
-	strm.avail_out = embedded_ui_qvm_len;
-
-	if ( inflateInit( &strm ) != Z_OK )
+	if ( !inflater )
 	{
-		Com_Printf( S_COLOR_YELLOW "Warning: inflateInit failed for embedded ui.qvm\n" );
+		Com_Printf( S_COLOR_YELLOW "Warning: no memory to inflate embedded ui.qvm\n" );
 		Z_Free( buf );
 		return qfalse;
 	}
 
-	zret = inflate( &strm, Z_FINISH );
-	inflateEnd( &strm );
+	rinflate_set_in( inflater, embedded_ui_qvm_z, embedded_ui_qvm_z_len );
+	rinflate_set_out( inflater, buf, embedded_ui_qvm_len );
+	ret = rinflate_process( inflater, NULL, &wrote );
+	rinflate_free( inflater );
 
-	if ( zret != Z_STREAM_END || strm.total_out != embedded_ui_qvm_len )
+	if ( ret != RDEFLATE_PROCESS_END || wrote != embedded_ui_qvm_len )
 	{
 		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded ui.qvm\n" );
 		Z_Free( buf );

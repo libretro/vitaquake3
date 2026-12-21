@@ -2,7 +2,7 @@
 
 `embedded_ui_qvm.h` contains a baseq3 `ui.qvm` baked into the core, stored
 **zlib-compressed** to keep the binary small (~92 KB compressed vs ~302 KB
-raw). `vm.c` inflates it once at load via the engine's zlib (`VM_ArmEmbeddedUI`).
+raw). `vm.c` inflates it once at load with libretro-common's rinflate (`VM_ArmEmbeddedUI`).
 It is the stock-format (vq3) Quake III `q3_ui` bytecode with these changes for the
 libretro core:
 

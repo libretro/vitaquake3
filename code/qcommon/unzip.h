@@ -49,11 +49,6 @@
 extern "C" {
 #endif
 
-#ifdef USE_LOCAL_HEADERS
-  #include "../zlib/zlib.h"
-#else
-  #include <zlib.h>
-#endif
 #include "ioapi.h"
 
 #define NOUNCRYPT
@@ -64,13 +59,13 @@ extern "C" {
 typedef struct TagunzFile__ { int unused; } unzFile__;
 typedef unzFile__ *unzFile;
 #else
-typedef voidp unzFile;
+typedef void* unzFile;
 #endif
 
 
 #define UNZ_OK                          (0)
 #define UNZ_END_OF_LIST_OF_FILE         (-100)
-#define UNZ_ERRNO                       (Z_ERRNO)
+#define UNZ_ERRNO                       (-1)
 #define UNZ_EOF                         (0)
 #define UNZ_PARAMERROR                  (-102)
 #define UNZ_BADZIPFILE                  (-103)
@@ -80,47 +75,47 @@ typedef voidp unzFile;
 /* tm_unz contain date/time info */
 typedef struct tm_unz_s
 {
-    uInt tm_sec;            /* seconds after the minute - [0,59] */
-    uInt tm_min;            /* minutes after the hour - [0,59] */
-    uInt tm_hour;           /* hours since midnight - [0,23] */
-    uInt tm_mday;           /* day of the month - [1,31] */
-    uInt tm_mon;            /* months since January - [0,11] */
-    uInt tm_year;           /* years - [1980..2044] */
+    unz_uint tm_sec;            /* seconds after the minute - [0,59] */
+    unz_uint tm_min;            /* minutes after the hour - [0,59] */
+    unz_uint tm_hour;           /* hours since midnight - [0,23] */
+    unz_uint tm_mday;           /* day of the month - [1,31] */
+    unz_uint tm_mon;            /* months since January - [0,11] */
+    unz_uint tm_year;           /* years - [1980..2044] */
 } tm_unz;
 
 /* unz_global_info structure contain global data about the ZIPfile
    These data comes from the end of central dir */
 typedef struct unz_global_info_s
 {
-    uLong number_entry;         /* total number of entries in
+    unz_ulong number_entry;         /* total number of entries in
                        the central dir on this disk */
-    uLong size_comment;         /* size of the global comment of the zipfile */
+    unz_ulong size_comment;         /* size of the global comment of the zipfile */
 } unz_global_info;
 
 
 /* unz_file_info contain information about a file in the zipfile */
 typedef struct unz_file_info_s
 {
-    uLong version;              /* version made by                 2 bytes */
-    uLong version_needed;       /* version needed to extract       2 bytes */
-    uLong flag;                 /* general purpose bit flag        2 bytes */
-    uLong compression_method;   /* compression method              2 bytes */
-    uLong dosDate;              /* last mod file date in Dos fmt   4 bytes */
-    uLong crc;                  /* crc-32                          4 bytes */
-    uLong compressed_size;      /* compressed size                 4 bytes */
-    uLong uncompressed_size;    /* uncompressed size               4 bytes */
-    uLong size_filename;        /* filename length                 2 bytes */
-    uLong size_file_extra;      /* extra field length              2 bytes */
-    uLong size_file_comment;    /* file comment length             2 bytes */
+    unz_ulong version;              /* version made by                 2 bytes */
+    unz_ulong version_needed;       /* version needed to extract       2 bytes */
+    unz_ulong flag;                 /* general purpose bit flag        2 bytes */
+    unz_ulong compression_method;   /* compression method              2 bytes */
+    unz_ulong dosDate;              /* last mod file date in Dos fmt   4 bytes */
+    unz_ulong crc;                  /* crc-32                          4 bytes */
+    unz_ulong compressed_size;      /* compressed size                 4 bytes */
+    unz_ulong uncompressed_size;    /* uncompressed size               4 bytes */
+    unz_ulong size_filename;        /* filename length                 2 bytes */
+    unz_ulong size_file_extra;      /* extra field length              2 bytes */
+    unz_ulong size_file_comment;    /* file comment length             2 bytes */
 
-    uLong disk_num_start;       /* disk number start               2 bytes */
-    uLong internal_fa;          /* internal file attributes        2 bytes */
-    uLong external_fa;          /* external file attributes        4 bytes */
+    unz_ulong disk_num_start;       /* disk number start               2 bytes */
+    unz_ulong internal_fa;          /* internal file attributes        2 bytes */
+    unz_ulong external_fa;          /* external file attributes        4 bytes */
 
     tm_unz tmu_date;
 } unz_file_info;
 
-extern int ZEXPORT unzStringFileNameCompare OF ((const char* fileName1,
+extern int unzStringFileNameCompare UNZ_OF((const char* fileName1,
                                                  const char* fileName2,
                                                  int iCaseSensitivity));
 /*
@@ -133,7 +128,7 @@ extern int ZEXPORT unzStringFileNameCompare OF ((const char* fileName1,
 */
 
 
-extern unzFile ZEXPORT unzOpen OF((const char *path));
+extern unzFile unzOpen UNZ_OF((const char *path));
 /*
   Open a Zip file. path contain the full pathname (by example,
      on a Windows XP computer "c:\\zlib\\zlib113.zip" or on a Unix computer
@@ -144,21 +139,21 @@ extern unzFile ZEXPORT unzOpen OF((const char *path));
        of this unzip package.
 */
 
-extern unzFile ZEXPORT unzOpen2 OF((const char *path,
+extern unzFile unzOpen2 UNZ_OF((const char *path,
                                     zlib_filefunc_def* pzlib_filefunc_def));
 /*
    Open a Zip file, like unzOpen, but provide a set of file low level API
       for read/write the zip file (see ioapi.h)
 */
 
-extern int ZEXPORT unzClose OF((unzFile file));
+extern int unzClose UNZ_OF((unzFile file));
 /*
   Close a ZipFile opened with unzipOpen.
   If there is files inside the .Zip opened with unzOpenCurrentFile (see later),
     these files MUST be closed with unzipCloseCurrentFile before call unzipClose.
   return UNZ_OK if there is no problem. */
 
-extern int ZEXPORT unzGetGlobalInfo OF((unzFile file,
+extern int unzGetGlobalInfo UNZ_OF((unzFile file,
                                         unz_global_info *pglobal_info));
 /*
   Write info about the ZipFile in the *pglobal_info structure.
@@ -166,9 +161,9 @@ extern int ZEXPORT unzGetGlobalInfo OF((unzFile file,
   return UNZ_OK if there is no problem. */
 
 
-extern int ZEXPORT unzGetGlobalComment OF((unzFile file,
+extern int unzGetGlobalComment UNZ_OF((unzFile file,
                                            char *szComment,
-                                           uLong uSizeBuf));
+                                           unz_ulong uSizeBuf));
 /*
   Get the global comment string of the ZipFile, in the szComment buffer.
   uSizeBuf is the size of the szComment buffer.
@@ -179,20 +174,20 @@ extern int ZEXPORT unzGetGlobalComment OF((unzFile file,
 /***************************************************************************/
 /* Unzip package allow you browse the directory of the zipfile */
 
-extern int ZEXPORT unzGoToFirstFile OF((unzFile file));
+extern int unzGoToFirstFile UNZ_OF((unzFile file));
 /*
   Set the current file of the zipfile to the first file.
   return UNZ_OK if there is no problem
 */
 
-extern int ZEXPORT unzGoToNextFile OF((unzFile file));
+extern int unzGoToNextFile UNZ_OF((unzFile file));
 /*
   Set the current file of the zipfile to the next file.
   return UNZ_OK if there is no problem
   return UNZ_END_OF_LIST_OF_FILE if the actual file was the latest.
 */
 
-extern int ZEXPORT unzLocateFile OF((unzFile file,
+extern int unzLocateFile UNZ_OF((unzFile file,
                      const char *szFileName,
                      int iCaseSensitivity));
 /*
@@ -210,28 +205,28 @@ extern int ZEXPORT unzLocateFile OF((unzFile file,
 /* unz_file_info contain information about a file in the zipfile */
 typedef struct unz_file_pos_s
 {
-    uLong pos_in_zip_directory;   /* offset in zip file directory */
-    uLong num_of_file;            /* # of file */
+    unz_ulong pos_in_zip_directory;   /* offset in zip file directory */
+    unz_ulong num_of_file;            /* # of file */
 } unz_file_pos;
 
-extern int ZEXPORT unzGetFilePos(
+extern int unzGetFilePos(
     unzFile file,
     unz_file_pos* file_pos);
 
-extern int ZEXPORT unzGoToFilePos(
+extern int unzGoToFilePos(
     unzFile file,
     unz_file_pos* file_pos);
 
 /* ****************************************** */
 
-extern int ZEXPORT unzGetCurrentFileInfo OF((unzFile file,
+extern int unzGetCurrentFileInfo UNZ_OF((unzFile file,
                          unz_file_info *pfile_info,
                          char *szFileName,
-                         uLong fileNameBufferSize,
+                         unz_ulong fileNameBufferSize,
                          void *extraField,
-                         uLong extraFieldBufferSize,
+                         unz_ulong extraFieldBufferSize,
                          char *szComment,
-                         uLong commentBufferSize));
+                         unz_ulong commentBufferSize));
 /*
   Get Info about the current file
   if pfile_info!=NULL, the *pfile_info structure will contain somes info about
@@ -250,13 +245,13 @@ extern int ZEXPORT unzGetCurrentFileInfo OF((unzFile file,
    from it, and close it (you can close it before reading all the file)
    */
 
-extern int ZEXPORT unzOpenCurrentFile OF((unzFile file));
+extern int unzOpenCurrentFile UNZ_OF((unzFile file));
 /*
   Open for reading data the current file in the zipfile.
   If there is no error, the return value is UNZ_OK.
 */
 
-extern int ZEXPORT unzOpenCurrentFilePassword OF((unzFile file,
+extern int unzOpenCurrentFilePassword UNZ_OF((unzFile file,
                                                   const char* password));
 /*
   Open for reading data the current file in the zipfile.
@@ -264,7 +259,7 @@ extern int ZEXPORT unzOpenCurrentFilePassword OF((unzFile file,
   If there is no error, the return value is UNZ_OK.
 */
 
-extern int ZEXPORT unzOpenCurrentFile2 OF((unzFile file,
+extern int unzOpenCurrentFile2 UNZ_OF((unzFile file,
                                            int* method,
                                            int* level,
                                            int raw));
@@ -277,7 +272,7 @@ extern int ZEXPORT unzOpenCurrentFile2 OF((unzFile file,
          but you CANNOT set method parameter as NULL
 */
 
-extern int ZEXPORT unzOpenCurrentFile3 OF((unzFile file,
+extern int unzOpenCurrentFile3 UNZ_OF((unzFile file,
                                            int* method,
                                            int* level,
                                            int raw,
@@ -292,14 +287,14 @@ extern int ZEXPORT unzOpenCurrentFile3 OF((unzFile file,
 */
 
 
-extern int ZEXPORT unzCloseCurrentFile OF((unzFile file));
+extern int unzCloseCurrentFile UNZ_OF((unzFile file));
 /*
   Close the file in zip opened with unzOpenCurrentFile
   Return UNZ_CRCERROR if all the file was read but the CRC is not good
 */
 
-extern int ZEXPORT unzReadCurrentFile OF((unzFile file,
-                      voidp buf,
+extern int unzReadCurrentFile UNZ_OF((unzFile file,
+                      void* buf,
                       unsigned len));
 /*
   Read bytes from the current file (opened by unzOpenCurrentFile)
@@ -309,21 +304,21 @@ extern int ZEXPORT unzReadCurrentFile OF((unzFile file,
   return the number of byte copied if somes bytes are copied
   return 0 if the end of file was reached
   return <0 with error code if there is an error
-    (UNZ_ERRNO for IO error, or zLib error for uncompress error)
+    (UNZ_ERRNO for IO error, UNZ_BADZIPFILE for bad compressed data)
 */
 
-extern z_off_t ZEXPORT unztell OF((unzFile file));
+extern long unztell UNZ_OF((unzFile file));
 /*
   Give the current position in uncompressed data
 */
 
-extern int ZEXPORT unzeof OF((unzFile file));
+extern int unzeof UNZ_OF((unzFile file));
 /*
   return 1 if the end of file was reached, 0 elsewhere
 */
 
-extern int ZEXPORT unzGetLocalExtrafield OF((unzFile file,
-                                             voidp buf,
+extern int unzGetLocalExtrafield UNZ_OF((unzFile file,
+                                             void* buf,
                                              unsigned len));
 /*
   Read extra field from the current file (opened by unzOpenCurrentFile)
@@ -341,10 +336,10 @@ extern int ZEXPORT unzGetLocalExtrafield OF((unzFile file,
 /***************************************************************************/
 
 /* Get the current file offset */
-extern uLong ZEXPORT unzGetOffset (unzFile file);
+extern unz_ulong unzGetOffset (unzFile file);
 
 /* Set the current file offset */
-extern int ZEXPORT unzSetOffset (unzFile file, uLong pos);
+extern int unzSetOffset (unzFile file, unz_ulong pos);
 
 
 

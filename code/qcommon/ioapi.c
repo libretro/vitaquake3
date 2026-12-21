@@ -10,12 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef USE_LOCAL_HEADERS
-#include "../zlib/zlib.h"
-#else
-#include <zlib.h>
-#endif
-
 #include "ioapi.h"
 #include "q_vfs.h"   /* route pk3/zip I/O through the libretro VFS (filestream_*) */
 
@@ -35,44 +29,44 @@
 #define SEEK_SET    0
 #endif
 
-voidpf ZCALLBACK fopen_file_func OF((
-   voidpf opaque,
+void* ZCALLBACK fopen_file_func UNZ_OF((
+   void* opaque,
    const char* filename,
    int mode));
 
-uLong ZCALLBACK fread_file_func OF((
-   voidpf opaque,
-   voidpf stream,
+unz_ulong ZCALLBACK fread_file_func UNZ_OF((
+   void* opaque,
+   void* stream,
    void* buf,
-   uLong size));
+   unz_ulong size));
 
-uLong ZCALLBACK fwrite_file_func OF((
-   voidpf opaque,
-   voidpf stream,
+unz_ulong ZCALLBACK fwrite_file_func UNZ_OF((
+   void* opaque,
+   void* stream,
    const void* buf,
-   uLong size));
+   unz_ulong size));
 
-long ZCALLBACK ftell_file_func OF((
-   voidpf opaque,
-   voidpf stream));
+long ZCALLBACK ftell_file_func UNZ_OF((
+   void* opaque,
+   void* stream));
 
-long ZCALLBACK fseek_file_func OF((
-   voidpf opaque,
-   voidpf stream,
-   uLong offset,
+long ZCALLBACK fseek_file_func UNZ_OF((
+   void* opaque,
+   void* stream,
+   unz_ulong offset,
    int origin));
 
-int ZCALLBACK fclose_file_func OF((
-   voidpf opaque,
-   voidpf stream));
+int ZCALLBACK fclose_file_func UNZ_OF((
+   void* opaque,
+   void* stream));
 
-int ZCALLBACK ferror_file_func OF((
-   voidpf opaque,
-   voidpf stream));
+int ZCALLBACK ferror_file_func UNZ_OF((
+   void* opaque,
+   void* stream));
 
 
-voidpf ZCALLBACK fopen_file_func (opaque, filename, mode)
-   voidpf opaque;
+void* ZCALLBACK fopen_file_func (opaque, filename, mode)
+   void* opaque;
    const char* filename;
    int mode;
 {
@@ -93,32 +87,32 @@ voidpf ZCALLBACK fopen_file_func (opaque, filename, mode)
 }
 
 
-uLong ZCALLBACK fread_file_func (opaque, stream, buf, size)
-   voidpf opaque;
-   voidpf stream;
+unz_ulong ZCALLBACK fread_file_func (opaque, stream, buf, size)
+   void* opaque;
+   void* stream;
    void* buf;
-   uLong size;
+   unz_ulong size;
 {
-    uLong ret;
-    ret = (uLong)Q_fread(buf, 1, (size_t)size, (Q_FILE *)stream);
+    unz_ulong ret;
+    ret = (unz_ulong)Q_fread(buf, 1, (size_t)size, (Q_FILE *)stream);
     return ret;
 }
 
 
-uLong ZCALLBACK fwrite_file_func (opaque, stream, buf, size)
-   voidpf opaque;
-   voidpf stream;
+unz_ulong ZCALLBACK fwrite_file_func (opaque, stream, buf, size)
+   void* opaque;
+   void* stream;
    const void* buf;
-   uLong size;
+   unz_ulong size;
 {
-    uLong ret;
-    ret = (uLong)Q_fwrite(buf, 1, (size_t)size, (Q_FILE *)stream);
+    unz_ulong ret;
+    ret = (unz_ulong)Q_fwrite(buf, 1, (size_t)size, (Q_FILE *)stream);
     return ret;
 }
 
 long ZCALLBACK ftell_file_func (opaque, stream)
-   voidpf opaque;
-   voidpf stream;
+   void* opaque;
+   void* stream;
 {
     long ret;
     ret = Q_ftell((Q_FILE *)stream);
@@ -126,9 +120,9 @@ long ZCALLBACK ftell_file_func (opaque, stream)
 }
 
 long ZCALLBACK fseek_file_func (opaque, stream, offset, origin)
-   voidpf opaque;
-   voidpf stream;
-   uLong offset;
+   void* opaque;
+   void* stream;
+   unz_ulong offset;
    int origin;
 {
     int fseek_origin=0;
@@ -152,8 +146,8 @@ long ZCALLBACK fseek_file_func (opaque, stream, offset, origin)
 }
 
 int ZCALLBACK fclose_file_func (opaque, stream)
-   voidpf opaque;
-   voidpf stream;
+   void* opaque;
+   void* stream;
 {
     int ret;
     ret = Q_fclose((Q_FILE *)stream);
@@ -161,8 +155,8 @@ int ZCALLBACK fclose_file_func (opaque, stream)
 }
 
 int ZCALLBACK ferror_file_func (opaque, stream)
-   voidpf opaque;
-   voidpf stream;
+   void* opaque;
+   void* stream;
 {
     int ret;
     ret = Q_ferror((Q_FILE *)stream);

@@ -29,8 +29,7 @@ SOURCES    := 	$(RENDERER_DIRS) \
 					$(CORE_DIR)/code/client \
 					$(CORE_DIR)/code/server \
 					$(CORE_DIR)/code/libretro \
-					$(CORE_DIR)/code/sys \
-					$(CORE_DIR)/code/zlib
+					$(CORE_DIR)/code/sys
 INCLUDES   :=  $(RENDERER_INCS) \
 					$(CORE_DIR)/code/qcommon \
 					$(CORE_DIR)/code/botlib \
@@ -38,8 +37,7 @@ INCLUDES   :=  $(RENDERER_INCS) \
 					$(CORE_DIR)/code/server \
 					$(CORE_DIR)/code/libretro \
 					$(CORE_DIR)/code/sys \
-					$(LIBRETRO_COMM_DIR)/include \
-					$(CORE_DIR)/code/zlib
+					$(LIBRETRO_COMM_DIR)/include
 
 INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
@@ -47,6 +45,8 @@ SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
 
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/encodings/encoding_utf.c \
+				$(LIBRETRO_COMM_DIR)/encodings/encoding_crc32.c \
+				$(LIBRETRO_COMM_DIR)/encodings/encoding_deflate.c \
 				$(LIBRETRO_COMM_DIR)/string/stdstring.c \
 				$(LIBRETRO_COMM_DIR)/string/rstrtod.c \
 				$(LIBRETRO_COMM_DIR)/file/file_path.c \

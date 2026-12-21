@@ -4,7 +4,7 @@
  * Stock-format (vq3) Quake III q3_ui bytecode with the "Fullscreen:" menu
  * item and the "Voodoo" GL Driver entry removed (a libretro core always
  * renders fullscreen and has no 3dfx path). Stored deflated to keep the core
- * binary small; vm.c inflates it once at load via zlib.
+ * binary small; vm.c inflates it once at load with rinflate.
  *
  * Used when no loose baseq3/vm/ui.qvm is present in a writable game
  * directory; dropping such a file overrides this embedded copy.

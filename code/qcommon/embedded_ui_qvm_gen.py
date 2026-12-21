@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Regenerate embedded_ui_qvm.h from a ui.qvm file.
 # The image is stored zlib-deflated to keep the core binary small; the engine
-# inflates it once at load time (zlib is already linked).
+# inflates it once at load time with libretro-common's rinflate.
 # Usage: python3 embedded_ui_qvm_gen.py path/to/ui.qvm > embedded_ui_qvm.h
 import sys, zlib
 
@@ -18,7 +18,7 @@ def main():
     out.append(" * Stock-format (vq3) Quake III q3_ui bytecode with the \"Fullscreen:\" menu")
     out.append(" * item and the \"Voodoo\" GL Driver entry removed (a libretro core always")
     out.append(" * renders fullscreen and has no 3dfx path). Stored deflated to keep the core")
-    out.append(" * binary small; vm.c inflates it once at load via zlib.")
+    out.append(" * binary small; vm.c inflates it once at load with rinflate.")
     out.append(" *")
     out.append(" * Used when no loose baseq3/vm/ui.qvm is present in a writable game")
     out.append(" * directory; dropping such a file overrides this embedded copy.")
