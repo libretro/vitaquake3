@@ -563,6 +563,11 @@ static void S_Base_StartSoundEx( vec3_t origin, int entityNum, int entchannel, s
 //				}
 				return;
 			}
+			if (com_stef) {
+				// its long firing sounds start over, they do not pile up
+				S_ChannelFree(ch);
+				continue;
+			}
 			inplay++;
 		}
 	}
