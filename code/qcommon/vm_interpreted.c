@@ -162,6 +162,24 @@ void VM_StackTrace( vm_t *vm, int programCounter, int programStack ) {
 }
 
 
+/* GCC and Clang dispatch each instruction from the end of the one before.
+ * Once a VM is loaded, each instruction's opcode slot holds where its
+ * handler is, as an offset from vmint_ignore, so a dispatch is one load
+ * and a jump. Other compilers use the switch on opcodes, as does a build
+ * with VMINT_SWITCH defined, to test it. */
+#if defined( __GNUC__ ) && !defined( DEBUG_VM ) && !defined( VMINT_SWITCH )
+#define VMINT_THREADED 1
+#define VMINT_CASE( op ) vmint_##op
+#define VMINT_NEXT2 goto *(void *)( vmint_base + codeImage[ programCounter++ ] )
+#define VMINT_NEXT do { r0 = opStack[opStackOfs]; r1 = opStack[(uint8_t) (opStackOfs - 1)]; \
+	VMINT_NEXT2; } while ( 0 )
+#else
+#define VMINT_THREADED 0
+#define VMINT_CASE( op ) case op
+#define VMINT_NEXT2 goto nextInstruction2
+#define VMINT_NEXT goto nextInstruction
+#endif
+
 /* Instructions the interpreter fuses: the first instruction of a common
  * pair or triple takes one of these and does the work of all of them,
  * skipping the rest. Those are left as they were, so a jump to one of them
@@ -389,6 +407,10 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 	}
 
 	VM_FuseInstructions( vm, header->instructionCount );
+#if VMINT_THREADED
+	/* opcodes to where their handlers are */
+	VM_CallInterpreted( vm, NULL );
+#endif
 }
 
 /*
@@ -415,22 +437,6 @@ locals from sp
 ==============
 */
 
-/* GCC and Clang dispatch each instruction from the end of the one before,
- * through a table of label addresses; other compilers use the switch, as
- * does a build with VMINT_SWITCH defined, to test it. */
-#if defined( __GNUC__ ) && !defined( DEBUG_VM ) && !defined( VMINT_SWITCH )
-#define VMINT_THREADED 1
-#define VMINT_CASE( op ) vmint_##op
-#define VMINT_NEXT2 do { opcode = codeImage[ programCounter++ ]; goto *dispatch[opcode]; } while ( 0 )
-#define VMINT_NEXT do { r0 = opStack[opStackOfs]; r1 = opStack[(uint8_t) (opStackOfs - 1)]; \
-	VMINT_NEXT2; } while ( 0 )
-#else
-#define VMINT_THREADED 0
-#define VMINT_CASE( op ) case op
-#define VMINT_NEXT2 goto nextInstruction2
-#define VMINT_NEXT goto nextInstruction
-#endif
-
 #define	DEBUGSTR va("%s%i", VM_Indent(vm), opStackOfs)
 
 int	VM_CallInterpreted( vm_t *vm, int *args ) {
@@ -448,6 +454,113 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	int		arg;
 #ifdef DEBUG_VM
 	vmSymbol_t	*profileSymbol;
+#endif
+#if VMINT_THREADED
+	/* every opcode the code can hold: VM_FuseInstructions made any
+	 * other byte OP_IGNORE, which does nothing, as in the switch */
+	static void *const dispatch[VMINT_OP_COUNT] = {
+		[OP_UNDEF]                   = &&vmint_ignore,
+		[OP_IGNORE]                  = &&vmint_ignore,
+		[OP_BREAK]                   = &&vmint_OP_BREAK,
+		[OP_CONST]                   = &&vmint_OP_CONST,
+		[OP_LOCAL]                   = &&vmint_OP_LOCAL,
+		[OP_LOAD4]                   = &&vmint_OP_LOAD4,
+		[OP_LOAD2]                   = &&vmint_OP_LOAD2,
+		[OP_LOAD1]                   = &&vmint_OP_LOAD1,
+		[OP_STORE4]                  = &&vmint_OP_STORE4,
+		[OP_STORE2]                  = &&vmint_OP_STORE2,
+		[OP_STORE1]                  = &&vmint_OP_STORE1,
+		[OP_ARG]                     = &&vmint_OP_ARG,
+		[OP_BLOCK_COPY]              = &&vmint_OP_BLOCK_COPY,
+		[OP_CALL]                    = &&vmint_OP_CALL,
+		[OP_PUSH]                    = &&vmint_OP_PUSH,
+		[OP_POP]                     = &&vmint_OP_POP,
+		[OP_ENTER]                   = &&vmint_OP_ENTER,
+		[OP_LEAVE]                   = &&vmint_OP_LEAVE,
+		[OP_JUMP]                    = &&vmint_OP_JUMP,
+		[OP_EQ]                      = &&vmint_OP_EQ,
+		[OP_NE]                      = &&vmint_OP_NE,
+		[OP_LTI]                     = &&vmint_OP_LTI,
+		[OP_LEI]                     = &&vmint_OP_LEI,
+		[OP_GTI]                     = &&vmint_OP_GTI,
+		[OP_GEI]                     = &&vmint_OP_GEI,
+		[OP_LTU]                     = &&vmint_OP_LTU,
+		[OP_LEU]                     = &&vmint_OP_LEU,
+		[OP_GTU]                     = &&vmint_OP_GTU,
+		[OP_GEU]                     = &&vmint_OP_GEU,
+		[OP_EQF]                     = &&vmint_OP_EQF,
+		[OP_NEF]                     = &&vmint_OP_NEF,
+		[OP_LTF]                     = &&vmint_OP_LTF,
+		[OP_LEF]                     = &&vmint_OP_LEF,
+		[OP_GTF]                     = &&vmint_OP_GTF,
+		[OP_GEF]                     = &&vmint_OP_GEF,
+		[OP_NEGI]                    = &&vmint_OP_NEGI,
+		[OP_ADD]                     = &&vmint_OP_ADD,
+		[OP_SUB]                     = &&vmint_OP_SUB,
+		[OP_DIVI]                    = &&vmint_OP_DIVI,
+		[OP_DIVU]                    = &&vmint_OP_DIVU,
+		[OP_MODI]                    = &&vmint_OP_MODI,
+		[OP_MODU]                    = &&vmint_OP_MODU,
+		[OP_MULI]                    = &&vmint_OP_MULI,
+		[OP_MULU]                    = &&vmint_OP_MULU,
+		[OP_BAND]                    = &&vmint_OP_BAND,
+		[OP_BOR]                     = &&vmint_OP_BOR,
+		[OP_BXOR]                    = &&vmint_OP_BXOR,
+		[OP_BCOM]                    = &&vmint_OP_BCOM,
+		[OP_LSH]                     = &&vmint_OP_LSH,
+		[OP_RSHI]                    = &&vmint_OP_RSHI,
+		[OP_RSHU]                    = &&vmint_OP_RSHU,
+		[OP_NEGF]                    = &&vmint_OP_NEGF,
+		[OP_ADDF]                    = &&vmint_OP_ADDF,
+		[OP_SUBF]                    = &&vmint_OP_SUBF,
+		[OP_DIVF]                    = &&vmint_OP_DIVF,
+		[OP_MULF]                    = &&vmint_OP_MULF,
+		[OP_CVIF]                    = &&vmint_OP_CVIF,
+		[OP_CVFI]                    = &&vmint_OP_CVFI,
+		[OP_SEX8]                    = &&vmint_OP_SEX8,
+		[OP_SEX16]                   = &&vmint_OP_SEX16,
+		[VMINT_OP_LOCAL_LOAD4]       = &&vmint_VMINT_OP_LOCAL_LOAD4,
+		[VMINT_OP_CONST_LOAD4]       = &&vmint_VMINT_OP_CONST_LOAD4,
+		[VMINT_OP_CONST_ADD]         = &&vmint_VMINT_OP_CONST_ADD,
+		[VMINT_OP_CONST_ADD_LOAD4]   = &&vmint_VMINT_OP_CONST_ADD_LOAD4,
+		[VMINT_OP_CONST_EQ]          = &&vmint_VMINT_OP_CONST_EQ,
+		[VMINT_OP_CONST_NE]          = &&vmint_VMINT_OP_CONST_NE,
+		[VMINT_OP_CONST_LTI]         = &&vmint_VMINT_OP_CONST_LTI,
+		[VMINT_OP_CONST_LEI]         = &&vmint_VMINT_OP_CONST_LEI,
+		[VMINT_OP_CONST_GTI]         = &&vmint_VMINT_OP_CONST_GTI,
+		[VMINT_OP_CONST_GEI]         = &&vmint_VMINT_OP_CONST_GEI,
+		[VMINT_OP_LOCAL_COPY4]       = &&vmint_VMINT_OP_LOCAL_COPY4,
+		[VMINT_OP_LOCAL_LOAD4_ARG]   = &&vmint_VMINT_OP_LOCAL_LOAD4_ARG,
+		[VMINT_OP_STORE4_LOCAL]      = &&vmint_VMINT_OP_STORE4_LOCAL,
+		[VMINT_OP_STORE4_LOCAL_LOAD4] = &&vmint_VMINT_OP_STORE4_LOCAL_LOAD4,
+		[VMINT_OP_LOCAL_SET_ADD]     = &&vmint_VMINT_OP_LOCAL_SET_ADD,
+		[VMINT_OP_LOCAL_SET_SUB]     = &&vmint_VMINT_OP_LOCAL_SET_SUB,
+		[VMINT_OP_CONST_STORE1]      = &&vmint_VMINT_OP_CONST_STORE1,
+		[VMINT_OP_LOAD1_SEX8]        = &&vmint_VMINT_OP_LOAD1_SEX8,
+		[VMINT_OP_CONST_CALL]        = &&vmint_VMINT_OP_CONST_CALL,
+		[VMINT_OP_LOCAL_CONST_EQ]    = &&vmint_VMINT_OP_LOCAL_CONST_EQ,
+		[VMINT_OP_LOCAL_CONST_NE]    = &&vmint_VMINT_OP_LOCAL_CONST_NE,
+		[VMINT_OP_LOCAL_CONST_LTI]   = &&vmint_VMINT_OP_LOCAL_CONST_LTI,
+		[VMINT_OP_LOCAL_CONST_LEI]   = &&vmint_VMINT_OP_LOCAL_CONST_LEI,
+		[VMINT_OP_LOCAL_CONST_GTI]   = &&vmint_VMINT_OP_LOCAL_CONST_GTI,
+		[VMINT_OP_LOCAL_CONST_GEI]   = &&vmint_VMINT_OP_LOCAL_CONST_GEI,
+		[VMINT_OP_LOCAL_CONST_STORE1] = &&vmint_VMINT_OP_LOCAL_CONST_STORE1,
+		[VMINT_OP_LOCAL_LOCAL_ADD]   = &&vmint_VMINT_OP_LOCAL_LOCAL_ADD
+	};
+	char *const	vmint_base = (char *)&&vmint_ignore;
+
+	/* called by VM_PrepareInterpreter with no arguments: turn each opcode
+	 * into where its handler is */
+	if ( !args ) {
+		int *code = (int *)vm->codeBase;
+		int i;
+
+		for ( i = 0; i < vm->instructionCount; i++ ) {
+			int *slot = &code[ vm->instructionPointers[i] ];
+			*slot = (int)( (char *)dispatch[ *slot ] - vmint_base );
+		}
+		return 0;
+	}
 #endif
 
 	// interpret the code
@@ -493,99 +606,9 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 #define r2 codeImage[programCounter]
 
 	{
-		int		opcode,	r0, r1;
-#if VMINT_THREADED
-		/* every opcode the code can hold: VM_FuseInstructions made any
-		 * other byte OP_IGNORE, which does nothing, as in the switch */
-		static void *const dispatch[VMINT_OP_COUNT] = {
-			[OP_UNDEF]                   = &&vmint_ignore,
-			[OP_IGNORE]                  = &&vmint_ignore,
-			[OP_BREAK]                   = &&vmint_OP_BREAK,
-			[OP_CONST]                   = &&vmint_OP_CONST,
-			[OP_LOCAL]                   = &&vmint_OP_LOCAL,
-			[OP_LOAD4]                   = &&vmint_OP_LOAD4,
-			[OP_LOAD2]                   = &&vmint_OP_LOAD2,
-			[OP_LOAD1]                   = &&vmint_OP_LOAD1,
-			[OP_STORE4]                  = &&vmint_OP_STORE4,
-			[OP_STORE2]                  = &&vmint_OP_STORE2,
-			[OP_STORE1]                  = &&vmint_OP_STORE1,
-			[OP_ARG]                     = &&vmint_OP_ARG,
-			[OP_BLOCK_COPY]              = &&vmint_OP_BLOCK_COPY,
-			[OP_CALL]                    = &&vmint_OP_CALL,
-			[OP_PUSH]                    = &&vmint_OP_PUSH,
-			[OP_POP]                     = &&vmint_OP_POP,
-			[OP_ENTER]                   = &&vmint_OP_ENTER,
-			[OP_LEAVE]                   = &&vmint_OP_LEAVE,
-			[OP_JUMP]                    = &&vmint_OP_JUMP,
-			[OP_EQ]                      = &&vmint_OP_EQ,
-			[OP_NE]                      = &&vmint_OP_NE,
-			[OP_LTI]                     = &&vmint_OP_LTI,
-			[OP_LEI]                     = &&vmint_OP_LEI,
-			[OP_GTI]                     = &&vmint_OP_GTI,
-			[OP_GEI]                     = &&vmint_OP_GEI,
-			[OP_LTU]                     = &&vmint_OP_LTU,
-			[OP_LEU]                     = &&vmint_OP_LEU,
-			[OP_GTU]                     = &&vmint_OP_GTU,
-			[OP_GEU]                     = &&vmint_OP_GEU,
-			[OP_EQF]                     = &&vmint_OP_EQF,
-			[OP_NEF]                     = &&vmint_OP_NEF,
-			[OP_LTF]                     = &&vmint_OP_LTF,
-			[OP_LEF]                     = &&vmint_OP_LEF,
-			[OP_GTF]                     = &&vmint_OP_GTF,
-			[OP_GEF]                     = &&vmint_OP_GEF,
-			[OP_NEGI]                    = &&vmint_OP_NEGI,
-			[OP_ADD]                     = &&vmint_OP_ADD,
-			[OP_SUB]                     = &&vmint_OP_SUB,
-			[OP_DIVI]                    = &&vmint_OP_DIVI,
-			[OP_DIVU]                    = &&vmint_OP_DIVU,
-			[OP_MODI]                    = &&vmint_OP_MODI,
-			[OP_MODU]                    = &&vmint_OP_MODU,
-			[OP_MULI]                    = &&vmint_OP_MULI,
-			[OP_MULU]                    = &&vmint_OP_MULU,
-			[OP_BAND]                    = &&vmint_OP_BAND,
-			[OP_BOR]                     = &&vmint_OP_BOR,
-			[OP_BXOR]                    = &&vmint_OP_BXOR,
-			[OP_BCOM]                    = &&vmint_OP_BCOM,
-			[OP_LSH]                     = &&vmint_OP_LSH,
-			[OP_RSHI]                    = &&vmint_OP_RSHI,
-			[OP_RSHU]                    = &&vmint_OP_RSHU,
-			[OP_NEGF]                    = &&vmint_OP_NEGF,
-			[OP_ADDF]                    = &&vmint_OP_ADDF,
-			[OP_SUBF]                    = &&vmint_OP_SUBF,
-			[OP_DIVF]                    = &&vmint_OP_DIVF,
-			[OP_MULF]                    = &&vmint_OP_MULF,
-			[OP_CVIF]                    = &&vmint_OP_CVIF,
-			[OP_CVFI]                    = &&vmint_OP_CVFI,
-			[OP_SEX8]                    = &&vmint_OP_SEX8,
-			[OP_SEX16]                   = &&vmint_OP_SEX16,
-			[VMINT_OP_LOCAL_LOAD4]       = &&vmint_VMINT_OP_LOCAL_LOAD4,
-			[VMINT_OP_CONST_LOAD4]       = &&vmint_VMINT_OP_CONST_LOAD4,
-			[VMINT_OP_CONST_ADD]         = &&vmint_VMINT_OP_CONST_ADD,
-			[VMINT_OP_CONST_ADD_LOAD4]   = &&vmint_VMINT_OP_CONST_ADD_LOAD4,
-			[VMINT_OP_CONST_EQ]          = &&vmint_VMINT_OP_CONST_EQ,
-			[VMINT_OP_CONST_NE]          = &&vmint_VMINT_OP_CONST_NE,
-			[VMINT_OP_CONST_LTI]         = &&vmint_VMINT_OP_CONST_LTI,
-			[VMINT_OP_CONST_LEI]         = &&vmint_VMINT_OP_CONST_LEI,
-			[VMINT_OP_CONST_GTI]         = &&vmint_VMINT_OP_CONST_GTI,
-			[VMINT_OP_CONST_GEI]         = &&vmint_VMINT_OP_CONST_GEI,
-			[VMINT_OP_LOCAL_COPY4]       = &&vmint_VMINT_OP_LOCAL_COPY4,
-			[VMINT_OP_LOCAL_LOAD4_ARG]   = &&vmint_VMINT_OP_LOCAL_LOAD4_ARG,
-			[VMINT_OP_STORE4_LOCAL]      = &&vmint_VMINT_OP_STORE4_LOCAL,
-			[VMINT_OP_STORE4_LOCAL_LOAD4] = &&vmint_VMINT_OP_STORE4_LOCAL_LOAD4,
-			[VMINT_OP_LOCAL_SET_ADD]     = &&vmint_VMINT_OP_LOCAL_SET_ADD,
-			[VMINT_OP_LOCAL_SET_SUB]     = &&vmint_VMINT_OP_LOCAL_SET_SUB,
-			[VMINT_OP_CONST_STORE1]      = &&vmint_VMINT_OP_CONST_STORE1,
-			[VMINT_OP_LOAD1_SEX8]        = &&vmint_VMINT_OP_LOAD1_SEX8,
-			[VMINT_OP_CONST_CALL]        = &&vmint_VMINT_OP_CONST_CALL,
-			[VMINT_OP_LOCAL_CONST_EQ]    = &&vmint_VMINT_OP_LOCAL_CONST_EQ,
-			[VMINT_OP_LOCAL_CONST_NE]    = &&vmint_VMINT_OP_LOCAL_CONST_NE,
-			[VMINT_OP_LOCAL_CONST_LTI]   = &&vmint_VMINT_OP_LOCAL_CONST_LTI,
-			[VMINT_OP_LOCAL_CONST_LEI]   = &&vmint_VMINT_OP_LOCAL_CONST_LEI,
-			[VMINT_OP_LOCAL_CONST_GTI]   = &&vmint_VMINT_OP_LOCAL_CONST_GTI,
-			[VMINT_OP_LOCAL_CONST_GEI]   = &&vmint_VMINT_OP_LOCAL_CONST_GEI,
-			[VMINT_OP_LOCAL_CONST_STORE1] = &&vmint_VMINT_OP_LOCAL_CONST_STORE1,
-			[VMINT_OP_LOCAL_LOCAL_ADD]   = &&vmint_VMINT_OP_LOCAL_LOCAL_ADD
-		};
+		int		r0, r1;
+#if !VMINT_THREADED
+		int		opcode;
 #endif
 
 #if !VMINT_THREADED
@@ -617,13 +640,12 @@ nextInstruction2:
 		}
 		profileSymbol->profileCount++;
 #endif
-		opcode = codeImage[ programCounter++ ];
-
 #if VMINT_THREADED
-		goto *dispatch[opcode];
+		VMINT_NEXT2;
 vmint_ignore:
 		VMINT_NEXT;
 #else
+		opcode = codeImage[ programCounter++ ];
 		switch ( opcode ) {
 #endif
 #ifdef DEBUG_VM
