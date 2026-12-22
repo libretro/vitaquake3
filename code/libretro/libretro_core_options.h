@@ -201,6 +201,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "enabled"
    },
    {
+      "vitaquakeiii_vm_compile",
+      "Compile Game Code",
+      NULL,
+      "Translates the game, client game and menu code (QVM) to native code when it loads, where the platform allows it, instead of interpreting it. Takes effect when that code next loads, such as at the next map. Disabled: always interpreted.",
+      NULL,
+      NULL,
+      {
+         { "disabled",  "Disabled" },
+         { "enabled",   "Enabled" },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
       "vitaquakeiii_strict_paks",
       "Strict Pak Checking",
       NULL,
@@ -368,6 +382,20 @@ struct retro_core_option_v2_definition option_defs_it[] = {
       "Navigazione Menu col Gamepad",
       NULL,
       "Nei menu, la croce direzionale e l'analogico sinistro spostano la selezione da una voce all'altra, A conferma e B torna indietro, senza dover guidare un puntatore. Le direzioni tenute premute si ripetono. Disattivato: l'input del gamepad nei menu resta quello di gioco.",
+      NULL,
+      NULL,
+      {
+         { "disabled",  "Disattivato" },
+         { "enabled",   "Attivato" },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
+      "vitaquakeiii_vm_compile",
+      "Compila il Codice di Gioco",
+      NULL,
+      "Traduce in codice nativo il codice del gioco, del client e dei menu (QVM) quando viene caricato, dove la piattaforma lo consente, invece di interpretarlo. Ha effetto al successivo caricamento di quel codice, ad esempio alla mappa seguente. Disattivato: sempre interpretato.",
       NULL,
       NULL,
       {

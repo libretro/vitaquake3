@@ -22,6 +22,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 
+/* VMs are compiled to native code (vm_x86_64.c) on x86-64 Windows, Linux and
+ * macOS, where a process may make memory executable; if it cannot, or with
+ * NO_VM_COMPILED given, they are interpreted, as on every other platform. */
+#if defined( __APPLE__ )
+#include <TargetConditionals.h>
+#endif
+#if !defined( NO_VM_COMPILED ) && !( ( defined( __x86_64__ ) || defined( _M_X64 ) ) \
+	&& ( defined( _WIN32 ) || ( defined( __linux__ ) && !defined( __ANDROID__ ) ) \
+		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) )
+#define NO_VM_COMPILED
+#endif
+
 // Max number of arguments to pass from engine to vm's vmMain function.
 // command number + 12 arguments
 #define MAX_VMMAIN_ARGS 13

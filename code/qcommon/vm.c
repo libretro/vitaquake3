@@ -1146,17 +1146,19 @@ SS_REGIONS( SS_Vm ) {
 	SS_VAR( lastVM );
 }
 
-/* A loaded VM's code is never written again; savestates skip it. */
+/* A loaded VM's code is never written again; savestates skip it. A
+ * compiled VM's code is not in the hunk; its instruction table is. */
 void VM_StaticRegions( ssVisit_t visit, void *ctx ) {
 	int	i;
 
 	for ( i = 0; i < MAX_VM; i++ ) {
 		vm_t	*vm = &vmTable[i];
 
-		if ( !vm->dataBase || vm->compiled ) {
+		if ( !vm->dataBase || vm->dllHandle ) {
 			continue;
 		}
-		visit( ctx, vm->codeBase, (size_t)vm->codeLength * 4, 0 );
+		if ( !vm->compiled )
+			visit( ctx, vm->codeBase, (size_t)vm->codeLength * 4, 0 );
 		visit( ctx, vm->instructionPointers,
 			vm->instructionCount * sizeof( *vm->instructionPointers ), 0 );
 		visit( ctx, vm->jumpTableTargets, (size_t)vm->numJumpTableTargets * 4, 0 );

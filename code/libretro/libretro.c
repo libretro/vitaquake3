@@ -1396,6 +1396,17 @@ static void update_audio_samplerate(void)
 	audio_sample_rate = chosen;
 }
 
+/* the "Compile Game Code" option: on unless set to disabled */
+static bool vm_compile_option(void)
+{
+	struct retro_variable var;
+
+	var.key   = "vitaquakeiii_vm_compile";
+	var.value = NULL;
+	return !(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+			&& !strcmp(var.value, "disabled"));
+}
+
 static void update_variables(bool startup)
 {
 	struct retro_variable var;
@@ -1467,6 +1478,13 @@ static void update_variables(bool startup)
 
 	// We need setup sequence to be finished to change Cvar values
 	if (!startup) {
+		/* VMs loaded from now on: compiled (2) or interpreted (1) */
+		const char *vm_mode = vm_compile_option() ? "2" : "1";
+
+		Cvar_Set("vm_game", vm_mode);
+		Cvar_Set("vm_cgame", vm_mode);
+		Cvar_Set("vm_ui", vm_mode);
+
       var.key = "vitaquakeiii_overbrights";
 		var.value = NULL;
 
@@ -2130,6 +2148,11 @@ void retro_run(void)
 		{
 			Q_strcat(commandLine, sizeof(commandLine), " +set fs_strictPaks 0");
 		}
+
+		/* the VM cvars are archived; the option wins over a saved config */
+		Q_strcat(commandLine, sizeof(commandLine), vm_compile_option()
+			? " +set vm_game 2 +set vm_cgame 2 +set vm_ui 2"
+			: " +set vm_game 1 +set vm_cgame 1 +set vm_ui 1");
 
 		Com_Init(commandLine);
 		NET_Init();
