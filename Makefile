@@ -159,7 +159,7 @@ else ifeq ($(platform), libounce)
    SHARED := -shared -Wl,--version-script=$(CORE_DIR)/link.T -Wl,--no-undefined
 
    CFLAGS += $(CPPFLAGS) -DSWITCH=1 -fcommon -DHAVE_LIBNX=1 -D_DEFAULT_SOURCE
-   CFLAGS += -O3 -fomit-frame-pointer -ffast-math
+   CFLAGS += -O3 -fomit-frame-pointer
    CFLAGS += -ffunction-sections -fdata-sections
    CFLAGS += -I$(LIBNX)/include/
 
@@ -240,6 +240,8 @@ ifneq (,$(filter libnx libounce,$(platform)))
   COMPILE_ARCH=aarch64
 endif
 
+# The VM interpreter reads its int stack as floats
+CFLAGS   += -fno-strict-aliasing
 CFLAGS   += -Wall -fno-math-errno -D__LIBRETRO__ $(fpic) -DARCH_STRING=\"$(COMPILE_ARCH)\" -DBOTLIB -DPRODUCT_VERSION=\"1.36_GIT_ba68b99c-2018-01-23\"
 CXXFLAGS += -Wall -D__LIBRETRO__ $(fpic) -fpermissive -fno-rtti -fno-exceptions -std=gnu++11
 
