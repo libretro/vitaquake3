@@ -573,6 +573,16 @@ void	SCR_DrawNamedPic( float x, float y, float width, float height, const char *
 void	SCR_DrawBigString( int x, int y, const char *s, float alpha, qboolean noColorEscape );			// draws a string with embedded color control characters with fade
 void	SCR_DrawBigStringColor( int x, int y, const char *s, vec4_t color, qboolean noColorEscape );	// ignores embedded color control characters
 void	SCR_DrawSmallStringExt( int x, int y, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape );
+void	SCR_DrawStringExt( int x, int y, float size, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape );
+
+//
+// cl_osk.c
+//
+qboolean	OSK_IsOpen( void );
+void	OSK_Open( void );
+void	OSK_Close( void );
+void	OSK_PadKey( int key, qboolean down, int time );
+void	OSK_Draw( void );
 void	SCR_DrawSmallChar( int x, int y, int ch );
 
 

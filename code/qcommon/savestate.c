@@ -62,6 +62,7 @@ SS_REGIONS( SS_ClInput );
 SS_REGIONS( SS_ClKeys );
 SS_REGIONS( SS_ClParse );
 SS_REGIONS( SS_ClUi );
+SS_REGIONS( SS_ClOsk );
 SS_REGIONS( SS_Libretro );
 SS_REGIONS( SS_AasBspq3 );
 SS_REGIONS( SS_AasMain );
@@ -86,7 +87,7 @@ static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 	SS_Common, SS_Cvar, SS_Cmd, SS_Vm, SS_NetChan, SS_CmLoad,
 	SS_SvMain, SS_SvWorld,
 	SS_ClMain, SS_ClCgame, SS_ClConsole, SS_ClInput, SS_ClKeys, SS_ClParse,
-	SS_ClUi, SS_Libretro,
+	SS_ClUi, SS_ClOsk, SS_Libretro,
 	SS_AasBspq3, SS_AasMain, SS_AasMove, SS_AasReach, SS_AasRoute,
 	SS_AasRoutealt, SS_AasSample, SS_AiChar, SS_AiChat, SS_AiGoal, SS_AiMove,
 	SS_AiWeap, SS_AiWeight, SS_Ea, SS_BotInterface, SS_LibVar, SS_BotMemory,

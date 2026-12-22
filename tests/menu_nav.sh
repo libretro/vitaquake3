@@ -58,6 +58,23 @@ run hover menu 220 quit "70:rright+rdown 79:rright 82:- 100:down 104:- 108:down 
 # In a match: Start opens the in-game menu, the stick wraps up to EXIT
 # GAME, A asks, left moves from NO to YES, A quits.
 run ingame game 400 quit "250:start 254:- 270:lup 274:- 290:a 294:- 310:lleft 314:- 330:a 334:-"
+# The on-screen keyboard: SETUP, PLAYER, down to the name field, Y opens
+# the keyboard, R2 to the field's end, X thirteen times clears
+# "UnnamedPlayer", then L (shift) left to P, down right to a, right right
+# to d, Start (Enter), B closes the keyboard and B leaves the menu, which
+# saves the name. The config the run writes must hold it.
+osk="80:down 84:- 88:down 92:- 100:a 104:- 130:a 134:- 200:down 203:- 208:y 211:- 216:r2 219:-"
+t=224; i=0
+while [ $i -lt 13 ]; do osk="$osk $t:x $((t + 3)):-"; t=$((t + 8)); i=$((i + 1)); done
+for k in l left a down right a right right a start b b; do
+	osk="$osk $t:$k $((t + 3)):-"; t=$((t + 8))
+done
+run osk menu $((t + 60)) stay "$osk"
+if ! grep -q 'seta name "Pad"' "$out/menu/baseoa/q3config.cfg"; then
+	grep 'seta name' "$out/menu/baseoa/q3config.cfg"
+	echo "FAIL osk: the name typed on the on-screen keyboard was not kept"
+	exit 1
+fi
 # Option off: the pad's in-game keys reach the menus as before, so B
 # selects instead of going back and the D-pad script does not quit.
 HEADLESS_OPTIONS=vitaquakeiii_menu_nav=disabled run optoff menu 260 stay "$dpad"

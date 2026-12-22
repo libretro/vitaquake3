@@ -539,6 +539,9 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 		VM_Call( uivm, 1, UI_REFRESH, cls.realtime );
 	}
 
+	// the gamepad's on-screen keyboard, over the menu
+	OSK_Draw ();
+
 	// console draws next
 	Con_DrawConsole ();
 

@@ -3042,11 +3042,25 @@ static const int in_gp_game_keys[IN_GP_SRC_COUNT] = {
 	K_AUX11, K_AUX12, K_AUX13, K_AUX14,                   /* L2 R2 L3 R3 */
 	K_AUX7, K_AUX8, K_AUX9, K_AUX10                       /* left stick */
 };
+/* not keys: Y in a menu opens the on-screen keyboard (cl_osk.c), and a
+ * key pressed while it is open goes to it, released there too */
+#define IN_GP_OSK_OPEN  0x20000000
+#define IN_GP_OSK_FLAG  0x40000000
 static const int in_gp_menu_keys[IN_GP_SRC_COUNT] = {
-	K_ESCAPE, 0, K_ENTER, K_ESCAPE,
+	K_ESCAPE, IN_GP_OSK_OPEN, K_ENTER, K_ESCAPE,         /* B Y Select Start */
 	K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW,
-	K_ENTER, 0, K_PGUP, K_PGDN,
+	K_ENTER, K_BACKSPACE, K_PGUP, K_PGDN,                /* A X L R */
 	0, 0, 0, 0,
+	K_LEFTARROW, K_RIGHTARROW, K_UPARROW, K_DOWNARROW
+};
+/* with the keyboard open: B and Y close it, Start is Enter (K_KP_ENTER
+ * there), L shifts (K_PGUP), R types a space (K_PGDN), L2 and R2 are
+ * Home and End */
+static const int in_gp_osk_keys[IN_GP_SRC_COUNT] = {
+	K_ESCAPE, K_ESCAPE, 0, K_KP_ENTER,
+	K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW,
+	K_ENTER, K_BACKSPACE, K_PGUP, K_PGDN,
+	K_HOME, K_END, 0, 0,
 	K_LEFTARROW, K_RIGHTARROW, K_UPARROW, K_DOWNARROW
 };
 
@@ -3150,11 +3164,27 @@ static uint32_t in_gp_stick_mask(in_gp_port_t *gp, int port, int menu)
 	return mask;
 }
 
+/* A pad key down or up: to the on-screen keyboard if it was pressed
+ * there, else to the engine. */
+static void in_gp_send(int key, int down, int time)
+{
+	if (key & IN_GP_OSK_FLAG)
+		OSK_PadKey(key & ~IN_GP_OSK_FLAG, down ? qtrue : qfalse, time);
+	else if (key == IN_GP_OSK_OPEN)
+	{
+		if (down)
+			OSK_Open();
+	}
+	else
+		Key_Event(key, down, time);
+}
+
 static void in_gp_frame(int port, int time)
 {
 	in_gp_port_t *gp = &in_gp_ports[port];
 	int menu         = in_gp_menu_active();
-	const int *keys  = menu ? in_gp_menu_keys : in_gp_game_keys;
+	int osk;
+	const int *keys;
 	/* repeat after 2/5 s, then 10 a second, counted in frames */
 	int delay        = framerate > 5 ? framerate * 2 / 5 : 2;
 	int interval     = framerate > 20 ? framerate / 10 : 2;
@@ -3173,6 +3203,12 @@ static void in_gp_frame(int port, int time)
 	if (port == 0)
 		mask |= in_gp_stick_mask(gp, port, menu);
 
+	/* the keyboard types into menus only */
+	if (!menu && OSK_IsOpen())
+		OSK_Close();
+	osk  = menu && OSK_IsOpen();
+	keys = osk ? in_gp_osk_keys : menu ? in_gp_menu_keys : in_gp_game_keys;
+
 	for (src = 0; src < IN_GP_SRC_COUNT; src++)
 	{
 		int down = (mask >> src) & 1;
@@ -3182,7 +3218,7 @@ static void in_gp_frame(int port, int time)
 		if (held && menu != gp->menu_last)
 		{
 			/* the menu opened or closed under a held button */
-			Key_Event(held, 0, time);
+			in_gp_send(held, 0, time);
 			held = 0;
 		}
 		if (!menu && gp->menu_last && ((gp->carried_mask & mask) >> src) & 1)
@@ -3195,28 +3231,30 @@ static void in_gp_frame(int port, int time)
 			if (bind && bind[0] == '+')
 			{
 				held = keys[src];
-				Key_Event(held, 1, time);
+				in_gp_send(held, 1, time);
 			}
 		}
 		else if (down && !was)
 		{
 			held = keys[src];
+			if (held && osk)
+				held |= IN_GP_OSK_FLAG;
 			if (held)
-				Key_Event(held, 1, time);
+				in_gp_send(held, 1, time);
 			gp->repeat_wait[src] = delay;
 		}
 		else if (down)
 		{
-			if (held && menu && in_gp_is_arrow(held)
+			if (held && menu && in_gp_is_arrow(held & ~IN_GP_OSK_FLAG)
 					&& --gp->repeat_wait[src] <= 0)
 			{
-				Key_Event(held, 1, time);
+				in_gp_send(held, 1, time);
 				gp->repeat_wait[src] = interval;
 			}
 		}
 		else if (held)
 		{
-			Key_Event(held, 0, time);
+			in_gp_send(held, 0, time);
 			held = 0;
 		}
 		gp->held_key[src] = held;

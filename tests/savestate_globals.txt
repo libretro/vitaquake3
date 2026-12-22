@@ -68,6 +68,7 @@ cl_console cvar: con_autoclear con_conspeed con_notifytime
 cl_console config: g_console_field_width
 cl_input cvar: cl_anglespeedkey cl_pitchspeed cl_run cl_yawspeed
 cl_keys const: keynames
+cl_osk const: osk_bottom_label
 cl_keys scratch: consoleSaveBuffer consoleSaveBufferSize tinystr
 cl_main cvar: cl_activeAction cl_allowDownload cl_autoRecordDemo cl_conXOffset cl_consoleKeys cl_debugMove cl_forceavidemo cl_freelook cl_freezeDemo cl_guidServerUniq cl_inGameVideo cl_lanForcePackets cl_maxpackets cl_motd cl_motdString cl_mouseAccel cl_mouseAccelOffset cl_mouseAccelStyle cl_nodelta cl_noprint cl_packetdup cl_rate cl_sensitivity cl_serverStatusResendTime cl_showMouseRate cl_showSend cl_showTimeDelta cl_shownet cl_timeNudge cl_timedemo cl_timedemoLog cl_timeout j_forward j_forward_axis j_pitch j_pitch_axis j_side j_side_axis j_up j_up_axis j_yaw j_yaw_axis m_filter m_forward m_pitch m_side m_yaw rconAddress rcon_client_password
 cl_main config: cl_oldGame cl_oldGameSet cl_reconnectArgs noGameRestart
