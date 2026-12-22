@@ -39,6 +39,67 @@ instead of using the single glDrawElements call that may be inefficient
 without compiled vertex arrays.
 ==================
 */
+/* GL: a batch draws its indexes once per stage, fog and light pass, and
+ * the driver copies arrays in client memory again for every draw. The
+ * batch's indexes, and a multi-pass batch's positions, go once into a
+ * buffer object instead, which every draw of the batch reads. Each buffer
+ * is filled from the front; when one is full it gets a new store, so no
+ * write waits for a draw still reading the old one. */
+#define RB_STREAM_INDEX_BYTES	( 1024 * 1024 )
+#define RB_STREAM_XYZ_BYTES	( 2 * 1024 * 1024 )
+
+static struct {
+	int indexHead;		/* next free byte in tr.streamIndexBuffer */
+	int xyzHead;		/* and in tr.streamXyzBuffer */
+	int batchIndexOfs;	/* where this batch's indexes went, or -1 */
+} rbStream = { 0, 0, -1 };
+
+static int RB_StreamWrite( GLenum target, GLuint *buffer, int *head, int capacity,
+		const void *data, int size, int align ) {
+	int ofs = ( *head + align - 1 ) & ~( align - 1 );
+
+	if ( !*buffer ) {
+		qglGenBuffers( 1, buffer );
+		qglBindBuffer( target, *buffer );
+		qglBufferData( target, capacity, NULL, GL_STREAM_DRAW );
+		ofs = 0;
+	} else {
+		qglBindBuffer( target, *buffer );
+		if ( ofs + size > capacity ) {
+			qglBufferData( target, capacity, NULL, GL_STREAM_DRAW );
+			ofs = 0;
+		}
+	}
+	qglBufferSubData( target, ofs, size, data );
+	*head = ofs + size;
+	return ofs;
+}
+
+void RB_FreeStreamBuffers( void ) {
+	if ( tr.streamIndexBuffer )
+		qglDeleteBuffers( 1, &tr.streamIndexBuffer );
+	if ( tr.streamXyzBuffer )
+		qglDeleteBuffers( 1, &tr.streamXyzBuffer );
+	tr.streamIndexBuffer = tr.streamXyzBuffer = 0;
+	rbStream.indexHead = rbStream.xyzHead = 0;
+	rbStream.batchIndexOfs = -1;
+}
+
+/* GL: the positions of a batch that draws more than once */
+static void RB_StreamXyzPointer( const shaderCommands_t *input ) {
+	int size = input->numVertexes * (int)sizeof( input->xyz[0] );
+	int ofs;
+
+	if ( size <= 0 || size > RB_STREAM_XYZ_BYTES ) {
+		qglVertexPointer( 3, GL_FLOAT, 16, input->xyz );
+		return;
+	}
+	ofs = RB_StreamWrite( GL_ARRAY_BUFFER, &tr.streamXyzBuffer, &rbStream.xyzHead,
+		RB_STREAM_XYZ_BYTES, input->xyz, size, 16 );
+	qglVertexPointer( 3, GL_FLOAT, 16, (const void *)(intptr_t)ofs );
+	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+}
+
 static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
@@ -46,6 +107,20 @@ static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 		return;
 	}
 #endif
+	if ( indexes == tess.indexes && numIndexes == tess.numIndexes && numIndexes > 0
+		&& numIndexes * (int)sizeof( glIndex_t ) <= RB_STREAM_INDEX_BYTES ) {
+		if ( rbStream.batchIndexOfs < 0 )
+			rbStream.batchIndexOfs = RB_StreamWrite( GL_ELEMENT_ARRAY_BUFFER,
+				&tr.streamIndexBuffer, &rbStream.indexHead, RB_STREAM_INDEX_BYTES,
+				indexes, numIndexes * (int)sizeof( glIndex_t ), 4 );
+		else
+			qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, tr.streamIndexBuffer );
+		qglDrawElements( GL_TRIANGLES, numIndexes, GL_UNSIGNED_INT,
+			(const void *)(intptr_t)rbStream.batchIndexOfs );
+		/* other draws take their indexes from client memory */
+		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
+		return;
+	}
 	qglDrawElements(GL_TRIANGLES, numIndexes, GL_UNSIGNED_INT, indexes);
 }
 
@@ -245,6 +320,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numVertexes = 0;
 	tess.xyz = tess.xyzStorage;
 	tess.indexes = tess.indexStorage;
+	rbStream.batchIndexOfs = -1;
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
 		/* the surfaces write their vertexes and indexes where the GPU
@@ -1034,7 +1110,7 @@ void RB_StageIteratorGeneric( void )
 	//
 	// lock XYZ
 	//
-	qglVertexPointer(3, GL_FLOAT, 16, input->xyz);
+	RB_StreamXyzPointer( input );
 	}
 
 	//->if (qglLockArraysEXT)

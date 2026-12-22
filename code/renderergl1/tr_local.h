@@ -898,6 +898,8 @@ typedef struct {
 	image_t					*scratchImage[32];
 
 	GLuint					worldVbo;		/* static world vertices, or 0 */
+	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
+	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
 	image_t					*dlightImage;	// inverse-quare highlight for projective adding
 	image_t					*flareImage;
@@ -1275,6 +1277,7 @@ typedef struct shaderCommands_s
 
 extern	shaderCommands_t	tess;
 
+void RB_FreeStreamBuffers( void );
 void RB_BeginSurface(shader_t *shader, int fogNum );
 void RB_EndSurface(void);
 void RB_CheckOverflow( int verts, int indexes );

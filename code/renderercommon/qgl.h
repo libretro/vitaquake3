@@ -100,6 +100,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define qglGenBuffers glGenBuffers
 #define qglBindBuffer glBindBuffer
 #define qglBufferData glBufferData
+#define qglBufferSubData glBufferSubData
 #define qglDeleteBuffers glDeleteBuffers
 #define qglVertexPointer glVertexPointer
 #define qglColorPointer glColorPointer
@@ -166,6 +167,7 @@ extern  void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei coun
 extern  void ( APIENTRY * qglGenBuffers )(GLsizei n, GLuint *buffers);
 extern  void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 extern  void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
+extern  void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 extern  void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
 
 #ifndef GL_ARRAY_BUFFER
@@ -173,6 +175,12 @@ extern  void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
 #endif
 #ifndef GL_STATIC_DRAW
 #define GL_STATIC_DRAW 0x88E4
+#endif
+#ifndef GL_ELEMENT_ARRAY_BUFFER
+#define GL_ELEMENT_ARRAY_BUFFER 0x8893
+#endif
+#ifndef GL_STREAM_DRAW
+#define GL_STREAM_DRAW 0x88E0
 #endif
 extern  void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 extern  void ( APIENTRY * qglCullFace )(GLenum mode);

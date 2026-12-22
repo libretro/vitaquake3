@@ -7,6 +7,10 @@
  *   batch's triangles.
  * - RE_UploadCinematic respecifies the texture only on a size change,
  *   updates it in place only for a new frame, and does nothing otherwise.
+ * - A batch's indexes, and a multi-pass batch's positions, go into a buffer
+ *   object at most once, however many draws the batch makes; every draw
+ *   still reads exactly the batch, and client-memory draws find no index
+ *   buffer bound.
  * - World surfaces of a static shader draw from tr.worldVbo: they add only
  *   offset indexes, no vertexes, and the draw uses the VBO's attributes.
  *   Dlit surfaces fall back to copying, flushing a VBO batch first.
@@ -35,11 +39,23 @@ static GLsizei exp_tc_stride;		/* their stride in bytes */
 static int dlight_mode;
 static int tri_cursor;			/* next tess triangle a dlight draw may match */
 static int n_draws;
-static GLuint bound_buffer;
+static GLuint bound_buffer, bound_element_buffer;
+/* Buffer objects the renderer fills: id 5 is tr.worldVbo, which has no
+ * store here; the stream buffers get ids from 6 on. */
+#define MOCK_BUFFERS 8
+static struct { unsigned char *store; size_t size; int uploads; } mock_buf[MOCK_BUFFERS];
+static GLuint next_buffer_id = 6;
 static int vbo_expect, vbo_draws, vbo_draw_indexes;
 
 static void APIENTRY m_noop(void) {}
-static void APIENTRY m_vp(GLint s, GLenum t, GLsizei st, const void *p) { vtx_arr.size = s; vtx_arr.type = t; vtx_arr.stride = st; vtx_arr.p = p; }
+/* a pointer into the buffer bound to target, as the GL would read it */
+static const unsigned char *in_buffer(GLuint id, const void *p)
+{
+	if (id && id < MOCK_BUFFERS && mock_buf[id].store)
+		return mock_buf[id].store + (size_t)p;
+	return p;
+}
+static void APIENTRY m_vp(GLint s, GLenum t, GLsizei st, const void *p) { vtx_arr.size = s; vtx_arr.type = t; vtx_arr.stride = st; vtx_arr.p = in_buffer(bound_buffer, p); }
 static void APIENTRY m_cp(GLint s, GLenum t, GLsizei st, const void *p) { col_arr.size = s; col_arr.type = t; col_arr.stride = st; col_arr.p = p; }
 static void APIENTRY m_tp(GLint s, GLenum t, GLsizei st, const void *p) { tc_arr.size = s; tc_arr.type = t; tc_arr.stride = st; tc_arr.p = p; }
 static void APIENTRY m_enable_cs(GLenum a)
@@ -71,13 +87,54 @@ static const float *xyz_at(unsigned v)
 	return (const float *)(vtx_arr.p + v * st);
 }
 
-static void APIENTRY m_bind_buffer(GLenum target, GLuint id) { if (target == GL_ARRAY_BUFFER) bound_buffer = id; }
-static void APIENTRY m_gen_buffers(GLsizei n, GLuint *ids) { while (n--) ids[n] = 5; }
+static void APIENTRY m_bind_buffer(GLenum target, GLuint id)
+{
+	if (target == GL_ARRAY_BUFFER) bound_buffer = id;
+	if (target == GL_ELEMENT_ARRAY_BUFFER) bound_element_buffer = id;
+}
+static void APIENTRY m_gen_buffers(GLsizei n, GLuint *ids)
+{
+	while (n--) {
+		CHECK(next_buffer_id < MOCK_BUFFERS, "too many buffer objects");
+		ids[n] = next_buffer_id < MOCK_BUFFERS ? next_buffer_id++ : 5;
+	}
+}
+static GLuint bound_to(GLenum target) { return target == GL_ELEMENT_ARRAY_BUFFER ? bound_element_buffer : bound_buffer; }
+static void APIENTRY m_buffer_data(GLenum target, ptrdiff_t size, const void *data, GLenum usage)
+{
+	GLuint id = bound_to(target);
+
+	(void)usage;
+	if (id < 6 || id >= MOCK_BUFFERS)
+		return;	/* tr.worldVbo */
+	free(mock_buf[id].store);
+	mock_buf[id].store = malloc((size_t)size);
+	mock_buf[id].size = (size_t)size;
+	if (data)
+		memcpy(mock_buf[id].store, data, (size_t)size);
+}
+static void APIENTRY m_buffer_sub_data(GLenum target, ptrdiff_t ofs, ptrdiff_t size, const void *data)
+{
+	GLuint id = bound_to(target);
+
+	CHECK(id >= 6 && id < MOCK_BUFFERS && mock_buf[id].store, "BufferSubData with no stream buffer bound");
+	if (id < 6 || id >= MOCK_BUFFERS || !mock_buf[id].store)
+		return;
+	CHECK(ofs >= 0 && (size_t)(ofs + size) <= mock_buf[id].size, "BufferSubData past the store");
+	memcpy(mock_buf[id].store + ofs, data, (size_t)size);
+	mock_buf[id].uploads++;
+}
+static int stream_uploads(GLuint id) { return id && id < MOCK_BUFFERS ? mock_buf[id].uploads : 0; }
 
 static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const void *ix)
 {
-	const GLuint *idx = ix;
+	const GLuint *idx;
 	GLsizei k;
+
+	if (dlight_mode)
+		CHECK(bound_element_buffer == 0, "client-memory indexes with an index buffer bound");
+	ix = in_buffer(bound_element_buffer, ix);
+	idx = ix;
 
 	if (vbo_expect) {
 		vbo_draws++;
@@ -88,7 +145,7 @@ static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const 
 		CHECK(!tc_arr.on || (tc_arr.stride == sizeof(worldVert_t) &&
 			(tc_arr.p == (const void *)offsetof(worldVert_t, st) || tc_arr.p == (const void *)offsetof(worldVert_t, lightmap))),
 			"VBO draw does not read texcoords from the VBO");
-		CHECK(ix == (const void *)tess.indexes && n == tess.numIndexes, "VBO draw indexes are not the batch");
+		CHECK(n == tess.numIndexes && !memcmp(ix, tess.indexes, n * sizeof(GLuint)), "VBO draw indexes are not the batch");
 		return;
 	}
 	CHECK(bound_buffer == 0, "CPU draw with a VBO still bound");
@@ -96,8 +153,7 @@ static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const 
 	n_draws++;
 	CHECK(mode == GL_TRIANGLES, "tess draw mode %#x", mode);
 	CHECK(type == GL_UNSIGNED_INT, "index type %#x", type);
-	CHECK(vtx_arr.p == (const void *)tess.xyz && vtx_arr.stride == 16,
-		"vertex array not tess.xyz (copied?)");
+	CHECK(vtx_arr.stride == 16, "vertex array stride %d", (int)vtx_arr.stride);
 	if (tc_arr.on && !dlight_mode && exp_tc[0])
 		CHECK((tc_arr.p == exp_tc[0] || tc_arr.p == exp_tc[1]) && tc_arr.stride == exp_tc_stride,
 			"texcoord array is not the stage's tess array (copied?)");
@@ -117,7 +173,7 @@ static void APIENTRY m_draw_elements(GLenum mode, GLsizei n, GLenum type, const 
 	CHECK(n == tess.numIndexes, "draw count %d, batch has %d", (int)n, tess.numIndexes);
 	if (col_arr.on && exp_color)
 		CHECK(col_arr.p == exp_color && col_arr.stride == 0, "colour array is not the stage's tess array (copied?)");
-	CHECK(ix == (const void *)tess.indexes, "indices are not tess.indexes (copied?)");
+	CHECK(!memcmp(ix, tess.indexes, n * sizeof(GLuint)), "indexes are not the batch's");
 	for (k = 0; k < n && k < tess.numIndexes; k++) {
 		if (memcmp(xyz_at(idx[k]), tess.xyz[tess.indexes[k]], 3 * sizeof(float))) {
 			CHECK(0, "vertex %d position mismatch", (int)k);
@@ -231,6 +287,11 @@ static void run_iterator(const char *name, void (*fn)(void), int multitexture, i
 	int k, before = failures;
 
 	for (k = 0; k < 16; k++) {
+		int index_uploads, xyz_uploads;
+
+		/* a new batch, as the renderer starts one */
+		setup_shader(multitexture, dlight);
+		RB_BeginSurface(&sh, 0);
 		fill_tess(nv, ni);
 		setup_shader(multitexture, dlight);
 		memset(&col_arr, 0, sizeof(col_arr));
@@ -238,8 +299,15 @@ static void run_iterator(const char *name, void (*fn)(void), int multitexture, i
 		tri_cursor = 0;
 		stage_draws = passes;
 		n_draws = 0;
+		index_uploads = stream_uploads(tr.streamIndexBuffer);
+		xyz_uploads = stream_uploads(tr.streamXyzBuffer);
 		fn();
 		CHECK(n_draws >= passes, "%s: %d draws, expected at least %d", name, n_draws, passes);
+		CHECK(stream_uploads(tr.streamIndexBuffer) - index_uploads <= 1, "%s: indexes uploaded %d times in one batch",
+			name, stream_uploads(tr.streamIndexBuffer) - index_uploads);
+		CHECK(stream_uploads(tr.streamXyzBuffer) - xyz_uploads <= 1, "%s: positions uploaded %d times in one batch",
+			name, stream_uploads(tr.streamXyzBuffer) - xyz_uploads);
+		CHECK(bound_buffer == 0 && bound_element_buffer == 0, "%s: a buffer left bound after the batch", name);
 	}
 	printf("%s %s\n", failures == before ? "ok  " : "FAIL", name);
 }
@@ -320,6 +388,9 @@ static void test_world_vbo(void)
 		pt[2] = 3.0f * k;
 	}
 
+	/* no dlights here: every draw is the batch's */
+	stage_draws = 1 << 20;
+
 	/* RB_EndSurface treats a set last slot as an overflow. */
 	memset(&tess, 0, sizeof(tess));
 	tr.worldVbo = 5;
@@ -363,6 +434,7 @@ static void test_world_vbo(void)
 	tess.numIndexes = tess.numVertexes = 0;
 
 	tr.worldVbo = 0;
+	stage_draws = 0;
 	printf("%s world VBO batches\n", failures == before ? "ok  " : "FAIL");
 }
 
@@ -390,7 +462,8 @@ static void install_mocks(void)
 	MOCK(qglPolygonOffset, m_noop); MOCK(qglClipPlane, m_noop); MOCK(qglColorMask, m_noop);
 	MOCK(qglLineWidth, m_noop); MOCK(qglStencilMask, m_noop);
 	MOCK(qglGenBuffers, m_gen_buffers); MOCK(qglBindBuffer, m_bind_buffer);
-	MOCK(qglBufferData, m_noop); MOCK(qglDeleteBuffers, m_noop);
+	MOCK(qglBufferData, m_buffer_data); MOCK(qglBufferSubData, m_buffer_sub_data);
+	MOCK(qglDeleteBuffers, m_noop);
 	MOCK(ri.ftol, m_ftol);
 	MOCK(ri.Printf, m_printf);
 	MOCK(ri.Error, m_error);

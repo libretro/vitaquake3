@@ -175,6 +175,7 @@ void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
 void ( APIENTRY * qglGenBuffers )(GLsizei n, GLuint *buffers);
 void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
+void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
 void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void ( APIENTRY * qglCullFace )(GLenum mode);
@@ -203,7 +204,7 @@ void ( APIENTRY * qglColorMask )(GLboolean red, GLboolean green, GLboolean blue,
 void ( APIENTRY * qglLineWidth )(GLfloat width);
 void ( APIENTRY * qglStencilMask )(GLuint mask);
 
-#define GL_FUNCS_NUM 56
+#define GL_FUNCS_NUM 57
 
 
 typedef struct api_entry{
@@ -429,6 +430,7 @@ static bool initialize_gl()
 	funcs[53].ptr = qglBindBuffer         = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindBuffer");
 	funcs[54].ptr = qglBufferData         = (void (*)(GLenum, ptrdiff_t, const GLvoid *, GLenum))hw_render.get_proc_address ("glBufferData");
 	funcs[55].ptr = qglDeleteBuffers      = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteBuffers");
+	funcs[56].ptr = qglBufferSubData      = (void (*)(GLenum, ptrdiff_t, ptrdiff_t, const GLvoid *))hw_render.get_proc_address ("glBufferSubData");
 	
 	if (log_cb) {
 		int i;
