@@ -25,7 +25,7 @@ COREFLAGS := -D__LIBRETRO__ -DANDROID -DARCH_STRING=\"$(COMPILE_ARCH)\" -DNO_VM_
 include $(CLEAR_VARS)
 LOCAL_MODULE    := retro
 LOCAL_SRC_FILES := $(SOURCES_C)
-LOCAL_CFLAGS    := $(COREFLAGS) -std=gnu99
+LOCAL_CFLAGS    := $(COREFLAGS) -std=gnu99 -fno-strict-aliasing
 LOCAL_LDFLAGS   := -Wl,-version-script=$(CORE_DIR)/link.T
 LOCAL_LDLIBS    := -llog -lm
 include $(BUILD_SHARED_LIBRARY)
