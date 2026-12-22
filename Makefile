@@ -269,8 +269,14 @@ endif
 # struct a header changes must have the same layout in all of them.
 DEPFLAGS ?= -MMD -MP
 
-%.o: %.c
+# An object with no .d file was built before this tracking (or its .d was
+# deleted), and nothing says which headers it was built with: it is built
+# again. Hence each object needs its .d, and a missing one counts as new.
+%.o: %.c %.d
 	$(CC) $(CFLAGS) $(fpic) $(DEPFLAGS) -c -o $@ $<
+
+$(OBJECTS:.o=.d): ;
+.PRECIOUS: %.d
 
 -include $(OBJECTS:.o=.d)
 
