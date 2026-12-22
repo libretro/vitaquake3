@@ -874,6 +874,12 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
 			(UINT)d3d.rings.indexBase );
 		ID3D11DeviceContext_VSSetShader( d3d.ctx, d3d.vs, NULL, 0 );
+		/* the stages this renderer has no shader for: a frontend that
+		 * draws with a geometry shader (RetroArch's, for its text and
+		 * menu) leaves it bound, and every draw would go through it */
+		ID3D11DeviceContext_GSSetShader( d3d.ctx, NULL, NULL, 0 );
+		ID3D11DeviceContext_HSSetShader( d3d.ctx, NULL, NULL, 0 );
+		ID3D11DeviceContext_DSSetShader( d3d.ctx, NULL, NULL, 0 );
 		ID3D11DeviceContext_VSSetConstantBuffers( d3d.ctx, 0, 1, &d3d.constants );
 		d3d.boundTargets = qtrue;
 	}
