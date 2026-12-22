@@ -57,6 +57,10 @@ static float EvalWaveForm( const waveForm_t *wf )
 {
 	float	*table;
 
+	if ( wf->func == GF_RANDOM ) {
+		return wf->base + R_StefRandomOn( ( tess.shaderTime + wf->phase ) * wf->frequency ) * wf->amplitude;
+	}
+
 	table = TableForFunc( wf->func );
 
 	return WAVEVALUE( table, wf->base, wf->amplitude, wf->phase, wf->frequency );
@@ -894,6 +898,27 @@ void RB_CalcEnvironmentTexCoords( float *st )
 	v = tess.xyz[0];
 	normal = tess.normal[0];
 
+	if ( com_stef )
+	{
+		// Elite Force's: from other axes and with no offset, and on the view
+		// weapon what the light would show, not the viewer
+		const qboolean weapon = backEnd.currentEntity && ( backEnd.currentEntity->e.renderfx & RF_FIRST_PERSON );
+
+		for (i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 )
+		{
+			if ( weapon ) {
+				VectorCopy( backEnd.currentEntity->lightDir, viewer );
+			} else {
+				VectorSubtract( backEnd.or.viewOrigin, v, viewer );
+			}
+			VectorNormalizeFast( viewer );
+			d = DotProduct( normal, viewer );
+			st[0] = ( normal[0]*2*d - viewer[0] ) * 0.5f;
+			st[1] = ( normal[1]*2*d - viewer[1] ) * 0.5f;
+		}
+		return;
+	}
+
 	for (i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 ) 
 	{
 		VectorSubtract (backEnd.or.viewOrigin, v, viewer);
@@ -1039,7 +1064,12 @@ void RB_CalcSpecularAlpha( unsigned char *alphas ) {
 	for (i = 0 ; i < numVertexes ; i++, v += 4, normal += 4, alphas += 4) {
 		float ilength;
 
-		VectorSubtract( lightOrigin, v, lightDir );
+		if ( com_stef && backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity ) {
+			// Elite Force's models shine by the light they are lit with
+			VectorCopy( backEnd.currentEntity->lightDir, lightDir );
+		} else {
+			VectorSubtract( lightOrigin, v, lightDir );
+		}
 //		ilength = Q_rsqrt( DotProduct( lightDir, lightDir ) );
 		VectorNormalizeFast( lightDir );
 

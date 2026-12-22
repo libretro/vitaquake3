@@ -89,7 +89,7 @@ void SV_UpdateConfigstrings(client_t *client)
 
 		// do not always send server info to all clients
 		if ( index == CS_SERVERINFO && client->gentity &&
-			(client->gentity->r.svFlags & SVF_NOSERVERINFO) ) {
+			(SV_R( client->gentity )->svFlags & SVF_NOSERVERINFO) ) {
 			continue;
 		}
 		SV_SendConfigstring(client, index);
@@ -136,7 +136,7 @@ void SV_SetConfigstring (int index, const char *val) {
 				continue;
 			}
 			// do not always send server info to all clients
-			if ( index == CS_SERVERINFO && client->gentity && (client->gentity->r.svFlags & SVF_NOSERVERINFO) ) {
+			if ( index == CS_SERVERINFO && client->gentity && (SV_R( client->gentity )->svFlags & SVF_NOSERVERINFO) ) {
 				continue;
 			}
 		
@@ -220,7 +220,7 @@ static void SV_CreateBaseline( void ) {
 
 	for ( entnum = 1; entnum < sv.num_entities ; entnum++ ) {
 		svent = SV_GentityNum(entnum);
-		if (!svent->r.linked) {
+		if (!SV_R( svent )->linked) {
 			continue;
 		}
 		svent->s.number = entnum;
@@ -228,7 +228,7 @@ static void SV_CreateBaseline( void ) {
 		//
 		// take current state as baseline
 		//
-		sv.svEntities[entnum].baseline = svent->s;
+		SV_CopyEntityState( &sv.svEntities[entnum].baseline, svent );
 	}
 }
 
@@ -665,7 +665,7 @@ void SV_Init (void)
 	// server vars
 	sv_rconPassword = Cvar_Get ("rconPassword", "", CVAR_TEMP );
 	sv_privatePassword = Cvar_Get ("sv_privatePassword", "", CVAR_TEMP );
-	sv_fps = Cvar_Get ("sv_fps", "20", CVAR_TEMP );
+	sv_fps = Cvar_Get ("sv_fps", "20", com_stef ? CVAR_SYSTEMINFO | CVAR_TEMP : CVAR_TEMP );
 	sv_timeout = Cvar_Get ("sv_timeout", "200", CVAR_TEMP );
 	sv_zombietime = Cvar_Get ("sv_zombietime", "2", CVAR_TEMP );
 	Cvar_Get ("nextmap", "", CVAR_TEMP );
@@ -674,7 +674,7 @@ void SV_Init (void)
 	Cvar_Get ("sv_dlURL", "", CVAR_SERVERINFO | CVAR_ARCHIVE);
 	
 	sv_master[0] = Cvar_Get("sv_master1", MASTER_SERVER_NAME, 0);
-	sv_master[1] = Cvar_Get("sv_master2", "master.ioquake3.org", 0);
+	sv_master[1] = Cvar_Get("sv_master2", com_stef ? STEF_MASTER2_SERVER_NAME : "master.ioquake3.org", 0);
 	for(index = 2; index < MAX_MASTER_SERVERS; index++)
 		sv_master[index] = Cvar_Get(va("sv_master%d", index + 1), "", CVAR_ARCHIVE);
 
@@ -720,7 +720,10 @@ void SV_FinalMessage( char *message ) {
 				// don't send a disconnect to a local client
 				if ( cl->netchan.remoteAddress.type != NA_LOOPBACK ) {
 					SV_SendServerCommand( cl, "print \"%s\n\"\n", message );
-					SV_SendServerCommand( cl, "disconnect \"%s\"", message );
+					if ( com_stef && cl->compat )
+						SV_SendServerCommand( cl, "disconnect Server shutdown: %s", message );
+					else
+						SV_SendServerCommand( cl, "disconnect \"%s\"", message );
 				}
 				// force a snapshot to be sent
 				cl->lastSnapshotTime = 0;

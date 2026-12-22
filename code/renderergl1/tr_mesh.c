@@ -297,6 +297,10 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 		ent->e.frame %= tr.currentModel->md3[0]->numFrames;
 		ent->e.oldframe %= tr.currentModel->md3[0]->numFrames;
 	}
+	if ( ent->stefFlags & STEF_RF_CAP_FRAMES ) {
+		ent->e.frame = MIN( ent->e.frame, tr.currentModel->md3[0]->numFrames - 1 );
+		ent->e.oldframe = MIN( ent->e.oldframe, tr.currentModel->md3[0]->numFrames - 1 );
+	}
 
 	//
 	// Validate the frames so there is no chance of a crash.

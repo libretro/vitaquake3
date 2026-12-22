@@ -357,6 +357,12 @@ void SV_DirectConnect( netadr_t from ) {
 	{
 		if(version != com_protocol->integer)
 		{
+			if(com_stef && version == 25)
+				// clients of that version look for this to go on with
+				// the legacy protocol
+				NET_OutOfBandPrint(NS_SERVER, from, "print\nServer uses protocol version %i.\n"
+					   "and protocol version %i (yours is %i).\n", com_legacyprotocol->integer, com_protocol->integer, version);
+			else
 			NET_OutOfBandPrint(NS_SERVER, from, "print\nServer uses protocol version %i "
 					   "(yours is %i).\n", com_protocol->integer, version);
 			Com_DPrintf("    rejected connect from version %i\n", version);
@@ -665,7 +671,10 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 	VM_Call( gvm, 1, GAME_CLIENT_DISCONNECT, drop - svs.clients );
 
 	// add the disconnect command
-	SV_SendServerCommand( drop, "disconnect \"%s\"", reason);
+	if ( com_stef && drop->compat )
+		SV_SendServerCommand( drop, "disconnect %s", reason);
+	else
+		SV_SendServerCommand( drop, "disconnect \"%s\"", reason);
 
 	if ( isBot ) {
 		SV_BotFreeClient( drop - svs.clients );
@@ -723,10 +732,14 @@ static void SV_SendClientGameState( client_t *client ) {
 	client->gamestateMessageNum = client->netchan.outgoingSequence;
 
 	MSG_Init( &msg, msgBuffer, sizeof( msgBuffer ) );
+	msg.compat = com_stef && client->compat;
 
 	// NOTE, MRE: all server->client messages now acknowledge
 	// let the client know which reliable clientCommands we have received
-	MSG_WriteLong( &msg, client->lastClientCommand );
+	// (Elite Force's protocol 24 does so in the snapshots)
+	if ( !msg.compat ) {
+		MSG_WriteLong( &msg, client->lastClientCommand );
+	}
 
 	// send any server commands waiting to be sent first.
 	// we have to do this cause we send the client->reliableSequence
@@ -758,12 +771,18 @@ static void SV_SendClientGameState( client_t *client ) {
 		MSG_WriteDeltaEntity( &msg, &nullstate, base, qtrue );
 	}
 
-	MSG_WriteByte( &msg, svc_EOF );
+	if ( msg.compat ) {
+		MSG_WriteByte( &msg, 0 );
+	} else {
+		MSG_WriteByte( &msg, svc_EOF );
+	}
 
 	MSG_WriteLong( &msg, client - svs.clients);
 
 	// write the checksum feed
-	MSG_WriteLong( &msg, sv.checksumFeed);
+	if ( !msg.compat ) {
+		MSG_WriteLong( &msg, sv.checksumFeed);
+	}
 
 	// deliver this to the client
 	SV_SendMessageToClient( &msg, client );
@@ -1026,7 +1045,9 @@ int SV_WriteDownloadToClient(client_t *cl, msg_t *msg)
 			MSG_WriteByte( msg, svc_download );
 			MSG_WriteShort( msg, 0 ); // client is expecting block zero
 			MSG_WriteLong( msg, -1 ); // illegal file size
-			MSG_WriteString( msg, errorMessage );
+			if ( !msg->compat ) {
+				MSG_WriteString( msg, errorMessage );
+			}
 
 			*cl->downloadName = 0;
 			
@@ -1174,13 +1195,18 @@ int SV_SendDownloadMessages(void)
 		if(cl->state && *cl->downloadName)
 		{
 			MSG_Init(&msg, msgBuffer, sizeof(msgBuffer));
-			MSG_WriteLong(&msg, cl->lastClientCommand);
+			msg.compat = com_stef && cl->compat;
+			if(msg.compat)
+				SV_WriteDummySnapshotToClient(cl, &msg);
+			else
+				MSG_WriteLong(&msg, cl->lastClientCommand);
 			
 			retval = SV_WriteDownloadToClient(cl, &msg);
 				
 			if(retval)
 			{
-				MSG_WriteByte(&msg, svc_EOF);
+				if(!msg.compat)
+					MSG_WriteByte(&msg, svc_EOF);
 				SV_Netchan_Transmit(cl, &msg);
 				numDLs += retval;
 			}
@@ -1238,11 +1264,11 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 		// start at arg 2 ( skip serverId cl_paks )
 		nCurArg = 1;
 
-		pArg = Cmd_Argv(nCurArg++);
+		pArg = com_stef && cl->compat ? "" : Cmd_Argv(nCurArg++);
 		if(!pArg) {
 			bGood = qfalse;
 		}
-		else
+		else if(!(com_stef && cl->compat))	// (it does not send that)
 		{
 			// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=475
 			// we may get incoming cp sequences from a previous checksumFeed, which we need to ignore
@@ -1701,7 +1727,11 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	oldcmd = &nullcmd;
 	for ( i = 0 ; i < cmdCount ; i++ ) {
 		cmd = &cmds[i];
-		MSG_ReadDeltaUsercmdKey( msg, key, oldcmd, cmd );
+		if ( com_stef ) {
+			MSG_ReadDeltaUsercmd( msg, oldcmd, cmd );
+		} else {
+			MSG_ReadDeltaUsercmdKey( msg, key, oldcmd, cmd );
+		}
 		oldcmd = cmd;
 	}
 
@@ -1958,6 +1988,9 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	do {
 		c = MSG_ReadByte( msg );
 
+		if ( msg->compat && c == -1 ) {
+			c = clc_EOF;
+		}
 		if ( c == clc_EOF ) {
 			break;
 		}

@@ -29,6 +29,7 @@ extern char *BASEGAME;
 
 extern char is_oa;
 extern char is_standalone;
+extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 
 #define PRODUCT_NAME				"ioq3"
 #define CLIENT_WINDOW_TITLE		"ioquake3"
@@ -39,7 +40,7 @@ extern char is_standalone;
 #define STEAMPATH_NAME			"Quake 3 Arena"
 #define STEAMPATH_APPID			"2200"
 #define GOGPATH_ID				"1441704920"
-#define GAMENAME_FOR_MASTER		"Quake3Arena"
+#define GAMENAME_FOR_MASTER		( com_stef ? "EliteForce" : "Quake3Arena" )
 #define CINEMATICS_LOGO		"idlogo.RoQ"
 #define CINEMATICS_INTRO		"intro.RoQ"
 #define LEGACY_PROTOCOL
@@ -49,8 +50,8 @@ extern char is_standalone;
 
 // When com_gamename is LEGACY_MASTER_GAMENAME, use quake3 master protocol.
 // You shouldn't change this unless you know what you're doing
-#define LEGACY_MASTER_GAMENAME		"Quake3Arena"
-#define LEGACY_HEARTBEAT_FOR_MASTER	"QuakeArena-1"
+#define LEGACY_MASTER_GAMENAME		( com_stef ? "EliteForce" : "Quake3Arena" )
+#define LEGACY_HEARTBEAT_FOR_MASTER	( com_stef ? "STEF1" : "QuakeArena-1" )
 
 #define BASETA				"missionpack"
 

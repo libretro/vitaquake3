@@ -30,11 +30,19 @@ no separate cores, no command-line editing. The path is matched case-insensitive
 | `q3ut4`          | Urban Terror             | `q3ut4`   | mod        |
 | `baseoa`         | OpenArena                | `baseoa`  | standalone |
 | `baseq3r`        | Q3 Rally                 | `baseq3r` | standalone |
+| `baseEF` *(the pak's folder)* | Star Trek: Voyager – Elite Force, Holomatch | `baseEF` | retail data |
 
 Load any `.pk3` inside the corresponding game directory (for example
 `baseq3/pak0.pk3`) and the core boots that game. Quake III: Arena and Team Arena
 require the retail id Software pak set; OpenArena and Q3 Rally ship their own free
 data and run standalone.
+
+Elite Force is its multiplayer half, **Holomatch** (with bots, and online): the
+single-player campaign is a separate program, which this engine cannot run. It
+needs the retail game's `pak0.pk3` and the 1.2 patch's paks in a folder named
+`baseEF`; load `baseEF/pak0.pk3`. It talks to servers and clients of the original
+game (protocol 24) and of ioEF and Lilium Voyager (26). This replaces the
+separate vitaVoyager core.
 
 ## Rendering
 

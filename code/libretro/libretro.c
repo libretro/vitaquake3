@@ -382,6 +382,33 @@ gp_layout_t classic_alt = {
    },
 };
 
+/* What Elite Force has other buttons for: its weapons fire in two ways, and
+ * there are things to use. The rest is as in the layout. */
+typedef struct {
+   gp_layout_t *layout;
+   unsigned id;
+   const char *key;
+   char *com;
+   const char *desc;
+} gp_stef_bind_t;
+
+static const gp_stef_bind_t gp_stef_binds[] = {
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+altattack", "Alternate Fire" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_B,      "JOY_B",      "+moveup",    "Jump" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_A,      "JOY_A",      "+use",       "Use Object" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_X,      "JOY_X",      "+movedown",  "Crouch" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_Y,      "JOY_Y",      "+button2",   "Use Item" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+zoom",      "Zoom" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+button3",   "Gesture" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+info",      "Show Scores" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_X,      "JOY_X",      "+altattack", "Alternate Fire" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+use",       "Use Object" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+button2",   "Use Item" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+altattack", "Alternate Fire" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+use",       "Use Object" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+button2",   "Use Item" }
+};
+
 gp_layout_t *gp_layoutp = NULL;
 
 /* sys.c */
@@ -1477,6 +1504,54 @@ void gp_layout_apply(void)
       for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
          if (!strcmp(gp_layoutp->bind[i].key, gp_layout_keys[k].name))
             Key_SetBinding(gp_layout_keys[k].key, gp_layoutp->bind[i].com);
+   if (!com_stef)
+      return;
+   for (i = 0; i < sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]); i++)
+      if (gp_stef_binds[i].layout == gp_layoutp)
+         for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
+            if (!strcmp(gp_stef_binds[i].key, gp_layout_keys[k].name))
+               Key_SetBinding(gp_layout_keys[k].key, gp_stef_binds[i].com);
+}
+
+/* Tells the frontend what the chosen layout's buttons do: once the content
+ * is loaded, in the game that it is */
+static void gp_layout_describe(void)
+{
+   static struct retro_input_descriptor desc[GP_MAXBINDS];
+   unsigned i, k, count = 0;
+
+   if (!gp_layoutp)
+      return;
+   if (!com_stef)
+   {
+      environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, gp_layoutp->desc);
+      return;
+   }
+
+   memcpy(desc, gp_layoutp->desc, sizeof(desc));
+   while (desc[count].description)
+      count++;
+   for (i = 0; i < sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]); i++)
+   {
+      if (gp_stef_binds[i].layout != gp_layoutp)
+         continue;
+      for (k = 0; k < count; k++)
+         if (desc[k].device == RETRO_DEVICE_JOYPAD && desc[k].id == gp_stef_binds[i].id)
+            break;
+      if (k == count)
+      {
+         if (count == GP_MAXBINDS - 1)
+            break;
+         count++;
+         memset(&desc[count], 0, sizeof(desc[count]));
+      }
+      desc[k].port        = 0;
+      desc[k].device      = RETRO_DEVICE_JOYPAD;
+      desc[k].index       = 0;
+      desc[k].id          = gp_stef_binds[i].id;
+      desc[k].description = gp_stef_binds[i].desc;
+   }
+   environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc);
 }
 
 /* Before the engine has started (a frontend plugs the pad in before the
@@ -1484,6 +1559,7 @@ void gp_layout_apply(void)
 static void gp_layout_set_bind(gp_layout_t *gp_layout)
 {
    gp_layoutp = gp_layout;
+   gp_layout_describe();
    if (core_initialized)
       gp_layout_apply();
 }
@@ -1710,17 +1786,14 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
       {
          case RETRO_DEVICE_JOYPAD:
             quake_devices[port] = RETRO_DEVICE_JOYPAD;
-            environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, classic.desc);
             gp_layout_set_bind(&classic);
             break;
          case RETRO_DEVICE_JOYPAD_ALT:
             quake_devices[port] = RETRO_DEVICE_JOYPAD;
-            environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, classic_alt.desc);
             gp_layout_set_bind(&classic_alt);
             break;
          case RETRO_DEVICE_MODERN:
             quake_devices[port] = RETRO_DEVICE_MODERN;
-            environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, modern.desc);
             gp_layout_set_bind(&modern);
             break;
          case RETRO_DEVICE_KEYBOARD:
@@ -2162,6 +2235,21 @@ bool retro_load_game(const struct retro_game_info *info)
 	}
 	
 
+	/* Star Trek: Voyager - Elite Force's Holomatch. The folder is opened by
+	 * the name it has: Windows's "baseEF", or in lower case. */
+	{
+		char folder[256];
+
+		extract_basename(folder, g_rom_dir, sizeof(folder));
+		com_stef = !Q_stricmp(folder, STEF_BASEGAME);
+		BASEGAME = (char*)malloc(256);
+		snprintf(BASEGAME, 256, "%s", folder);
+	}
+	gp_layout_describe();
+
+	/* the core may stay loaded from one game to the next */
+	is_missionpack = is_urt = is_standalone = is_oa = is_rally = false;
+
 	extract_directory(g_rom_dir, g_rom_dir, sizeof(g_rom_dir));
 
 #ifdef HAVE_VULKAN
@@ -2173,8 +2261,14 @@ bool retro_load_game(const struct retro_game_info *info)
 	D3D12R_SetCacheDir(g_save_dir);
 #endif
 	
-	BASEGAME = (char*)malloc(256);
-	
+	if (com_stef) {
+		/* none of Quake III's paks, nor its CD key */
+		is_standalone = true;
+		Sys_SetBinaryPath(g_rom_dir);
+		Sys_SetDefaultInstallPath(g_rom_dir);
+		return true;
+	}
+
 	if (strstr(path_lower, "missionpack"))
 		is_missionpack = true;
 	

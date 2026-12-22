@@ -540,6 +540,10 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 		in_buttons[i].wasPressed = qfalse;
 	}
 
+	if ( com_stef ) {
+		cmd->buttons &= STEF_BUTTON_ANY - 1;	// it has no more than these
+	}
+
 	if ( Key_GetCatcher( ) ) {
 		cmd->buttons |= BUTTON_TALK;
 	}
@@ -547,7 +551,7 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 	// allow the game to know if any key at all is
 	// currently pressed, even if it isn't bound to anything
 	if ( anykeydown && Key_GetCatcher( ) == 0 ) {
-		cmd->buttons |= BUTTON_ANY;
+		cmd->buttons |= com_stef ? STEF_BUTTON_ANY : BUTTON_ANY;
 	}
 }
 
@@ -764,6 +768,7 @@ void CL_WritePacket( void ) {
 	MSG_Init( &buf, data, sizeof(data) );
 
 	MSG_Bitstream( &buf );
+	buf.compat = com_stef && clc.compat;
 	// write the current serverId so the server
 	// can tell if this is from the current gameState
 	MSG_WriteLong( &buf, cl.serverId );
@@ -876,7 +881,11 @@ void CL_WritePacket( void ) {
 		for ( i = 0 ; i < count ; i++ ) {
 			j = (cl.cmdNumber - count + i + 1) & CMD_MASK;
 			cmd = &cl.cmds[j];
-			MSG_WriteDeltaUsercmdKey (&buf, key, oldcmd, cmd);
+			if ( com_stef ) {
+				MSG_WriteDeltaUsercmd (&buf, oldcmd, cmd);
+			} else {
+				MSG_WriteDeltaUsercmdKey (&buf, key, oldcmd, cmd);
+			}
 			oldcmd = cmd;
 		}
 	}
@@ -963,6 +972,12 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-speed", IN_SpeedUp);
 	Cmd_AddCommand ("+attack", IN_Button0Down);
 	Cmd_AddCommand ("-attack", IN_Button0Up);
+	if ( com_stef ) {
+		Cmd_AddCommand ("+altattack", IN_Button5Down);
+		Cmd_AddCommand ("-altattack", IN_Button5Up);
+		Cmd_AddCommand ("+use", IN_Button6Down);
+		Cmd_AddCommand ("-use", IN_Button6Up);
+	}
 	Cmd_AddCommand ("+button0", IN_Button0Down);
 	Cmd_AddCommand ("-button0", IN_Button0Up);
 	Cmd_AddCommand ("+button1", IN_Button1Down);
@@ -1040,6 +1055,12 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-speed");
 	Cmd_RemoveCommand("+attack");
 	Cmd_RemoveCommand("-attack");
+	if ( com_stef ) {
+		Cmd_RemoveCommand("+altattack");
+		Cmd_RemoveCommand("-altattack");
+		Cmd_RemoveCommand("+use");
+		Cmd_RemoveCommand("-use");
+	}
 	Cmd_RemoveCommand("+button0");
 	Cmd_RemoveCommand("-button0");
 	Cmd_RemoveCommand("+button1");

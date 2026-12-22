@@ -717,7 +717,9 @@ The ui module is making a system call
 ====================
 */
 intptr_t CL_UISystemCalls( intptr_t *args ) {
-	switch( args[0] ) {
+	const int trap = com_stef ? STEF_UiTrap( (int)args[0] ) : (int)args[0];
+
+	switch( trap ) {
 	case UI_ERROR:
 		Com_Error( ERR_DROP, "%s", (const char*)VMA(1) );
 		return 0;
@@ -818,7 +820,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_R_ADDREFENTITYTOSCENE:
-		re.AddRefEntityToScene( VMA(1) );
+		if ( com_stef ) {
+			re.AddStefRefEntityToScene( VMA(1) );
+		} else {
+			re.AddRefEntityToScene( VMA(1) );
+		}
 		return 0;
 
 	case UI_R_ADDPOLYTOSCENE:
@@ -830,7 +836,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_R_RENDERSCENE:
-		re.RenderScene( VMA(1) );
+		if ( com_stef ) {
+			CL_RenderStefScene( VMA(1) );
+		} else {
+			re.RenderScene( VMA(1) );
+		}
 		return 0;
 
 	case UI_R_SETCOLOR:
@@ -854,7 +864,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_S_REGISTERSOUND:
-		return S_RegisterSound( VMA(1), args[2] );
+		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
 
 	case UI_S_STARTLOCALSOUND:
 		S_StartLocalSound( args[1], args[2] );
@@ -903,7 +913,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;		
 
 	case UI_GETGLCONFIG:
-		CL_GetGlconfig( VMA(1) );
+		if ( com_stef ) {
+			CL_GetStefGlconfig( VMA(1) );
+		} else {
+			CL_GetGlconfig( VMA(1) );
+		}
 		return 0;
 
 	case UI_GETCONFIGSTRING:
@@ -983,7 +997,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_SET_CDKEY:
 		if (!is_standalone)
 			CLUI_SetCDKey( VMA(1) );
-		return 0;
+		return com_stef;	// (Elite Force asks whether it is a good one)
 	
 	case UI_SET_PBCLSTATUS:
 		return 0;	
@@ -1068,6 +1082,18 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_VERIFY_CDKEY:
 		return CL_CDKeyValidate(VMA(1), VMA(2));
 		
+	// Elite Force
+	case STEF_UI_LAN_GETLOCALSERVERCOUNT:
+		return LAN_GetServerCount( AS_LOCAL );
+	case STEF_UI_LAN_GETLOCALSERVERADDRESSSTRING:
+		LAN_GetServerAddressString( AS_LOCAL, args[1], VMA(2), args[3] );
+		return 0;
+	case STEF_UI_LAN_GETGLOBALSERVERCOUNT:
+		return LAN_GetServerCount( AS_GLOBAL );
+	case STEF_UI_LAN_GETGLOBALSERVERADDRESSSTRING:
+		LAN_GetServerAddressString( AS_GLOBAL, args[1], VMA(2), args[3] );
+		return 0;
+
 	default:
 		Com_Error( ERR_DROP, "Bad UI system trap: %ld", (long int) args[0] );
 
@@ -1117,6 +1143,11 @@ void CL_InitUI( void ) {
 		Com_Error( ERR_FATAL, "VM_Create on UI failed" );
 	}
 
+	if (com_stef) {
+		// its menu is not to ask for a CD key: no server checks them now
+		Cvar_SetValue( "ui_cdkeychecked2", 1 );
+	}
+
 	// sanity check
 	v = VM_Call( uivm, 0, UI_GETAPIVERSION );
 	if (v == UI_OLD_API_VERSION) {
@@ -1139,7 +1170,7 @@ void CL_InitUI( void ) {
 }
 
 qboolean UI_usesUniqueCDKey( void ) {
-	if (uivm) {
+	if (uivm && !com_stef) {
 		return (VM_Call( uivm, 0, UI_HASUNIQUECDKEY) == qtrue);
 	} else {
 		return qfalse;

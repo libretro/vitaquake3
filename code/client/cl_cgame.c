@@ -53,6 +53,55 @@ void CL_GetGlconfig( glconfig_t *glconfig ) {
 	*glconfig = cls.glconfig;
 }
 
+/*
+====================
+CL_GetStefGlconfig
+
+The same for Elite Force's QVMs
+====================
+*/
+void CL_GetStefGlconfig( stefGlconfig_t *to ) {
+	const glconfig_t *from = &cls.glconfig;
+
+	Q_strncpyz( to->renderer_string, from->renderer_string, sizeof( to->renderer_string ) );
+	Q_strncpyz( to->vendor_string, from->vendor_string, sizeof( to->vendor_string ) );
+	Q_strncpyz( to->version_string, from->version_string, sizeof( to->version_string ) );
+	Q_strncpyz( to->extensions_string, from->extensions_string, sizeof( to->extensions_string ) );
+	to->maxTextureSize = from->maxTextureSize;
+	to->maxActiveTextures = from->numTextureUnits;
+	to->colorBits = from->colorBits;
+	to->depthBits = from->depthBits;
+	to->stencilBits = from->stencilBits;
+	to->driverType = from->driverType;
+	to->hardwareType = from->hardwareType;
+	to->deviceSupportsGamma = from->deviceSupportsGamma;
+	to->textureCompression = from->textureCompression;
+	to->textureEnvAddAvailable = from->textureEnvAddAvailable;
+	to->textureFilterAnisotropicAvailable = qfalse;
+	to->vidWidth = from->vidWidth;
+	to->vidHeight = from->vidHeight;
+	to->windowAspect = from->windowAspect;
+	to->displayFrequency = from->displayFrequency;
+	to->isFullscreen = from->isFullscreen;
+	to->stereoEnabled = from->stereoEnabled;
+	to->smpActive = from->smpActive;
+}
+
+/*
+====================
+CL_RenderStefScene
+
+Elite Force's refdef_t ends before the text messages
+====================
+*/
+void CL_RenderStefScene( const void *fd ) {
+	refdef_t refdef;
+
+	Com_Memset( &refdef, 0, sizeof( refdef ) );
+	Com_Memcpy( &refdef, fd, offsetof( refdef_t, text ) );
+	re.RenderScene( &refdef );
+}
+
 
 /*
 ====================
@@ -164,6 +213,45 @@ qboolean	CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
 
 	// FIXME: configstring changes and server commands!!!
 
+	return qtrue;
+}
+
+/*
+====================
+CL_GetStefSnapshot
+
+The same for Elite Force's cgame, whose snapshot_t has its structures in it
+====================
+*/
+typedef struct {
+	int					snapFlags;
+	int					ping;
+	int					serverTime;
+	byte				areamask[MAX_MAP_AREA_BYTES];
+	stefPlayerState_t	ps;
+	int					numEntities;
+	byte				entities[MAX_ENTITIES_IN_SNAPSHOT][STEF_ENTITYSTATE_SIZE];
+	int					numServerCommands;
+	int					serverCommandSequence;
+} stefSnapshot_t;
+
+static qboolean CL_GetStefSnapshot( int snapshotNumber, stefSnapshot_t *to ) {
+	snapshot_t	snapshot;
+	int			i;
+
+	if ( !CL_GetSnapshot( snapshotNumber, &snapshot ) ) {
+		return qfalse;
+	}
+	to->snapFlags = snapshot.snapFlags;
+	to->ping = snapshot.ping;
+	to->serverTime = snapshot.serverTime;
+	Com_Memcpy( to->areamask, snapshot.areamask, sizeof( to->areamask ) );
+	STEF_PlayerStateToVM( &to->ps, &snapshot.ps );
+	to->numEntities = snapshot.numEntities;
+	for ( i = 0 ; i < snapshot.numEntities ; i++ ) {
+		Com_Memcpy( to->entities[i], &snapshot.entities[i], STEF_ENTITYSTATE_SIZE );
+	}
+	to->serverCommandSequence = snapshot.serverCommandSequence;
 	return qtrue;
 }
 
@@ -291,6 +379,8 @@ rescan:
 	if ( !strcmp( cmd, "disconnect" ) ) {
 		// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=552
 		// allow server to indicate why they were disconnected
+		if ( com_stef )		// its menu has a dialog for that
+			Cbuf_AddText( va( "err_dialog \"%s\"\n", Cmd_Argv( 1 ) ) );
 		if ( argc >= 2 )
 			Com_Error( ERR_SERVERDISCONNECT, "Server disconnected - %s", Cmd_Argv( 1 ) );
 		else
@@ -409,7 +499,9 @@ The cgame module is making a system call
 ====================
 */
 intptr_t CL_CgameSystemCalls( intptr_t *args ) {
-	switch( args[0] ) {
+	const int trap = com_stef ? STEF_CgameTrap( (int)args[0] ) : (int)args[0];
+
+	switch( trap ) {
 	case CG_PRINT:
 		Com_Printf( "%s", (const char*)VMA(1) );
 		return 0;
@@ -507,7 +599,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		S_StartLocalSound( args[1], args[2] );
 		return 0;
 	case CG_S_CLEARLOOPINGSOUNDS:
-		S_ClearLoopingSounds(args[1]);
+		S_ClearLoopingSounds(com_stef ? qfalse : args[1]);
 		return 0;
 	case CG_S_ADDLOOPINGSOUND:
 		S_AddLoopingSound( args[1], VMA(2), VMA(3), args[4] );
@@ -525,7 +617,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		S_Respatialize( args[1], VMA(2), VMA(3), args[4] );
 		return 0;
 	case CG_S_REGISTERSOUND:
-		return S_RegisterSound( VMA(1), args[2] );
+		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
 	case CG_S_STARTBACKGROUNDTRACK:
 		S_StartBackgroundTrack( VMA(1), VMA(2) );
 		return 0;
@@ -547,7 +639,11 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		re.ClearScene();
 		return 0;
 	case CG_R_ADDREFENTITYTOSCENE:
-		re.AddRefEntityToScene( VMA(1) );
+		if ( com_stef ) {
+			re.AddStefRefEntityToScene( VMA(1) );
+		} else {
+			re.AddRefEntityToScene( VMA(1) );
+		}
 		return 0;
 	case CG_R_ADDPOLYTOSCENE:
 		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
@@ -564,7 +660,11 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		re.AddAdditiveLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
 	case CG_R_RENDERSCENE:
-		re.RenderScene( VMA(1) );
+		if ( com_stef ) {
+			CL_RenderStefScene( VMA(1) );
+		} else {
+			re.RenderScene( VMA(1) );
+		}
 		return 0;
 	case CG_R_SETCOLOR:
 		re.SetColor( VMA(1) );
@@ -578,7 +678,11 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_R_LERPTAG:
 		return re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
 	case CG_GETGLCONFIG:
-		CL_GetGlconfig( VMA(1) );
+		if ( com_stef ) {
+			CL_GetStefGlconfig( VMA(1) );
+		} else {
+			CL_GetGlconfig( VMA(1) );
+		}
 		return 0;
 	case CG_GETGAMESTATE:
 		CL_GetGameState( VMA(1) );
@@ -587,12 +691,24 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		CL_GetCurrentSnapshotNumber( VMA(1), VMA(2) );
 		return 0;
 	case CG_GETSNAPSHOT:
+		if ( com_stef ) {
+			return CL_GetStefSnapshot( args[1], VMA(2) );
+		}
 		return CL_GetSnapshot( args[1], VMA(2) );
 	case CG_GETSERVERCOMMAND:
 		return CL_GetServerCommand( args[1] );
 	case CG_GETCURRENTCMDNUMBER:
 		return CL_GetCurrentCmdNumber();
 	case CG_GETUSERCMD:
+		if ( com_stef ) {
+			usercmd_t cmd;
+
+			if ( !CL_GetUserCmd( args[1], &cmd ) ) {
+				return qfalse;
+			}
+			STEF_UsercmdToVM( VMA(2), &cmd );
+			return qtrue;
+		}
 		return CL_GetUserCmd( args[1], VMA(2) );
 	case CG_SETUSERCMDVALUE:
 		CL_SetUserCmdValue( args[1], VMF(2) );
@@ -693,6 +809,12 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return re.GetEntityToken( VMA(1), args[2] );
 	case CG_R_INPVS:
 		return re.inPVS( VMA(1), VMA(2) );
+
+	// Elite Force
+	case STEF_TRAP_NONE:
+		return 0;
+	case STEF_CG_R_REGISTERSHADER3D:
+		return re.RegisterShader3D( VMA(1) );
 
 	default:
 	        assert(0);

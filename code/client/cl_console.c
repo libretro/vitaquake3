@@ -611,7 +611,18 @@ void Con_DrawNotify (void)
 	}
 
 	// draw the chat line
-	if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
+	if ( com_stef && ( Key_GetCatcher( ) & KEYCATCH_MESSAGE ) )
+	{
+		// it has only the small letters
+		const char	*prompt = chat_team ? "say_team:" : "say:";
+		vec4_t		white = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+		skip = strlen( prompt ) + 2;
+		SCR_DrawSmallStringExt( SMALLCHAR_WIDTH, v, prompt, white, qfalse, qfalse );
+		Field_Draw( &chatField, skip * SMALLCHAR_WIDTH, v,
+			SCREEN_WIDTH - ( skip + 1 ) * SMALLCHAR_WIDTH, qtrue, qtrue );
+	}
+	else if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
 	{
 		if (chat_team)
 		{
@@ -664,6 +675,11 @@ void Con_DrawSolidConsole( float frac ) {
 		y = 0;
 	}
 	else {
+		if ( com_stef ) {
+			vec4_t black = { 0.0f, 0.0f, 0.0f, 0.85f };
+
+			re.SetColor( black );
+		}
 		SCR_DrawPic( 0, 0, SCREEN_WIDTH, y, cls.consoleShader );
 	}
 

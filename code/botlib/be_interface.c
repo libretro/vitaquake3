@@ -765,6 +765,7 @@ static void Init_AI_Export( ai_export_t *ai ) {
 	ai->BotLoadChatFile = BotLoadChatFile;
 	ai->BotSetChatGender = BotSetChatGender;
 	ai->BotSetChatName = BotSetChatName;
+	ai->BotSetChatClient = BotSetChatClient;
 	//-----------------------------------
 	// be_ai_goal.h
 	//-----------------------------------

@@ -273,7 +273,37 @@ RB_TestFlare
 ==================
 */
 void RB_TestFlare( flare_t *f ) {
+	// Elite Force: by whether anything solid is in between, which needs no
+	// read of the depth buffer
+	trace_t		trace;
+	qboolean	visible;
+	float		fade;
 
+	if ( !com_stef ) {
+		return;
+	}
+
+	backEnd.pc.c_flareTests++;
+
+	CM_BoxTrace( &trace, f->origin, backEnd.viewParms.or.origin, vec3_origin, vec3_origin,
+		0, CONTENTS_SOLID, qfalse );
+	visible = trace.fraction == 1.0f;
+
+	if ( visible != f->visible ) {
+		f->visible = visible;
+		f->fadeTime = backEnd.refdef.time - 1;
+	}
+	fade = ( ( backEnd.refdef.time - f->fadeTime ) / 1000.0f ) * r_flareFade->value;
+	if ( !visible ) {
+		fade = 1.0f - fade;
+	}
+	if ( fade < 0 ) {
+		fade = 0;
+	}
+	if ( fade > 1 ) {
+		fade = 1;
+	}
+	f->drawIntensity = fade;
 }
 
 
@@ -299,6 +329,10 @@ void RB_RenderFlare( flare_t *f ) {
 
 	// calculate the flare size..
 	size = backEnd.viewParms.viewportWidth * ( r_flareSize->value/640.0f + 8 / distance );
+	if ( com_stef ) {
+		// this game's shrink with distance
+		size = backEnd.viewParms.viewportHeight * ( r_flareSize->value / ( distance * 2.0f ) );
+	}
 
 /*
  * This is an alternative to intensity scaling. It changes the size of the flare on screen instead
@@ -324,6 +358,10 @@ void RB_RenderFlare( flare_t *f ) {
 	factor = distance + size * sqrt(flareCoeff);
 	
 	intensity = flareCoeff * size * size / (factor * factor);
+
+	if ( com_stef && intensity > 1 ) {
+		intensity = 1;
+	}
 
 	VectorScale(f->color, f->drawIntensity * intensity, color);
 
@@ -425,6 +463,10 @@ void RB_RenderFlares (void) {
 
 	if ( !r_flares->integer ) {
 		return;
+	}
+
+	if ( com_stef && ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		return;		// no world to be behind of
 	}
 
 	if(r_flareCoeff->modified)

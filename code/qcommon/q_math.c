@@ -938,15 +938,18 @@ void AngleVectors( const vec3_t angles, vec3_t forward, vec3_t right, vec3_t up)
 void PerpendicularVector( vec3_t dst, const vec3_t src )
 {
 	int	pos;
-	int i;
+	int i, n;
 	float minelem = 1.0F;
 	vec3_t tempvec;
 
 	/*
 	** find the smallest magnitude axially aligned vector
 	*/
-	for ( pos = 0, i = 0; i < 3; i++ )
+	for ( pos = 0, n = 0; n < 3; n++ )
 	{
+		// Elite Force's looks from z on: which of two equal axes it takes
+		// shows in how its effects are turned
+		i = com_stef ? 2 - n : n;
 		if ( fabs( src[i] ) < minelem )
 		{
 			pos = i;

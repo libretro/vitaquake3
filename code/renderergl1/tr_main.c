@@ -1217,6 +1217,14 @@ void R_AddEntitySurfaces (void) {
 		case RT_LIGHTNING:
 		case RT_RAIL_CORE:
 		case RT_RAIL_RINGS:
+		case RT_STEF_ORIENTEDSPRITE:
+		case RT_STEF_ALPHAVERTPOLY:
+		case RT_STEF_LINE:
+		case RT_STEF_ORIENTEDLINE:
+		case RT_STEF_LINE2:
+		case RT_STEF_BEZIER:
+		case RT_STEF_CYLINDER:
+		case RT_STEF_ELECTRICITY:
 			// self blood sprites, talk balloons, etc should not be drawn in the primary
 			// view.  We can't just do this check for all entities, because md3
 			// entities may still want to cast shadows from them

@@ -86,6 +86,9 @@ snd_stream_t *S_WAV_CodecOpenStream(const char *filename);
 void S_WAV_CodecCloseStream(snd_stream_t *stream);
 int S_WAV_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
 
+// MP3 codec (snd_codec_mp3.c)
+extern snd_codec_t mp3_codec;
+
 // Ogg Vorbis codec
 #ifdef USE_CODEC_VORBIS
 extern snd_codec_t ogg_codec;

@@ -377,7 +377,7 @@ void InitLevelItemHeap(void)
 
 	if (levelitemheap) FreeMemory(levelitemheap);
 
-	max_levelitems = (int) LibVarValue("max_levelitems", "256");
+	max_levelitems = (int) LibVarValue("max_levelitems", com_stef ? "1024" : "256");
 	levelitemheap = (levelitem_t *) GetClearedMemory(max_levelitems * sizeof(levelitem_t));
 
 	for (i = 0; i < max_levelitems-1; i++)
@@ -1288,7 +1288,7 @@ int BotGetSecondGoal(int goalstate, bot_goal_t *goal)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelflags)
+int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelflags, int roamsonly)
 {
 	int areanum, t, weightnum;
 	float weight, bestweight, avoidtime;
@@ -1340,6 +1340,8 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 				continue;
 		}
 		if (li->flags & IFL_NOTBOT)
+			continue;
+		if (roamsonly && !(li->flags & IFL_ROAM))
 			continue;
 		//if the item is not in a possible goal area
 		if (!li->goalareanum)
@@ -1456,7 +1458,7 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 // Changes Globals:		-
 //===========================================================================
 int BotChooseNBGItem(int goalstate, vec3_t origin, int *inventory, int travelflags,
-														bot_goal_t *ltg, float maxtime)
+														bot_goal_t *ltg, float maxtime, int roamsonly)
 {
 	int areanum, t, weightnum, ltg_time;
 	float weight, bestweight, avoidtime;
@@ -1511,6 +1513,8 @@ int BotChooseNBGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 				continue;
 		}
 		if (li->flags & IFL_NOTBOT)
+			continue;
+		if (roamsonly && !(li->flags & IFL_ROAM))
 			continue;
 		//if the item is in a possible goal area
 		if (!li->goalareanum)

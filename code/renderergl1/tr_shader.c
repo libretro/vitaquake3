@@ -293,6 +293,10 @@ static genFunc_t NameToGenFunc( const char *funcname )
 	{
 		return GF_NOISE;
 	}
+	else if ( com_stef && !Q_stricmp( funcname, "random" ) )
+	{
+		return GF_RANDOM;
+	}
 
 	ri.Printf( PRINT_WARNING, "WARNING: invalid genfunc name '%s' in shader '%s'\n", funcname, shader.name );
 	return GF_SIN;
@@ -774,7 +778,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				return qfalse;
 			}
 
-			if ( !Q_stricmp( token, "lequal" ) )
+			if ( !Q_stricmp( token, "lequal" ) || ( com_stef && !Q_stricmp( token, "disable" ) ) )
 			{
 				depthFuncBits = 0;
 			}

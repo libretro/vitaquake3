@@ -608,6 +608,8 @@ void CIN_CloseAllVideos(void);
 //
 void CL_InitCGame( void );
 void CL_ShutdownCGame( void );
+void CL_GetStefGlconfig( stefGlconfig_t *config );
+void CL_RenderStefScene( const void *fd );
 qboolean CL_GameCommand( void );
 void CL_CGameRendering( stereoFrame_t stereo );
 void CL_SetCGameTime( void );

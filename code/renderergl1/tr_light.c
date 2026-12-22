@@ -300,6 +300,17 @@ void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
 	}
 	ent->lightingCalculated = qtrue;
 
+	if ( ent->stefFlags & STEF_RF_FULLBRIGHT ) {
+		VectorSet( ent->ambientLight, 127, 127, 127 );
+		((byte *)&ent->ambientLightInt)[0] = 127;
+		((byte *)&ent->ambientLightInt)[1] = 127;
+		((byte *)&ent->ambientLightInt)[2] = 127;
+		((byte *)&ent->ambientLightInt)[3] = 0xff;
+		VectorClear( ent->directedLight );
+		VectorSet( ent->lightDir, 0, 0, 1 );
+		return;
+	}
+
 	//
 	// trace a sample point down to find ambient light
 	//

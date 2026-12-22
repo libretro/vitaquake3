@@ -120,6 +120,10 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 		bits = -bits;
 	}
 
+	if ( msg->compat ) {
+		STEF_WriteBits( msg, value, bits );
+		return;
+	}
 	if ( msg->oob ) {
 		if ( msg->cursize + ( bits >> 3 ) > msg->maxsize ) {
 			msg->overflowed = qtrue;
@@ -198,7 +202,9 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 		sgn = qfalse;
 	}
 
-	if (msg->oob) {
+	if ( msg->compat ) {
+		value = STEF_ReadBits( msg, bits );
+	} else if (msg->oob) {
 		if (msg->readcount + (bits>>3) > msg->cursize) {
 			msg->readcount = msg->cursize + 1;
 			return 0;
@@ -293,6 +299,10 @@ void MSG_WriteByte( msg_t *sb, int c ) {
 
 void MSG_WriteData( msg_t *buf, const void *data, int length ) {
 	int i;
+
+	if ( buf->compat ) {
+		STEF_AlignWrite( buf );
+	}
 	for(i=0;i<length;i++) {
 		MSG_WriteByte(buf, ((byte *)data)[i]);
 	}
@@ -334,7 +344,7 @@ void MSG_WriteString( msg_t *sb, const char *s ) {
 
 		// get rid of 0x80+ and '%' chars, because old clients don't like them
 		for ( i = 0 ; i < l ; i++ ) {
-			if ( ((byte *)string)[i] > 127 || string[i] == '%' ) {
+			if ( !com_stef && ( ((byte *)string)[i] > 127 || string[i] == '%' ) ) {
 				string[i] = '.';
 			}
 		}
@@ -360,7 +370,7 @@ void MSG_WriteBigString( msg_t *sb, const char *s ) {
 
 		// get rid of 0x80+ and '%' chars, because old clients don't like them
 		for ( i = 0 ; i < l ; i++ ) {
-			if ( ((byte *)string)[i] > 127 || string[i] == '%' ) {
+			if ( !com_stef && ( ((byte *)string)[i] > 127 || string[i] == '%' ) ) {
 				string[i] = '.';
 			}
 		}
@@ -454,6 +464,9 @@ char *MSG_ReadString( msg_t *msg ) {
 	static char	string[MAX_STRING_CHARS];
 	int		l,c;
 	
+	if ( msg->compat ) {
+		STEF_AlignRead( msg );
+	}
 	l = 0;
 	do {
 		c = MSG_ReadByte(msg);		// use ReadByte so -1 is out of bounds
@@ -465,7 +478,7 @@ char *MSG_ReadString( msg_t *msg ) {
 			c = '.';
 		}
 		// don't allow higher ascii values
-		if ( c > 127 ) {
+		if ( c > 127 && !com_stef ) {
 			c = '.';
 		}
 		// break only after reading all expected data from bitstream
@@ -484,6 +497,9 @@ char *MSG_ReadBigString( msg_t *msg ) {
 	static char	string[BIG_INFO_STRING];
 	int		l,c;
 	
+	if ( msg->compat ) {
+		STEF_AlignRead( msg );
+	}
 	l = 0;
 	do {
 		c = MSG_ReadByte(msg);		// use ReadByte so -1 is out of bounds
@@ -495,7 +511,7 @@ char *MSG_ReadBigString( msg_t *msg ) {
 			c = '.';
 		}
 		// don't allow higher ascii values
-		if ( c > 127 ) {
+		if ( c > 127 && !com_stef ) {
 			c = '.';
 		}
 		// break only after reading all expected data from bitstream
@@ -514,6 +530,9 @@ char *MSG_ReadStringLine( msg_t *msg ) {
 	static char	string[MAX_STRING_CHARS];
 	int		l,c;
 
+	if ( msg->compat ) {
+		STEF_AlignRead( msg );
+	}
 	l = 0;
 	do {
 		c = MSG_ReadByte(msg);		// use ReadByte so -1 is out of bounds
@@ -525,7 +544,7 @@ char *MSG_ReadStringLine( msg_t *msg ) {
 			c = '.';
 		}
 		// don't allow higher ascii values
-		if ( c > 127 ) {
+		if ( c > 127 && !com_stef ) {
 			c = '.';
 		}
 		// break only after reading all expected data from bitstream
@@ -547,6 +566,9 @@ float MSG_ReadAngle16( msg_t *msg ) {
 void MSG_ReadData( msg_t *msg, void *data, int len ) {
 	int		i;
 
+	if ( msg->compat ) {
+		STEF_AlignRead( msg );
+	}
 	for (i=0 ; i<len ; i++) {
 		((byte *)data)[i] = MSG_ReadByte (msg);
 	}
@@ -684,6 +706,58 @@ usercmd_t communication
 
 /*
 =====================
+MSG_WriteDeltaUsercmd
+
+Elite Force's protocol 24 sends the commands without a key
+=====================
+*/
+void MSG_WriteDeltaUsercmd( msg_t *msg, usercmd_t *from, usercmd_t *to ) {
+	if ( to->serverTime - from->serverTime < 256 ) {
+		MSG_WriteBits( msg, 1, 1 );
+		MSG_WriteBits( msg, to->serverTime - from->serverTime, 8 );
+	} else {
+		MSG_WriteBits( msg, 0, 1 );
+		MSG_WriteBits( msg, to->serverTime, 32 );
+	}
+	MSG_WriteDelta( msg, from->angles[0], to->angles[0], 16 );
+	MSG_WriteDelta( msg, from->angles[1], to->angles[1], 16 );
+	MSG_WriteDelta( msg, from->angles[2], to->angles[2], 16 );
+	MSG_WriteDelta( msg, from->forwardmove, to->forwardmove, 8 );
+	MSG_WriteDelta( msg, from->rightmove, to->rightmove, 8 );
+	MSG_WriteDelta( msg, from->upmove, to->upmove, 8 );
+	MSG_WriteDelta( msg, from->buttons, to->buttons, 8 );
+	MSG_WriteDelta( msg, from->weapon, to->weapon, 8 );
+}
+
+/*
+=====================
+MSG_ReadDeltaUsercmd
+=====================
+*/
+void MSG_ReadDeltaUsercmd( msg_t *msg, usercmd_t *from, usercmd_t *to ) {
+	if ( MSG_ReadBits( msg, 1 ) ) {
+		to->serverTime = from->serverTime + MSG_ReadBits( msg, 8 );
+	} else {
+		to->serverTime = MSG_ReadBits( msg, 32 );
+	}
+	to->angles[0] = MSG_ReadDelta( msg, from->angles[0], 16);
+	to->angles[1] = MSG_ReadDelta( msg, from->angles[1], 16);
+	to->angles[2] = MSG_ReadDelta( msg, from->angles[2], 16);
+	to->forwardmove = MSG_ReadDelta( msg, from->forwardmove, 8);
+	if( to->forwardmove == -128 )
+		to->forwardmove = -127;
+	to->rightmove = MSG_ReadDelta( msg, from->rightmove, 8);
+	if( to->rightmove == -128 )
+		to->rightmove = -127;
+	to->upmove = MSG_ReadDelta( msg, from->upmove, 8);
+	if( to->upmove == -128 )
+		to->upmove = -127;
+	to->buttons = MSG_ReadDelta( msg, from->buttons, 8);
+	to->weapon = MSG_ReadDelta( msg, from->weapon, 8);
+}
+
+/*
+=====================
 MSG_WriteDeltaUsercmdKey
 =====================
 */
@@ -715,7 +789,7 @@ void MSG_WriteDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *
 	MSG_WriteDeltaKey( msg, key, from->forwardmove, to->forwardmove, 8 );
 	MSG_WriteDeltaKey( msg, key, from->rightmove, to->rightmove, 8 );
 	MSG_WriteDeltaKey( msg, key, from->upmove, to->upmove, 8 );
-	MSG_WriteDeltaKey( msg, key, from->buttons, to->buttons, 16 );
+	MSG_WriteDeltaKey( msg, key, from->buttons, to->buttons, com_stef ? 8 : 16 );
 	MSG_WriteDeltaKey( msg, key, from->weapon, to->weapon, 8 );
 }
 
@@ -745,7 +819,7 @@ void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *t
 		to->upmove = MSG_ReadDeltaKey( msg, key, from->upmove, 8);
 		if( to->upmove == -128 )
 			to->upmove = -127;
-		to->buttons = MSG_ReadDeltaKey( msg, key, from->buttons, 16);
+		to->buttons = MSG_ReadDeltaKey( msg, key, from->buttons, com_stef ? 8 : 16);
 		to->weapon = MSG_ReadDeltaKey( msg, key, from->weapon, 8);
 	} else {
 		to->angles[0] = from->angles[0];
@@ -782,12 +856,6 @@ void MSG_ReportChangeVectors_f( void ) {
 		}
 	}
 }
-
-typedef struct {
-	char	*name;
-	int		offset;
-	int		bits;		// 0 = float
-} netField_t;
 
 // using the stringizing operator to save typing...
 #define	NETF(x) #x,(size_t)&((entityState_t*)0)->x
@@ -868,18 +936,25 @@ void MSG_WriteDeltaEntity( msg_t *msg, struct entityState_s *from, struct entity
 						   qboolean force ) {
 	int			i, lc;
 	int			numFields;
-	netField_t	*field;
+	netField_t	*fields, *field;
 	int			trunc;
 	float		fullFloat;
 	int			*fromF, *toF;
 
-	numFields = ARRAY_LEN( entityStateFields );
+	if ( com_stef ) {
+		fields = stef_entityStateFields;
+		numFields = ARRAY_LEN( stef_entityStateFields );
+	} else {
+		fields = entityStateFields;
+		numFields = ARRAY_LEN( entityStateFields );
+	}
 
 	// all fields should be 32 bits to avoid any compiler packing issues
 	// the "number" field is not part of the field list
 	// if this assert fails, someone added a field to the entityState_t
 	// struct without updating the message fields
-	assert( numFields + 1 == sizeof( *from )/4 );
+	// (Elite Force's has no generic1)
+	assert( numFields + 1 + ( com_stef != 0 ) == sizeof( *from )/4 );
 
 	// a NULL to is a delta remove message
 	if ( to == NULL ) {
@@ -895,9 +970,14 @@ void MSG_WriteDeltaEntity( msg_t *msg, struct entityState_s *from, struct entity
 		Com_Error (ERR_FATAL, "MSG_WriteDeltaEntity: Bad entity number: %i", to->number );
 	}
 
+	if ( msg->compat ) {
+		STEF_WriteDeltaEntity( msg, from, to, force );
+		return;
+	}
+
 	lc = 0;
 	// build the change vector as bytes so it is endien independent
-	for ( i = 0, field = entityStateFields ; i < numFields ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < numFields ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 		if ( *fromF != *toF ) {
@@ -925,7 +1005,7 @@ void MSG_WriteDeltaEntity( msg_t *msg, struct entityState_s *from, struct entity
 
 	oldsize += numFields;
 
-	for ( i = 0, field = entityStateFields ; i < lc ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < lc ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 
@@ -985,7 +1065,7 @@ void MSG_ReadDeltaEntity( msg_t *msg, entityState_t *from, entityState_t *to,
 						 int number) {
 	int			i, lc;
 	int			numFields;
-	netField_t	*field;
+	netField_t	*fields, *field;
 	int			*fromF, *toF;
 	int			print;
 	int			trunc;
@@ -1018,7 +1098,18 @@ void MSG_ReadDeltaEntity( msg_t *msg, entityState_t *from, entityState_t *to,
 		return;
 	}
 
-	numFields = ARRAY_LEN( entityStateFields );
+	if ( msg->compat ) {
+		STEF_ReadDeltaEntity( msg, from, to, number );
+		return;
+	}
+
+	if ( com_stef ) {
+		fields = stef_entityStateFields;
+		numFields = ARRAY_LEN( stef_entityStateFields );
+	} else {
+		fields = entityStateFields;
+		numFields = ARRAY_LEN( entityStateFields );
+	}
 	lc = MSG_ReadByte(msg);
 
 	if ( lc > numFields || lc < 0 ) {
@@ -1036,7 +1127,7 @@ void MSG_ReadDeltaEntity( msg_t *msg, entityState_t *from, entityState_t *to,
 
 	to->number = number;
 
-	for ( i = 0, field = entityStateFields ; i < lc ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < lc ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 
@@ -1080,7 +1171,7 @@ void MSG_ReadDeltaEntity( msg_t *msg, entityState_t *from, entityState_t *to,
 //			pcount[i]++;
 		}
 	}
-	for ( i = lc, field = &entityStateFields[lc] ; i < numFields ; i++, field++ ) {
+	for ( i = lc, field = &fields[lc] ; i < numFields ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 		// no change
@@ -1175,7 +1266,7 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 	int				ammobits;
 	int				powerupbits;
 	int				numFields;
-	netField_t		*field;
+	netField_t		*fields, *field;
 	int				*fromF, *toF;
 	float			fullFloat;
 	int				trunc, lc;
@@ -1185,10 +1276,16 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		Com_Memset (&dummy, 0, sizeof(dummy));
 	}
 
-	numFields = ARRAY_LEN( playerStateFields );
+	if ( com_stef ) {
+		fields = stef_playerStateFields;
+		numFields = ARRAY_LEN( stef_playerStateFields );
+	} else {
+		fields = playerStateFields;
+		numFields = ARRAY_LEN( playerStateFields );
+	}
 
 	lc = 0;
-	for ( i = 0, field = playerStateFields ; i < numFields ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < numFields ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 		if ( *fromF != *toF ) {
@@ -1196,11 +1293,15 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		}
 	}
 
-	MSG_WriteByte( msg, lc );	// # of changes
+	if ( msg->compat ) {
+		lc = numFields;
+	} else {
+		MSG_WriteByte( msg, lc );	// # of changes
+	}
 
 	oldsize += numFields - lc;
 
-	for ( i = 0, field = playerStateFields ; i < lc ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < lc ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 
@@ -1262,12 +1363,14 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		}
 	}
 
-	if (!statsbits && !persistantbits && !ammobits && !powerupbits) {
+	if (!msg->compat && !statsbits && !persistantbits && !ammobits && !powerupbits) {
 		MSG_WriteBits( msg, 0, 1 );	// no change
 		oldsize += 4;
 		return;
 	}
-	MSG_WriteBits( msg, 1, 1 );	// changed
+	if ( !msg->compat ) {
+		MSG_WriteBits( msg, 1, 1 );	// changed
+	}
 
 	if ( statsbits ) {
 		MSG_WriteBits( msg, 1, 1 );	// changed
@@ -1322,7 +1425,7 @@ MSG_ReadDeltaPlayerstate
 void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *to ) {
 	int			i, lc;
 	int			bits;
-	netField_t	*field;
+	netField_t	*fields, *field;
 	int			numFields;
 	int			startBit, endBit;
 	int			print;
@@ -1351,14 +1454,20 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 		print = 0;
 	}
 
-	numFields = ARRAY_LEN( playerStateFields );
-	lc = MSG_ReadByte(msg);
+	if ( com_stef ) {
+		fields = stef_playerStateFields;
+		numFields = ARRAY_LEN( stef_playerStateFields );
+	} else {
+		fields = playerStateFields;
+		numFields = ARRAY_LEN( playerStateFields );
+	}
+	lc = msg->compat ? numFields : MSG_ReadByte(msg);
 
 	if ( lc > numFields || lc < 0 ) {
 		Com_Error( ERR_DROP, "invalid playerState field count" );
 	}
 
-	for ( i = 0, field = playerStateFields ; i < lc ; i++, field++ ) {
+	for ( i = 0, field = fields ; i < lc ; i++, field++ ) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 
@@ -1393,7 +1502,7 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 			}
 		}
 	}
-	for ( i=lc,field = &playerStateFields[lc];i<numFields; i++, field++) {
+	for ( i=lc,field = &fields[lc];i<numFields; i++, field++) {
 		fromF = (int *)( (byte *)from + field->offset );
 		toF = (int *)( (byte *)to + field->offset );
 		// no change
@@ -1402,7 +1511,7 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 
 
 	// read the arrays
-	if (MSG_ReadBits( msg, 1 ) ) {
+	if ( msg->compat || MSG_ReadBits( msg, 1 ) ) {
 		// parse stats
 		if ( MSG_ReadBits( msg, 1 ) ) {
 			LOG("PS_STATS");

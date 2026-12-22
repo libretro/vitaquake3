@@ -369,11 +369,7 @@ t0 = most upstream according to spec
 t1 = most downstream according to spec
 ===================
 */
-static void DrawMultitextured( shaderCommands_t *input, int stage ) {
-	shaderStage_t	*pStage;
-
-	pStage = tess.xstages[stage];
-
+static void DrawMultitextured( shaderCommands_t *input, shaderStage_t *pStage ) {
 	GL_State( pStage->stateBits );
 
 	// this is an ugly hack to work around a GeForce driver
@@ -1001,11 +997,29 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 }
 
 /*
+** RB_StefForceEntAlpha
+**
+** Elite Force's STEF_RF_FORCE_ENT_ALPHA: a copy of the stage that takes its
+** alpha from the entity, and blends by it where the entity is not solid
+*/
+static shaderStage_t *RB_StefForceEntAlpha( const shaderStage_t *pStage, shaderStage_t *copy )
+{
+	*copy = *pStage;
+	copy->alphaGen = AGEN_ENTITY;
+	if ( backEnd.currentEntity->e.shaderRGBA[3] < 0xff && !( copy->stateBits & GLS_ATEST_BITS ) )
+	{
+		copy->stateBits = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+	}
+	return copy;
+}
+
+/*
 ** RB_IterateStagesGeneric
 */
 static void RB_IterateStagesGeneric( shaderCommands_t *input )
 {
 	int stage;
+	shaderStage_t stefStage;
 
 	for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ )
 	{
@@ -1014,6 +1028,11 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		if ( !pStage )
 		{
 			break;
+		}
+
+		if ( backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) )
+		{
+			pStage = RB_StefForceEntAlpha( pStage, &stefStage );
 		}
 
 		RB_StreamStageVars( qtrue, qtrue );
@@ -1035,7 +1054,7 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		//
 		if ( pStage->bundle[1].image[0] != 0 )
 		{
-			DrawMultitextured( input, stage );
+			DrawMultitextured( input, pStage );
 		}
 		else
 		{
@@ -1412,6 +1431,9 @@ void RB_EndSurface( void ) {
 	//
 	if ( tess.vboMode ) {
 		RB_StageIteratorStaticVbo();
+	} else if ( tess.currentStageIteratorFunc == RB_StageIteratorVertexLitTexture
+		&& backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) ) {
+		RB_StageIteratorGeneric();
 	} else {
 		tess.currentStageIteratorFunc();
 	}

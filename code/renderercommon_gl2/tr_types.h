@@ -81,7 +81,18 @@ typedef enum {
 	RT_LIGHTNING,
 	RT_PORTALSURFACE,		// doesn't draw anything, just info for portals
 
-	RT_MAX_REF_ENTITY_TYPE
+	RT_MAX_REF_ENTITY_TYPE,
+
+	// Star Trek: Voyager - Elite Force has these too: only from
+	// AddStefRefEntityToScene
+	RT_STEF_ORIENTEDSPRITE = RT_MAX_REF_ENTITY_TYPE,
+	RT_STEF_ALPHAVERTPOLY,	// a sprite with a color of its own at each corner
+	RT_STEF_LINE,
+	RT_STEF_ORIENTEDLINE,
+	RT_STEF_LINE2,			// of another width at each end
+	RT_STEF_BEZIER,
+	RT_STEF_CYLINDER,
+	RT_STEF_ELECTRICITY
 } refEntityType_t;
 
 typedef struct {
@@ -119,6 +130,46 @@ typedef struct {
 	float		rotation;
 } refEntity_t;
 
+
+// what Elite Force's refEntity_t has in place of the radius and rotation
+typedef union {
+	struct {
+		float		rotation;
+		float		radius;
+		byte		vertRGBA[4][4];
+	} sprite;
+	struct {
+		float		width;
+		float		width2;
+		float		stscale;
+	} line;
+	struct {
+		float		width;
+		vec3_t		control1;
+		vec3_t		control2;
+	} bezier;
+	struct {
+		float		width;
+		float		width2;
+		float		stscale;
+		float		height;
+		float		bias;
+		qboolean	wrap;
+	} cylinder;
+	struct {
+		float		width;
+		float		deviation;
+		float		stscale;
+		qboolean	wrap;
+		qboolean	taper;
+	} electricity;
+} stefRefData_t;
+
+// and its renderfx flags that Quake III has not or numbers otherwise
+#define STEF_RF_FULLBRIGHT		0x0010		// lit the same everywhere
+#define STEF_RF_CROSSHAIR		0x0020		// RF_CROSSHAIR
+#define STEF_RF_CAP_FRAMES		0x0400		// frames past the last are the last
+#define STEF_RF_FORCE_ENT_ALPHA	0x0800		// the entity's alpha, whatever the shader says
 
 #define	MAX_RENDER_STRINGS			8
 #define	MAX_RENDER_STRING_LENGTH	32

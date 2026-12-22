@@ -84,7 +84,7 @@ void SV_BotFreeClient( int clientNum ) {
 	cl->state = CS_FREE;
 	cl->name[0] = 0;
 	if ( cl->gentity ) {
-		cl->gentity->r.svFlags &= ~SVF_BOT;
+		SV_R( cl->gentity )->svFlags &= ~SVF_BOT;
 	}
 }
 
@@ -116,8 +116,8 @@ void BotDrawDebugPolygons(void (*drawPoly)(int color, int numPoints, float *poin
 		if (bot_reachability->integer) parm0 |= 2;
 		if (bot_groundonly->integer) parm0 |= 4;
 		botlib_export->BotLibVarSet("bot_highlightarea", bot_highlightarea->string);
-		botlib_export->Test(parm0, NULL, svs.clients[0].gentity->r.currentOrigin, 
-			svs.clients[0].gentity->r.currentAngles);
+		botlib_export->Test(parm0, NULL, SV_R( svs.clients[0].gentity )->currentOrigin, 
+			SV_R( svs.clients[0].gentity )->currentAngles);
 	} //end if
 	//draw all debug polys
 	for (i = 0; i < bot_maxdebugpolys; i++) {

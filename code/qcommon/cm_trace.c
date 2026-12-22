@@ -1161,6 +1161,10 @@ void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end, vec3_t mi
 	// fill in a default trace
 	Com_Memset( &tw, 0, sizeof(tw) );
 	tw.trace.fraction = 1;	// assume it goes the entire distance until shown otherwise
+	if ( com_stef ) {
+		// Elite Force's cgame takes this for a trace that hit nothing
+		tw.trace.surfaceFlags = SURF_NOIMPACT;
+	}
 	VectorCopy(origin, tw.modelOrigin);
 
 	if (!cm.numNodes) {

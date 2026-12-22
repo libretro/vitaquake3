@@ -181,7 +181,8 @@ void SCR_DrawSmallChar( int x, int y, int ch ) {
 
 	re.DrawStretchPic( x, y, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT,
 					   fcol, frow, 
-					   fcol + size, frow + size, 
+					   // Elite Force's letters fill half of their cell
+					   fcol + ( com_stef ? size * 0.5f : size ), frow + size,
 					   cls.charSetShader );
 }
 

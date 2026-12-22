@@ -210,7 +210,10 @@ void CL_ParseSnapshot( msg_t *msg ) {
 
 	// get the reliable sequence acknowledge number
 	// NOTE: now sent with all server to client messages
-	//clc.reliableAcknowledge = MSG_ReadLong( msg );
+	// (but for Elite Force's protocol 24)
+	if ( msg->compat ) {
+		clc.reliableAcknowledge = MSG_ReadLong( msg );
+	}
 
 	// read in the new snapshot to a temporary buffer
 	// we will only copy to cl.snap if it is valid
@@ -481,7 +484,7 @@ void CL_ParseGamestate( msg_t *msg ) {
 	while ( 1 ) {
 		cmd = MSG_ReadByte( msg );
 
-		if ( cmd == svc_EOF ) {
+		if ( cmd == svc_EOF || ( msg->compat && cmd <= 0 ) ) {
 			break;
 		}
 		
@@ -516,9 +519,13 @@ void CL_ParseGamestate( msg_t *msg ) {
 		}
 	}
 
-	clc.clientNum = MSG_ReadLong(msg);
+	if ( !msg->compat ) {
+		clc.clientNum = MSG_ReadLong(msg);
+	}
 	// read the checksum feed
-	clc.checksumFeed = MSG_ReadLong( msg );
+	if ( !msg->compat || !clc.demoplaying ) {
+		clc.checksumFeed = MSG_ReadLong( msg );
+	}
 
 	// save old gamedir
 	Cvar_VariableStringBuffer("fs_game", oldGame, sizeof(oldGame));
@@ -583,7 +590,7 @@ void CL_ParseDownload ( msg_t *msg ) {
 
 		if (clc.downloadSize < 0)
 		{
-			Com_Error( ERR_DROP, "%s", MSG_ReadString( msg ) );
+			Com_Error( ERR_DROP, "%s", msg->compat ? "File not found." : MSG_ReadString( msg ) );
 			return;
 		}
 	}
@@ -595,7 +602,8 @@ void CL_ParseDownload ( msg_t *msg ) {
 		return;
 	}
 	
-	MSG_ReadData(msg, data, size);
+	if (size || !msg->compat)
+		MSG_ReadData(msg, data, size);
 
 	if((clc.downloadBlock & 0xFFFF) != block)
 	{
@@ -865,7 +873,9 @@ void CL_ParseServerMessage( msg_t *msg ) {
 	MSG_Bitstream(msg);
 
 	// get the reliable sequence acknowledge number
-	clc.reliableAcknowledge = MSG_ReadLong( msg );
+	if ( !msg->compat ) {
+		clc.reliableAcknowledge = MSG_ReadLong( msg );
+	}
 	// 
 	if ( clc.reliableAcknowledge < clc.reliableSequence - MAX_RELIABLE_COMMANDS ) {
 		clc.reliableAcknowledge = clc.reliableSequence;
@@ -882,7 +892,7 @@ void CL_ParseServerMessage( msg_t *msg ) {
 
 		cmd = MSG_ReadByte( msg );
 
-		if (cmd == svc_EOF) {
+		if (cmd == svc_EOF || (msg->compat && cmd == -1)) {
 			SHOWNET( msg, "END OF MESSAGE" );
 			break;
 		}

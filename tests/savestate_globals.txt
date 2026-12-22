@@ -43,11 +43,14 @@ savestate alloc: ss_nonce ss_numStatic ss_regions ss_sizeHigh ss_static
 vm config: vm_debugLevel vm_embeddedImage vm_embeddedImageLen
 vm scratch: callnum f forced_unload nullSym text
 vm_interpreted const: dispatch
+stef config: com_stef
+stef_msg const: stef_entityStateFields stef_playerStateFields
 sv_bot cvar: bot_debug bot_enable bot_groundonly bot_highlightarea bot_maxdebugpolys bot_reachability
 sv_bot debug: debugpolygons
 sv_ccmds scratch: initialized
 sv_client const: ucmds
 sv_game const: botlib_export
+sv_game scratch: converted
 sv_main config: serverBans serverBansCount
 sv_main cvar: sv_allowDownload sv_banFile sv_dlRate sv_floodProtect sv_fps sv_gametype sv_hostname sv_killserver sv_lanForceRate sv_mapChecksum sv_mapname sv_master sv_maxPing sv_maxRate sv_maxclients sv_minPing sv_minRate sv_padPackets sv_privateClients sv_privatePassword sv_pure sv_rconPassword sv_reconnectlimit sv_serverid sv_showloss sv_strictAuth sv_timeout sv_zombietime
 sv_main io: bucket bucketHashes buckets outboundLeakyBucket dlNextRound
@@ -82,5 +85,6 @@ cl_scrn scratch: recursive scr_initialized
 libretro io: audio_batch_cb audio_batch_cb_float audio_buffer audio_buffer_f environ_cb input_cb log_cb poll_cb video_cb ip_socket localIP numIP socksBuf socksRelayAddr socks_socket usingSocks networkingEnabled net_dropsim net_enabled net_ip net_port net_socksEnabled net_socksPassword net_socksPort net_socksServer net_socksUsername
 libretro io: qglAlphaFunc qglBegin qglBindBuffer qglBindFramebuffer qglBindTexture qglBlendFunc qglBufferData qglBufferSubData qglClear qglClearColor qglClearDepth qglClearStencil qglClipPlane qglColor4f qglColorMask qglColorPointer qglCullFace qglDeleteBuffers qglDeleteTextures qglDepthFunc qglDepthMask qglDepthRange qglDisable qglDisableClientState qglDrawArrays qglDrawElements qglEnable qglEnableClientState qglEnd qglFinish qglFrustum qglGenBuffers qglGenTextures qglGenerateMipmap qglGetFloatv qglLineWidth qglLoadIdentity qglLoadMatrixf qglMatrixMode qglOrtho qglPolygonMode qglPolygonOffset qglPopMatrix qglPushMatrix qglReadPixels qglRotatef qglScalef qglScissor qglStencilFunc qglStencilMask qglStencilOp qglTexCoordPointer qglTexEnvi qglTexImage2D qglTexParameteri qglTexSubImage2D qglTranslatef qglVertex2f qglVertexPointer qglViewport
 libretro config: BASEGAME in_gp_menu_nav audio_batch_frames_max audio_sample_rate binaryPath classic classic_alt cur_width fdir framerate full_game_dir g_pak_path g_rom_dir g_save_dir gogPath gp_layoutp homePath installPath invert_y_axis is_missionpack is_oa is_rally is_standalone is_urt modern nick option_cats_us option_defs_it option_defs_us options_intl options_it options_us quake_devices scr_height scr_width steamPath use_float_output widescreen_enabled libretro_supports_bitmasks
-libretro scratch: error list pak_fname port_1 ports s search
+libretro const: gp_stef_binds
+libretro scratch: desc error list pak_fname port_1 ports s search
 libretro session: context_needs_reinit core_initialized first_boot first_reset funcs inited initial_resolution_set libretro_shared_context psp2_inited snd_inited hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp

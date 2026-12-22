@@ -417,7 +417,7 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 	if (!ws->weaponweightconfig) return 0;
 
 	bestweight = 0;
-	bestweapon = 0;
+	bestweapon = com_stef ? 1 : 0;	// Elite Force's phaser is always there
 	for (i = 0; i < wc->numweapons; i++)
 	{
 		if (!wc->weaponinfo[i].valid) continue;

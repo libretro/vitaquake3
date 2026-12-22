@@ -313,6 +313,18 @@ void SV_MasterHeartbeat(const char *message)
 
 		Com_Printf ("Sending heartbeat to %s\n", sv_master[i]->string );
 
+		if ( com_stef && !Q_stricmp( com_gamename->string, LEGACY_MASTER_GAMENAME ) )
+		{
+			// Raven's master server has it GameSpy's way
+			if(adr[i][0].type != NA_BAD)
+				NET_OutOfBandPrint( NS_SERVER, adr[i][0], "\\heartbeat\\%d\\gamename\\%s\\",
+					Cvar_VariableIntegerValue("net_port"), message);
+			if(adr[i][1].type != NA_BAD)
+				NET_OutOfBandPrint( NS_SERVER, adr[i][1], "\\heartbeat\\%d\\gamename\\%s\\",
+					Cvar_VariableIntegerValue("net_port6"), message);
+			continue;
+		}
+
 		// this command should be changed if the server info / status format
 		// ever incompatably changes
 
@@ -561,6 +573,13 @@ static void SVC_Status( netadr_t from ) {
 	// to prevent timed spoofed reply packets that add ghost servers
 	Info_SetValueForKey( infostring, "challenge", Cmd_Argv(1) );
 
+	// Raven's master server asks with getstatus, not getinfo, and lists only
+	// servers of its protocol
+	if ( com_stef ) {
+		Info_SetValueForKey( infostring, "protocol", com_legacyprotocol->integer > 0
+			? com_legacyprotocol->string : com_protocol->string );
+	}
+
 	status[0] = 0;
 	statusLength = 0;
 
@@ -676,7 +695,7 @@ void SVC_Info( netadr_t from ) {
 		Info_SetValueForKey( infostring, "game", gamedir );
 	}
 
-	NET_OutOfBandPrint( NS_SERVER, from, "infoResponse\n%s", infostring );
+	NET_OutOfBandPrint( NS_SERVER, from, com_stef ? "infoResponse \"%s\"" : "infoResponse\n%s", infostring );
 }
 
 /*
@@ -781,7 +800,7 @@ static void SV_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 	MSG_BeginReadingOOB( msg );
 	MSG_ReadLong( msg );		// skip the -1 marker
 
-	if (!Q_strncmp("connect", (char *) &msg->data[4], 7)) {
+	if (!com_stef && !Q_strncmp("connect", (char *) &msg->data[4], 7)) {
 		Huff_Decompress(msg, 12);
 	}
 
@@ -866,6 +885,7 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 			// reliable message, but they don't do any other processing
 			if (cl->state != CS_ZOMBIE) {
 				cl->lastPacketTime = svs.time;	// don't timeout
+				msg->compat = com_stef && cl->compat;
 				SV_ExecuteClientMessage( cl, msg );
 			}
 		}
@@ -886,7 +906,6 @@ static void SV_CalcPings( void ) {
 	client_t	*cl;
 	int			total, count;
 	int			delta;
-	playerState_t	*ps;
 
 	for (i=0 ; i < sv_maxclients->integer ; i++) {
 		cl = &svs.clients[i];
@@ -898,7 +917,7 @@ static void SV_CalcPings( void ) {
 			cl->ping = 999;
 			continue;
 		}
-		if ( cl->gentity->r.svFlags & SVF_BOT ) {
+		if ( SV_R( cl->gentity )->svFlags & SVF_BOT ) {
 			cl->ping = 0;
 			continue;
 		}
@@ -923,8 +942,7 @@ static void SV_CalcPings( void ) {
 		}
 
 		// let the game dll know about the ping
-		ps = SV_GameClientNum( i );
-		ps->ping = cl->ping;
+		SV_SetGameClientPing( i, cl->ping );
 	}
 }
 

@@ -33,7 +33,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // TTimo
 // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=551
-#define SVF_CLIENTMASK 0x00000002
+// (Elite Force numbers it otherwise: 2 says how a forcefield is packed)
+#define SVF_CLIENTMASK ( com_stef ? 0x00000004 : 0x00000002 )
 
 #define SVF_BOT					0x00000008	// set if the entity is a bot
 #define	SVF_BROADCAST			0x00000020	// send to all connected clients
@@ -96,6 +97,12 @@ typedef struct {
 	entityState_t	s;				// communicated by server to clients
 	entityShared_t	r;				// shared by both the server system and game
 } sharedEntity_t;
+
+// Elite Force's game has no spare entityState_t in what the server and it
+// share of an entity, nor a generic1 in entityState_t: that part is found
+// through this, not through ent->r
+#define SV_R(ent)	( (entityShared_t *)( (byte *)( ent ) + offsetof( sharedEntity_t, r ) \
+						+ ( com_stef ? STEF_ENTSHARED_SHIFT : 0 ) ) )
 
 
 

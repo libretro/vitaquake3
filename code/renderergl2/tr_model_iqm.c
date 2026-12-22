@@ -1245,6 +1245,10 @@ void R_AddIQMSurfaces( trRefEntity_t *ent ) {
 		ent->e.frame %= data->num_frames;
 		ent->e.oldframe %= data->num_frames;
 	}
+	if ( ent->stefFlags & STEF_RF_CAP_FRAMES ) {
+		ent->e.frame = MIN( ent->e.frame, data->num_frames - 1 );
+		ent->e.oldframe = MIN( ent->e.oldframe, data->num_frames - 1 );
+	}
 
 	//
 	// Validate the frames so there is no chance of a crash.

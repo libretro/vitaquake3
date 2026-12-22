@@ -2881,6 +2881,20 @@ void BotSetChatName(int chatstate, char *name, int client)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+void BotSetChatClient(int chatstate, int client)
+{
+	bot_chatstate_t *cs;
+
+	cs = BotChatStateFromHandle(chatstate);
+	if (!cs) return;
+	cs->client = client;
+} //end of the function BotSetChatClient
+//===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
 void BotResetChatAI(void)
 {
 	bot_replychat_t *rchat;
@@ -2965,7 +2979,7 @@ int BotSetupChatAI(void)
 	file = LibVarString("matchfile", "match.c");
 	matchtemplates = BotLoadMatchTemplates(file);
 	//
-	if (!LibVarValue("nochat", "0"))
+	if (!com_stef && !LibVarValue("nochat", "0"))	// (Elite Force has no such file)
 	{
 		file = LibVarString("rchatfile", "rchat.c");
 		replychats = BotLoadReplyChat(file);

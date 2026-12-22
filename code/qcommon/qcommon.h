@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/cm_public.h"
 #include "../qcommon/q_vfs.h"   /* Q_FILE / filestream-backed I/O (libretro VFS) */
+#include "../qcommon/stef.h"    /* Star Trek: Voyager - Elite Force */
 
 //Ignore __attribute__ on non-gcc platforms
 #ifndef __GNUC__
@@ -49,6 +50,7 @@ typedef struct {
 	int		cursize;
 	int		readcount;
 	int		bit;				// for bitwise reads and writes
+	qboolean	compat;			// Elite Force's protocol 24: see stef_msg.c
 } msg_t;
 
 void MSG_Init (msg_t *buf, byte *data, int length);
@@ -66,6 +68,28 @@ void MSG_Copy(msg_t *buf, byte *data, int length, msg_t *src);
 struct usercmd_s;
 struct entityState_s;
 struct playerState_s;
+
+typedef struct {
+	char	*name;
+	int		offset;
+	int		bits;		// 0 = float
+} netField_t;
+
+// Star Trek: Voyager - Elite Force: stef_msg.c
+#define STEF_NUM_ENTITYSTATE_FIELDS	50
+#define STEF_NUM_PLAYERSTATE_FIELDS	48
+#define MAX_MSGLEN_STEF_PACKET		1400	// MAX_PACKETLEN of net_chan.c
+extern netField_t stef_entityStateFields[STEF_NUM_ENTITYSTATE_FIELDS];
+extern netField_t stef_playerStateFields[STEF_NUM_PLAYERSTATE_FIELDS];
+void STEF_WriteBits( msg_t *msg, int value, int bits );
+int STEF_ReadBits( msg_t *msg, int bits );
+void STEF_AlignWrite( msg_t *msg );
+void STEF_AlignRead( msg_t *msg );
+void STEF_WriteDeltaEntity( msg_t *msg, const struct entityState_s *from,
+	const struct entityState_s *to, qboolean force );
+void STEF_ReadDeltaEntity( msg_t *msg, const struct entityState_s *from,
+	struct entityState_s *to, int number );
+void STEF_ScramblePacket( msg_t *msg, qboolean unscramble );
 
 void MSG_WriteBits( msg_t *msg, int value, int bits );
 
@@ -96,6 +120,8 @@ float	MSG_ReadAngle16 (msg_t *sb);
 void	MSG_ReadData (msg_t *sb, void *buffer, int size);
 int		MSG_LookaheadByte (msg_t *msg);
 
+void MSG_WriteDeltaUsercmd( msg_t *msg, usercmd_t *from, usercmd_t *to );
+void MSG_ReadDeltaUsercmd( msg_t *msg, usercmd_t *from, usercmd_t *to );
 void MSG_WriteDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *to );
 void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *to );
 
@@ -252,8 +278,8 @@ PROTOCOL
 ==============================================================
 */
 
-#define	PROTOCOL_VERSION	71
-#define PROTOCOL_LEGACY_VERSION	68
+#define	PROTOCOL_VERSION	( com_stef ? STEF_PROTOCOL_VERSION : 71 )
+#define PROTOCOL_LEGACY_VERSION	( com_stef ? STEF_PROTOCOL_LEGACY_VERSION : 68 )
 // 1.31 - 67
 
 // maintain a list of compatible protocols for demo playing
@@ -265,7 +291,7 @@ extern int demo_protocols[];
 #endif
 // override on command line, config files etc.
 #ifndef MASTER_SERVER_NAME
-#define MASTER_SERVER_NAME	"master.quake3arena.com"
+#define MASTER_SERVER_NAME	( com_stef ? STEF_MASTER_SERVER_NAME : "master.quake3arena.com" )
 #endif
 
 #ifndef AUTHORIZE_SERVER_NAME
@@ -275,7 +301,7 @@ extern int demo_protocols[];
 #define	PORT_AUTHORIZE		27952
 #endif
 
-#define	PORT_MASTER			27950
+#define	PORT_MASTER			( com_stef ? STEF_PORT_MASTER : 27950 )
 #define	PORT_UPDATE			27951
 #define	PORT_SERVER			27960
 #define	NUM_SERVER_PORTS	4		// broadcast scan this many ports after
@@ -601,7 +627,7 @@ issues.
 #ifdef DEDICATED
 #	define Q3CONFIG_CFG "q3config_server.cfg"
 #else
-#	define Q3CONFIG_CFG "q3config.cfg"
+#	define Q3CONFIG_CFG ( com_stef ? STEF_CONFIG_CFG : "q3config.cfg" )
 #endif
 
 qboolean FS_Initialized( void );

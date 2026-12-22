@@ -51,7 +51,7 @@ enum {
 	ET_PLAYER,
 	ET_ITEM,
 	ET_MISSILE,
-	ET_MOVER
+	ET_MOVER			// Elite Force has one more before it
 };
 
 //===========================================================================
@@ -266,7 +266,7 @@ int AAS_OriginOfMoverWithModelNum(int modelnum, vec3_t origin)
 	for (i = 0; i < aasworld.maxentities; i++)
 	{
 		ent = &aasworld.entities[i];
-		if (ent->i.type == ET_MOVER)
+		if (ent->i.type == ( com_stef ? ET_MOVER + 1 : ET_MOVER ))
 		{
 			if (ent->i.modelindex == modelnum)
 			{

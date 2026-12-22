@@ -722,6 +722,13 @@ static void ComputeShaderColors( shaderStage_t *pStage, vec4_t baseColor, vec4_t
 			break;
 	}
 
+	if ( backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) )
+	{
+		// Elite Force: whatever the shader says
+		baseColor[3] = backEnd.currentEntity->e.shaderRGBA[3] / 255.0f;
+		vertColor[3] = 0.0f;
+	}
+
 }
 
 
@@ -1278,7 +1285,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
 		}
 
-		GL_State( pStage->stateBits );
+		if ( backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA )
+			&& backEnd.currentEntity->e.shaderRGBA[3] < 0xff && !( pStage->stateBits & GLS_ATEST_BITS ) )
+		{
+			GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+		}
+		else
+		{
+			GL_State( pStage->stateBits );
+		}
 		if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0)
 		{
 			GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);

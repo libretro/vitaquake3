@@ -60,8 +60,9 @@ properly.
 */
 
 
-#define	MAX_FACETS			1024
-#define	MAX_PATCH_PLANES	2048
+// (Quake III had 1024 and 2048: Elite Force's maps need more)
+#define	MAX_FACETS			4096
+#define	MAX_PATCH_PLANES	8192
 
 typedef struct {
 	float	plane[4];

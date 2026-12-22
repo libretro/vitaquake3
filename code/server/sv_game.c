@@ -46,12 +46,38 @@ sharedEntity_t *SV_GentityNum( int num ) {
 	return ent;
 }
 
+// for reading only, and only until the next call
 playerState_t *SV_GameClientNum( int num ) {
 	playerState_t	*ps;
 
 	ps = (playerState_t *)((byte *)sv.gameClients + sv.gameClientSize*(num));
 
+	if ( com_stef ) {
+		static playerState_t converted;
+
+		STEF_PlayerStateFromVM( &converted, (const stefPlayerState_t *)ps );
+		return &converted;
+	}
+
 	return ps;
+}
+
+void SV_SetGameClientPing( int num, int ping ) {
+	byte	*ps = (byte *)sv.gameClients + sv.gameClientSize*(num);
+
+	if ( com_stef ) {
+		( (stefPlayerState_t *)ps )->ping = ping;
+	} else {
+		( (playerState_t *)ps )->ping = ping;
+	}
+}
+
+// Elite Force's game has something else after its shorter entityState_t
+void SV_CopyEntityState( entityState_t *to, const sharedEntity_t *from ) {
+	*to = from->s;
+	if ( com_stef ) {
+		to->generic1 = 0;
+	}
 }
 
 svEntity_t	*SV_SvEntityForGentity( sharedEntity_t *gEnt ) {
@@ -126,11 +152,11 @@ void SV_SetBrushModel( sharedEntity_t *ent, const char *name ) {
 
 	h = CM_InlineModel( ent->s.modelindex );
 	CM_ModelBounds( h, mins, maxs );
-	VectorCopy (mins, ent->r.mins);
-	VectorCopy (maxs, ent->r.maxs);
-	ent->r.bmodel = qtrue;
+	VectorCopy (mins, SV_R( ent )->mins);
+	VectorCopy (maxs, SV_R( ent )->maxs);
+	SV_R( ent )->bmodel = qtrue;
 
-	ent->r.contents = -1;		// we don't know exactly what is in the brushes
+	SV_R( ent )->contents = -1;		// we don't know exactly what is in the brushes
 
 	SV_LinkEntity( ent );		// FIXME: remove
 }
@@ -221,8 +247,8 @@ qboolean	SV_EntityContact( vec3_t mins, vec3_t maxs, const sharedEntity_t *gEnt,
 	trace_t			trace;
 
 	// check for exact collision
-	origin = gEnt->r.currentOrigin;
-	angles = gEnt->r.currentAngles;
+	origin = SV_R( gEnt )->currentOrigin;
+	angles = SV_R( gEnt )->currentAngles;
 
 	ch = SV_ClipHandleForEntity( gEnt );
 	CM_TransformedBoxTrace ( &trace, vec3_origin, vec3_origin, mins, maxs,
@@ -291,7 +317,9 @@ The module is making a system call
 ====================
 */
 intptr_t SV_GameSystemCalls( intptr_t *args ) {
-	switch( args[0] ) {
+	const int trap = com_stef ? STEF_GameTrap( (int)args[0] ) : (int)args[0];
+
+	switch( trap ) {
 	case G_PRINT:
 		Com_Printf( "%s", (const char*)VMA(1) );
 		return 0;
@@ -404,7 +432,14 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 
 	case G_GET_USERCMD:
-		SV_GetUsercmd( args[1], VMA(2) );
+		if ( com_stef ) {
+			usercmd_t cmd;
+
+			SV_GetUsercmd( args[1], &cmd );
+			STEF_UsercmdToVM( VMA(2), &cmd );
+		} else {
+			SV_GetUsercmd( args[1], VMA(2) );
+		}
 		return 0;
 	case G_GET_ENTITY_TOKEN:
 		{
@@ -470,7 +505,14 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 			int clientNum = args[1];
 
 			if ( clientNum >= 0 && clientNum < sv_maxclients->integer ) {
-				SV_ClientThink( &svs.clients[clientNum], VMA(2) );
+				if ( com_stef ) {
+					usercmd_t cmd;
+
+					STEF_UsercmdFromVM( &cmd, VMA(2) );
+					SV_ClientThink( &svs.clients[clientNum], &cmd );
+				} else {
+					SV_ClientThink( &svs.clients[clientNum], VMA(2) );
+				}
 			}
 		}
 		return 0;
@@ -600,13 +642,19 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 	case BOTLIB_EA_GET_INPUT:
 		botlib_export->ea.EA_GetInput( args[1], VMF(2), VMA(3) );
+		if ( com_stef ) {
+			bot_input_t *input = VMA(3);
+
+			input->actionflags = STEF_BotActions( input->actionflags );
+		}
 		return 0;
 	case BOTLIB_EA_RESET_INPUT:
 		botlib_export->ea.EA_ResetInput( args[1] );
 		return 0;
 
 	case BOTLIB_AI_LOAD_CHARACTER:
-		return botlib_export->ai.BotLoadCharacter( VMA(1), VMF(2) );
+		// Elite Force's game has the skill as an integer
+		return botlib_export->ai.BotLoadCharacter( VMA(1), com_stef ? (float)args[2] : VMF(2) );
 	case BOTLIB_AI_FREE_CHARACTER:
 		botlib_export->ai.BotFreeCharacter( args[1] );
 		return 0;
@@ -657,6 +705,11 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case BOTLIB_AI_CHAT_LENGTH:
 		return botlib_export->ai.BotChatLength( args[1] );
 	case BOTLIB_AI_ENTER_CHAT:
+		// Elite Force's bot library is not told whose chat state it is
+		// before now
+		if ( com_stef ) {
+			botlib_export->ai.BotSetChatClient( args[1], args[2] );
+		}
 		botlib_export->ai.BotEnterChat( args[1], args[2], args[3] );
 		return 0;
 	case BOTLIB_AI_GET_CHAT_MESSAGE:
@@ -681,7 +734,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		botlib_export->ai.BotSetChatGender( args[1], args[2] );
 		return 0;
 	case BOTLIB_AI_SET_CHAT_NAME:
-		botlib_export->ai.BotSetChatName( args[1], VMA(2), args[3] );
+		botlib_export->ai.BotSetChatName( args[1], VMA(2), com_stef ? -1 : args[3] );
 		return 0;
 
 	case BOTLIB_AI_RESET_GOAL_STATE:
@@ -716,9 +769,10 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case BOTLIB_AI_GET_SECOND_GOAL:
 		return botlib_export->ai.BotGetSecondGoal( args[1], VMA(2) );
 	case BOTLIB_AI_CHOOSE_LTG_ITEM:
-		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4] );
+		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4], com_stef ? args[5] : qfalse );
 	case BOTLIB_AI_CHOOSE_NBG_ITEM:
-		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6) );
+		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6),
+			com_stef ? args[7] : qfalse );
 	case BOTLIB_AI_TOUCHING_GOAL:
 		return botlib_export->ai.BotTouchingGoal( VMA(1), VMA(2) );
 	case BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE:
@@ -853,6 +907,25 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case TRAP_CEIL:
 		return FloatAsInt( ceil( VMF(1) ) );
 
+
+	// Elite Force
+	case STEF_TRAP_NONE:
+		return 0;
+	case STEF_BOTLIB_EA_USE_ITEM:
+		botlib_export->ea.EA_Command( args[1], va( "use %s", (const char *)VMA(2) ) );
+		return 0;
+	case STEF_BOTLIB_EA_DROP_ITEM:
+		botlib_export->ea.EA_Command( args[1], va( "drop %s", (const char *)VMA(2) ) );
+		return 0;
+	case STEF_BOTLIB_EA_USE_INV:
+		botlib_export->ea.EA_Command( args[1], va( "invuse %s", (const char *)VMA(2) ) );
+		return 0;
+	case STEF_BOTLIB_EA_DROP_INV:
+		botlib_export->ea.EA_Command( args[1], va( "invdrop %s", (const char *)VMA(2) ) );
+		return 0;
+	case STEF_BOTLIB_EA_ALT_ATTACK:
+		botlib_export->ea.EA_Action( args[1], ACTION_ALT_ATTACK );
+		return 0;
 
 	default:
 		Com_Error( ERR_DROP, "Bad game system trap: %ld", (long int) args[0] );

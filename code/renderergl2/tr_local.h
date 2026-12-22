@@ -102,6 +102,10 @@ typedef struct {
 	vec3_t		ambientLight;	// color normalized to 0-255
 	int			ambientLightInt;	// 32 bit rgba packed
 	vec3_t		directedLight;
+
+	// Elite Force's entities: 0 for Quake III's
+	int				stefFlags;		// STEF_RF_*
+	stefRefData_t	stefData;
 } trRefEntity_t;
 
 
@@ -190,7 +194,8 @@ typedef enum {
 	GF_SAWTOOTH, 
 	GF_INVERSE_SAWTOOTH, 
 
-	GF_NOISE
+	GF_NOISE,
+	GF_RANDOM		// Elite Force
 
 } genFunc_t;
 

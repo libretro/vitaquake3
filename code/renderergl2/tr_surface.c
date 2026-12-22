@@ -1194,6 +1194,9 @@ static void RB_SurfaceEntity( surfaceType_t *surfType ) {
 		RB_SurfaceLightningBolt();
 		break;
 	default:
+		if ( RB_StefSurfaceEntity() ) {
+			break;
+		}
 		RB_SurfaceAxis();
 		break;
 	}

@@ -132,6 +132,8 @@ void S_CodecInit()
 	S_CodecRegister(&ogg_codec);
 #endif
 
+	S_CodecRegister(&mp3_codec);
+
 // Register wav codec last so that it is always tried first when a file extension was not found
 	S_CodecRegister(&wav_codec);
 }
@@ -164,6 +166,20 @@ S_CodecLoad
 */
 void *S_CodecLoad(const char *filename, snd_info_t *info)
 {
+	// Elite Force's German voices are in a directory of their own
+	if(com_stef && !Q_stricmpn(filename, "sound/voice", 11)
+		&& !Q_stricmp(Cvar_VariableString("s_language"), "DEUTSCH"))
+	{
+		char localName[MAX_QPATH];
+		void *rtn;
+
+		Q_strncpyz(localName, filename, sizeof(localName));
+		memcpy(localName + 8, "x_d", 3);
+		rtn = S_CodecGetSound(localName, info);
+		if(rtn)
+			return rtn;
+	}
+
 	return S_CodecGetSound(filename, info);
 }
 

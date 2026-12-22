@@ -1136,6 +1136,8 @@ qboolean FS_IsDemoExt(const char *filename, int namelen)
 	int index, protocol;
 
 	ext_test = strrchr(filename, '.');
+	if(com_stef && ext_test && !Q_stricmp(ext_test + 1, STEF_DEMOEXT))
+		return qtrue;
 	if(ext_test && !Q_stricmpn(ext_test + 1, DEMOEXT, ARRAY_LEN(DEMOEXT) - 1))
 	{
 		protocol = atoi(ext_test + ARRAY_LEN(DEMOEXT));
@@ -1199,7 +1201,8 @@ long FS_FOpenFileReadDir(const char *filename, searchpath_t *search, fileHandle_
 
 	// make sure the q3key file is only readable by the quake3.exe at initialization
 	// any other time the key should only be accessed in memory using the provided functions
-	if(com_fullyInitialized && strstr(filename, "q3key"))
+	// ("q3key" for Quake III; Elite Force has efq3.key and expefq3.key)
+	if(com_fullyInitialized && (strstr(filename, "q3key") || (com_stef && strstr(filename, "q3.key"))))
 	{
 		if(file == NULL)
 			return qfalse;
@@ -3747,6 +3750,42 @@ static void FS_CheckPak0( void )
 }
 
 /*
+===================
+FS_CheckStefPaks
+
+Elite Force: says which of the game's own paks are not there. pak1 and pak2
+come with the 1.1 and 1.2 patches; without them it is as Quake III without
+its point release, and fs_strictPaks says whether to go on.
+===================
+*/
+static void FS_CheckStefPaks( void )
+{
+	const searchpath_t	*path;
+	unsigned int		found = 0;
+
+	for( path = fs_searchpaths; path; path = path->next )
+	{
+		const char *name;
+
+		if(!path->pack || Q_stricmp(path->pack->pakGamename, BASEGAME))
+			continue;
+		name = path->pack->pakBasename;
+		if(strlen(name) == 4 && !Q_stricmpn(name, "pak", 3) && name[3] >= '0' && name[3] <= '9')
+			found |= 1 << (name[3] - '0');
+	}
+
+	if((found & 0x01) && (found & 0x06) != 0x06)
+	{
+		static const char text[] = "Elite Force's patch 1.2 is missing: please copy "
+			"pak1.pk3 and pak2.pk3 to where pak0.pk3 is.";
+
+		if(fs_strictPaks && fs_strictPaks->integer)
+			Com_Error(ERR_FATAL, "%s", text);
+		Com_Printf("WARNING: %s\n", text);
+	}
+}
+
+/*
 =====================
 FS_LoadedPakChecksums
 
@@ -4090,7 +4129,9 @@ void FS_InitFilesystem( void ) {
 	// try to start up normally
 	FS_Startup(com_basegame->string);
 
-	if (!is_standalone)
+	if (com_stef)
+		FS_CheckStefPaks( );
+	else if (!is_standalone)
 		FS_CheckPak0( );
 
 	// if we can't find default.cfg, assume that the paths are
@@ -4129,7 +4170,9 @@ void FS_Restart( int checksumFeed ) {
 	// try to start up normally
 	FS_Startup(com_basegame->string);
 
-	if (!is_standalone)
+	if (com_stef)
+		FS_CheckStefPaks( );
+	else if (!is_standalone)
 		FS_CheckPak0( );
 
 	// if we can't find default.cfg, assume that the paths are
@@ -4163,7 +4206,7 @@ void FS_Restart( int checksumFeed ) {
 
 		// skip the q3config.cfg if "safe" is on the command line
 		if ( !Com_SafeMode() ) {
-			Cbuf_AddText ("exec " Q3CONFIG_CFG "\n");
+			Cbuf_AddText (va("exec %s\n", Q3CONFIG_CFG));
 		}
 	}
 

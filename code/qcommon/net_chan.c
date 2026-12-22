@@ -138,6 +138,10 @@ void Netchan_TransmitNextFragment( netchan_t *chan ) {
 	MSG_WriteShort( &send, fragmentLength );
 	MSG_WriteData( &send, chan->unsentBuffer + chan->unsentFragmentStart, fragmentLength );
 
+	if ( com_stef && chan->compat ) {
+		STEF_ScramblePacket( &send, qfalse );
+	}
+
 	// send the datagram
 	NET_SendPacket(chan->sock, send.cursize, send.data, chan->remoteAddress);
 	
@@ -213,6 +217,10 @@ void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) {
 
 	MSG_WriteData( &send, data, length );
 
+	if ( com_stef && chan->compat ) {
+		STEF_ScramblePacket( &send, qfalse );
+	}
+
 	// send the datagram
 	NET_SendPacket( chan->sock, send.cursize, send.data, chan->remoteAddress );
 
@@ -247,7 +255,10 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 	qboolean	fragmented;
 
 	// XOR unscramble all data in the packet after the header
-//	Netchan_UnScramblePacket( msg );
+	// (Elite Force's protocol 24 only)
+	if ( com_stef && chan->compat ) {
+		STEF_ScramblePacket( msg, qtrue );
+	}
 
 	// get sequence numbers		
 	MSG_BeginReadingOOB( msg );
@@ -394,7 +405,9 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 
 		// TTimo
 		// clients were not acking fragmented messages
-		chan->incomingSequence = sequence;
+		if ( !( com_stef && chan->compat ) ) {
+			chan->incomingSequence = sequence;
+		}
 		
 		return qtrue;
 	}

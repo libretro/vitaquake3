@@ -156,7 +156,10 @@ static void SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
 
 	// NOTE, MRE: now sent at the start of every message from server to client
 	// let the client know which reliable clientCommands we have received
-	//MSG_WriteLong( msg, client->lastClientCommand );
+	// (but for Elite Force's protocol 24)
+	if ( msg->compat ) {
+		MSG_WriteLong( msg, client->lastClientCommand );
+	}
 
 	// send over the current server time so the client can drift
 	// its view of time to try to match
@@ -205,6 +208,37 @@ static void SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
 			MSG_WriteByte (msg, svc_nop);
 		}
 	}
+}
+
+
+/*
+==================
+SV_WriteDummySnapshotToClient
+
+While a client downloads a file with Elite Force's protocol 24, only a
+snapshot acknowledges its commands: this one has nothing in it.
+==================
+*/
+void SV_WriteDummySnapshotToClient( client_t *client, msg_t *msg ) {
+	playerState_t	ps;
+	int				snapFlags = svs.snapFlagServerBit;
+
+	MSG_WriteByte( msg, svc_snapshot );
+	MSG_WriteLong( msg, client->lastClientCommand );
+	MSG_WriteLong( msg, sv.time + client->oldServerTime );
+	MSG_WriteByte( msg, 0 );		// not a delta
+	if ( client->rateDelayed ) {
+		snapFlags |= SNAPFLAG_RATE_DELAYED;
+	}
+	if ( client->state != CS_ACTIVE ) {
+		snapFlags |= SNAPFLAG_NOT_ACTIVE;
+	}
+	MSG_WriteByte( msg, snapFlags );
+	MSG_WriteByte( msg, 0 );		// no areabits
+	MSG_WriteData( msg, NULL, 0 );
+	Com_Memset( &ps, 0, sizeof( ps ) );
+	MSG_WriteDeltaPlayerstate( msg, &ps, &ps );
+	MSG_WriteBits( msg, MAX_GENTITIES - 1, GENTITYNUM_BITS );
 }
 
 
@@ -320,7 +354,7 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		ent = SV_GentityNum(e);
 
 		// never send entities that aren't linked in
-		if ( !ent->r.linked ) {
+		if ( !SV_R( ent )->linked ) {
 			continue;
 		}
 
@@ -330,27 +364,27 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		}
 
 		// entities can be flagged to explicitly not be sent to the client
-		if ( ent->r.svFlags & SVF_NOCLIENT ) {
+		if ( SV_R( ent )->svFlags & SVF_NOCLIENT ) {
 			continue;
 		}
 
 		// entities can be flagged to be sent to only one client
-		if ( ent->r.svFlags & SVF_SINGLECLIENT ) {
-			if ( ent->r.singleClient != frame->ps.clientNum ) {
+		if ( SV_R( ent )->svFlags & SVF_SINGLECLIENT ) {
+			if ( SV_R( ent )->singleClient != frame->ps.clientNum ) {
 				continue;
 			}
 		}
 		// entities can be flagged to be sent to everyone but one client
-		if ( ent->r.svFlags & SVF_NOTSINGLECLIENT ) {
-			if ( ent->r.singleClient == frame->ps.clientNum ) {
+		if ( SV_R( ent )->svFlags & SVF_NOTSINGLECLIENT ) {
+			if ( SV_R( ent )->singleClient == frame->ps.clientNum ) {
 				continue;
 			}
 		}
 		// entities can be flagged to be sent to a given mask of clients
-		if ( ent->r.svFlags & SVF_CLIENTMASK ) {
+		if ( SV_R( ent )->svFlags & SVF_CLIENTMASK ) {
 			if (frame->ps.clientNum >= 32)
 				Com_Error( ERR_DROP, "SVF_CLIENTMASK: clientNum >= 32" );
-			if (~ent->r.singleClient & (1 << frame->ps.clientNum))
+			if (~SV_R( ent )->singleClient & (1 << frame->ps.clientNum))
 				continue;
 		}
 
@@ -362,7 +396,7 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		}
 
 		// broadcast entities are always sent
-		if ( ent->r.svFlags & SVF_BROADCAST ) {
+		if ( SV_R( ent )->svFlags & SVF_BROADCAST ) {
 			SV_AddEntToSnapshot( svEnt, ent, eNums );
 			continue;
 		}
@@ -412,8 +446,8 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		SV_AddEntToSnapshot( svEnt, ent, eNums );
 
 		// if it's a portal entity, add everything visible from its camera position
-		if ( ent->r.svFlags & SVF_PORTAL ) {
-			if ( ent->s.generic1 ) {
+		if ( SV_R( ent )->svFlags & SVF_PORTAL ) {
+			if ( !com_stef && ent->s.generic1 ) {
 				vec3_t dir;
 				VectorSubtract(ent->s.origin, origin, dir);
 				if ( VectorLengthSquared(dir) > (float) ent->s.generic1 * ent->s.generic1 ) {
@@ -510,7 +544,7 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	for ( i = 0 ; i < entityNumbers.numSnapshotEntities ; i++ ) {
 		ent = SV_GentityNum(entityNumbers.snapshotEntities[i]);
 		state = &svs.snapshotEntities[svs.nextSnapshotEntities % svs.numSnapshotEntities];
-		*state = ent->s;
+		SV_CopyEntityState( state, ent );
 		svs.nextSnapshotEntities++;
 		// this should never hit, map should always be restarted first in SV_Frame
 		if ( svs.nextSnapshotEntities >= 0x7FFFFFFE ) {
@@ -603,16 +637,19 @@ void SV_SendClientSnapshot( client_t *client ) {
 
 	// bots need to have their snapshots build, but
 	// the query them directly without needing to be sent
-	if ( client->gentity && client->gentity->r.svFlags & SVF_BOT ) {
+	if ( client->gentity && SV_R( client->gentity )->svFlags & SVF_BOT ) {
 		return;
 	}
 
 	MSG_Init (&msg, msg_buf, sizeof(msg_buf));
 	msg.allowoverflow = qtrue;
+	msg.compat = com_stef && client->compat;
 
 	// NOTE, MRE: all server->client messages now acknowledge
 	// let the client know which reliable clientCommands we have received
-	MSG_WriteLong( &msg, client->lastClientCommand );
+	if ( !msg.compat ) {
+		MSG_WriteLong( &msg, client->lastClientCommand );
+	}
 
 	// (re)send any reliable server commands
 	SV_UpdateServerCommandsToClient( client, &msg );

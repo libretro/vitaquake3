@@ -58,6 +58,10 @@ static float EvalWaveForm( const waveForm_t *wf )
 {
 	float	*table;
 
+	if ( wf->func == GF_RANDOM ) {
+		return wf->base + R_StefRandomOn( ( tess.shaderTime + wf->phase ) * wf->frequency ) * wf->amplitude;
+	}
+
 	table = TableForFunc( wf->func );
 
 	return WAVEVALUE( table, wf->base, wf->amplitude, wf->phase, wf->frequency );

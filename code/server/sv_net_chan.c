@@ -165,7 +165,7 @@ void SV_Netchan_TransmitNextInQueue(client_t *client)
 	netbuf = client->netchan_start_queue;
 
 #ifdef LEGACY_PROTOCOL
-	if(client->compat)
+	if(client->compat && !com_stef)
 		SV_Netchan_Encode(client, &netbuf->msg, netbuf->clientCommandString);
 #endif
 
@@ -223,7 +223,8 @@ then buffer them and make sure they get sent in correct order
 
 void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 {
-	MSG_WriteByte( msg, svc_EOF );
+	if ( !msg->compat )
+		MSG_WriteByte( msg, svc_EOF );
 
 	if(client->netchan.unsentFragments || client->netchan_start_queue)
 	{
@@ -233,7 +234,7 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 		// store the msg, we can't store it encoded, as the encoding depends on stuff we still have to finish sending
 		MSG_Copy(&netbuf->msg, netbuf->msgBuffer, sizeof( netbuf->msgBuffer ), msg);
 #ifdef LEGACY_PROTOCOL
-		if(client->compat)
+		if(client->compat && !com_stef)
 		{
 			Q_strncpyz(netbuf->clientCommandString, client->lastClientCommandString,
 				   sizeof(netbuf->clientCommandString));
@@ -247,7 +248,7 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 	else
 	{
 #ifdef LEGACY_PROTOCOL
-		if(client->compat)
+		if(client->compat && !com_stef)
 			SV_Netchan_Encode(client, msg, client->lastClientCommandString);
 #endif
 		Netchan_Transmit( &client->netchan, msg->cursize, msg->data );
@@ -266,7 +267,7 @@ qboolean SV_Netchan_Process( client_t *client, msg_t *msg ) {
 		return qfalse;
 
 #ifdef LEGACY_PROTOCOL
-	if(client->compat)
+	if(client->compat && !com_stef)
 		SV_Netchan_Decode(client, msg);
 #endif
 

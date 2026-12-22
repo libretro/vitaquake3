@@ -199,6 +199,10 @@ void R_MDRAddAnimSurfaces( trRefEntity_t *ent ) {
 		ent->e.frame %= header->numFrames;
 		ent->e.oldframe %= header->numFrames;
 	}	
+	if ( ent->stefFlags & STEF_RF_CAP_FRAMES ) {
+		ent->e.frame = MIN( ent->e.frame, header->numFrames - 1 );
+		ent->e.oldframe = MIN( ent->e.oldframe, header->numFrames - 1 );
+	}
 	
 	//
 	// Validate the frames so there is no chance of a crash.
