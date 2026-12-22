@@ -183,6 +183,11 @@ enum
 	VMINT_OP_LOCAL_LOAD4_ARG,	/* LOCAL n, LOAD4, ARG k */
 	VMINT_OP_STORE4_LOCAL,		/* STORE4, LOCAL n */
 	VMINT_OP_STORE4_LOCAL_LOAD4,	/* STORE4, LOCAL n, LOAD4 */
+	VMINT_OP_LOCAL_SET_ADD,		/* LOCAL a, LOCAL b, LOAD4, CONST c, ADD, STORE4 */
+	VMINT_OP_LOCAL_SET_SUB,		/* the same with SUB */
+	VMINT_OP_CONST_STORE1,		/* CONST c, STORE1 */
+	VMINT_OP_LOAD1_SEX8,		/* LOAD1, SEX8 */
+	VMINT_OP_CONST_CALL,		/* CONST a, CALL */
 	VMINT_OP_COUNT
 };
 
@@ -203,8 +208,15 @@ static void VM_FuseInstructions( vm_t *vm, int count )
 		int op = code[at[i]], next = code[at[i + 1]];
 		int next2 = i + 2 < count ? code[at[i + 2]] : -1;
 		int next3 = i + 3 < count ? code[at[i + 3]] : -1;
+		int next4 = i + 4 < count ? code[at[i + 4]] : -1;
+		int next5 = i + 5 < count ? code[at[i + 5]] : -1;
 
-		if ( op == OP_LOCAL && next == OP_LOAD4 )
+		if ( op == OP_LOCAL && next == OP_LOCAL && next2 == OP_LOAD4 && next3 == OP_CONST
+			&& ( next4 == OP_ADD || next4 == OP_SUB ) && next5 == OP_STORE4 )
+			code[at[i]] = next4 == OP_ADD ? VMINT_OP_LOCAL_SET_ADD : VMINT_OP_LOCAL_SET_SUB;
+		else if ( op == OP_LOAD1 && next == OP_SEX8 )
+			code[at[i]] = VMINT_OP_LOAD1_SEX8;
+		else if ( op == OP_LOCAL && next == OP_LOAD4 )
 			code[at[i]] = next2 == OP_ARG ? VMINT_OP_LOCAL_LOAD4_ARG : VMINT_OP_LOCAL_LOAD4;
 		else if ( op == OP_LOCAL && next == OP_LOCAL && next2 == OP_LOAD4 && next3 == OP_STORE4 )
 			code[at[i]] = VMINT_OP_LOCAL_COPY4;
@@ -214,6 +226,10 @@ static void VM_FuseInstructions( vm_t *vm, int count )
 			continue;
 		else if ( next == OP_LOAD4 )
 			code[at[i]] = VMINT_OP_CONST_LOAD4;
+		else if ( next == OP_STORE1 )
+			code[at[i]] = VMINT_OP_CONST_STORE1;
+		else if ( next == OP_CALL )
+			code[at[i]] = VMINT_OP_CONST_CALL;
 		else if ( next == OP_ADD )
 			code[at[i]] = ( i + 2 < count && code[at[i + 2]] == OP_LOAD4 )
 				? VMINT_OP_CONST_ADD_LOAD4 : VMINT_OP_CONST_ADD;
@@ -413,6 +429,7 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	byte	*image;
 	int		*codeImage;
 	int		v1;
+	int		v2;
 	int		dataMask;
 	int		arg;
 #ifdef DEBUG_VM
@@ -540,7 +557,12 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 			[VMINT_OP_LOCAL_COPY4]       = &&vmint_VMINT_OP_LOCAL_COPY4,
 			[VMINT_OP_LOCAL_LOAD4_ARG]   = &&vmint_VMINT_OP_LOCAL_LOAD4_ARG,
 			[VMINT_OP_STORE4_LOCAL]      = &&vmint_VMINT_OP_STORE4_LOCAL,
-			[VMINT_OP_STORE4_LOCAL_LOAD4] = &&vmint_VMINT_OP_STORE4_LOCAL_LOAD4
+			[VMINT_OP_STORE4_LOCAL_LOAD4] = &&vmint_VMINT_OP_STORE4_LOCAL_LOAD4,
+			[VMINT_OP_LOCAL_SET_ADD]     = &&vmint_VMINT_OP_LOCAL_SET_ADD,
+			[VMINT_OP_LOCAL_SET_SUB]     = &&vmint_VMINT_OP_LOCAL_SET_SUB,
+			[VMINT_OP_CONST_STORE1]      = &&vmint_VMINT_OP_CONST_STORE1,
+			[VMINT_OP_LOAD1_SEX8]        = &&vmint_VMINT_OP_LOAD1_SEX8,
+			[VMINT_OP_CONST_CALL]        = &&vmint_VMINT_OP_CONST_CALL
 		};
 #endif
 
@@ -649,6 +671,7 @@ vmint_ignore:
 			VMINT_NEXT;
 
 		VMINT_CASE(OP_CALL):
+vmint_call:
 			// save current program counter
 			*(int *)&image[ programStack ] = programCounter;
 			
@@ -1042,6 +1065,41 @@ vmint_ignore:
 			r1 = opStack[(uint8_t) (opStackOfs - 1)];
 			programCounter += 3;
 			VMINT_NEXT2;
+
+		/* a = b + c or b - c. The stack's top is where it was; a's address,
+		 * the result and c are left above it. */
+#define VMINT_LOCAL_SET( result ) \
+			v1 = codeImage[ programCounter + 5 ]; \
+			v2 = *(int *) &image[ ( codeImage[ programCounter + 2 ] + programStack ) & dataMask ]; \
+			v2 = (int)( result ); \
+			opStack[(uint8_t) (opStackOfs + 1)] = r2 + programStack; \
+			opStack[(uint8_t) (opStackOfs + 2)] = v2; \
+			opStack[(uint8_t) (opStackOfs + 3)] = v1; \
+			*(int *) &image[ ( r2 + programStack ) & dataMask ] = v2; \
+			programCounter += 8; \
+			VMINT_NEXT2
+		VMINT_CASE(VMINT_OP_LOCAL_SET_ADD):
+			VMINT_LOCAL_SET( (unsigned) v2 + (unsigned) v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_SET_SUB):
+			VMINT_LOCAL_SET( (unsigned) v2 - (unsigned) v1 );
+#undef VMINT_LOCAL_SET
+		VMINT_CASE(VMINT_OP_CONST_STORE1):
+			/* the address under it is popped; c is left above the top */
+			opStack[(uint8_t) (opStackOfs + 1)] = r2;
+			image[ r0 & dataMask ] = r2;
+			opStackOfs--;
+			programCounter += 2;
+			VMINT_NEXT;
+		VMINT_CASE(VMINT_OP_LOAD1_SEX8):
+			r0 = opStack[opStackOfs] = (signed char) image[ r0 & dataMask ];
+			programCounter += 1;
+			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_CONST_CALL):
+			/* CALL pops the address CONST pushed and saves the pc after it */
+			r0 = opStack[(uint8_t) (opStackOfs + 1)] = r2;
+			opStackOfs++;
+			programCounter += 2;
+			goto vmint_call;
 
 		/* QVM integers wrap: do the arithmetic unsigned, since signed
 		 * overflow is undefined in C. Division by zero gives 0 instead of
