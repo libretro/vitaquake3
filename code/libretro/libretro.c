@@ -288,6 +288,8 @@ gp_layout_t modern = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Next Weapon" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "Jump" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "Fire" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3,    "Use Item" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3,    "Zoom" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Show Scores" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu" },
       { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_X, "Strafe" },
@@ -303,6 +305,7 @@ gp_layout_t modern = {
       {"JOY_X",     "+moveleft"},     {"JOY_Y",     "+moveup"},
       {"JOY_L",     "weapprev"},      {"JOY_R",     "weapnext"},
       {"JOY_L2",    "+moveup"},       {"JOY_R2",    "+attack"},
+      {"JOY_L3",    "+button2"},      {"JOY_R3",    "+zoom"},
       {"JOY_SELECT","+scores"},   {"JOY_START", "togglemenu"},
       { 0 },
    },
@@ -361,7 +364,7 @@ gp_layout_t classic_alt = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "Next Weapon" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3,    "Move Down" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3,    "Previous Weapon" },
-      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Toggle Run Mode" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Use Item" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu" },
       { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_X, "Strafe" },
       { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_Y, "Move Forward / Back" },
@@ -377,7 +380,7 @@ gp_layout_t classic_alt = {
       {"JOY_L",     "+moveup"},       {"JOY_R",     "+attack"},
       {"JOY_L2",    "+speed"},        {"JOY_R2",    "weapnext"},
       {"JOY_L3",    "+movedown"},     {"JOY_R3",    "weapprev"},
-      {"JOY_SELECT","toggle cl_run"},   {"JOY_START", "togglemenu"},
+      {"JOY_SELECT","+button2"},   {"JOY_START", "togglemenu"},
       { 0 },
    },
 };
@@ -405,8 +408,7 @@ static const gp_stef_bind_t gp_stef_binds[] = {
    { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+use",       "Use Object" },
    { &classic,     RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+button2",   "Use Item" },
    { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+altattack", "Alternate Fire" },
-   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+use",       "Use Object" },
-   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+button2",   "Use Item" }
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+use",       "Use Object" }
 };
 
 gp_layout_t *gp_layoutp = NULL;
