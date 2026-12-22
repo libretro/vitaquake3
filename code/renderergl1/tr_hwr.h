@@ -18,7 +18,7 @@ Public License, version 2 or later.
 #ifndef TR_HWR_H
 #define TR_HWR_H
 
-#if defined( HAVE_VULKAN ) || defined( HAVE_D3D11 ) || defined( HAVE_D3D12 ) || defined( HAVE_DEKO3D )
+#if defined( HAVE_VULKAN ) || defined( HAVE_D3D9 ) || defined( HAVE_D3D11 ) || defined( HAVE_D3D12 ) || defined( HAVE_DEKO3D )
 #define HAVE_HWR
 #endif
 
@@ -423,6 +423,14 @@ void     VKR_SetCacheDir( const char *dir );
 /* The frontend's context is about to go: release everything made on it. */
 void     VKR_ContextDestroyed( void );
 const hwr_backend_t *VKR_Init( int width, int height );
+#endif
+
+#ifdef HAVE_D3D9
+struct retro_hw_render_interface_d3d9;
+void     D3D9R_SetInterface( struct retro_hw_render_interface_d3d9 *iface );
+qboolean D3D9R_HaveInterface( void );
+void     D3D9R_ContextDestroyed( void );
+const hwr_backend_t *D3D9R_Init( int width, int height );
 #endif
 
 #ifdef HAVE_D3D11

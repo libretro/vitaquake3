@@ -40,6 +40,7 @@
  * moves the mouse by dx,dy on frame F (each step for that frame alone).
  *
  * Built for Windows (and run under Wine), it offers Direct3D instead:
+ * HEADLESS_D3D9=N the libretro Direct3D 9 interface with N sync indexes;
  * HEADLESS_D3D11=N the libretro D3D11 interface, version 2 with N sync
  * indexes if the core asks for it (HEADLESS_D3D11_V1 offers only version
  * 1); HEADLESS_D3D12=N likewise D3D12's (HEADLESS_D3D12_V1), reading each
@@ -78,6 +79,7 @@ static const char *dlerror(void) { return "LoadLibrary failed"; }
 #include <libretro_vulkan.h>
 #ifdef _WIN32
 #include <initguid.h>
+#include <libretro_d3d9.h>
 #include <libretro_d3d11.h>
 #include <libretro_d3d12.h>
 #endif
@@ -431,6 +433,169 @@ static retro_proc_address_t get_proc(const char *sym) { return (retro_proc_addre
 #endif
 
 #ifdef _WIN32
+/* ---- Direct3D 9: the libretro interface ---- */
+static int d3d9_mode, d3d9_errors;
+static unsigned d3d9_slots = 2, d3d9_index;
+static int d3d9_locked, d3d9_used;
+static HWND d3d9_window;
+static IDirect3D9 *d3d9_obj;
+static IDirect3DDevice9 *d3d9_dev;
+static IDirect3DTexture9 *d3d9_frame;
+static IDirect3DSurface9 *d3d9_readback;
+static struct retro_hw_render_interface_d3d9 d3d9_iface;
+
+static bool d3d9i_lock(void *h)
+{
+	int used = d3d9_used;
+	(void)h;
+	if (d3d9_locked++ == 0)
+		d3d9_used = 0;
+	return used != 0;
+}
+static void d3d9i_unlock(void *h)
+{
+	(void)h;
+	if (d3d9_locked <= 0) {
+		if (d3d9_errors++ < 8)
+			fprintf(stderr, "D3D9: unlock_context without the lock\n");
+		return;
+	}
+	d3d9_locked--;
+}
+static void d3d9i_set_texture(void *h, IDirect3DTexture9 *t)
+{
+	(void)h;
+	if (t && !d3d9_locked && d3d9_errors++ < 8)
+		fprintf(stderr, "D3D9: set_texture without the lock\n");
+	d3d9_frame = t;
+}
+static unsigned d3d9i_get_sync_index(void *h) { (void)h; return d3d9_index; }
+static unsigned d3d9i_get_sync_index_mask(void *h) { (void)h; return (1u << d3d9_slots) - 1; }
+static void d3d9i_wait_sync_index(void *h)
+{
+	(void)h;
+	if (d3d9_locked && d3d9_errors++ < 8)
+		fprintf(stderr, "D3D9: wait_sync_index with the lock held\n");
+}
+
+static int make_d3d9_context(void)
+{
+	D3DPRESENT_PARAMETERS pp;
+	HRESULT hr;
+
+	if (!d3d9_window)
+		d3d9_window = CreateWindowA("STATIC", "retro_headless", WS_POPUP, 0, 0, 64, 64,
+			NULL, NULL, GetModuleHandleA(NULL), NULL);
+	if (!d3d9_obj)
+		d3d9_obj = Direct3DCreate9(D3D_SDK_VERSION);
+	if (!d3d9_obj) {
+		fprintf(stderr, "Direct3DCreate9 failed\n");
+		return 1;
+	}
+	memset(&pp, 0, sizeof(pp));
+	pp.Windowed = TRUE;
+	pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+	pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+	pp.BackBufferWidth = 64;
+	pp.BackBufferHeight = 64;
+	pp.hDeviceWindow = d3d9_window;
+	hr = IDirect3D9_CreateDevice(d3d9_obj, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, d3d9_window,
+		D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED, &pp, &d3d9_dev);
+	if (FAILED(hr))
+		hr = IDirect3D9_CreateDevice(d3d9_obj, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, d3d9_window,
+			D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED, &pp, &d3d9_dev);
+	if (FAILED(hr)) {
+		fprintf(stderr, "CreateDevice failed (0x%08lx)\n", (unsigned long)hr);
+		return 1;
+	}
+	IDirect3DDevice9_CreateOffscreenPlainSurface(d3d9_dev, fb_w, fb_h, D3DFMT_A8R8G8B8,
+		D3DPOOL_SYSTEMMEM, &d3d9_readback, NULL);
+
+	memset(&d3d9_iface, 0, sizeof(d3d9_iface));
+	d3d9_iface.interface_type = RETRO_HW_RENDER_INTERFACE_D3D9;
+	d3d9_iface.interface_version = RETRO_HW_RENDER_INTERFACE_D3D9_VERSION;
+	d3d9_iface.handle = &d3d9_iface;
+	d3d9_iface.device = d3d9_dev;
+	d3d9_iface.lock_context = d3d9i_lock;
+	d3d9_iface.unlock_context = d3d9i_unlock;
+	d3d9_iface.set_texture = d3d9i_set_texture;
+	d3d9_iface.get_sync_index = d3d9i_get_sync_index;
+	d3d9_iface.get_sync_index_mask = d3d9i_get_sync_index_mask;
+	d3d9_iface.wait_sync_index = d3d9i_wait_sync_index;
+	d3d9_used = 0;
+	printf("context: Direct3D 9, %u sync indexes\n", d3d9_slots);
+	return 0;
+}
+
+static void destroy_d3d9_context(void)
+{
+	if (!d3d9_dev)
+		return;
+	if (d3d9_readback)
+		IDirect3DSurface9_Release(d3d9_readback);
+	d3d9_readback = NULL;
+	IDirect3DDevice9_Release(d3d9_dev);
+	d3d9_dev = NULL;
+	d3d9_frame = NULL;
+	d3d9_index = 0;
+}
+
+/* The frame the core handed over, from its texture's level 0 */
+static void d3d9_read(unsigned w, unsigned h, unsigned char *px)
+{
+	IDirect3DSurface9 *level = NULL;
+	D3DLOCKED_RECT lr;
+	unsigned x, y;
+
+	memset(px, 0, (size_t)w * h * 4);
+	if (!d3d9_frame || !d3d9_readback)
+		return;
+	if (FAILED(IDirect3DTexture9_GetSurfaceLevel(d3d9_frame, 0, &level)))
+		return;
+	if (SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(d3d9_dev, level, d3d9_readback)) &&
+		SUCCEEDED(IDirect3DSurface9_LockRect(d3d9_readback, &lr, NULL, D3DLOCK_READONLY))) {
+		for (y = 0; y < h; y++) {
+			const unsigned char *src = (const unsigned char *)lr.pBits + (size_t)y * lr.Pitch;
+			unsigned char *dst = px + (size_t)y * w * 4;
+			for (x = 0; x < w; x++) {	/* BGRA to RGBA */
+				dst[x * 4 + 0] = src[x * 4 + 2];
+				dst[x * 4 + 1] = src[x * 4 + 1];
+				dst[x * 4 + 2] = src[x * 4 + 0];
+				dst[x * 4 + 3] = 255;
+			}
+		}
+		IDirect3DSurface9_UnlockRect(d3d9_readback);
+	}
+	IDirect3DSurface9_Release(level);
+}
+
+/* What a frontend's own drawing leaves on the device */
+static void d3d9_leave_state(void)
+{
+	IDirect3DSurface9 *back = NULL;
+	D3DVIEWPORT9 vp = { 0, 0, 3, 3, 0.0f, 0.5f };
+	RECT r = { 0, 0, 1, 1 };
+
+	if (SUCCEEDED(IDirect3DDevice9_GetBackBuffer(d3d9_dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
+		IDirect3DDevice9_SetRenderTarget(d3d9_dev, 0, back);
+		IDirect3DSurface9_Release(back);
+	}
+	IDirect3DDevice9_SetDepthStencilSurface(d3d9_dev, NULL);
+	IDirect3DDevice9_Clear(d3d9_dev, 0, NULL, D3DCLEAR_TARGET, 0xffff0000, 1.0f, 0);
+	IDirect3DDevice9_SetViewport(d3d9_dev, &vp);
+	IDirect3DDevice9_SetScissorRect(d3d9_dev, &r);
+	IDirect3DDevice9_SetRenderState(d3d9_dev, D3DRS_SCISSORTESTENABLE, TRUE);
+	IDirect3DDevice9_SetRenderState(d3d9_dev, D3DRS_CULLMODE, D3DCULL_CW);
+	IDirect3DDevice9_SetRenderState(d3d9_dev, D3DRS_ALPHABLENDENABLE, TRUE);
+	IDirect3DDevice9_SetRenderState(d3d9_dev, D3DRS_ZENABLE, D3DZB_FALSE);
+	IDirect3DDevice9_SetRenderState(d3d9_dev, D3DRS_COLORWRITEENABLE, 0);
+	IDirect3DDevice9_SetVertexShader(d3d9_dev, NULL);
+	IDirect3DDevice9_SetPixelShader(d3d9_dev, NULL);
+	IDirect3DDevice9_SetTexture(d3d9_dev, 0, NULL);
+	IDirect3DDevice9_SetSamplerState(d3d9_dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+	d3d9_used = 1;
+}
+
 /* ---- Direct3D 11: the libretro interface, versions 1 and 2 ---- */
 static int d3d11_mode, d3d11_v1_only;
 static unsigned d3d11_slots = 2, d3d11_index, d3d11_max_version = 1;
@@ -847,7 +1012,7 @@ static void d3d12_read_at(int k, unsigned w, unsigned h, unsigned char *px)
 	ID3D12Resource_Unmap(d3d12_readback, 0, &range);
 }
 
-static int d3d_errors(void) { return d3d11_errors + d3d12_errors; }
+static int d3d_errors(void) { return d3d9_errors + d3d11_errors + d3d12_errors; }
 #else
 static int d3d_errors(void) { return 0; }
 #endif /* _WIN32 */
@@ -859,6 +1024,8 @@ static unsigned offered_context(void)
 	if (vk_mode)
 		return RETRO_HW_CONTEXT_VULKAN;
 #ifdef _WIN32
+	if (d3d9_mode)
+		return RETRO_HW_CONTEXT_D3D9;
 	if (d3d11_mode)
 		return RETRO_HW_CONTEXT_D3D11;
 	if (d3d12_mode)
@@ -931,6 +1098,12 @@ static bool env_cb(unsigned cmd, void *data)
 	}
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 #ifdef _WIN32
+		if (d3d9_mode) {
+			if (!d3d9_dev)
+				return false;
+			*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&d3d9_iface;
+			return true;
+		}
 		if (d3d11_mode) {
 			if (!d3d11_dev)
 				return false;
@@ -1045,6 +1218,10 @@ static void vk_read(unsigned w, unsigned h, unsigned char *px)
 static void read_frame(unsigned w, unsigned h, unsigned char *px)
 {
 #ifdef _WIN32
+	if (d3d9_mode) {
+		d3d9_read(w, h, px);
+		return;
+	}
 	if (d3d11_mode) {
 		d3d11_read(w, h, px);
 		return;
@@ -1278,6 +1455,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 #ifdef _WIN32
 	if (d3d11_mode && d3d11_locked && d3d11_errors++ < 8)
 		fprintf(stderr, "D3D11: video_refresh with the context lock held\n");
+	if (d3d9_mode && d3d9_locked && d3d9_errors++ < 8)
+		fprintf(stderr, "D3D9: video_refresh with the device held\n");
 	if (d3d12_mode) {
 		int read = ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to;
 
@@ -1303,6 +1482,10 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	if (d3d11_mode) {
 		d3d11_leave_state();
 		d3d11_index = (d3d11_index + 1) % d3d11_slots;
+	}
+	if (d3d9_mode) {
+		d3d9_leave_state();
+		d3d9_index = (d3d9_index + 1) % d3d9_slots;
 	}
 #endif
 }
@@ -1842,6 +2025,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 #ifdef _WIN32
+	if (getenv("HEADLESS_D3D9")) {
+		d3d9_mode = 1;
+		d3d9_slots = (unsigned)atoi(getenv("HEADLESS_D3D9"));
+		if (d3d9_slots < 1 || d3d9_slots > 8)
+			d3d9_slots = 2;
+	}
 	if (getenv("HEADLESS_D3D11")) {
 		d3d11_mode = 1;
 		d3d11_slots = (unsigned)atoi(getenv("HEADLESS_D3D11"));
@@ -1918,7 +2107,7 @@ int main(int argc, char **argv)
 	fb_w = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
 #ifdef _WIN32
-	if (d3d11_mode ? make_d3d11_context() : d3d12_mode ? make_d3d12_context()
+	if (d3d9_mode ? make_d3d9_context() : d3d11_mode ? make_d3d11_context() : d3d12_mode ? make_d3d12_context()
 			: vk_mode ? make_vk_context() : make_context())
 		return 1;
 #else
@@ -2006,6 +2195,16 @@ int main(int argc, char **argv)
 			}
 		}
 #ifdef _WIN32
+		if (d3d9_mode && reset_at && frame_no == reset_at && !ss_pass) {
+			if (hw.context_destroy)
+				hw.context_destroy();
+			destroy_d3d9_context();
+			if (make_d3d9_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			printf("context: reset before frame %u\n", frame_no);
+		}
 		if (d3d11_mode && reset_at && frame_no == reset_at && !ss_pass) {
 			if (hw.context_destroy)
 				hw.context_destroy();
@@ -2061,8 +2260,11 @@ int main(int argc, char **argv)
 	retro_deinit();
 	destroy_vk_context(1);
 #ifdef _WIN32
+	destroy_d3d9_context();
 	destroy_d3d11_context();
 	destroy_d3d12_context();
+	if (d3d9_errors)
+		fprintf(stderr, "%d Direct3D 9 interface errors\n", d3d9_errors);
 	if (d3d11_errors)
 		fprintf(stderr, "%d Direct3D 11 interface errors\n", d3d11_errors);
 	if (d3d12_errors)

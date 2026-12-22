@@ -29,7 +29,7 @@
 #ifndef RENDERER_GL2
 #include "glsm.h"
 #endif
-#if defined(HAVE_VULKAN) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
 #define HAVE_HWR
 #endif
 #ifdef HAVE_HWR
@@ -56,6 +56,15 @@ void VKR_SetCacheDir( const char *dir );
 #endif
 #ifdef HAVE_HWR
 void HWR_EndRun( void );
+#endif
+#ifdef HAVE_D3D9
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <libretro_d3d9.h>
+
+void D3D9R_SetInterface( struct retro_hw_render_interface_d3d9 *iface );
+void D3D9R_ContextDestroyed( void );
 #endif
 #ifdef HAVE_D3D11
 #ifndef COBJMACROS
@@ -673,6 +682,41 @@ static void vk_context_destroy(void)
 
 #endif /* HAVE_VULKAN */
 
+#ifdef HAVE_D3D9
+static void d3d9_context_reset(void)
+{
+	struct retro_hw_render_interface_d3d9 *d3d9 = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&d3d9) || !d3d9)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no Direct3D 9 interface.\n");
+		return;
+	}
+	if (d3d9->interface_type != RETRO_HW_RENDER_INTERFACE_D3D9 ||
+		d3d9->interface_version < RETRO_HW_RENDER_INTERFACE_D3D9_VERSION)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's Direct3D 9 interface is version %u.\n",
+			d3d9->interface_version);
+		return;
+	}
+	D3D9R_SetInterface(d3d9);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+	/* the frontend may use the device once this returns */
+	HWR_EndRun();
+}
+
+/* the frontend resets the device or makes a new one: what the renderer
+ * made on it goes now */
+static void d3d9_context_destroy(void)
+{
+	D3D9R_ContextDestroyed();
+	context_needs_reinit = true;
+}
+#endif /* HAVE_D3D9 */
+
 #ifdef HAVE_D3D11
 static void d3d11_context_reset(void)
 {
@@ -824,6 +868,10 @@ static enum retro_hw_context_type renderer_option(void)
 	if (!strcmp(var.value, "vulkan"))
 		return RETRO_HW_CONTEXT_VULKAN;
 #endif
+#ifdef HAVE_D3D9
+	if (!strcmp(var.value, "d3d9"))
+		return RETRO_HW_CONTEXT_D3D9;
+#endif
 #ifdef HAVE_D3D11
 	if (!strcmp(var.value, "d3d11"))
 		return RETRO_HW_CONTEXT_D3D11;
@@ -844,6 +892,7 @@ static const char *context_name(enum retro_hw_context_type type)
 	switch (type)
 	{
 	case RETRO_HW_CONTEXT_VULKAN: return "Vulkan";
+	case RETRO_HW_CONTEXT_D3D9:   return "Direct3D 9";
 	case RETRO_HW_CONTEXT_D3D11:  return "Direct3D 11";
 	case RETRO_HW_CONTEXT_D3D12:  return "Direct3D 12";
 	case RETRO_HW_CONTEXT_DEKO3D: return "deko3d";
@@ -886,6 +935,14 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 		hwr_hw_render.version_major   = VK_API_VERSION_1_0;
 		hwr_hw_render.context_reset   = vk_context_reset;
 		hwr_hw_render.context_destroy = vk_context_destroy;
+		break;
+#endif
+#ifdef HAVE_D3D9
+	case RETRO_HW_CONTEXT_D3D9:
+		hwr_hw_render.version_major   = 9;
+		hwr_hw_render.version_minor   = 0;
+		hwr_hw_render.context_reset   = d3d9_context_reset;
+		hwr_hw_render.context_destroy = d3d9_context_destroy;
 		break;
 #endif
 #ifdef HAVE_D3D11
@@ -945,6 +1002,9 @@ static const enum retro_hw_context_type hwr_contexts[] = {
 #endif
 #ifdef HAVE_D3D11
 	RETRO_HW_CONTEXT_D3D11,
+#endif
+#ifdef HAVE_D3D9
+	RETRO_HW_CONTEXT_D3D9,
 #endif
 #ifdef HAVE_D3D12
 	RETRO_HW_CONTEXT_D3D12,

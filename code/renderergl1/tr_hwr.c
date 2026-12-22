@@ -1059,6 +1059,10 @@ qboolean HWR_HaveInterface( void )
 	if ( VKR_HaveInterface() )
 		return qtrue;
 #endif
+#ifdef HAVE_D3D9
+	if ( D3D9R_HaveInterface() )
+		return qtrue;
+#endif
 #ifdef HAVE_D3D11
 	if ( D3D11R_HaveInterface() )
 		return qtrue;
@@ -1084,6 +1088,10 @@ qboolean HWR_Init( int width, int height )
 #ifdef HAVE_VULKAN
 	if ( !b && VKR_HaveInterface() )
 		b = VKR_Init( width, height );
+#endif
+#ifdef HAVE_D3D9
+	if ( !b && D3D9R_HaveInterface() )
+		b = D3D9R_Init( width, height );
 #endif
 #ifdef HAVE_D3D11
 	if ( !b && D3D11R_HaveInterface() )

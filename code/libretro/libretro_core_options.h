@@ -39,7 +39,7 @@ struct retro_core_option_v2_category option_cats_us[] = {
 };
 
 struct retro_core_option_v2_definition option_defs_us[] = {
-#if defined(HAVE_VULKAN) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
    {
       "vitaquakeiii_renderer",
       "Renderer (restart)",
@@ -52,6 +52,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
          { "opengl", "OpenGL" },
 #ifdef HAVE_VULKAN
          { "vulkan", "Vulkan" },
+#endif
+#ifdef HAVE_D3D9
+         { "d3d9",   "Direct3D 9" },
 #endif
 #ifdef HAVE_D3D11
          { "d3d11",  "Direct3D 11" },

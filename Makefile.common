@@ -27,6 +27,12 @@ else
       COREDEFINES   += -DHAVE_VULKAN
       RENDERER_INCS += $(CORE_DIR)/code/khronos
    endif
+   # Direct3D 9 (tr_d3d9.c): the frontend's device, the Windows SDK's
+   # headers, no DLL linked; shader model 2 shaders come built
+   # (tr_d3d9_sm2.h)
+   ifeq ($(HAVE_D3D9), 1)
+      COREDEFINES   += -DHAVE_D3D9
+   endif
    # Direct3D 11 (tr_d3d11.c): the frontend's device, the Windows SDK's
    # headers, no DLL linked; its shaders come built (tr_d3d_dxbc.h)
    ifeq ($(HAVE_D3D11), 1)

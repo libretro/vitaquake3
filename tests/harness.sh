@@ -6,7 +6,7 @@ build_harness() {
 	case "$core" in
 	*.dll)
 		x86_64-w64-mingw32-gcc -O2 -Wall -Wno-unused-variable $inc "$here/retro_headless.c" \
-			-o "$1/retro_headless.exe" -ld3d11 -ld3d12
+			-o "$1/retro_headless.exe" -ld3d9 -ld3d11 -ld3d12
 		harness="${WINE:-wine} $1/retro_headless.exe" ;;
 	*)
 		cc -O2 -Wall $inc "$here/retro_headless.c" -o "$1/retro_headless" -ldl -lEGL

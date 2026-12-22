@@ -1,0 +1,52 @@
+/* The Direct3D 9 backend of renderergl1 (tr_d3d9.c): what generic.hlsl does
+ * for the other Direct3D ones, in shader model 2. GL's alpha test is
+ * Direct3D 9's own render state, so one pixel shader serves.
+ * vs_main reads the colour per vertex; vs_const takes one colour for the
+ * whole draw (d9_color), as a world surface drawn with a constant colour
+ * has. Direct3D 9 samples pixels at their corners: d9_pixel moves the
+ * picture by half a pixel, so it lands where it does in GL.
+ * The colour stream is D3DCOLOR, which reads GL's RGBA bytes as BGRA.
+ * Built into shader model 2 bytecode by compile.sh. */
+
+column_major float4x4 d9_mvp : register(c0);
+float4 d9_tc_scale : register(c4);
+float4 d9_pixel    : register(c5);      /* xy: -1/width, 1/height of the viewport */
+float4 d9_color    : register(c6);
+
+sampler2D d9_texture : register(s0);
+
+struct d9_vs_out
+{
+	float4 position : POSITION;
+	float4 color    : TEXCOORD1;
+	float2 texcoord : TEXCOORD0;
+};
+
+d9_vs_out d9_place(float3 position, float2 texcoord)
+{
+	d9_vs_out o;
+
+	o.position     = mul(d9_mvp, float4(position, 1.0));
+	o.position.xy += d9_pixel.xy * o.position.w;
+	o.texcoord     = texcoord * d9_tc_scale.xy;
+	o.color        = d9_color;
+	return o;
+}
+
+d9_vs_out vs_main(float3 position : POSITION, float4 color : COLOR0, float2 texcoord : TEXCOORD0)
+{
+	d9_vs_out o = d9_place(position, texcoord);
+
+	o.color = color.zyxw;
+	return o;
+}
+
+d9_vs_out vs_const(float3 position : POSITION, float2 texcoord : TEXCOORD0)
+{
+	return d9_place(position, texcoord);
+}
+
+float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0
+{
+	return tex2D(d9_texture, texcoord) * color;
+}
