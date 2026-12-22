@@ -506,8 +506,28 @@ static ID_INLINE float Q_fabs(float x) {
 #endif
 
 #else
-float Q_fabs( float f );
-float Q_rsqrt( float f );		// reciprocal square root
+/* Inline: the lighting and normalization loops call it for every vertex. */
+static ID_INLINE float Q_rsqrt( float number ) {
+	floatint_t t;
+	float x2, y;
+	const float threehalfs = 1.5F;
+
+	x2 = number * 0.5F;
+	t.f  = number;
+	t.i  = 0x5f3759df - ( t.i >> 1 );               // what the fuck?
+	y  = t.f;
+	y  = y * ( threehalfs - ( x2 * y * y ) );   // 1st iteration
+//	y  = y * ( threehalfs - ( x2 * y * y ) );   // 2nd iteration, this can be removed
+
+	return y;
+}
+
+static ID_INLINE float Q_fabs( float f ) {
+	floatint_t fi;
+	fi.f = f;
+	fi.i &= 0x7FFFFFFF;
+	return fi.f;
+}
 #endif
 
 #define SQRTFAST( x ) ( (x) * Q_rsqrt( x ) )
