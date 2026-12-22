@@ -46,6 +46,10 @@ Public License, version 2 or later.
 #define d3d_dxil_ps_atest2 d3d_dxbc_ps_atest2
 #define d3d_dxil_ps_atest3 d3d_dxbc_ps_atest3
 #define d3d_dxil_cs_mip    d3d_dxbc_cs_mip
+#define d3d_dxil_mv_vs_camera d3d_dxbc_mv_vs_camera
+#define d3d_dxil_mv_ps_camera d3d_dxbc_mv_ps_camera
+#define d3d_dxil_mv_vs_entity d3d_dxbc_mv_vs_entity
+#define d3d_dxil_mv_ps_entity d3d_dxbc_mv_ps_entity
 #else
 #include "tr_d3d_dxil.h"
 #endif
@@ -92,8 +96,15 @@ typedef HRESULT ( WINAPI *d3d12r_serialize_root_signature_t )( const D3D12_ROOT_
 #define D3D12R_PIPELINE_TABLE   4096
 #define D3D12R_MAX_DEFERRED     64
 #define D3D12R_MIP_DESCRIPTORS  512     /* a source and a target per level made */
-#define D3D12R_SRV_COUNT        ( HWR_MAX_IMAGES + D3D12R_MAX_DEFERRED + D3D12R_MIP_DESCRIPTORS )
 #define D3D12R_MIP_FIRST        ( HWR_MAX_IMAGES + D3D12R_MAX_DEFERRED )
+/* a frontend's temporal upscaler: each slot's depth copy, last */
+#define D3D12R_MOTION_FIRST     ( D3D12R_MIP_FIRST + D3D12R_MIP_DESCRIPTORS )
+#define D3D12R_SRV_COUNT        ( D3D12R_MOTION_FIRST + D3D12R_MAX_SLOTS )
+/* the samplers: plain, and two places for a temporal upscaler's level of
+ * detail bias, one written while the other may still be in flight */
+#define D3D12R_SAMPLER_TABLES   3
+#define D3D12R_MOTION_FORMAT    DXGI_FORMAT_R16G16_FLOAT
+#define D3D12R_SHADER_READ      ( D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE )
 #define D3D12R_CACHE_NAME       "vitaquake3_d3d12_pipelines.bin"
 
 /* the frame's buffers: committed, persistently mapped */
@@ -113,6 +124,13 @@ typedef struct
 	UINT64                      fenceValue;    /* its last frame's */
 	d3d12r_ring_t               vring;
 	d3d12r_ring_t               iring;
+
+	/* for a frontend's temporal upscaler, made once it asks: this frame's
+	 * motion vectors and a copy of its depth, which the upscaler reads
+	 * after the depth has gone on to the next frame */
+	ID3D12Resource             *motion;
+	D3D12_CPU_DESCRIPTOR_HANDLE motionRtv;
+	ID3D12Resource             *depthCopy;
 } d3d12r_slot_t;
 
 typedef struct
@@ -174,7 +192,10 @@ static struct
 
 	ID3D12Resource           *depth;
 	D3D12_CPU_DESCRIPTOR_HANDLE dsv;
-	DXGI_FORMAT               depthFormat;
+	D3D12_CPU_DESCRIPTOR_HANDLE dsvReadOnly;
+	DXGI_FORMAT               depthFormat;       /* the view's */
+	DXGI_FORMAT               depthTypeless;     /* the resource's */
+	DXGI_FORMAT               depthSrvFormat;    /* read as a texture */
 
 	ID3D12RootSignature      *rootSignature;
 	d3d12r_pipeline_slot_t    pipelines[D3D12R_PIPELINE_TABLE];
@@ -205,6 +226,19 @@ static struct
 
 	ID3D12Resource           *worldVbo;
 	UINT64                    worldVboSize;
+
+	/* the samplers this frame draws with (a table, D3D12R_SAMPLER_TABLES)
+	 * and the bias each biased one has, and the last frame that used it */
+	int                       samplerTable;
+	float                     tableBias[D3D12R_SAMPLER_TABLES];
+	UINT64                    tableFence[D3D12R_SAMPLER_TABLES];
+
+	/* the motion vector pass, made when a frontend's upscaler first asks */
+	qboolean                  motionReady;
+	qboolean                  motionFailed;
+	ID3D12RootSignature      *motionRootSignature;
+	ID3D12PipelineState      *cameraPso;
+	ID3D12PipelineState      *entityPsos[2][3][2];   /* by layout, cull, polygon offset */
 
 	/* what the list has bound */
 	ID3D12PipelineState      *boundPso;
@@ -1035,6 +1069,12 @@ frames
 ===============================================================================
 */
 
+static void D3D12R_DestroyMotionSlot( d3d12r_slot_t *s );
+static qboolean D3D12R_MakeMotionSlot( unsigned i );
+static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index );
+static void D3D12R_PickSamplers( float bias );
+static void D3D12R_WriteSamplers( int table, float bias );
+
 static void D3D12R_DestroySlots( void )
 {
 	unsigned i;
@@ -1048,6 +1088,7 @@ static void D3D12R_DestroySlots( void )
 		D3D12R_RELEASE( s->color );
 		D3D12R_FreeRing( &s->vring );
 		D3D12R_FreeRing( &s->iring );
+		D3D12R_DestroyMotionSlot( s );
 		s->fenceValue = 0;
 	}
 	d3d.slot     = NULL;
@@ -1103,6 +1144,8 @@ static qboolean D3D12R_MakeSlots( unsigned mask )
 		ID3D12GraphicsCommandList_Close( s->list );
 		if ( !D3D12R_MakeRing( &s->vring, D3D12R_RING_SIZE ) ||
 			!D3D12R_MakeRing( &s->iring, D3D12R_INDEX_RING_SIZE ) )
+			return qfalse;
+		if ( d3d.motionReady && !D3D12R_MakeMotionSlot( i ) )
 			return qfalse;
 	}
 	d3d.slotMask = mask;
@@ -1160,6 +1203,8 @@ static void D3D12R_BeginFrame( void )
 	heaps[1] = d3d.samplerHeap;
 	ID3D12GraphicsCommandList_SetDescriptorHeaps( list, 2, heaps );
 	ID3D12GraphicsCommandList_SetGraphicsRootSignature( list, d3d.rootSignature );
+	/* the textures' level of detail bias, the frame's */
+	D3D12R_PickSamplers( hwr.lodBias );
 	{
 		/* every draw's indexes are in this one buffer */
 		D3D12_INDEX_BUFFER_VIEW ib;
@@ -1190,6 +1235,9 @@ static qboolean D3D12R_Present( void )
 	if ( !d3d.recording )
 		return qfalse;
 	d3d.recording = qfalse;
+	/* a frontend's temporal upscaler: the frame's motion vectors and depth */
+	if ( UPS_Active() && d3d.motionReady )
+		D3D12R_MotionPass( s, (unsigned)( s - d3d.slots ) );
 	D3D12R_Barrier( s->list, s->color, D3D12_RESOURCE_STATE_RENDER_TARGET, d3d.di->required_state );
 	ID3D12GraphicsCommandList_Close( s->list );
 	/* the textures it draws with go first */
@@ -1197,6 +1245,7 @@ static qboolean D3D12R_Present( void )
 	lists[0] = (ID3D12CommandList *)s->list;
 	ID3D12CommandQueue_ExecuteCommandLists( d3d.queue, 1, lists );
 	s->fenceValue = D3D12R_Signal();
+	d3d.tableFence[d3d.samplerTable] = s->fenceValue;
 	if ( d3d.v2 )
 		d3d.di->set_texture_fenced( d3d.di->handle, s->color, DXGI_FORMAT_R8G8B8A8_UNORM, d3d.fence, s->fenceValue );
 	else
@@ -1276,7 +1325,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		D3D12_GPU_DESCRIPTOR_HANDLE h;
 
-		h.ptr = d3d.samplerGpu.ptr + (UINT64)sampler * d3d.samplerStep;
+		h.ptr = d3d.samplerGpu.ptr + (UINT64)( d3d.samplerTable * HWR_SAMPLERS + sampler ) * d3d.samplerStep;
 		ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable( list, 2, h );
 		d3d.boundSampler = sampler;
 	}
@@ -1286,11 +1335,13 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		if ( hwr.dirty & HWR_DIRTY_VIEWPORT )
 		{
 			D3D12_VIEWPORT v;
+			float r[4];
 
-			v.TopLeftX = (FLOAT)hwr.viewport[0];
-			v.TopLeftY = (FLOAT)( hwr.height - ( hwr.viewport[1] + hwr.viewport[3] ) );
-			v.Width    = (FLOAT)hwr.viewport[2];
-			v.Height   = (FLOAT)hwr.viewport[3];
+			HWR_TopDownViewport( r );
+			v.TopLeftX = r[0];
+			v.TopLeftY = r[1];
+			v.Width    = r[2];
+			v.Height   = r[3];
 			v.MinDepth = hwr.depthRange[0];
 			v.MaxDepth = hwr.depthRange[1];
 			ID3D12GraphicsCommandList_RSSetViewports( list, 1, &v );
@@ -1379,6 +1430,354 @@ static void D3D12R_Clear( qboolean color, qboolean depth, float r, float g, floa
 
 /*
 ===============================================================================
+a frontend's temporal upscaler: the motion vector pass (tr_upscaler.c)
+
+After the frame's drawing the depth is copied into the slot's own copy,
+which the upscaler reads; then the slot's RG16F motion vectors are drawn
+over the depth, read-only: the camera's over the view, loading the copy,
+then each entity's opaque draws. Both are handed over readable by shaders.
+===============================================================================
+*/
+
+/* The samplers this frame draws with: the plain ones, or the frontend's
+ * level of detail bias in the biased table not in flight */
+static void D3D12R_PickSamplers( float bias )
+{
+	UINT64 done = ID3D12Fence_GetCompletedValue( d3d.fence );
+	int t, other;
+
+	if ( bias == 0.0f )
+	{
+		d3d.samplerTable = 0;
+		return;
+	}
+	for ( t = 1; t < D3D12R_SAMPLER_TABLES; t++ )
+		if ( d3d.tableBias[t] == bias )
+		{
+			d3d.samplerTable = t;
+			return;
+		}
+	/* the biased table not used last; a frame still reading it: these
+	 * frames go unbiased */
+	other = d3d.samplerTable == 1 ? 2 : 1;
+	if ( d3d.tableFence[other] > done )
+	{
+		d3d.samplerTable = 0;
+		return;
+	}
+	D3D12R_WriteSamplers( other, bias );
+	d3d.samplerTable = other;
+}
+
+static void D3D12R_DestroyMotionSlot( d3d12r_slot_t *s )
+{
+	D3D12R_RELEASE( s->motion );
+	D3D12R_RELEASE( s->depthCopy );
+}
+
+static qboolean D3D12R_MakeMotionSlot( unsigned i )
+{
+	d3d12r_slot_t *s = &d3d.slots[i];
+	D3D12_HEAP_PROPERTIES heap;
+	D3D12_RESOURCE_DESC desc;
+	D3D12_CLEAR_VALUE clear;
+	D3D12_SHADER_RESOURCE_VIEW_DESC srv;
+	D3D12_CPU_DESCRIPTOR_HANDLE h;
+	HRESULT hr;
+
+	memset( &heap, 0, sizeof( heap ) );
+	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+	memset( &desc, 0, sizeof( desc ) );
+	desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width            = (UINT64)d3d.width;
+	desc.Height           = (UINT)d3d.height;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels        = 1;
+	desc.Format           = D3D12R_MOTION_FORMAT;
+	desc.SampleDesc.Count = 1;
+	desc.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	memset( &clear, 0, sizeof( clear ) );
+	clear.Format = D3D12R_MOTION_FORMAT;
+	hr = ID3D12Device_CreateCommittedResource( d3d.device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12R_SHADER_READ, &clear, &IID_ID3D12Resource, (void **)&s->motion );
+	if ( FAILED( hr ) )
+		return qfalse;
+	s->motionRtv.ptr = D3D12R_CpuStart( d3d.rtvHeap ).ptr + (SIZE_T)( D3D12R_MAX_SLOTS + i ) * d3d.rtvStep;
+	ID3D12Device_CreateRenderTargetView( d3d.device, s->motion, NULL, s->motionRtv );
+
+	/* as the depth is, so that it copies whole; read as a texture */
+	desc.Format = d3d.depthTypeless;
+	desc.Flags  = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+	clear.Format             = d3d.depthFormat;
+	clear.DepthStencil.Depth = 1.0f;
+	hr = ID3D12Device_CreateCommittedResource( d3d.device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12R_SHADER_READ, &clear, &IID_ID3D12Resource, (void **)&s->depthCopy );
+	if ( FAILED( hr ) )
+		return qfalse;
+	memset( &srv, 0, sizeof( srv ) );
+	srv.Format                  = d3d.depthSrvFormat;
+	srv.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
+	srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srv.Texture2D.MipLevels     = 1;
+	h.ptr = d3d.srvCpu.ptr + (SIZE_T)( D3D12R_MOTION_FIRST + i ) * d3d.srvStep;
+	ID3D12Device_CreateShaderResourceView( d3d.device, s->depthCopy, &srv, h );
+	return qtrue;
+}
+
+static qboolean D3D12R_MakeMotionRoot( void )
+{
+	D3D12_DESCRIPTOR_RANGE range;
+	D3D12_ROOT_PARAMETER params[2];
+	D3D12_ROOT_SIGNATURE_DESC desc;
+	ID3DBlob *blob = NULL, *errors = NULL;
+	d3d12r_serialize_root_signature_t serialize;
+	HMODULE dll = GetModuleHandleA( "d3d12.dll" );
+	HRESULT hr;
+
+	serialize = dll ? (d3d12r_serialize_root_signature_t)(void *)GetProcAddress( dll, "D3D12SerializeRootSignature" ) : NULL;
+	if ( !serialize )
+		return qfalse;
+	memset( &range, 0, sizeof( range ) );
+	range.RangeType      = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+	range.NumDescriptors = 1;
+	memset( params, 0, sizeof( params ) );
+	/* two matrices (mv.hlsl) */
+	params[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+	params[0].Constants.Num32BitValues = 32;
+	params[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_ALL;
+	params[1].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+	params[1].DescriptorTable.NumDescriptorRanges = 1;
+	params[1].DescriptorTable.pDescriptorRanges   = &range;
+	params[1].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_PIXEL;
+	memset( &desc, 0, sizeof( desc ) );
+	desc.NumParameters = 2;
+	desc.pParameters   = params;
+	desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+	hr = serialize( &desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors );
+	D3D12R_RELEASE( errors );
+	if ( FAILED( hr ) )
+		return qfalse;
+	hr = ID3D12Device_CreateRootSignature( d3d.device, 0, ID3D10Blob_GetBufferPointer( blob ),
+		ID3D10Blob_GetBufferSize( blob ), &IID_ID3D12RootSignature, (void **)&d3d.motionRootSignature );
+	D3D12R_RELEASE( blob );
+	return SUCCEEDED( hr );
+}
+
+/* The camera's pipeline (layout -1), or an entity's */
+static ID3D12PipelineState *D3D12R_MakeMotionPipeline( int layout, int cull, qboolean polygonOffset )
+{
+	D3D12_INPUT_ELEMENT_DESC element = {
+		"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0
+	};
+	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
+	ID3D12PipelineState *pso = NULL;
+	qboolean camera = layout < 0;
+
+	(void)layout;
+	memset( &desc, 0, sizeof( desc ) );
+	desc.pRootSignature     = d3d.motionRootSignature;
+	desc.VS.pShaderBytecode = camera ? d3d_dxil_mv_vs_camera : d3d_dxil_mv_vs_entity;
+	desc.VS.BytecodeLength  = camera ? sizeof( d3d_dxil_mv_vs_camera ) : sizeof( d3d_dxil_mv_vs_entity );
+	desc.PS.pShaderBytecode = camera ? d3d_dxil_mv_ps_camera : d3d_dxil_mv_ps_entity;
+	desc.PS.BytecodeLength  = camera ? sizeof( d3d_dxil_mv_ps_camera ) : sizeof( d3d_dxil_mv_ps_entity );
+	desc.SampleMask         = 0xffffffffu;
+	desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN;
+	desc.BlendState.RenderTarget[0].SrcBlend  = desc.BlendState.RenderTarget[0].SrcBlendAlpha  = D3D12_BLEND_ONE;
+	desc.BlendState.RenderTarget[0].DestBlend = desc.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_ZERO;
+	desc.BlendState.RenderTarget[0].BlendOp   = desc.BlendState.RenderTarget[0].BlendOpAlpha   = D3D12_BLEND_OP_ADD;
+	desc.BlendState.RenderTarget[0].LogicOp   = D3D12_LOGIC_OP_NOOP;
+	/* the colour pass's rasterization, so its fragments are the same */
+	desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+	desc.RasterizerState.CullMode = cull == HWR_CULL_FRONT ? D3D12_CULL_MODE_FRONT
+		: cull == HWR_CULL_BACK ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+	desc.RasterizerState.FrontCounterClockwise = TRUE;
+	desc.RasterizerState.DepthClipEnable       = TRUE;
+	/* a hair nearer than the colour pass, so that the depth it left is
+	 * passed though the shader compilers order the matrix's sums apart */
+	desc.RasterizerState.DepthBias            = ( polygonOffset ? (INT)hwr.offsetUnits : 0 ) - 2;
+	desc.RasterizerState.SlopeScaledDepthBias = polygonOffset ? hwr.offsetFactor : 0.0f;
+	desc.DepthStencilState.DepthEnable    = camera ? FALSE : TRUE;
+	desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+	desc.DepthStencilState.DepthFunc      = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+	desc.InputLayout.pInputElementDescs = camera ? NULL : &element;
+	desc.InputLayout.NumElements        = camera ? 0 : 1;
+	desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+	desc.NumRenderTargets = 1;
+	desc.RTVFormats[0]    = D3D12R_MOTION_FORMAT;
+	desc.DSVFormat        = d3d.depthFormat;
+	desc.SampleDesc.Count = 1;
+	if ( FAILED( ID3D12Device_CreateGraphicsPipelineState( d3d.device, &desc, &IID_ID3D12PipelineState, (void **)&pso ) ) )
+		return NULL;
+	return pso;
+}
+
+static void D3D12R_DestroyMotion( void )
+{
+	unsigned i;
+	int l, c, o;
+
+	for ( i = 0; i < D3D12R_MAX_SLOTS; i++ )
+		D3D12R_DestroyMotionSlot( &d3d.slots[i] );
+	D3D12R_RELEASE( d3d.cameraPso );
+	for ( l = 0; l < 2; l++ )
+		for ( c = 0; c < 3; c++ )
+			for ( o = 0; o < 2; o++ )
+				D3D12R_RELEASE( d3d.entityPsos[l][c][o] );
+	D3D12R_RELEASE( d3d.motionRootSignature );
+	d3d.motionReady = qfalse;
+}
+
+static qboolean D3D12R_MakeMotion( void )
+{
+	unsigned i;
+	int l, c, o;
+
+	if ( !D3D12R_MakeMotionRoot() )
+		return qfalse;
+	/* every pipeline now, none mid-game */
+	if ( !( d3d.cameraPso = D3D12R_MakeMotionPipeline( -1, HWR_CULL_NONE, qfalse ) ) )
+		return qfalse;
+	for ( l = 0; l < 2; l++ )
+		for ( c = 0; c < 3; c++ )
+			for ( o = 0; o < 2; o++ )
+				if ( !( d3d.entityPsos[l][c][o] = D3D12R_MakeMotionPipeline( l, c, (qboolean)o ) ) )
+					return qfalse;
+	for ( i = 0; i < D3D12R_MAX_SLOTS; i++ )
+		if ( d3d.slots[i].list && !D3D12R_MakeMotionSlot( i ) )
+			return qfalse;
+	return qtrue;
+}
+
+/* Whether frames can be drawn for a frontend's upscaler: what that needs
+ * is made the first time it asks */
+static qboolean D3D12R_UpscalerReady( void )
+{
+	if ( d3d.motionReady )
+		return qtrue;
+	if ( d3d.motionFailed )
+		return qfalse;
+	if ( !D3D12R_MakeMotion() )
+	{
+		ri.Printf( PRINT_WARNING, "Direct3D 12: making the motion vector pass failed; no temporal upscaling\n" );
+		D3D12R_DestroyMotion();
+		d3d.motionFailed = qtrue;
+		return qfalse;
+	}
+	d3d.motionReady = qtrue;
+	return qtrue;
+}
+
+static D3D12_GPU_VIRTUAL_ADDRESS D3D12R_SrcAddress( int src, UINT64 *size )
+{
+	if ( src == HWR_SRC_WORLD && d3d.worldVbo )
+	{
+		*size = d3d.worldVboSize;
+		return ID3D12Resource_GetGPUVirtualAddress( d3d.worldVbo );
+	}
+	*size = (UINT64)d3d.slot->vring.r.size;
+	return d3d.slot->vring.address;
+}
+
+/* At the end of the frame's drawing, before its list closes */
+static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index )
+{
+	static const FLOAT zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	const hwr_motion_t *m = UPS_Motion();
+	ID3D12GraphicsCommandList *list = s->list;
+	struct retro_hw_upscaler_image mvImage, depthImage;
+	D3D12_RECT rect;
+	int i;
+
+	if ( !m || !s->motion )
+		return;
+
+	/* the depth, copied for the upscaler */
+	D3D12R_Barrier( list, d3d.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE );
+	D3D12R_Barrier( list, s->depthCopy, D3D12R_SHADER_READ, D3D12_RESOURCE_STATE_COPY_DEST );
+	ID3D12GraphicsCommandList_CopyResource( list, s->depthCopy, d3d.depth );
+	D3D12R_Barrier( list, s->depthCopy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12R_SHADER_READ );
+	D3D12R_Barrier( list, d3d.depth, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_READ );
+	D3D12R_Barrier( list, s->motion, D3D12R_SHADER_READ, D3D12_RESOURCE_STATE_RENDER_TARGET );
+
+	rect.left = 0; rect.top = 0; rect.right = hwr.renderWidth; rect.bottom = hwr.renderHeight;
+	ID3D12GraphicsCommandList_OMSetRenderTargets( list, 1, &s->motionRtv, FALSE, &d3d.dsvReadOnly );
+	ID3D12GraphicsCommandList_ClearRenderTargetView( list, s->motionRtv, zero, 1, &rect );
+	if ( m->view )
+	{
+		D3D12_VIEWPORT v;
+		D3D12_GPU_DESCRIPTOR_HANDLE h;
+		float camera[32];
+
+		ID3D12GraphicsCommandList_SetGraphicsRootSignature( list, d3d.motionRootSignature );
+		ID3D12GraphicsCommandList_IASetPrimitiveTopology( list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+		v.TopLeftX = m->viewport[0];
+		v.TopLeftY = m->viewport[1];
+		v.Width    = m->viewport[2];
+		v.Height   = m->viewport[3];
+		v.MinDepth = 0.0f;
+		v.MaxDepth = 1.0f;
+		rect.left   = (LONG)( m->viewport[0] + 0.5f );
+		rect.top    = (LONG)( m->viewport[1] + 0.5f );
+		rect.right  = (LONG)( m->viewport[0] + m->viewport[2] + 0.5f );
+		rect.bottom = (LONG)( m->viewport[1] + m->viewport[3] + 0.5f );
+		ID3D12GraphicsCommandList_RSSetViewports( list, 1, &v );
+		ID3D12GraphicsCommandList_RSSetScissorRects( list, 1, &rect );
+
+		/* the camera's: the view in the second matrix's first row */
+		memset( camera, 0, sizeof( camera ) );
+		memcpy( camera, m->reproject, sizeof( m->reproject ) );
+		camera[16 + 0]  = m->viewport[0];
+		camera[16 + 4]  = m->viewport[1];
+		camera[16 + 8]  = m->viewport[2];
+		camera[16 + 12] = m->viewport[3];
+		ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, 32, camera, 0 );
+		h.ptr = d3d.srvGpu.ptr + (UINT64)( D3D12R_MOTION_FIRST + index ) * d3d.srvStep;
+		ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable( list, 1, h );
+		ID3D12GraphicsCommandList_SetPipelineState( list, d3d.cameraPso );
+		ID3D12GraphicsCommandList_DrawInstanced( list, 3, 1, 0, 0 );
+
+		/* then each entity's, where it is in front */
+		for ( i = 0; i < m->numDraws; i++ )
+		{
+			const hwr_motion_draw_t *d = &m->draws[i];
+			D3D12_VERTEX_BUFFER_VIEW vb;
+			UINT64 size;
+			float matrices[32];
+			int cull = d->cull >= 0 && d->cull < 3 ? d->cull : 0;
+
+			v.MinDepth = d->depthRange[0];
+			v.MaxDepth = d->depthRange[1];
+			ID3D12GraphicsCommandList_RSSetViewports( list, 1, &v );
+			ID3D12GraphicsCommandList_SetPipelineState( list,
+				d3d.entityPsos[d->layout == HWR_LAYOUT_STREAM ? 0 : 1][cull][d->polygonOffset ? 1 : 0] );
+			memcpy( matrices, d->mvp, sizeof( d->mvp ) );
+			memcpy( matrices + 16, d->prevMvp, sizeof( d->prevMvp ) );
+			ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, 32, matrices, 0 );
+			vb.BufferLocation = D3D12R_SrcAddress( d->posSrc, &size ) + d->posOffset;
+			vb.SizeInBytes    = (UINT)( size - d->posOffset );
+			vb.StrideInBytes  = d->layout == HWR_LAYOUT_STREAM ? 16 : sizeof( worldVert_t );
+			ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, 1, &vb );
+			ID3D12GraphicsCommandList_DrawIndexedInstanced( list, (UINT)d->numIndexes, 1,
+				(UINT)( d->indexOffset >> 2 ), 0, 0 );
+		}
+	}
+	D3D12R_Barrier( list, s->motion, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12R_SHADER_READ );
+	D3D12R_Barrier( list, d3d.depth, D3D12_RESOURCE_STATE_DEPTH_READ, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+
+	memset( &mvImage, 0, sizeof( mvImage ) );
+	mvImage.image  = (uint64_t)(uintptr_t)s->motion;
+	mvImage.format = D3D12R_MOTION_FORMAT;
+	mvImage.state  = D3D12R_SHADER_READ;
+	mvImage.width  = (unsigned)hwr.renderWidth;
+	mvImage.height = (unsigned)hwr.renderHeight;
+	depthImage = mvImage;
+	depthImage.image  = (uint64_t)(uintptr_t)s->depthCopy;
+	depthImage.format = d3d.depthSrvFormat;
+	UPS_Submit( &mvImage, &depthImage );
+}
+
+/*
+===============================================================================
 init and shutdown
 ===============================================================================
 */
@@ -1413,7 +1812,11 @@ static qboolean D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, qb
 
 static qboolean D3D12R_MakeDepth( void )
 {
-	static const DXGI_FORMAT formats[2] = { DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT };
+	/* typeless, so that a temporal upscaler's copy of it reads as a texture */
+	static const DXGI_FORMAT formats[2]   = { DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT };
+	static const DXGI_FORMAT typeless[2]  = { DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_TYPELESS };
+	static const DXGI_FORMAT srvFormat[2] = { DXGI_FORMAT_R24_UNORM_X8_TYPELESS, DXGI_FORMAT_R32_FLOAT };
+	D3D12_DEPTH_STENCIL_VIEW_DESC view;
 	D3D12_HEAP_PROPERTIES heap;
 	D3D12_RESOURCE_DESC desc;
 	D3D12_CLEAR_VALUE clear;
@@ -1429,7 +1832,7 @@ static qboolean D3D12R_MakeDepth( void )
 		desc.Height           = (UINT)d3d.height;
 		desc.DepthOrArraySize = 1;
 		desc.MipLevels        = 1;
-		desc.Format           = formats[i];
+		desc.Format           = typeless[i];
 		desc.SampleDesc.Count = 1;
 		desc.Flags            = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
 		memset( &clear, 0, sizeof( clear ) );
@@ -1438,9 +1841,19 @@ static qboolean D3D12R_MakeDepth( void )
 		if ( SUCCEEDED( ID3D12Device_CreateCommittedResource( d3d.device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
 				D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, &IID_ID3D12Resource, (void **)&d3d.depth ) ) )
 		{
-			d3d.depthFormat = formats[i];
+			d3d.depthFormat    = formats[i];
+			d3d.depthTypeless  = typeless[i];
+			d3d.depthSrvFormat = srvFormat[i];
+			memset( &view, 0, sizeof( view ) );
+			view.Format        = formats[i];
+			view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 			d3d.dsv = D3D12R_CpuStart( d3d.dsvHeap );
-			ID3D12Device_CreateDepthStencilView( d3d.device, d3d.depth, NULL, d3d.dsv );
+			ID3D12Device_CreateDepthStencilView( d3d.device, d3d.depth, &view, d3d.dsv );
+			view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH |
+				( i == 0 ? D3D12_DSV_FLAG_READ_ONLY_STENCIL : D3D12_DSV_FLAG_NONE );
+			d3d.dsvReadOnly.ptr = d3d.dsv.ptr +
+				ID3D12Device_GetDescriptorHandleIncrementSize( d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV );
+			ID3D12Device_CreateDepthStencilView( d3d.device, d3d.depth, &view, d3d.dsvReadOnly );
 			return qtrue;
 		}
 	}
@@ -1561,6 +1974,13 @@ static qboolean D3D12R_MakeMipPipeline( void )
 
 static qboolean D3D12R_MakeSamplers( void )
 {
+	D3D12R_WriteSamplers( 0, 0.0f );
+	return qtrue;
+}
+
+/* A table of the samplers, with a level of detail bias */
+static void D3D12R_WriteSamplers( int table, float bias )
+{
 	static const struct { D3D12_FILTER filter; qboolean mips; } modes[HWR_FILTERS] = {
 		{ D3D12_FILTER_MIN_MAG_MIP_POINT,        qfalse },
 		{ D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT, qfalse },
@@ -1588,10 +2008,11 @@ static qboolean D3D12R_MakeSamplers( void )
 			desc.MaxAnisotropy  = 1;
 			desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
 			desc.MaxLOD         = modes[i].mips ? D3D12_FLOAT32_MAX : 0.25f;
-			h.ptr = where.ptr + (SIZE_T)( clamp * HWR_FILTERS + i ) * d3d.samplerStep;
+			desc.MipLODBias     = modes[i].mips ? bias : 0.0f;
+			h.ptr = where.ptr + (SIZE_T)( table * HWR_SAMPLERS + clamp * HWR_FILTERS + i ) * d3d.samplerStep;
 			ID3D12Device_CreateSampler( d3d.device, &desc, h );
 		}
-	return qtrue;
+	d3d.tableBias[table] = bias;
 }
 
 static void D3D12R_Destroy( void )
@@ -1608,6 +2029,7 @@ static void D3D12R_Destroy( void )
 		D3D12R_WaitIdle();
 	}
 	D3D12R_DestroySlots();
+	D3D12R_DestroyMotion();
 	if ( d3d.fence )
 		D3D12R_RunDeferred( qtrue );
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
@@ -1664,7 +2086,10 @@ static const hwr_backend_t d3d12r_backend = {
 	D3D12R_Precreate,
 	D3D12R_SavePipelineCache,
 	D3D12R_Shutdown,
-	NULL
+	NULL,
+	D3D12R_UpscalerReady,
+	d3d12r_clipCorrection,
+	-1.0f
 };
 
 const hwr_backend_t *D3D12R_Init( int width, int height )
@@ -1689,10 +2114,13 @@ const hwr_backend_t *D3D12R_Init( int width, int height )
 	hr = ID3D12Device_CreateFence( d3d.device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&d3d.fence );
 	d3d.fenceEvent = CreateEventA( NULL, FALSE, FALSE, NULL );
 	if ( FAILED( hr ) || !d3d.fenceEvent ||
-		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_RTV, D3D12R_MAX_SLOTS, qfalse, &d3d.rtvHeap ) ||
-		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1, qfalse, &d3d.dsvHeap ) ||
+		/* the slots' pictures, then their motion vectors */
+		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_RTV, D3D12R_MAX_SLOTS * 2, qfalse, &d3d.rtvHeap ) ||
+		/* the depth, and the same read-only for the motion vector pass */
+		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, qfalse, &d3d.dsvHeap ) ||
 		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12R_SRV_COUNT, qtrue, &d3d.srvHeap ) ||
-		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, HWR_SAMPLERS, qtrue, &d3d.samplerHeap ) )
+		!D3D12R_MakeHeap( D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, HWR_SAMPLERS * D3D12R_SAMPLER_TABLES, qtrue,
+			&d3d.samplerHeap ) )
 		goto fail;
 	d3d.rtvStep     = ID3D12Device_GetDescriptorHandleIncrementSize( d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV );
 	d3d.srvStep     = ID3D12Device_GetDescriptorHandleIncrementSize( d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV );

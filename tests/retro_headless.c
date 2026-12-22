@@ -664,7 +664,8 @@ static int make_d3d12_context(void)
 	heap.Type = D3D12_HEAP_TYPE_READBACK;
 	memset(&desc, 0, sizeof(desc));
 	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-	desc.Width = (UINT64)d3d12_pitch * fb_h;
+	/* the picture, then an upscaler's vectors and depth */
+	desc.Width = (UINT64)d3d12_pitch * fb_h * 3;
 	desc.Height = 1;
 	desc.DepthOrArraySize = 1;
 	desc.MipLevels = 1;
@@ -771,6 +772,28 @@ static void d3d12_present(unsigned w, unsigned h, int read)
 		src.pResource = from;
 		src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		ID3D12GraphicsCommandList_CopyTextureRegion(d3d12_list, &dst, 0, 0, 0, &src, NULL);
+		/* an upscaler's inputs, after it: the vectors, the depth's plane */
+		if (ups_have_inputs) {
+			int k;
+			for (k = 0; k < 2; k++) {
+				const struct retro_hw_upscaler_image *img = k ? &ups_inputs.depth : &ups_inputs.motion_vectors;
+				ID3D12Resource *res = (ID3D12Resource *)(uintptr_t)img->image;
+				D3D12_BOX box;
+				d3d12_barrier(res, (D3D12_RESOURCE_STATES)img->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+				dst.PlacedFootprint.Offset = (UINT64)d3d12_pitch * fb_h * (unsigned)(k + 1);
+				dst.PlacedFootprint.Footprint.Format = k ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R16G16_FLOAT;
+				if (k && img->format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS)
+					dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R24G8_TYPELESS;
+				dst.PlacedFootprint.Footprint.Width = img->width;
+				dst.PlacedFootprint.Footprint.Height = img->height;
+				src.pResource = res;
+				box.left = 0; box.top = 0; box.front = 0;
+				box.right = img->width; box.bottom = img->height; box.back = 1;
+				ID3D12GraphicsCommandList_CopyTextureRegion(d3d12_list, &dst, 0, 0, 0, &src, &box);
+				d3d12_barrier(res, D3D12_RESOURCE_STATE_COPY_SOURCE, (D3D12_RESOURCE_STATES)img->state);
+			}
+			dst.PlacedFootprint.Offset = 0;
+		}
 	}
 	if (d3d12_iface.interface_version < 2)
 		d3d12_barrier(d3d12_copy, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -800,6 +823,25 @@ static void d3d12_read(unsigned w, unsigned h, unsigned char *px)
 	for (y = 0; y < h; y++)
 		memcpy(px + (size_t)y * w * 4, (const unsigned char *)p + (size_t)y * d3d12_pitch, (size_t)w * 4);
 	range.End = 0;
+	ID3D12Resource_Unmap(d3d12_readback, 0, &range);
+}
+
+/* an upscaler's vectors or depth (k 1 or 2), 4 bytes a texel */
+static void d3d12_read_at(int k, unsigned w, unsigned h, unsigned char *px)
+{
+	D3D12_RANGE range = { 0, 0 };
+	size_t base = (size_t)d3d12_pitch * fb_h * (unsigned)k;
+	void *p = NULL;
+	unsigned y;
+
+	range.Begin = base;
+	range.End = base + (SIZE_T)d3d12_pitch * h;
+	memset(px, 0, (size_t)w * h * 4);
+	if (FAILED(ID3D12Resource_Map(d3d12_readback, 0, &range, &p)))
+		return;
+	for (y = 0; y < h; y++)
+		memcpy(px + (size_t)y * w * 4, (const unsigned char *)p + base + (size_t)y * d3d12_pitch, (size_t)w * 4);
+	range.Begin = range.End = 0;
 	ID3D12Resource_Unmap(d3d12_readback, 0, &range);
 }
 
@@ -905,10 +947,17 @@ static bool env_cb(unsigned cmd, void *data)
 		*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&vk_iface;
 		return true;
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+#ifdef _WIN32
+		if (!ups_w || (!vk_mode && !d3d12_mode))
+			return false;
+		/* asked before the context: the context is made for it */
+		if (vk_mode ? !vk_dev : !d3d12_dev) {
+#else
 		if (!ups_w || !vk_mode)
 			return false;
 		/* asked before the context: the context is made for it */
 		if (!vk_dev) {
+#endif
 			ups_asked = 1;
 			return false;
 		}
@@ -1029,16 +1078,26 @@ static void save_ppm(unsigned w, unsigned h)
 			fwrite(row + x * 4, 1, 3, f);
 	}
 	fclose(f);
-	if (vk_mode && ups_have_inputs) {
+	if (ups_have_inputs) {
 		int k;
 		for (k = 0; k < 2; k++) {
+			size_t n = (size_t)ups_inputs.motion_vectors.width * ups_inputs.motion_vectors.height;
+			unsigned char *data = NULL;
 			snprintf(path, sizeof(path), "%s%u.%s", out_prefix, frame_no, k ? "depth" : "mv");
 			f = fopen(path, "wb");
 			fprintf(f, "%u %u %g %g %g %g %u\n", ups_inputs.motion_vectors.width, ups_inputs.motion_vectors.height,
 				ups_inputs.jitter_x, ups_inputs.jitter_y, ups_inputs.mv_scale_x, ups_inputs.mv_scale_y,
 				ups_inputs.flags);
-			fwrite((const unsigned char *)vk_readptr + (size_t)fb_w * fb_h * 4 * (unsigned)(k + 1), 4,
-				(size_t)ups_inputs.motion_vectors.width * ups_inputs.motion_vectors.height, f);
+#ifdef _WIN32
+			if (d3d12_mode) {
+				data = malloc(n * 4);
+				d3d12_read_at(k + 1, ups_inputs.motion_vectors.width, ups_inputs.motion_vectors.height, data);
+				fwrite(data, 4, n, f);
+				free(data);
+			} else
+#endif
+			fwrite((const unsigned char *)vk_readptr + (size_t)fb_w * fb_h * 4 * (unsigned)(k + 1), 4, n, f);
+			(void)data;
 			fclose(f);
 		}
 	}
