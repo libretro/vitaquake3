@@ -56,4 +56,16 @@ if ! cmp -s "$out/ra_plain_$((ra - 1)).ppm" "$out/ra_ahead_$((ra - 1)).ppm"; the
 	echo "FAIL run-ahead ends on a different frame than a plain run"
 	exit 1
 fi
+# The same with the player moving and turning on part-pushed sticks: the
+# movement axes and the look remainder must come back with the state.
+pad="150:lup/40+rright/30 $((ra * 3 / 5 + 7)):lleft/60+rup/20 $((ra - 20)):-"
+HEADLESS_PAD=$pad $harness "$core" "$out/ss_bots/baseoa/pak0.pk3" $ra "$out/rap_plain_" \
+	> "$out/rap_plain.log" 2>&1 || { cat "$out/rap_plain.log"; echo "FAIL plain run with sticks"; exit 1; }
+HEADLESS_PAD=$pad HEADLESS_RUNAHEAD=$((ra * 3 / 5)):$((ra - 1)) $harness "$core" \
+	"$out/ss_bots/baseoa/pak0.pk3" $ra "$out/rap_ahead_" > "$out/rap_ahead.log" 2>&1 \
+	|| { cat "$out/rap_ahead.log"; echo "FAIL run-ahead run with sticks"; exit 1; }
+if ! cmp -s "$out/rap_plain_$((ra - 1)).ppm" "$out/rap_ahead_$((ra - 1)).ppm"; then
+	echo "FAIL run-ahead with the sticks ends on a different frame than a plain run"
+	exit 1
+fi
 echo "ok   $(basename "$core") savestates replay identically"

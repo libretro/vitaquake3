@@ -1134,7 +1134,8 @@ static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
 /* HEADLESS_PAD: scripted gamepad on port 0, "FRAME:STATE ..." - from FRAME
  * on, until the next entry, STATE is held: '+'-joined buttons (b y select
  * start up down left right a x l r l2 r2 l3 r3) and full stick pushes
- * (lleft lright lup ldown, rleft rright rup rdown), or '-' for nothing. */
+ * (lleft lright lup ldown, rleft rright rup rdown; a "/PERCENT" suffix,
+ * as in lup/40, pushes it part of the way), or '-' for nothing. */
 #define PAD_MAX_STEPS 256
 static struct { unsigned frame; unsigned buttons; int axis[4]; } pad_steps[PAD_MAX_STEPS];
 static unsigned pad_nsteps;
@@ -1167,6 +1168,12 @@ static int pad_parse(const char *script)
 		pad_steps[pad_nsteps].frame = frame;
 		for (name = strtok_r(tok, "+", &save); name; name = strtok_r(NULL, "+", &save)) {
 			int found = !strcmp(name, "-");
+			int percent = 100;
+			char *slash = strchr(name, '/');
+			if (slash) {
+				*slash = '\0';
+				percent = atoi(slash + 1);
+			}
 			for (k = 0; k < 16 && !found; k++)
 				if (!strcmp(name, btn[k])) {
 					pad_steps[pad_nsteps].buttons |= 1u << k;
@@ -1174,7 +1181,7 @@ static int pad_parse(const char *script)
 				}
 			for (k = 0; k < 8 && !found; k++)
 				if (!strcmp(name, stick[k].name)) {
-					pad_steps[pad_nsteps].axis[stick[k].axis] = stick[k].value;
+					pad_steps[pad_nsteps].axis[stick[k].axis] = stick[k].value * percent / 100;
 					found = 1;
 				}
 			if (!found)

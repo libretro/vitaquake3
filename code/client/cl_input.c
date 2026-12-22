@@ -391,6 +391,7 @@ CL_JoystickMove
 */
 void CL_JoystickMove( usercmd_t *cmd ) {
 	float	anglespeed;
+	float	move = 1.0f;
 
 	float yaw     = j_yaw->value     * cl.joystickAxis[j_yaw_axis->integer];
 	float right   = j_side->value    * cl.joystickAxis[j_side_axis->integer];
@@ -400,6 +401,8 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 
 	if ( !(in_speed.active ^ cl_run->integer) ) {
 		cmd->buttons |= BUTTON_WALKING;
+		// walk at half speed, as the movement keys do
+		move = 0.5f;
 	}
 
 	if ( in_speed.active ) {
@@ -410,18 +413,18 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 
 	if ( !in_strafe.active ) {
 		cl.viewangles[YAW] += anglespeed * yaw;
-		cmd->rightmove = ClampChar( cmd->rightmove + (int)right );
+		cmd->rightmove = ClampChar( cmd->rightmove + (int)(move * right) );
 	} else {
 		cl.viewangles[YAW] += anglespeed * right;
-		cmd->rightmove = ClampChar( cmd->rightmove + (int)yaw );
+		cmd->rightmove = ClampChar( cmd->rightmove + (int)(move * yaw) );
 	}
 
 	if ( in_mlooking ) {
 		cl.viewangles[PITCH] += anglespeed * forward;
-		cmd->forwardmove = ClampChar( cmd->forwardmove + (int)pitch );
+		cmd->forwardmove = ClampChar( cmd->forwardmove + (int)(move * pitch) );
 	} else {
 		cl.viewangles[PITCH] += anglespeed * pitch;
-		cmd->forwardmove = ClampChar( cmd->forwardmove + (int)forward );
+		cmd->forwardmove = ClampChar( cmd->forwardmove + (int)(move * forward) );
 	}
 
 	cmd->upmove = ClampChar( cmd->upmove + (int)up );

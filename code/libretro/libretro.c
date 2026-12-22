@@ -275,6 +275,10 @@ gp_layout_t modern = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "Fire" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Show Scores" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_X, "Strafe" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_Y, "Move Forward / Back" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Turn" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Look Up / Down" },
       { 0 },
    },
    {
@@ -307,6 +311,10 @@ gp_layout_t classic = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3,    "Swim Up" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Toggle Run Mode" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_X, "Strafe" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_Y, "Move Forward / Back" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Turn" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Look Up / Down" },
       { 0 },
    },
    {
@@ -340,6 +348,10 @@ gp_layout_t classic_alt = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3,    "Previous Weapon" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT,"Toggle Run Mode" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_X, "Strafe" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,  RETRO_DEVICE_ID_ANALOG_Y, "Move Forward / Back" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Turn" },
+      { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Look Up / Down" },
       { 0 },
    },
    {
@@ -1618,6 +1630,12 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
          case RETRO_DEVICE_KEYBOARD:
             quake_devices[port] = RETRO_DEVICE_KEYBOARD;
             gp_layoutp = NULL;
+            if (core_initialized)
+            {
+               /* a stick held as the pad went away: stop moving */
+               Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 0, 0, 0, NULL);
+               Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 1, 0, 0, NULL);
+            }
             break;
          case RETRO_DEVICE_NONE:
          default:
@@ -3035,10 +3053,12 @@ static const int in_gp_menu_keys[IN_GP_SRC_COUNT] = {
 typedef struct in_gp_port_s
 {
 	uint32_t down_mask;                   /* sources down last frame */
+	uint32_t carried_mask;                /* held since the game lost the pad */
 	int held_key[IN_GP_SRC_COUNT];        /* key each holds down, 0 none */
 	int repeat_wait[IN_GP_SRC_COUNT];     /* frames to its next repeat */
 	int stick_dir;                        /* menu stick source, -1 none */
 	int menu_last;                        /* menu had focus last frame */
+	int look_carry[2];                    /* right stick look below one unit */
 } in_gp_port_t;
 
 static in_gp_port_t in_gp_ports[MAX_PADS];
@@ -3059,8 +3079,39 @@ static int in_gp_is_arrow(int key)
 		|| key == K_LEFTARROW || key == K_RIGHTARROW;
 }
 
-/* The left stick as sources: in game each axis past the deadzone, as the
- * layouts expect; in a menu one direction at a time. */
+/* The left stick in game moves by how far it is pushed: it sets the
+ * engine's joystick axes 0 (side) and 1 (forward), which CL_JoystickMove
+ * turns into movement through j_side and j_forward. The deadzone is round
+ * and the rest of the travel is rescaled from zero, so movement starts
+ * gently past it. The engine runs a diagonal at the speed of its larger
+ * component, as with two movement keys held, so the circle the stick
+ * travels is stretched to that square: full deflection in any direction
+ * is full speed. At the default j_forward/j_side (0.25) full deflection
+ * gives the full 127 a movement key gives. */
+#define IN_GP_MOVE_AXIS_MAX 508
+static void in_gp_stick_move(int lsx, int lsy, int ax, int ay)
+{
+	float mag = (float)sqrt((double)lsx * lsx + (double)lsy * lsy);
+	float big = (float)(ax > ay ? ax : ay);
+	float scale;
+
+	if (mag <= analog_deadzone)
+	{
+		Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 0, 0, 0, NULL);
+		Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 1, 0, 0, NULL);
+		return;
+	}
+	/* (mag - deadzone) / (range - deadzone), times mag / big for the square */
+	scale = (mag - analog_deadzone) / (float)(ANALOG_RANGE - analog_deadzone);
+	if (scale > 1.0f)
+		scale = 1.0f;
+	scale *= IN_GP_MOVE_AXIS_MAX / big;
+	Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 0, (int)(lsx * scale), 0, NULL);
+	Com_QueueEvent(com_frameTime, SE_JOYSTICK_AXIS, 1, (int)(lsy * scale), 0, NULL);
+}
+
+/* The left stick: in game it moves (in_gp_stick_move); in a menu it sends
+ * the arrow keys, one direction at a time. */
 static uint32_t in_gp_stick_mask(in_gp_port_t *gp, int port, int menu)
 {
 	int lsx = input_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
@@ -3074,15 +3125,8 @@ static uint32_t in_gp_stick_mask(in_gp_port_t *gp, int port, int menu)
 	if (!menu)
 	{
 		gp->stick_dir = -1;
-		if (lsx > analog_deadzone)
-			mask |= 1u << IN_GP_SRC_LSTICK_RIGHT;
-		if (lsx < -analog_deadzone)
-			mask |= 1u << IN_GP_SRC_LSTICK_LEFT;
-		if (lsy > analog_deadzone)
-			mask |= 1u << IN_GP_SRC_LSTICK_DOWN;
-		if (lsy < -analog_deadzone)
-			mask |= 1u << IN_GP_SRC_LSTICK_UP;
-		return mask;
+		in_gp_stick_move(lsx, lsy, ax, ay);
+		return 0;
 	}
 
 	/* keep the held direction while it stays past the release threshold */
@@ -3141,7 +3185,20 @@ static void in_gp_frame(int port, int time)
 			Key_Event(held, 0, time);
 			held = 0;
 		}
-		if (down && !was)
+		if (!menu && gp->menu_last && ((gp->carried_mask & mask) >> src) & 1)
+		{
+			/* back in game with a button held since before the menu
+			 * opened: a held action (+forward, +attack) goes on, as the
+			 * player still holds it. Not one-shot commands, and not the
+			 * button that closed the menu, which was pushed in it. */
+			const char *bind = keys[src] ? Key_GetBinding(keys[src]) : NULL;
+			if (bind && bind[0] == '+')
+			{
+				held = keys[src];
+				Key_Event(held, 1, time);
+			}
+		}
+		else if (down && !was)
 		{
 			held = keys[src];
 			if (held)
@@ -3163,6 +3220,19 @@ static void in_gp_frame(int port, int time)
 			held = 0;
 		}
 		gp->held_key[src] = held;
+	}
+	/* the buttons held as the menu takes the pad, while they stay held */
+	if (menu && !gp->menu_last)
+		gp->carried_mask = gp->down_mask & mask;
+	else if (menu)
+		gp->carried_mask &= mask;
+	else
+		gp->carried_mask = 0;
+	if (port == 0 && menu && !gp->menu_last)
+	{
+		/* the menu took the stick: stop moving */
+		Com_QueueEvent(time, SE_JOYSTICK_AXIS, 0, 0, 0, NULL);
+		Com_QueueEvent(time, SE_JOYSTICK_AXIS, 1, 0, 0, NULL);
 	}
 	gp->down_mask = mask;
 	gp->menu_last = menu;
@@ -3227,6 +3297,28 @@ void Sys_SetKeys(int time){
 
 int old_x = - 1, old_y;
 
+/* One look axis: the stick past the deadzone, divided into mouse units
+ * with the remainder kept for the next frame, so a slight push still
+ * turns slowly and the turn adds up exactly at any frame rate. */
+static int in_gp_look_axis(int v, int slowdown, int *carry)
+{
+	int units;
+
+	if (v > analog_deadzone)
+		v -= analog_deadzone;
+	else if (v < -analog_deadzone)
+		v += analog_deadzone;
+	else
+	{
+		*carry = 0;
+		return 0;
+	}
+	v     += *carry;
+	units  = v / slowdown;
+	*carry = v - units * slowdown;
+	return units;
+}
+
 void IN_Frame( void )
 {
 	int time = com_frameTime;
@@ -3243,21 +3335,10 @@ void IN_Frame( void )
       rsy = invert_y_axis * input_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
                RETRO_DEVICE_ID_ANALOG_Y);
 			   
-	  if (rsx > analog_deadzone || rsx < -analog_deadzone) {
-         if (rsx > analog_deadzone)
-            rsx = rsx - analog_deadzone;
-         if (rsx < -analog_deadzone)
-            rsx = rsx + analog_deadzone;
-		
-      } else rsx = 0;
-	  if (rsy > analog_deadzone || rsy < -analog_deadzone) {
-         if (rsy > analog_deadzone)
-            rsy = rsy - analog_deadzone;
-         if (rsy < -analog_deadzone)
-            rsy = rsy + analog_deadzone;
-      } else rsy = 0;
-	  rsx /= slowdown;
-	  rsy /= slowdown;
+	  if (slowdown < 1)
+		  slowdown = 1;
+	  rsx = in_gp_look_axis(rsx, slowdown, &in_gp_ports[0].look_carry[0]);
+	  rsy = in_gp_look_axis(rsy, slowdown, &in_gp_ports[0].look_carry[1]);
 	  /* Nothing for a stick at rest: the menus take every pointer event,
 	   * a still one too, as the pointer hovering, and would pull the
 	   * highlight back under it each frame, undoing D-pad navigation. */
