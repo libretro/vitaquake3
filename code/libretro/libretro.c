@@ -35,6 +35,12 @@
 #ifdef HAVE_HWR
 /* renderergl1's other backends (tr_hwr.c and one file per API) */
 qboolean HWR_Present( void );
+void HWR_FrameSize( int *width, int *height );
+/* a frontend's temporal upscaler, for the Vulkan and Direct3D 12 ones
+ * (tr_upscaler.c) */
+void UPS_SetInterface( const struct retro_hw_render_upscaler_interface *iface );
+void UPS_Reset( void );
+static void upscaler_fetch(void);
 
 /* The frontend gave a context other than OpenGL's: renderergl1 draws with
  * that API. */
@@ -650,6 +656,7 @@ static void vk_context_reset(void)
 		return;
 	}
 	VKR_SetInterface(vulkan);
+	upscaler_fetch();
 	if (!first_reset)
 		CL_Vid_Restart_f();
 	first_reset = false;
@@ -659,6 +666,7 @@ static void vk_context_reset(void)
 static void vk_context_destroy(void)
 {
 	/* the device goes once this returns */
+	UPS_SetInterface(NULL);
 	VKR_ContextDestroyed();
 	context_needs_reinit = true;
 }
@@ -736,6 +744,7 @@ static void d3d12_context_reset(void)
 		return;
 	}
 	D3D12R_SetInterface(d3d12);
+	upscaler_fetch();
 	if (!first_reset)
 		CL_Vid_Restart_f();
 	first_reset = false;
@@ -744,6 +753,7 @@ static void d3d12_context_reset(void)
 
 static void d3d12_context_destroy(void)
 {
+	UPS_SetInterface(NULL);
 	D3D12R_ContextDestroyed();
 	context_needs_reinit = true;
 }
@@ -841,6 +851,29 @@ static const char *context_name(enum retro_hw_context_type type)
 	}
 }
 
+/* A frontend's temporal upscaler (DLSS, FSR, XeSS). Asked once beside
+ * SET_HW_RENDER, which tells the frontend to make the context for one (it
+ * answers false there); asked again at each context reset, for the
+ * interface itself, which goes with the context. */
+static void upscaler_ask(void)
+{
+	const struct retro_hw_render_upscaler_interface *upscaler = NULL;
+
+	environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, (void *)&upscaler);
+}
+
+static void upscaler_fetch(void)
+{
+	const struct retro_hw_render_upscaler_interface *upscaler = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, (void *)&upscaler) ||
+		!upscaler || upscaler->interface_version != RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION)
+		upscaler = NULL;
+	UPS_SetInterface(upscaler);
+	if (upscaler)
+		log_cb(RETRO_LOG_INFO, "vitaQuakeIII: the frontend's temporal upscaler takes the frames\n");
+}
+
 /* Asks the frontend for one of the contexts a backend draws with. */
 static bool request_context(enum retro_hw_context_type type, bool quiet)
 {
@@ -882,6 +915,9 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 	default:
 		return false;
 	}
+	/* the context made for a temporal upscaler, where the frontend has one */
+	if (type == RETRO_HW_CONTEXT_VULKAN || type == RETRO_HW_CONTEXT_D3D12)
+		upscaler_ask();
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hwr_hw_render))
 	{
 		if (!quiet)
@@ -1817,7 +1853,13 @@ bool retro_serialize(void *data_, size_t size)
 
 bool retro_unserialize(const void *data_, size_t size)
 {
-   return core_initialized && SS_Load(data_, size);
+   if (!core_initialized || !SS_Load(data_, size))
+      return false;
+#ifdef HAVE_HWR
+   /* the next frame does not follow the one shown */
+   UPS_Reset();
+#endif
+   return true;
 }
 
 void *retro_get_memory_data(unsigned id)
@@ -2989,7 +3031,12 @@ void GLimp_EndFrame( void )
 #ifdef HAVE_HWR
    if (hwr_context)
    {
-      video_cb(HWR_Present() ? RETRO_HW_FRAME_BUFFER_VALID : NULL, scr_width, scr_height, 0);
+      /* drawn at the size a frontend's temporal upscaler asks for, if one does */
+      qboolean presented = HWR_Present();
+      int width = scr_width, height = scr_height;
+
+      HWR_FrameSize(&width, &height);
+      video_cb(presented ? RETRO_HW_FRAME_BUFFER_VALID : NULL, width, height, 0);
       return;
    }
 #endif

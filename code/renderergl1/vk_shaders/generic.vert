@@ -16,6 +16,9 @@ layout(location = 2) in vec2 in_texcoord;
 layout(location = 0) out vec4 v_color;
 layout(location = 1) out vec2 v_texcoord;
 
+/* the motion vector pass (mv_entity.vert) finds the same depth */
+invariant gl_Position;
+
 void main()
 {
 	gl_Position = pc.mvp * vec4(in_position, 1.0);

@@ -1,0 +1,516 @@
+/*
+===========================================================================
+The frontend's temporal upscaler (DLSS, FSR, XeSS through
+RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE), for the backends that
+can hand it their frames: Vulkan and Direct3D 12. See tr_hwr.h.
+
+While the frontend asks for frames, everything is drawn at the render size
+it wants: the game goes on laying out at its own resolution and the
+viewports and scissors are scaled, so nothing is restarted when the size
+changes. The perspective views are moved by a sub-pixel jitter, a Halton
+(2, 3) sequence as long as the ratio of the sizes asks.
+
+Quake III has a camera, so the motion vectors are where each surface was
+seen last frame, through last frame's matrices:
+- the world does not move: a full-screen pass takes each pixel's depth
+  back through this frame's view and projection and forward through last
+  frame's (that covers the sky as well, at the far plane);
+- an entity (a player, a projectile, a door, the gun in hand) is matched
+  with the one of the frame before drawn with the same model, skin and
+  shader, counting those alike in the scene's order, and its opaque draws
+  are drawn again over the depth with both matrices. One that has no
+  match, or went further than anything goes in a frame, moves with the
+  camera only.
+The vectors go from where a pixel is to where it was, in half the view's
+clip space units; the frontend gets the view's size in render pixels as
+their scale. Both frames' matrices are jittered alike, so the jitter
+cancels out of them.
+
+This file is part of Quake III Arena source code, under the GNU General
+Public License, version 2 or later.
+===========================================================================
+*/
+
+#include "tr_local.h"
+
+#ifdef HAVE_HWR
+
+#include <libretro.h>
+
+#define UPS_MAX_DRAWS      4096
+/* Further than this, in world units, nothing is the same thing a frame
+ * later; the camera too (a teleport) */
+#define UPS_FARTHEST       256.0f
+
+typedef struct
+{
+	uint32_t  signature;
+	vec3_t    origin;
+	vec3_t    axis[3];
+} upsEntity_t;
+
+static struct
+{
+	const struct retro_hw_render_upscaler_interface *iface;
+	struct retro_hw_upscaler_request request;
+	qboolean   requested;         /* this frame is drawn for the upscaler */
+	qboolean   resetPending;
+	unsigned   jitterIndex;
+	float      jitter[2];         /* this frame's, render pixels, x right y down */
+
+	/* the main view */
+	qboolean   inView;            /* drawing it: its draws are recorded */
+	qboolean   haveView;          /* drawn this frame */
+	int        viewport[4];       /* GL's, the game's pixels */
+	float      view[16];          /* world to eye */
+	float      proj[16];          /* unjittered */
+	vec3_t     viewOrigin;
+	int        time;
+	const void *world;
+
+	/* the main view of the frame before */
+	qboolean   havePrev;
+	int        prevViewport[4];
+	float      prevView[16];
+	float      prevProj[16];
+	vec3_t     prevViewOrigin;
+	int        prevTime;
+	const void *prevWorld;
+
+	/* entities: this frame's and the one before's, and for each of this
+	 * frame's its modelview last frame */
+	upsEntity_t entities[2][MAX_REFENTITIES];
+	int        numEntities[2];
+	int        current;
+	float      prevModelview[MAX_REFENTITIES][16];
+
+	hwr_motion_draw_t draws[UPS_MAX_DRAWS];
+	hwr_motion_t motion;
+	struct retro_hw_upscaler_inputs inputs;
+	float      frameTimeMs;
+} ups;
+
+/* out = a * b, column-major */
+static void UPS_MatMul( const float *a, const float *b, float *out )
+{
+	int r, c;
+
+	for ( c = 0; c < 4; c++ )
+		for ( r = 0; r < 4; r++ )
+			out[c * 4 + r] = a[0 * 4 + r] * b[c * 4 + 0] + a[1 * 4 + r] * b[c * 4 + 1] +
+				a[2 * 4 + r] * b[c * 4 + 2] + a[3 * 4 + r] * b[c * 4 + 3];
+}
+
+/* An entity's model matrix, as R_RotateForEntity makes it */
+static void UPS_ModelMatrix( const vec3_t origin, vec3_t axis[3], float *m )
+{
+	m[0] = axis[0][0]; m[4] = axis[1][0]; m[8]  = axis[2][0]; m[12] = origin[0];
+	m[1] = axis[0][1]; m[5] = axis[1][1]; m[9]  = axis[2][1]; m[13] = origin[1];
+	m[2] = axis[0][2]; m[6] = axis[1][2]; m[10] = axis[2][2]; m[14] = origin[2];
+	m[3] = 0.0f;       m[7] = 0.0f;       m[11] = 0.0f;       m[15] = 1.0f;
+}
+
+/*
+===============================================================================
+the frontend
+===============================================================================
+*/
+
+void UPS_SetInterface( const struct retro_hw_render_upscaler_interface *iface )
+{
+	ups.iface     = iface;
+	ups.requested = qfalse;
+	UPS_Reset();
+}
+
+void UPS_Reset( void )
+{
+	ups.resetPending = qtrue;
+	ups.jitterIndex  = 0;
+	ups.havePrev     = qfalse;
+	ups.numEntities[0] = ups.numEntities[1] = 0;
+}
+
+qboolean UPS_Active( void )
+{
+	return ups.requested;
+}
+
+/* Halton (2, 3), over the phase the ratio of the sizes asks for: at least
+ * 8 frames, about 8 times the number of output pixels to a render pixel */
+static float UPS_Halton( unsigned index, unsigned base )
+{
+	float r = 0.0f, f = 1.0f;
+
+	for ( index++; index > 0; index /= base )
+	{
+		f /= (float)base;
+		r += f * (float)( index % base );
+	}
+	return r;
+}
+
+static unsigned UPS_JitterPhase( void )
+{
+	float ratio;
+	unsigned phase;
+
+	if ( hwr.renderWidth <= 0 )
+		return 8;
+	ratio = (float)ups.request.output_width / (float)hwr.renderWidth;
+	phase = (unsigned)ceil( 8.0f * ratio * ratio );
+	return phase < 8 ? 8 : phase > 64 ? 64 : phase;
+}
+
+void UPS_BeginFrame( void )
+{
+	struct retro_hw_upscaler_request req;
+	qboolean wanted = qfalse;
+	int w = hwr.width, h = hwr.height;
+
+	if ( ups.iface && hwr_backend && hwr_backend->clipCorrection && hwr_backend->UpscalerReady )
+	{
+		memset( &req, 0, sizeof( req ) );
+		wanted = ups.iface->get_request( ups.iface->handle, &req ) ? qtrue : qfalse;
+	}
+	/* what the backend needs for it, made the first time */
+	if ( wanted && !hwr_backend->UpscalerReady() )
+		wanted = qfalse;
+	if ( wanted )
+	{
+		/* the size it wants, within what it takes, and no larger than the
+		 * frame the backend has: the game's resolution */
+		w = (int)req.render_width;
+		h = (int)req.render_height;
+		if ( req.max_render_width && w > (int)req.max_render_width )
+			w = (int)req.max_render_width;
+		if ( req.max_render_height && h > (int)req.max_render_height )
+			h = (int)req.max_render_height;
+		if ( w > hwr.width )
+			w = hwr.width;
+		if ( h > hwr.height )
+			h = hwr.height;
+		if ( w <= 0 || h <= 0 || w < (int)req.min_render_width || h < (int)req.min_render_height )
+		{
+			wanted = qfalse;
+			w = hwr.width;
+			h = hwr.height;
+		}
+	}
+	if ( wanted != ups.requested || w != hwr.renderWidth || h != hwr.renderHeight )
+	{
+		UPS_Reset();
+		hwr.dirty |= HWR_DIRTY_VIEWPORT | HWR_DIRTY_SCISSOR | HWR_DIRTY_MVP;
+	}
+	ups.requested = wanted;
+	if ( wanted )
+		ups.request = req;
+	hwr.renderWidth    = w;
+	hwr.renderHeight   = h;
+	hwr.renderScale[0] = (float)w / (float)hwr.width;
+	hwr.renderScale[1] = (float)h / (float)hwr.height;
+	/* textures keep the detail of the output size */
+	hwr.lodBias = wanted ? req.mip_bias : 0.0f;
+
+	if ( wanted )
+	{
+		unsigned i = ups.jitterIndex % UPS_JitterPhase();
+		ups.jitter[0] = UPS_Halton( i, 2 ) - 0.5f;
+		ups.jitter[1] = UPS_Halton( i, 3 ) - 0.5f;
+	}
+	else
+		ups.jitter[0] = ups.jitter[1] = 0.0f;
+
+	ups.haveView = qfalse;
+	ups.inView   = qfalse;
+	ups.motion.numDraws = 0;
+}
+
+/* The jitter in the clip space of a GL projection drawn into the current
+ * viewport: x' = x + kx w, y' = y + ky w (y up in GL's) */
+static void UPS_JitterMatrix( float *proj, int viewportWidth, int viewportHeight )
+{
+	float kx, ky;
+	int c;
+
+	if ( viewportWidth <= 0 || viewportHeight <= 0 )
+		return;
+	kx =  2.0f * ups.jitter[0] / ( (float)viewportWidth * hwr.renderScale[0] );
+	ky = -2.0f * ups.jitter[1] / ( (float)viewportHeight * hwr.renderScale[1] );
+	for ( c = 0; c < 4; c++ )
+	{
+		proj[c * 4 + 0] += kx * proj[c * 4 + 3];
+		proj[c * 4 + 1] += ky * proj[c * 4 + 3];
+	}
+}
+
+void UPS_ApplyJitter( float *proj )
+{
+	/* perspective views only: 2D stays where it is */
+	if ( !ups.requested || proj[11] == 0.0f )
+		return;
+	UPS_JitterMatrix( proj, hwr.viewport[2], hwr.viewport[3] );
+}
+
+/*
+===============================================================================
+the main view
+===============================================================================
+*/
+
+static uint32_t UPS_Signature( const refEntity_t *e )
+{
+	uint32_t h = 2166136261u;
+	uint32_t words[6];
+	int i;
+
+	words[0] = (uint32_t)e->reType;
+	words[1] = (uint32_t)e->hModel;
+	words[2] = (uint32_t)e->customShader;
+	words[3] = (uint32_t)e->customSkin;
+	words[4] = (uint32_t)( e->renderfx & ( RF_FIRST_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK ) );
+	words[5] = 0;
+	for ( i = 0; i < 6; i++ )
+	{
+		h ^= words[i];
+		h *= 16777619u;
+	}
+	return h;
+}
+
+/* Last frame's modelview of each of this frame's entities: of the one it
+ * matches, else its own now under last frame's view */
+static void UPS_MatchEntities( qboolean reset )
+{
+	upsEntity_t *now  = ups.entities[ups.current];
+	upsEntity_t *then = ups.entities[ups.current ^ 1];
+	int numThen = reset ? 0 : ups.numEntities[ups.current ^ 1];
+	int num = backEnd.refdef.num_entities;
+	int i, j;
+
+	if ( num > MAX_REFENTITIES )
+		num = MAX_REFENTITIES;
+	for ( i = 0; i < num; i++ )
+	{
+		const refEntity_t *e = &backEnd.refdef.entities[i].e;
+		const upsEntity_t *match = NULL;
+		int ordinal = 0;
+		float model[16];
+
+		now[i].signature = UPS_Signature( e );
+		VectorCopy( e->origin, now[i].origin );
+		VectorCopy( e->axis[0], now[i].axis[0] );
+		VectorCopy( e->axis[1], now[i].axis[1] );
+		VectorCopy( e->axis[2], now[i].axis[2] );
+		/* the how-manyth of its kind this is... */
+		for ( j = 0; j < i; j++ )
+			if ( now[j].signature == now[i].signature )
+				ordinal++;
+		/* ...is matched with the how-manyth of its kind last frame */
+		for ( j = 0; j < numThen && !match; j++ )
+			if ( then[j].signature == now[i].signature && ordinal-- == 0 )
+				match = &then[j];
+		if ( match && Distance( match->origin, now[i].origin ) > UPS_FARTHEST )
+			match = NULL;
+		if ( match )
+			UPS_ModelMatrix( match->origin, (vec3_t *)match->axis, model );
+		else
+			UPS_ModelMatrix( now[i].origin, now[i].axis, model );
+		UPS_MatMul( ups.prevView, model, ups.prevModelview[i] );
+	}
+	ups.numEntities[ups.current] = num;
+}
+
+void UPS_BeginView( void )
+{
+	const viewParms_t *vp = &backEnd.viewParms;
+	qboolean reset;
+
+	if ( !ups.requested || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
+		vp->isPortal || vp->isMirror )
+		return;
+
+	memcpy( ups.view, vp->world.modelMatrix, sizeof( ups.view ) );
+	memcpy( ups.proj, vp->projectionMatrix, sizeof( ups.proj ) );
+	ups.viewport[0] = vp->viewportX;
+	ups.viewport[1] = vp->viewportY;
+	ups.viewport[2] = vp->viewportWidth;
+	ups.viewport[3] = vp->viewportHeight;
+	VectorCopy( vp->or.origin, ups.viewOrigin );
+	ups.time  = backEnd.refdef.time;
+	ups.world = tr.world;
+
+	reset = ups.resetPending || !ups.havePrev || ups.prevWorld != ups.world ||
+		memcmp( ups.prevViewport, ups.viewport, sizeof( ups.viewport ) ) ||
+		Distance( ups.prevViewOrigin, ups.viewOrigin ) > UPS_FARTHEST;
+	if ( reset )
+	{
+		/* nothing of before: last frame is this one */
+		memcpy( ups.prevView, ups.view, sizeof( ups.view ) );
+		memcpy( ups.prevProj, ups.proj, sizeof( ups.proj ) );
+		ups.resetPending = qtrue;
+	}
+	ups.frameTimeMs = 0.0f;
+	if ( !reset && ups.time > ups.prevTime && ups.time - ups.prevTime < 1000 )
+		ups.frameTimeMs = (float)( ups.time - ups.prevTime );
+	UPS_MatchEntities( reset );
+
+	ups.motion.numDraws = 0;
+	ups.inView   = qtrue;
+	ups.haveView = qtrue;
+}
+
+void UPS_EndView( void )
+{
+	ups.inView = qfalse;
+}
+
+/* A matrix of GL's clip space, jittered as the main view is, in the API's */
+static void UPS_ApiClip( const float *proj, const float *modelview, float *out )
+{
+	float p[16], api[16];
+
+	memcpy( p, proj, sizeof( p ) );
+	UPS_JitterMatrix( p, ups.viewport[2], ups.viewport[3] );
+	UPS_MatMul( hwr_backend->clipCorrection, p, api );
+	UPS_MatMul( api, modelview, out );
+}
+
+void UPS_RecordDraw( size_t indexOffset, int numIndexes )
+{
+	hwr_motion_draw_t *d;
+	int entity;
+
+	if ( !ups.inView || backEnd.currentEntity == &tr.worldEntity )
+		return;
+	/* what leaves its depth: the surfaces the vectors are of */
+	if ( !( hwr.stateBits & GLS_DEPTHMASK_TRUE ) || ( hwr.stateBits & GLS_DEPTHTEST_DISABLE ) )
+		return;
+	entity = (int)( backEnd.currentEntity - backEnd.refdef.entities );
+	if ( entity < 0 || entity >= ups.numEntities[ups.current] ||
+		ups.motion.numDraws >= UPS_MAX_DRAWS || hwr.src[0] < 0 )
+		return;
+
+	d = &ups.draws[ups.motion.numDraws++];
+	d->indexOffset   = indexOffset;
+	d->numIndexes    = numIndexes;
+	d->posSrc        = hwr.src[0];
+	d->posOffset     = hwr.offset[0];
+	d->layout        = HWR_LAYOUT_BASE( hwr.layout );
+	d->cull          = hwr.cull;
+	d->polygonOffset = hwr.polygonOffset;
+	d->offsetFactor  = hwr.offsetFactor;
+	d->offsetUnits   = hwr.offsetUnits;
+	d->depthRange[0] = hwr.depthRange[0];
+	d->depthRange[1] = hwr.depthRange[1];
+	/* where the colour pass put it, exactly, so that the depth it left is
+	 * found again... */
+	HWR_ComputeMvp( hwr_backend->clipCorrection, d->mvp );
+	/* ...and where it was */
+	UPS_ApiClip( ups.prevProj, ups.prevModelview[entity], d->prevMvp );
+}
+
+/*
+===============================================================================
+the frame's inputs
+===============================================================================
+*/
+
+static qboolean UPS_Invert( const float *m, float *out )
+{
+	float inv[16], det;
+	int i;
+
+	inv[0]  =  m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+	inv[4]  = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+	inv[8]  =  m[4]*m[9]*m[15]  - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+	inv[12] = -m[4]*m[9]*m[14]  + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+	inv[1]  = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+	inv[5]  =  m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+	inv[9]  = -m[0]*m[9]*m[15]  + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+	inv[13] =  m[0]*m[9]*m[14]  - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+	inv[2]  =  m[1]*m[6]*m[15]  - m[1]*m[7]*m[14]  - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7]  - m[13]*m[3]*m[6];
+	inv[6]  = -m[0]*m[6]*m[15]  + m[0]*m[7]*m[14]  + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7]  + m[12]*m[3]*m[6];
+	inv[10] =  m[0]*m[5]*m[15]  - m[0]*m[7]*m[13]  - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7]  - m[12]*m[3]*m[5];
+	inv[14] = -m[0]*m[5]*m[14]  + m[0]*m[6]*m[13]  + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6]  + m[12]*m[2]*m[5];
+	inv[3]  = -m[1]*m[6]*m[11]  + m[1]*m[7]*m[10]  + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7]   + m[9]*m[3]*m[6];
+	inv[7]  =  m[0]*m[6]*m[11]  - m[0]*m[7]*m[10]  - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7]   - m[8]*m[3]*m[6];
+	inv[11] = -m[0]*m[5]*m[11]  + m[0]*m[7]*m[9]   + m[4]*m[1]*m[11] - m[4]*m[3]*m[9]  - m[8]*m[1]*m[7]   + m[8]*m[3]*m[5];
+	inv[15] =  m[0]*m[5]*m[10]  - m[0]*m[6]*m[9]   - m[4]*m[1]*m[10] + m[4]*m[2]*m[9]  + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
+
+	det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+	if ( det == 0.0f )
+		return qfalse;
+	det = 1.0f / det;
+	for ( i = 0; i < 16; i++ )
+		out[i] = inv[i] * det;
+	return qtrue;
+}
+
+const hwr_motion_t *UPS_Motion( void )
+{
+	hwr_motion_t *m = &ups.motion;
+
+	if ( !ups.requested )
+		return NULL;
+	m->view  = ups.haveView;
+	m->draws = ups.draws;
+	if ( ups.haveView )
+	{
+		float now[16], then[16], inv[16];
+
+		/* the view, top-down in render pixels, as HWR_TopDownViewport put it */
+		m->viewport[0] = (float)ups.viewport[0] * hwr.renderScale[0];
+		m->viewport[1] = (float)( hwr.height - ( ups.viewport[1] + ups.viewport[3] ) ) * hwr.renderScale[1];
+		m->viewport[2] = (float)ups.viewport[2] * hwr.renderScale[0];
+		m->viewport[3] = (float)ups.viewport[3] * hwr.renderScale[1];
+		UPS_ApiClip( ups.proj, ups.view, now );
+		UPS_ApiClip( ups.prevProj, ups.prevView, then );
+		if ( !UPS_Invert( now, inv ) )
+			m->view = qfalse;
+		else
+			UPS_MatMul( then, inv, m->reproject );
+	}
+	if ( !m->view )
+		m->numDraws = 0;
+	return m;
+}
+
+void UPS_Submit( const struct retro_hw_upscaler_image *motionVectors,
+	const struct retro_hw_upscaler_image *depth )
+{
+	struct retro_hw_upscaler_inputs *in = &ups.inputs;
+
+	if ( !ups.iface || !ups.requested )
+		return;
+	memset( in, 0, sizeof( *in ) );
+	in->flags          = ups.resetPending ? RETRO_HW_UPSCALER_RESET : 0;
+	in->motion_vectors = *motionVectors;
+	in->depth          = *depth;
+	in->jitter_x       = ups.jitter[0];
+	in->jitter_y       = ups.jitter[1];
+	/* the vectors are in halves of the view's clip space */
+	in->mv_scale_x     = ups.haveView ? ups.motion.viewport[2] : 1.0f;
+	in->mv_scale_y     = ups.haveView ? ups.motion.viewport[3] * hwr_backend->motionYSign : 1.0f;
+	in->pre_exposure   = 1.0f;
+	in->exposure_scale = 1.0f;
+	in->frame_time_ms  = ups.frameTimeMs;
+	ups.iface->set_inputs( ups.iface->handle, in );
+
+	/* this frame is the next one's frame before */
+	if ( ups.haveView )
+	{
+		memcpy( ups.prevView, ups.view, sizeof( ups.view ) );
+		memcpy( ups.prevProj, ups.proj, sizeof( ups.proj ) );
+		memcpy( ups.prevViewport, ups.viewport, sizeof( ups.viewport ) );
+		VectorCopy( ups.viewOrigin, ups.prevViewOrigin );
+		ups.prevTime  = ups.time;
+		ups.prevWorld = ups.world;
+		ups.havePrev  = qtrue;
+		ups.current  ^= 1;
+		ups.resetPending = qfalse;
+	}
+	ups.jitterIndex++;
+}
+
+#endif /* HAVE_HWR */

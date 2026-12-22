@@ -141,6 +141,14 @@ typedef struct
 
 	/* the frame */
 	int             width, height;
+	/* What is drawn of it: the game lays out at width x height, and the
+	 * viewports and scissors are scaled to renderWidth x renderHeight,
+	 * the size a frontend's temporal upscaler asks for (tr_upscaler.c);
+	 * the same size without one. */
+	int             renderWidth, renderHeight;
+	float           renderScale[2];
+	/* added to the level of detail textures are sampled at */
+	float           lodBias;
 	qboolean        frameOpen;
 	qboolean        drawn;            /* drawn since the frame was cleared */
 	hwr_ring_t     *vring;            /* this frame's, set by BeginFrame */
@@ -209,6 +217,15 @@ typedef struct
 	/* retro_run is returning: the frontend may use what it shares with the
 	 * core (D3D11's immediate context). NULL when nothing is shared. */
 	void     (*EndRun)( void );
+	/* Whether it can draw frames for a frontend's temporal upscaler; what
+	 * that takes is made the first time. NULL when it cannot. */
+	qboolean (*UpscalerReady)( void );
+	/* For a backend that can hand its frames to a frontend's temporal
+	 * upscaler: GL's clip space to its own (what HWR_ComputeMvp is given),
+	 * and the sign of its clip space's y against the image's rows (+1 when
+	 * y goes down them). NULL and 0 for the others. */
+	const float *clipCorrection;
+	float        motionYSign;
 } hwr_backend_t;
 
 extern const hwr_backend_t *hwr_backend;
@@ -218,8 +235,13 @@ extern const hwr_backend_t *hwr_backend;
 /* The view's matrix in the API's clip space: correction * projection (with
  * GL's user clip plane folded in as an oblique near plane) * modelview. */
 void     HWR_ComputeMvp( const float *correction, float *mvp );
-/* GL's bottom-up rectangle as a top-down one inside the frame, clipped. */
+/* GL's bottom-up rectangle as a top-down one inside the frame, clipped,
+ * in render pixels. */
 void     HWR_TopDownRect( const int *gl, int *x, int *y, int *w, int *h );
+/* The viewport, top-down in render pixels: x, y, w, h */
+void     HWR_TopDownViewport( float *v );
+/* The size of the frame handed over: the render size */
+void     HWR_FrameSize( int *width, int *height );
 uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int layout, qboolean lines );
 int      HWR_BlendFactor( uint32_t key, qboolean src );
 /* Which of the HWR_SAMPLERS the image texnum is drawn with */
@@ -231,6 +253,66 @@ void     HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size );
 size_t   HWR_RingDataEnd( const hwr_ring_t *ring );
 /* The state a new device starts with */
 void     HWR_ResetState( int width, int height );
+
+/* ---- the frontend's temporal upscaler (tr_upscaler.c) ---- */
+
+struct retro_hw_render_upscaler_interface;
+struct retro_hw_upscaler_image;
+
+/* An entity's opaque draw in the main view, for its motion vectors */
+typedef struct
+{
+	size_t   indexOffset;
+	int      numIndexes;
+	int      posSrc;           /* HWR_SRC_*: where its positions are */
+	size_t   posOffset;
+	int      layout;           /* HWR_LAYOUT_STREAM or HWR_LAYOUT_WORLD */
+	int      cull;
+	qboolean polygonOffset;
+	float    offsetFactor, offsetUnits;
+	float    depthRange[2];
+	float    mvp[16];          /* as the colour pass drew it, in the API's clip space */
+	float    prevMvp[16];      /* where it was last frame, jittered alike */
+} hwr_motion_draw_t;
+
+/* What a frame's motion vector pass draws. The image is cleared to 0;
+ * with a view, the pass reprojects the depth inside viewport, and draws
+ * the draws over it, each with its vector: in both, (prev - now) / 2 of
+ * the API's normalized device coordinates, x and y. */
+typedef struct
+{
+	qboolean view;             /* a main 3D view was drawn */
+	float    viewport[4];      /* x, y, w, h, top-down render pixels, as drawn */
+	float    reproject[16];    /* this frame's clip space to last frame's */
+	int      numDraws;
+	const hwr_motion_draw_t *draws;
+} hwr_motion_t;
+
+/* The frontend's upscaler, or NULL when there is none or the context went */
+void     UPS_SetInterface( const struct retro_hw_render_upscaler_interface *iface );
+/* The next frame does not follow this one (a state loaded, a restart) */
+void     UPS_Reset( void );
+/* Before a frame: the frontend's request; sets the render size */
+void     UPS_BeginFrame( void );
+/* This frame is drawn for the upscaler: the backend draws its vectors
+ * and hands its inputs over (UPS_Motion, UPS_Submit) */
+qboolean UPS_Active( void );
+/* Moves a perspective projection (GL's) by this frame's jitter, for the
+ * current viewport */
+void     UPS_ApplyJitter( float *proj );
+/* Around the draw list of a view (RB_RenderDrawSurfList); only the main
+ * 3D view's counts */
+void     UPS_BeginView( void );
+void     UPS_EndView( void );
+/* After a draw: kept when it is an entity's, opaque, in the main view */
+void     UPS_RecordDraw( size_t indexOffset, int numIndexes );
+/* At the end of the frame: what its motion vector pass draws, or NULL
+ * when it is not drawn for the upscaler */
+const hwr_motion_t *UPS_Motion( void );
+/* Then, before the frame is handed over: its vectors and depth, at the
+ * render size, as the frontend wants them */
+void     UPS_Submit( const struct retro_hw_upscaler_image *motionVectors,
+                     const struct retro_hw_upscaler_image *depth );
 
 /* ---- libretro side ---- */
 

@@ -331,6 +331,70 @@ static void log_cb(enum retro_log_level level, const char *fmt, ...)
 	va_end(ap);
 }
 
+/* HEADLESS_UPSCALER=WxH: a temporal upscaler, as a frontend's, asking for
+ * frames of WxH (the core's size as the output). It checks what each
+ * frame hands over and, with a frame saved, saves its motion vectors and
+ * depth beside it (NNN.mv: RG16F, NNN.depth: the depth format's texels,
+ * 4 bytes each, rows top-down, at the render size). */
+static unsigned ups_w, ups_h;
+static int ups_asked, ups_errors;
+static unsigned ups_inputs_seen;
+static int ups_have_inputs;
+static struct retro_hw_upscaler_inputs ups_inputs;
+/* log2, without libm (the harness is built without it) */
+static double ups_log2(double x)
+{
+	double e = 0, t, t2, sum = 0, term;
+	int k;
+
+	while (x >= 2.0) { x /= 2.0; e += 1.0; }
+	while (x < 1.0) { x *= 2.0; e -= 1.0; }
+	t = (x - 1.0) / (x + 1.0);
+	t2 = t * t;
+	term = t;
+	for (k = 1; k < 40; k += 2) {
+		sum += term / k;
+		term *= t2;
+	}
+	return e + 2.0 * sum / 0.69314718055994530942;
+}
+static bool upsi_get_request(void *h, struct retro_hw_upscaler_request *r)
+{
+	(void)h;
+	memset(r, 0, sizeof(*r));
+	r->output_width      = fb_w;
+	r->output_height     = fb_h;
+	r->render_width      = ups_w;
+	r->render_height     = ups_h;
+	r->min_render_width  = 1;
+	r->min_render_height = 1;
+	r->max_render_width  = fb_w;
+	r->max_render_height = fb_h;
+	r->mip_bias          = (float)ups_log2((double)ups_w / fb_w) - 1.0f;
+	return true;
+}
+static void upsi_set_inputs(void *h, const struct retro_hw_upscaler_inputs *in)
+{
+	(void)h;
+	ups_have_inputs = 0;
+	if (!in)
+		return;
+	if ((!in->motion_vectors.image || !in->depth.image ||
+			in->motion_vectors.width != ups_w || in->motion_vectors.height != ups_h ||
+			in->depth.width != ups_w || in->depth.height != ups_h ||
+			in->jitter_x < -0.5f || in->jitter_x > 0.5f || in->jitter_y < -0.5f || in->jitter_y > 0.5f)
+			&& ups_errors++ < 8)
+		fprintf(stderr, "upscaler: frame %u hands over %ux%u vectors, %ux%u depth, jitter %g %g\n",
+			frame_no, in->motion_vectors.width, in->motion_vectors.height,
+			in->depth.width, in->depth.height, in->jitter_x, in->jitter_y);
+	ups_inputs = *in;
+	ups_have_inputs = 1;
+	ups_inputs_seen++;
+}
+static struct retro_hw_render_upscaler_interface ups_iface = {
+	RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION, NULL, upsi_get_request, upsi_set_inputs
+};
+
 static void vki_set_image(void *h, const struct retro_vulkan_image *image, uint32_t n,
 		const VkSemaphore *sem, uint32_t family)
 {
@@ -840,6 +904,18 @@ static bool env_cb(unsigned cmd, void *data)
 			return false;
 		*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&vk_iface;
 		return true;
+	case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		if (!ups_w || !vk_mode)
+			return false;
+		/* asked before the context: the context is made for it */
+		if (!vk_dev) {
+			ups_asked = 1;
+			return false;
+		}
+		if (!ups_asked && ups_errors++ < 8)
+			fprintf(stderr, "upscaler: asked for after the context without asking before it\n");
+		*(const struct retro_hw_render_upscaler_interface **)data = &ups_iface;
+		return true;
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT & ~RETRO_ENVIRONMENT_EXPERIMENTAL: {
 		struct retro_hw_render_context_negotiation_interface *probe = data;
 		probe->interface_version = 0;
@@ -953,6 +1029,19 @@ static void save_ppm(unsigned w, unsigned h)
 			fwrite(row + x * 4, 1, 3, f);
 	}
 	fclose(f);
+	if (vk_mode && ups_have_inputs) {
+		int k;
+		for (k = 0; k < 2; k++) {
+			snprintf(path, sizeof(path), "%s%u.%s", out_prefix, frame_no, k ? "depth" : "mv");
+			f = fopen(path, "wb");
+			fprintf(f, "%u %u %g %g %g %g %u\n", ups_inputs.motion_vectors.width, ups_inputs.motion_vectors.height,
+				ups_inputs.jitter_x, ups_inputs.jitter_y, ups_inputs.mv_scale_x, ups_inputs.mv_scale_y,
+				ups_inputs.flags);
+			fwrite((const unsigned char *)vk_readptr + (size_t)fb_w * fb_h * 4 * (unsigned)(k + 1), 4,
+				(size_t)ups_inputs.motion_vectors.width * ups_inputs.motion_vectors.height, f);
+			fclose(f);
+		}
+	}
 	for (y = 1; y < w * h && !memcmp(px, px + y * 4, 3); y++)
 		;
 	if (y == w * h) {
@@ -1067,6 +1156,34 @@ static void vk_frame(unsigned w, unsigned h, int read)
 		b.newLayout = vk_image->image_layout;
 		vkp_CmdPipelineBarrier(vk_readcmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
 			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+		/* the upscaler's inputs, after the picture in the read buffer */
+		if (ups_have_inputs) {
+			int k;
+			for (k = 0; k < 2; k++) {
+				const struct retro_hw_upscaler_image *img = k ? &ups_inputs.depth : &ups_inputs.motion_vectors;
+				VkImage image;
+				memcpy(&image, &img->image, sizeof(image));
+				b.srcAccessMask = 0;
+				b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+				b.oldLayout = (VkImageLayout)img->state;
+				b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+				b.image = image;
+				b.subresourceRange.aspectMask = k ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+				vkp_CmdPipelineBarrier(vk_readcmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					0, 0, NULL, 0, NULL, 1, &b);
+				copy.bufferOffset = (VkDeviceSize)fb_w * fb_h * 4 * (unsigned)(k + 1);
+				copy.imageSubresource.aspectMask = b.subresourceRange.aspectMask;
+				copy.imageExtent.width = img->width;
+				copy.imageExtent.height = img->height;
+				vkp_CmdCopyImageToBuffer(vk_readcmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk_readbuf, 1, &copy);
+				b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+				b.dstAccessMask = 0;
+				b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+				b.newLayout = (VkImageLayout)img->state;
+				vkp_CmdPipelineBarrier(vk_readcmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+					0, 0, NULL, 0, NULL, 1, &b);
+			}
+		}
 		vkp_EndCommandBuffer(vk_readcmd);
 		cmds[n++] = vk_readcmd;
 	}
@@ -1481,7 +1598,8 @@ static int make_vk_context(void)
 
 	memset(&bci, 0, sizeof(bci));
 	bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	bci.size = (VkDeviceSize)fb_w * fb_h * 4;
+	/* the picture, then an upscaler's vectors and depth */
+	bci.size = (VkDeviceSize)fb_w * fb_h * 4 * 3;
 	bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	create_buffer(vk_dev, &bci, NULL, &vk_readbuf);
 	buffer_req(vk_dev, vk_readbuf, &req);
@@ -1634,6 +1752,11 @@ int main(int argc, char **argv)
 		vk_slots = (unsigned)atoi(getenv("HEADLESS_VULKAN"));
 		if (vk_slots < 1 || vk_slots > 8)
 			vk_slots = 2;
+	}
+	if (getenv("HEADLESS_UPSCALER") &&
+		sscanf(getenv("HEADLESS_UPSCALER"), "%ux%u", &ups_w, &ups_h) != 2) {
+		fprintf(stderr, "HEADLESS_UPSCALER wants WxH\n");
+		return 1;
 	}
 #ifdef _WIN32
 	if (getenv("HEADLESS_D3D11")) {
@@ -1862,6 +1985,11 @@ int main(int argc, char **argv)
 #endif
 	if (vk_mode && vk_errors)
 		fprintf(stderr, "%d Vulkan validation errors\n", vk_errors);
+	if (ups_w) {
+		printf("upscaler: %u frames handed over with inputs\n", ups_inputs_seen);
+		if (!ups_inputs_seen && ups_errors++ < 8)
+			fprintf(stderr, "upscaler: no frame was handed over with inputs\n");
+	}
 	if (vfs_misses)
 		fprintf(stderr, "%d paths reached outside the VFS\n", vfs_misses);
 	free(state);
@@ -1877,5 +2005,5 @@ int main(int argc, char **argv)
 	}
 	if (state_bad)
 		fprintf(stderr, "%d handed-over state problems\n", state_bad);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !d3d_errors() && !vfs_misses ? 0 : 1;
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses ? 0 : 1;
 }

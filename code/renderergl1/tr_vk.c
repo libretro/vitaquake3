@@ -58,6 +58,18 @@ typedef struct
 	vkr_ring_t      ring;
 	vkr_ring_t      indexRing;
 	struct retro_vulkan_image handoff;
+
+	/* for a frontend's temporal upscaler, made once it asks: this frame's
+	 * motion vectors and a copy of its depth, which the upscaler reads
+	 * after the depth image has gone on to the next frame */
+	VkImage         motion;
+	VkDeviceMemory  motionMemory;
+	VkImageView     motionView;
+	VkImage         depthCopy;
+	VkDeviceMemory  depthCopyMemory;
+	VkImageView     depthCopyView;
+	VkFramebuffer   motionFramebuffer;
+	VkDescriptorSet depthSet;
 } vkr_slot_t;
 
 typedef struct
@@ -111,6 +123,8 @@ typedef struct
 	float            tcScale[4];
 } vkr_push_t;
 
+#define VKR_MOTION_FORMAT    VK_FORMAT_R16G16_SFLOAT
+
 static struct
 {
 	const struct retro_hw_render_interface_vulkan *vi;
@@ -125,6 +139,9 @@ static struct
 	VkDeviceMemory            depthMemory;
 	VkImageView               depthView;
 	VkRenderPass              renderPass;
+	/* the same, keeping the depth for the motion vector pass */
+	VkRenderPass              renderPassKeep;
+	VkRenderPass              framePass;   /* this frame's */
 
 	vkr_slot_t                slots[VKR_MAX_SLOTS];
 	uint32_t                  slotMask;
@@ -139,6 +156,18 @@ static struct
 	VkDescriptorPool          descPool;
 	VkSampler                 samplers[HWR_SAMPLERS];
 	VkDescriptorSet           samplerSets[HWR_SAMPLERS];
+	/* a frontend's temporal upscaler: the same with its level of detail
+	 * bias, made when it changes; the ones before go once no frame in
+	 * flight draws with them */
+	float                     maxLodBias;
+	qboolean                  haveBias, haveOldBias;
+	float                     bias;
+	VkSampler                 biasSamplers[HWR_SAMPLERS];
+	VkDescriptorSet           biasSets[HWR_SAMPLERS];
+	VkSampler                 oldBiasSamplers[HWR_SAMPLERS];
+	VkDescriptorSet           oldBiasSets[HWR_SAMPLERS];
+	unsigned                  oldBiasFrame;
+	const VkDescriptorSet    *activeSamplerSets;   /* this frame's */
 	VkShaderModule            vertShader;
 	VkShaderModule            fragShader;
 	VkPipelineCache           pipelineCache;
@@ -172,6 +201,18 @@ static struct
 	VkDescriptorSet           boundSampler;
 	VkBuffer                  boundVertexBuffers[3];
 	VkDeviceSize              boundVertexOffsets[3];
+
+	/* the motion vector pass, made when a frontend's upscaler first asks */
+	qboolean                  motionReady;
+	qboolean                  motionFailed;
+	VkRenderPass              motionPass;
+	VkDescriptorSetLayout     motionSetLayout;
+	VkPipelineLayout          motionLayout;
+	VkDescriptorPool          motionPool;
+	VkSampler                 motionSampler;
+	VkShaderModule            motionShaders[4];
+	VkPipeline                cameraPipeline;
+	VkPipeline                entityPipelines[2][3];   /* by layout, by cull */
 } vkr;
 
 
@@ -1018,6 +1059,8 @@ static void VKR_FreeImages( void )
 }
 
 static qboolean VKR_AllocSamplerSets( void );
+static qboolean VKR_MakeSamplersFor( float bias, VkSampler *samplers );
+static qboolean VKR_AllocSamplerSetsFor( const VkSampler *samplers, VkDescriptorSet *sets );
 
 /* A frame recorded and not yet handed over is dropped: what it drew with
  * is about to go. The next frame starts another. */
@@ -1037,6 +1080,26 @@ static void VKR_DestroyImages( void )
 	vkDeviceWaitIdle( vkr.device );
 	VKR_FreeImages();
 	VKR_AllocSamplerSets();
+	/* the pool's reset took the biased samplers' sets too: the device is
+	 * idle, the ones replaced go and the others get sets again */
+	if ( vkr.haveOldBias )
+	{
+		int i;
+		for ( i = 0; i < HWR_SAMPLERS; i++ )
+			if ( vkr.oldBiasSamplers[i] )
+				vkDestroySampler( vkr.device, vkr.oldBiasSamplers[i], NULL );
+		memset( vkr.oldBiasSamplers, 0, sizeof( vkr.oldBiasSamplers ) );
+		vkr.haveOldBias = qfalse;
+	}
+	if ( vkr.haveBias && !VKR_AllocSamplerSetsFor( vkr.biasSamplers, vkr.biasSets ) )
+	{
+		int i;
+		for ( i = 0; i < HWR_SAMPLERS; i++ )
+			if ( vkr.biasSamplers[i] )
+				vkDestroySampler( vkr.device, vkr.biasSamplers[i], NULL );
+		memset( vkr.biasSamplers, 0, sizeof( vkr.biasSamplers ) );
+		vkr.haveBias = qfalse;
+	}
 	vkr.boundTex = vkr.boundSampler = VK_NULL_HANDLE;
 }
 
@@ -1112,6 +1175,10 @@ frames
 ===============================================================================
 */
 
+static void VKR_DestroyMotionSlot( vkr_slot_t *s );
+static qboolean VKR_MakeMotionSlot( vkr_slot_t *s );
+static void VKR_MotionPass( vkr_slot_t *s );
+
 static void VKR_DestroySlots( void )
 {
 	unsigned i;
@@ -1136,7 +1203,10 @@ static void VKR_DestroySlots( void )
 		VKR_DestroyBuffer( &s->indexRing.buffer, &s->indexRing.memory );
 		if ( s->pool )
 			vkDestroyCommandPool( vkr.device, s->pool, NULL );
+		VKR_DestroyMotionSlot( s );
 	}
+	if ( vkr.motionPool )
+		vkResetDescriptorPool( vkr.device, vkr.motionPool, 0 );
 	memset( vkr.slots, 0, sizeof( vkr.slots ) );
 	vkr.slot = NULL;
 	vkr.numSlots = 0;
@@ -1252,6 +1322,8 @@ static qboolean VKR_MakeSlots( uint32_t mask )
 		if ( !VKR_MakeRing( &s->ring, VKR_RING_SIZE ) ||
 			!VKR_MakeRing( &s->indexRing, VKR_INDEX_RING_SIZE ) )
 			return qfalse;
+		if ( vkr.motionReady && !VKR_MakeMotionSlot( s ) )
+			return qfalse;
 		vkr.numSlots++;
 	}
 	vkr.slotMask = mask;
@@ -1271,6 +1343,65 @@ static void VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
 			VKR_MakeRing( ring, initial );
 	}
 	HWR_RingReset( &ring->r, ring->r.mapped, ring->r.size );
+}
+
+static void VKR_FreeSamplerTable( VkSampler *samplers, VkDescriptorSet *sets )
+{
+	int i;
+
+	vkFreeDescriptorSets( vkr.device, vkr.descPool, HWR_SAMPLERS, sets );
+	for ( i = 0; i < HWR_SAMPLERS; i++ )
+		if ( samplers[i] )
+			vkDestroySampler( vkr.device, samplers[i], NULL );
+	memset( samplers, 0, sizeof( VkSampler ) * HWR_SAMPLERS );
+	memset( sets, 0, sizeof( VkDescriptorSet ) * HWR_SAMPLERS );
+}
+
+/* The samplers this frame draws with: the plain ones, or ones with a
+ * frontend's temporal upscaler's level of detail bias, made when it asks
+ * for another. A set replaced goes once no frame in flight can use it. */
+static void VKR_PickSamplers( float bias )
+{
+	if ( bias > vkr.maxLodBias )
+		bias = vkr.maxLodBias;
+	if ( bias < -vkr.maxLodBias )
+		bias = -vkr.maxLodBias;
+	if ( vkr.haveOldBias && vkr.frameCount - vkr.oldBiasFrame > vkr.numSlots )
+	{
+		VKR_FreeSamplerTable( vkr.oldBiasSamplers, vkr.oldBiasSets );
+		vkr.haveOldBias = qfalse;
+	}
+	vkr.activeSamplerSets = vkr.samplerSets;
+	if ( bias == 0.0f )
+		return;
+	if ( !vkr.haveBias || vkr.bias != bias )
+	{
+		/* (the one before still in flight: these frames go unbiased) */
+		if ( vkr.haveOldBias )
+			return;
+		if ( vkr.haveBias )
+		{
+			memcpy( vkr.oldBiasSamplers, vkr.biasSamplers, sizeof( vkr.biasSamplers ) );
+			memcpy( vkr.oldBiasSets, vkr.biasSets, sizeof( vkr.biasSets ) );
+			memset( vkr.biasSamplers, 0, sizeof( vkr.biasSamplers ) );
+			vkr.oldBiasFrame = vkr.frameCount;
+			vkr.haveOldBias  = qtrue;
+			vkr.haveBias     = qfalse;
+		}
+		if ( !VKR_MakeSamplersFor( bias, vkr.biasSamplers ) ||
+			!VKR_AllocSamplerSetsFor( vkr.biasSamplers, vkr.biasSets ) )
+		{
+			int i;
+			for ( i = 0; i < HWR_SAMPLERS; i++ )
+				if ( vkr.biasSamplers[i] )
+					vkDestroySampler( vkr.device, vkr.biasSamplers[i], NULL );
+			memset( vkr.biasSamplers, 0, sizeof( vkr.biasSamplers ) );
+			return;
+		}
+		vkr.bias     = bias;
+		vkr.haveBias = qtrue;
+	}
+	vkr.activeSamplerSets = vkr.biasSets;
 }
 
 static void VKR_BeginFrame( void )
@@ -1317,7 +1448,9 @@ static void VKR_BeginFrame( void )
 	clear[1].depthStencil.depth   = 1.0f;
 	memset( &pass, 0, sizeof( pass ) );
 	pass.sType                    = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-	pass.renderPass               = vkr.renderPass;
+	/* the motion vector pass after it reads the depth */
+	vkr.framePass                 = UPS_Active() && vkr.motionReady ? vkr.renderPassKeep : vkr.renderPass;
+	pass.renderPass               = vkr.framePass;
 	pass.framebuffer              = s->framebuffer;
 	pass.renderArea.extent.width  = (uint32_t)vkr.width;
 	pass.renderArea.extent.height = (uint32_t)vkr.height;
@@ -1327,6 +1460,8 @@ static void VKR_BeginFrame( void )
 	vkCmdSetDepthBias( s->cmd, 0.0f, 0.0f, 0.0f );
 	/* every draw's indexes are in this one buffer */
 	vkCmdBindIndexBuffer( s->cmd, s->indexRing.buffer, 0, VK_INDEX_TYPE_UINT32 );
+	/* the textures' level of detail bias, the frame's */
+	VKR_PickSamplers( hwr.lodBias );
 
 	vkr.slot          = s;
 	vkr.recording     = qtrue;
@@ -1346,6 +1481,9 @@ static qboolean VKR_Present( void )
 	if ( !vkr.recording )
 		return qfalse;
 	vkCmdEndRenderPass( s->cmd );
+	/* a frontend's temporal upscaler: the frame's motion vectors and depth */
+	if ( vkr.framePass == vkr.renderPassKeep && UPS_Active() )
+		VKR_MotionPass( s );
 	vkEndCommandBuffer( s->cmd );
 	vkr.recording = qfalse;
 
@@ -1402,7 +1540,7 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		return qfalse;
 	sampler = HWR_Sampler( i, img->mipmap );
 	sets[0] = img->set;
-	sets[1] = vkr.samplerSets[sampler];
+	sets[1] = vkr.activeSamplerSets[sampler];
 	if ( sets[0] != vkr.boundTex || sets[1] != vkr.boundSampler )
 	{
 		if ( sets[0] != vkr.boundTex )
@@ -1420,10 +1558,12 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		if ( hwr.dirty & HWR_DIRTY_VIEWPORT )
 		{
 			VkViewport v;
-			v.x        = (float)hwr.viewport[0];
-			v.y        = (float)( hwr.height - ( hwr.viewport[1] + hwr.viewport[3] ) );
-			v.width    = (float)hwr.viewport[2];
-			v.height   = (float)hwr.viewport[3];
+			float r[4];
+			HWR_TopDownViewport( r );
+			v.x        = r[0];
+			v.y        = r[1];
+			v.width    = r[2];
+			v.height   = r[3];
 			v.minDepth = hwr.depthRange[0];
 			v.maxDepth = hwr.depthRange[1];
 			vkCmdSetViewport( cmd, 0, 1, &v );
@@ -1509,6 +1649,611 @@ static void VKR_Clear( qboolean color, qboolean depth, float r, float g, float b
 
 /*
 ===============================================================================
+a frontend's temporal upscaler: the motion vector pass (tr_upscaler.c)
+
+After the frame's render pass, which then keeps its depth, the depth is
+copied into the slot's own image for the upscaler, and a pass of its own
+draws the slot's motion vectors over the depth (loaded, tested, not
+written): the camera's over the view, sampling the copy, then each
+entity's opaque draws. The upscaler gets the vectors and the copy, both in
+SHADER_READ_ONLY_OPTIMAL.
+===============================================================================
+*/
+
+static uint64_t VKR_Handle64( const void *handle, size_t size )
+{
+	uint64_t v = 0;
+
+	memcpy( &v, handle, size );
+	return v;
+}
+
+static void VKR_AspectBarrier( VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+		VkImageLayout from, VkImageLayout to, VkAccessFlags srcAccess, VkAccessFlags dstAccess,
+		VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage )
+{
+	VkImageMemoryBarrier b;
+
+	memset( &b, 0, sizeof( b ) );
+	b.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+	b.srcAccessMask       = srcAccess;
+	b.dstAccessMask       = dstAccess;
+	b.oldLayout           = from;
+	b.newLayout           = to;
+	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	b.image               = image;
+	b.subresourceRange.aspectMask = aspect;
+	b.subresourceRange.levelCount = 1;
+	b.subresourceRange.layerCount = 1;
+	vkCmdPipelineBarrier( cmd, srcStage, dstStage, 0, 0, NULL, 0, NULL, 1, &b );
+}
+
+static qboolean VKR_MakeImage2D( VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+	VkImage *image, VkDeviceMemory *memory, VkImageView *view )
+{
+	VkImageCreateInfo info;
+	VkImageViewCreateInfo v;
+	VkMemoryRequirements req;
+
+	memset( &info, 0, sizeof( info ) );
+	info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+	info.imageType     = VK_IMAGE_TYPE_2D;
+	info.format        = format;
+	info.extent.width  = (uint32_t)vkr.width;
+	info.extent.height = (uint32_t)vkr.height;
+	info.extent.depth  = 1;
+	info.mipLevels     = 1;
+	info.arrayLayers   = 1;
+	info.samples       = VK_SAMPLE_COUNT_1_BIT;
+	info.tiling        = VK_IMAGE_TILING_OPTIMAL;
+	info.usage         = usage;
+	info.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	if ( vkCreateImage( vkr.device, &info, NULL, image ) != VK_SUCCESS )
+		return qfalse;
+	vkGetImageMemoryRequirements( vkr.device, *image, &req );
+	if ( !VKR_AllocMemory( &req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory ) )
+		return qfalse;
+	vkBindImageMemory( vkr.device, *image, *memory, 0 );
+
+	memset( &v, 0, sizeof( v ) );
+	v.sType    = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	v.image    = *image;
+	v.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	v.format   = format;
+	v.subresourceRange.aspectMask = aspect;
+	v.subresourceRange.levelCount = 1;
+	v.subresourceRange.layerCount = 1;
+	return vkCreateImageView( vkr.device, &v, NULL, view ) == VK_SUCCESS;
+}
+
+static void VKR_DestroyImage2D( VkImage *image, VkDeviceMemory *memory, VkImageView *view )
+{
+	if ( *view )
+		vkDestroyImageView( vkr.device, *view, NULL );
+	if ( *image )
+		vkDestroyImage( vkr.device, *image, NULL );
+	if ( *memory )
+		vkFreeMemory( vkr.device, *memory, NULL );
+	*view   = VK_NULL_HANDLE;
+	*image  = VK_NULL_HANDLE;
+	*memory = VK_NULL_HANDLE;
+}
+
+static void VKR_DestroyMotionSlot( vkr_slot_t *s )
+{
+	if ( s->motionFramebuffer )
+		vkDestroyFramebuffer( vkr.device, s->motionFramebuffer, NULL );
+	s->motionFramebuffer = VK_NULL_HANDLE;
+	VKR_DestroyImage2D( &s->motion, &s->motionMemory, &s->motionView );
+	VKR_DestroyImage2D( &s->depthCopy, &s->depthCopyMemory, &s->depthCopyView );
+	s->depthSet = VK_NULL_HANDLE;    /* the pool is reset with the slots */
+}
+
+static qboolean VKR_MakeMotionSlot( vkr_slot_t *s )
+{
+	VkImageView attachments[2];
+	VkFramebufferCreateInfo fb;
+	VkDescriptorSetAllocateInfo alloc;
+	VkDescriptorImageInfo image;
+	VkWriteDescriptorSet write;
+
+	/* sampled by the upscaler, or copied (as the colour image can be) */
+	if ( !VKR_MakeImage2D( VKR_MOTION_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+			VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &s->motion, &s->motionMemory, &s->motionView ) ||
+		!VKR_MakeImage2D( vkr.depthFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+			VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+			VK_IMAGE_ASPECT_DEPTH_BIT, &s->depthCopy, &s->depthCopyMemory, &s->depthCopyView ) )
+		return qfalse;
+
+	attachments[0] = s->motionView;
+	attachments[1] = vkr.depthView;
+	memset( &fb, 0, sizeof( fb ) );
+	fb.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+	fb.renderPass      = vkr.motionPass;
+	fb.attachmentCount = 2;
+	fb.pAttachments    = attachments;
+	fb.width           = (uint32_t)vkr.width;
+	fb.height          = (uint32_t)vkr.height;
+	fb.layers          = 1;
+	if ( vkCreateFramebuffer( vkr.device, &fb, NULL, &s->motionFramebuffer ) != VK_SUCCESS )
+		return qfalse;
+
+	memset( &alloc, 0, sizeof( alloc ) );
+	alloc.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	alloc.descriptorPool     = vkr.motionPool;
+	alloc.descriptorSetCount = 1;
+	alloc.pSetLayouts        = &vkr.motionSetLayout;
+	if ( vkAllocateDescriptorSets( vkr.device, &alloc, &s->depthSet ) != VK_SUCCESS )
+		return qfalse;
+	image.sampler     = vkr.motionSampler;
+	image.imageView   = s->depthCopyView;
+	image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	memset( &write, 0, sizeof( write ) );
+	write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	write.dstSet          = s->depthSet;
+	write.descriptorCount = 1;
+	write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	write.pImageInfo      = &image;
+	vkUpdateDescriptorSets( vkr.device, 1, &write, 0, NULL );
+	return qtrue;
+}
+
+static qboolean VKR_MakeMotionPass( void )
+{
+	VkAttachmentDescription att[2];
+	VkAttachmentReference colorRef, depthRef;
+	VkSubpassDescription subpass;
+	VkSubpassDependency deps[2];
+	VkRenderPassCreateInfo info;
+
+	memset( att, 0, sizeof( att ) );
+	att[0].format         = VKR_MOTION_FORMAT;
+	att[0].samples        = VK_SAMPLE_COUNT_1_BIT;
+	att[0].loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	att[0].storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
+	att[0].stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[0].initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
+	att[0].finalLayout    = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	att[1].format         = vkr.depthFormat;
+	att[1].samples        = VK_SAMPLE_COUNT_1_BIT;
+	att[1].loadOp         = VK_ATTACHMENT_LOAD_OP_LOAD;
+	att[1].storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	att[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].initialLayout  = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+	att[1].finalLayout    = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+
+	colorRef.attachment = 0;
+	colorRef.layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	depthRef.attachment = 1;
+	depthRef.layout     = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+	memset( &subpass, 0, sizeof( subpass ) );
+	subpass.pipelineBindPoint       = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	subpass.colorAttachmentCount    = 1;
+	subpass.pColorAttachments       = &colorRef;
+	subpass.pDepthStencilAttachment = &depthRef;
+
+	/* the depth and its copy, made just before; the upscaler reading the
+	 * vectors after (and having read the slot's last ones before) */
+	memset( deps, 0, sizeof( deps ) );
+	deps[0].srcSubpass    = VK_SUBPASS_EXTERNAL;
+	deps[0].dstSubpass    = 0;
+	deps[0].srcStageMask  = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+	deps[0].dstStageMask  = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	deps[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	deps[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+		VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+	deps[1].srcSubpass    = 0;
+	deps[1].dstSubpass    = VK_SUBPASS_EXTERNAL;
+	deps[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	deps[1].dstStageMask  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+		VK_PIPELINE_STAGE_TRANSFER_BIT;
+	deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+	deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+
+	memset( &info, 0, sizeof( info ) );
+	info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+	info.attachmentCount = 2;
+	info.pAttachments    = att;
+	info.subpassCount    = 1;
+	info.pSubpasses      = &subpass;
+	info.dependencyCount = 2;
+	info.pDependencies   = deps;
+	return vkCreateRenderPass( vkr.device, &info, NULL, &vkr.motionPass ) == VK_SUCCESS;
+}
+
+/* The camera's pipeline (layout -1: no vertexes), or an entity's */
+static VkPipeline VKR_MakeMotionPipeline( int layout, int cull )
+{
+	VkPipelineShaderStageCreateInfo        stages[2];
+	VkVertexInputBindingDescription        binding;
+	VkVertexInputAttributeDescription      attrib;
+	VkPipelineVertexInputStateCreateInfo   vertexInput;
+	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
+	VkPipelineViewportStateCreateInfo      viewportState;
+	VkPipelineRasterizationStateCreateInfo raster;
+	VkPipelineMultisampleStateCreateInfo   multisample;
+	VkPipelineDepthStencilStateCreateInfo  depthStencil;
+	VkPipelineColorBlendAttachmentState    blendAttachment;
+	VkPipelineColorBlendStateCreateInfo    blend;
+	VkDynamicState                         dynamicStates[3];
+	VkPipelineDynamicStateCreateInfo       dynamic;
+	VkGraphicsPipelineCreateInfo           info;
+	VkPipeline                             pipeline = VK_NULL_HANDLE;
+	qboolean                               camera = layout < 0;
+
+	memset( stages, 0, sizeof( stages ) );
+	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+	stages[0].module = vkr.motionShaders[camera ? 0 : 2];
+	stages[0].pName  = "main";
+	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+	stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+	stages[1].module = vkr.motionShaders[camera ? 1 : 3];
+	stages[1].pName  = "main";
+
+	/* positions only, from the ring or from the world VBO */
+	binding.binding   = 0;
+	binding.stride    = layout == HWR_LAYOUT_STREAM ? 16 : sizeof( worldVert_t );
+	binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+	attrib.location   = 0;
+	attrib.binding    = 0;
+	attrib.format     = VK_FORMAT_R32G32B32_SFLOAT;
+	attrib.offset     = 0;
+	memset( &vertexInput, 0, sizeof( vertexInput ) );
+	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	if ( !camera )
+	{
+		vertexInput.vertexBindingDescriptionCount   = 1;
+		vertexInput.pVertexBindingDescriptions      = &binding;
+		vertexInput.vertexAttributeDescriptionCount = 1;
+		vertexInput.pVertexAttributeDescriptions    = &attrib;
+	}
+
+	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
+	inputAssembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+	memset( &viewportState, 0, sizeof( viewportState ) );
+	viewportState.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+	viewportState.viewportCount = 1;
+	viewportState.scissorCount  = 1;
+
+	/* the colour pass's rasterization, so its fragments are the same */
+	memset( &raster, 0, sizeof( raster ) );
+	raster.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+	raster.polygonMode = VK_POLYGON_MODE_FILL;
+	raster.cullMode    = cull == HWR_CULL_FRONT ? VK_CULL_MODE_FRONT_BIT
+		: cull == HWR_CULL_BACK ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+	raster.frontFace       = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+	raster.depthBiasEnable = camera ? VK_FALSE : VK_TRUE;
+	raster.lineWidth       = 1.0f;
+
+	memset( &multisample, 0, sizeof( multisample ) );
+	multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+	/* what is in front: the depth the frame left, which the entity's own
+	 * surfaces are at */
+	memset( &depthStencil, 0, sizeof( depthStencil ) );
+	depthStencil.sType           = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+	depthStencil.depthTestEnable = camera ? VK_FALSE : VK_TRUE;
+	depthStencil.depthCompareOp  = VK_COMPARE_OP_LESS_OR_EQUAL;
+	depthStencil.maxDepthBounds  = 1.0f;
+
+	memset( &blendAttachment, 0, sizeof( blendAttachment ) );
+	blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+	memset( &blend, 0, sizeof( blend ) );
+	blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+	blend.attachmentCount = 1;
+	blend.pAttachments    = &blendAttachment;
+
+	dynamicStates[0] = VK_DYNAMIC_STATE_VIEWPORT;
+	dynamicStates[1] = VK_DYNAMIC_STATE_SCISSOR;
+	dynamicStates[2] = VK_DYNAMIC_STATE_DEPTH_BIAS;
+	memset( &dynamic, 0, sizeof( dynamic ) );
+	dynamic.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+	dynamic.dynamicStateCount = camera ? 2 : 3;
+	dynamic.pDynamicStates    = dynamicStates;
+
+	memset( &info, 0, sizeof( info ) );
+	info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+	info.stageCount          = 2;
+	info.pStages             = stages;
+	info.pVertexInputState   = &vertexInput;
+	info.pInputAssemblyState = &inputAssembly;
+	info.pViewportState      = &viewportState;
+	info.pRasterizationState = &raster;
+	info.pMultisampleState   = &multisample;
+	info.pDepthStencilState  = &depthStencil;
+	info.pColorBlendState    = &blend;
+	info.pDynamicState       = &dynamic;
+	info.layout              = vkr.motionLayout;
+	info.renderPass          = vkr.motionPass;
+	info.subpass             = 0;
+	if ( vkCreateGraphicsPipelines( vkr.device, vkr.pipelineCache, 1, &info, NULL, &pipeline ) != VK_SUCCESS )
+		return VK_NULL_HANDLE;
+	vkr.pipelineCacheDirty = qtrue;
+	return pipeline;
+}
+
+static void VKR_DestroyMotion( void )
+{
+	unsigned i;
+	int l, c;
+
+	for ( i = 0; i < VKR_MAX_SLOTS; i++ )
+		VKR_DestroyMotionSlot( &vkr.slots[i] );
+	if ( vkr.cameraPipeline )
+		vkDestroyPipeline( vkr.device, vkr.cameraPipeline, NULL );
+	for ( l = 0; l < 2; l++ )
+		for ( c = 0; c < 3; c++ )
+			if ( vkr.entityPipelines[l][c] )
+				vkDestroyPipeline( vkr.device, vkr.entityPipelines[l][c], NULL );
+	for ( i = 0; i < 4; i++ )
+		if ( vkr.motionShaders[i] )
+			vkDestroyShaderModule( vkr.device, vkr.motionShaders[i], NULL );
+	if ( vkr.motionSampler )
+		vkDestroySampler( vkr.device, vkr.motionSampler, NULL );
+	if ( vkr.motionPool )
+		vkDestroyDescriptorPool( vkr.device, vkr.motionPool, NULL );
+	if ( vkr.motionLayout )
+		vkDestroyPipelineLayout( vkr.device, vkr.motionLayout, NULL );
+	if ( vkr.motionSetLayout )
+		vkDestroyDescriptorSetLayout( vkr.device, vkr.motionSetLayout, NULL );
+	if ( vkr.motionPass )
+		vkDestroyRenderPass( vkr.device, vkr.motionPass, NULL );
+	vkr.cameraPipeline = VK_NULL_HANDLE;
+	memset( vkr.entityPipelines, 0, sizeof( vkr.entityPipelines ) );
+	memset( vkr.motionShaders, 0, sizeof( vkr.motionShaders ) );
+	vkr.motionSampler   = VK_NULL_HANDLE;
+	vkr.motionPool      = VK_NULL_HANDLE;
+	vkr.motionLayout    = VK_NULL_HANDLE;
+	vkr.motionSetLayout = VK_NULL_HANDLE;
+	vkr.motionPass      = VK_NULL_HANDLE;
+	vkr.motionReady     = qfalse;
+}
+
+static qboolean VKR_MakeMotion( void )
+{
+	static const uint32_t *code[4] = {
+		vkr_spirv_mv_camera_vert, vkr_spirv_mv_camera_frag, vkr_spirv_mv_entity_vert, vkr_spirv_mv_entity_frag
+	};
+	static const size_t codeSize[4] = {
+		sizeof( vkr_spirv_mv_camera_vert ), sizeof( vkr_spirv_mv_camera_frag ),
+		sizeof( vkr_spirv_mv_entity_vert ), sizeof( vkr_spirv_mv_entity_frag )
+	};
+	VkFormatProperties depthProps, motionProps;
+	VkDescriptorSetLayoutBinding binding;
+	VkDescriptorSetLayoutCreateInfo setInfo;
+	VkPushConstantRange push;
+	VkPipelineLayoutCreateInfo layout;
+	VkDescriptorPoolSize size;
+	VkDescriptorPoolCreateInfo pool;
+	VkSamplerCreateInfo sampler;
+	VkShaderModuleCreateInfo shader;
+	unsigned i;
+	int l, c;
+
+	/* the depth copied and sampled, the vectors drawn */
+	vkGetPhysicalDeviceFormatProperties( vkr.gpu, vkr.depthFormat, &depthProps );
+	vkGetPhysicalDeviceFormatProperties( vkr.gpu, VKR_MOTION_FORMAT, &motionProps );
+	if ( !( depthProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT ) ||
+		!( motionProps.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ) )
+	{
+		ri.Printf( PRINT_WARNING, "Vulkan: the device cannot sample this depth format; "
+			"no temporal upscaling\n" );
+		return qfalse;
+	}
+
+	if ( !VKR_MakeMotionPass() )
+		return qfalse;
+	memset( &binding, 0, sizeof( binding ) );
+	binding.descriptorCount = 1;
+	binding.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	binding.stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+	memset( &setInfo, 0, sizeof( setInfo ) );
+	setInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+	setInfo.bindingCount = 1;
+	setInfo.pBindings    = &binding;
+	if ( vkCreateDescriptorSetLayout( vkr.device, &setInfo, NULL, &vkr.motionSetLayout ) != VK_SUCCESS )
+		return qfalse;
+	push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+	push.offset     = 0;
+	push.size       = 128;
+	memset( &layout, 0, sizeof( layout ) );
+	layout.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+	layout.setLayoutCount         = 1;
+	layout.pSetLayouts            = &vkr.motionSetLayout;
+	layout.pushConstantRangeCount = 1;
+	layout.pPushConstantRanges    = &push;
+	if ( vkCreatePipelineLayout( vkr.device, &layout, NULL, &vkr.motionLayout ) != VK_SUCCESS )
+		return qfalse;
+	size.type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	size.descriptorCount = VKR_MAX_SLOTS;
+	memset( &pool, 0, sizeof( pool ) );
+	pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	pool.maxSets       = VKR_MAX_SLOTS;
+	pool.poolSizeCount = 1;
+	pool.pPoolSizes    = &size;
+	if ( vkCreateDescriptorPool( vkr.device, &pool, NULL, &vkr.motionPool ) != VK_SUCCESS )
+		return qfalse;
+	memset( &sampler, 0, sizeof( sampler ) );
+	sampler.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+	sampler.magFilter    = VK_FILTER_NEAREST;
+	sampler.minFilter    = VK_FILTER_NEAREST;
+	sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	if ( vkCreateSampler( vkr.device, &sampler, NULL, &vkr.motionSampler ) != VK_SUCCESS )
+		return qfalse;
+	for ( i = 0; i < 4; i++ )
+	{
+		memset( &shader, 0, sizeof( shader ) );
+		shader.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+		shader.codeSize = codeSize[i];
+		shader.pCode    = code[i];
+		if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.motionShaders[i] ) != VK_SUCCESS )
+			return qfalse;
+	}
+	/* every pipeline now, none mid-game */
+	if ( !( vkr.cameraPipeline = VKR_MakeMotionPipeline( -1, HWR_CULL_NONE ) ) )
+		return qfalse;
+	for ( l = 0; l < 2; l++ )
+		for ( c = 0; c < 3; c++ )
+			if ( !( vkr.entityPipelines[l][c] = VKR_MakeMotionPipeline( l ? HWR_LAYOUT_WORLD : HWR_LAYOUT_STREAM, c ) ) )
+				return qfalse;
+	for ( i = 0; i < VKR_MAX_SLOTS; i++ )
+		if ( vkr.slots[i].cmd && !VKR_MakeMotionSlot( &vkr.slots[i] ) )
+			return qfalse;
+	return qtrue;
+}
+
+/* Whether frames can be drawn for a frontend's upscaler: what that needs
+ * is made the first time it asks */
+static qboolean VKR_UpscalerReady( void )
+{
+	if ( vkr.motionReady )
+		return qtrue;
+	if ( vkr.motionFailed )
+		return qfalse;
+	if ( !VKR_MakeMotion() )
+	{
+		VKR_DestroyMotion();
+		vkr.motionFailed = qtrue;
+		return qfalse;
+	}
+	vkr.motionReady = qtrue;
+	return qtrue;
+}
+
+/* After the frame's render pass, which kept its depth */
+static void VKR_MotionPass( vkr_slot_t *s )
+{
+	const hwr_motion_t *m = UPS_Motion();
+	VkCommandBuffer cmd = s->cmd;
+	VkImageCopy copy;
+	VkRenderPassBeginInfo pass;
+	VkClearValue clear[2];
+	struct retro_hw_upscaler_image mvImage, depthImage;
+	int i;
+
+	if ( !m )
+		return;
+
+	/* the depth, copied for the upscaler */
+	VKR_AspectBarrier( cmd, vkr.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
+		VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+		VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
+	VKR_AspectBarrier( cmd, s->depthCopy, VK_IMAGE_ASPECT_DEPTH_BIT,
+		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		0, VK_ACCESS_TRANSFER_WRITE_BIT,
+		VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT );
+	memset( &copy, 0, sizeof( copy ) );
+	copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+	copy.srcSubresource.layerCount = 1;
+	copy.dstSubresource            = copy.srcSubresource;
+	copy.extent.width              = (uint32_t)hwr.renderWidth;
+	copy.extent.height             = (uint32_t)hwr.renderHeight;
+	copy.extent.depth              = 1;
+	vkCmdCopyImage( cmd, vkr.depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		s->depthCopy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy );
+	VKR_AspectBarrier( cmd, s->depthCopy, VK_IMAGE_ASPECT_DEPTH_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT );
+	VKR_AspectBarrier( cmd, vkr.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+		0, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT );
+
+	memset( clear, 0, sizeof( clear ) );
+	memset( &pass, 0, sizeof( pass ) );
+	pass.sType                    = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+	pass.renderPass               = vkr.motionPass;
+	pass.framebuffer              = s->motionFramebuffer;
+	pass.renderArea.extent.width  = (uint32_t)hwr.renderWidth;
+	pass.renderArea.extent.height = (uint32_t)hwr.renderHeight;
+	pass.clearValueCount          = 2;
+	pass.pClearValues             = clear;
+	vkCmdBeginRenderPass( cmd, &pass, VK_SUBPASS_CONTENTS_INLINE );
+
+	if ( m->view )
+	{
+		VkViewport v;
+		VkRect2D r;
+		float camera[20];
+
+		/* the camera's, over the view */
+		v.x        = m->viewport[0];
+		v.y        = m->viewport[1];
+		v.width    = m->viewport[2];
+		v.height   = m->viewport[3];
+		v.minDepth = 0.0f;
+		v.maxDepth = 1.0f;
+		r.offset.x      = (int32_t)( m->viewport[0] + 0.5f );
+		r.offset.y      = (int32_t)( m->viewport[1] + 0.5f );
+		r.extent.width  = (uint32_t)( m->viewport[0] + m->viewport[2] + 0.5f ) - (uint32_t)r.offset.x;
+		r.extent.height = (uint32_t)( m->viewport[1] + m->viewport[3] + 0.5f ) - (uint32_t)r.offset.y;
+		vkCmdSetViewport( cmd, 0, 1, &v );
+		vkCmdSetScissor( cmd, 0, 1, &r );
+		vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkr.cameraPipeline );
+		vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkr.motionLayout,
+			0, 1, &s->depthSet, 0, NULL );
+		memcpy( camera, m->reproject, sizeof( m->reproject ) );
+		memcpy( camera + 16, m->viewport, 4 * sizeof( float ) );
+		vkCmdPushConstants( cmd, vkr.motionLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+			0, sizeof( camera ), camera );
+		vkCmdDraw( cmd, 3, 1, 0, 0 );
+
+		/* then each entity's, where it is in front */
+		for ( i = 0; i < m->numDraws; i++ )
+		{
+			const hwr_motion_draw_t *d = &m->draws[i];
+			VkBuffer buffer = d->posSrc == HWR_SRC_WORLD ? vkr.worldVbo : s->ring.buffer;
+			VkDeviceSize offset = (VkDeviceSize)d->posOffset;
+			float matrices[32];
+
+			if ( !buffer )
+				continue;
+			v.minDepth = d->depthRange[0];
+			v.maxDepth = d->depthRange[1];
+			vkCmdSetViewport( cmd, 0, 1, &v );
+			vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				vkr.entityPipelines[d->layout == HWR_LAYOUT_STREAM ? 0 : 1][d->cull >= 0 && d->cull < 3 ? d->cull : 0] );
+			if ( d->polygonOffset )
+				vkCmdSetDepthBias( cmd, d->offsetUnits, 0.0f, d->offsetFactor );
+			else
+				vkCmdSetDepthBias( cmd, 0.0f, 0.0f, 0.0f );
+			memcpy( matrices, d->mvp, sizeof( d->mvp ) );
+			memcpy( matrices + 16, d->prevMvp, sizeof( d->prevMvp ) );
+			vkCmdPushConstants( cmd, vkr.motionLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+				0, sizeof( matrices ), matrices );
+			vkCmdBindVertexBuffers( cmd, 0, 1, &buffer, &offset );
+			vkCmdDrawIndexed( cmd, (uint32_t)d->numIndexes, 1, (uint32_t)( d->indexOffset >> 2 ), 0, 0 );
+		}
+	}
+	vkCmdEndRenderPass( cmd );
+
+	memset( &mvImage, 0, sizeof( mvImage ) );
+	mvImage.image  = VKR_Handle64( &s->motion, sizeof( s->motion ) );
+	mvImage.view   = VKR_Handle64( &s->motionView, sizeof( s->motionView ) );
+	mvImage.format = VKR_MOTION_FORMAT;
+	mvImage.state  = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	mvImage.width  = (unsigned)hwr.renderWidth;
+	mvImage.height = (unsigned)hwr.renderHeight;
+	depthImage = mvImage;
+	depthImage.image  = VKR_Handle64( &s->depthCopy, sizeof( s->depthCopy ) );
+	depthImage.view   = VKR_Handle64( &s->depthCopyView, sizeof( s->depthCopyView ) );
+	depthImage.format = (unsigned)vkr.depthFormat;
+	UPS_Submit( &mvImage, &depthImage );
+}
+
+/*
+===============================================================================
 init and shutdown
 ===============================================================================
 */
@@ -1530,6 +2275,12 @@ void VKR_SetCacheDir( const char *dir )
 
 static qboolean VKR_AllocSamplerSets( void )
 {
+	vkr.activeSamplerSets = vkr.samplerSets;
+	return VKR_AllocSamplerSetsFor( vkr.samplers, vkr.samplerSets );
+}
+
+static qboolean VKR_AllocSamplerSetsFor( const VkSampler *samplers, VkDescriptorSet *sets )
+{
 	VkDescriptorSetLayout layouts[HWR_SAMPLERS];
 	VkDescriptorSetAllocateInfo alloc;
 	VkDescriptorImageInfo desc[HWR_SAMPLERS];
@@ -1543,16 +2294,16 @@ static qboolean VKR_AllocSamplerSets( void )
 	alloc.descriptorPool     = vkr.descPool;
 	alloc.descriptorSetCount = HWR_SAMPLERS;
 	alloc.pSetLayouts        = layouts;
-	if ( vkAllocateDescriptorSets( vkr.device, &alloc, vkr.samplerSets ) != VK_SUCCESS )
+	if ( vkAllocateDescriptorSets( vkr.device, &alloc, sets ) != VK_SUCCESS )
 		return qfalse;
 	memset( writes, 0, sizeof( writes ) );
 	for ( i = 0; i < HWR_SAMPLERS; i++ )
 	{
-		desc[i].sampler     = vkr.samplers[i];
+		desc[i].sampler     = samplers[i];
 		desc[i].imageView   = VK_NULL_HANDLE;
 		desc[i].imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[i].dstSet          = vkr.samplerSets[i];
+		writes[i].dstSet          = sets[i];
 		writes[i].descriptorCount = 1;
 		writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER;
 		writes[i].pImageInfo      = &desc[i];
@@ -1562,6 +2313,11 @@ static qboolean VKR_AllocSamplerSets( void )
 }
 
 static qboolean VKR_MakeSamplers( void )
+{
+	return VKR_MakeSamplersFor( 0.0f, vkr.samplers );
+}
+
+static qboolean VKR_MakeSamplersFor( float bias, VkSampler *samplers )
 {
 	/* GL_NEAREST .. GL_LINEAR_MIPMAP_LINEAR as minifying filters, the
 	 * magnifying one from GL_TextureMode's table, then plain linear */
@@ -1592,7 +2348,8 @@ static qboolean VKR_MakeSamplers( void )
 			info.addressModeV = mode;
 			info.addressModeW = mode;
 			info.maxLod       = modes[i].mips ? VK_LOD_CLAMP_NONE : 0.25f;
-			if ( vkCreateSampler( vkr.device, &info, NULL, &vkr.samplers[clamp * HWR_FILTERS + i] ) != VK_SUCCESS )
+			info.mipLodBias   = modes[i].mips ? bias : 0.0f;
+			if ( vkCreateSampler( vkr.device, &info, NULL, &samplers[clamp * HWR_FILTERS + i] ) != VK_SUCCESS )
 				return qfalse;
 		}
 	return qtrue;
@@ -1618,7 +2375,10 @@ static VkFormat VKR_PickDepthFormat( void )
 	return VK_FORMAT_D16_UNORM;
 }
 
-static qboolean VKR_MakeRenderPass( void )
+/* The frame's render pass; keepDepth stores the depth for the motion
+ * vector pass after it. The two are compatible: one set of framebuffers and
+ * pipelines serves both. */
+static qboolean VKR_MakeRenderPass( qboolean keepDepth, VkRenderPass *out )
 {
 	VkAttachmentDescription att[2];
 	VkAttachmentReference colorRef, depthRef;
@@ -1638,7 +2398,7 @@ static qboolean VKR_MakeRenderPass( void )
 	att[1].format         = vkr.depthFormat;
 	att[1].samples        = VK_SAMPLE_COUNT_1_BIT;
 	att[1].loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
-	att[1].storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].storeOp        = keepDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[1].stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	att[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[1].initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1654,12 +2414,14 @@ static qboolean VKR_MakeRenderPass( void )
 	subpass.pColorAttachments       = &colorRef;
 	subpass.pDepthStencilAttachment = &depthRef;
 
-	/* the previous frame's depth, one depth image for every slot; and the
-	 * frontend reading the picture afterwards */
+	/* the previous frame's depth, one depth image for every slot (its
+	 * motion vector pass's tests and copy too); and the frontend reading
+	 * the picture afterwards */
 	memset( deps, 0, sizeof( deps ) );
 	deps[0].srcSubpass    = VK_SUBPASS_EXTERNAL;
 	deps[0].dstSubpass    = 0;
-	deps[0].srcStageMask  = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	deps[0].srcStageMask  = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+		VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
 	deps[0].dstStageMask  = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	deps[0].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 	deps[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
@@ -1679,7 +2441,7 @@ static qboolean VKR_MakeRenderPass( void )
 	info.pSubpasses      = &subpass;
 	info.dependencyCount = 2;
 	info.pDependencies   = deps;
-	return vkCreateRenderPass( vkr.device, &info, NULL, &vkr.renderPass ) == VK_SUCCESS;
+	return vkCreateRenderPass( vkr.device, &info, NULL, out ) == VK_SUCCESS;
 }
 
 static qboolean VKR_MakeDepth( void )
@@ -1699,7 +2461,8 @@ static qboolean VKR_MakeDepth( void )
 	image.arrayLayers   = 1;
 	image.samples       = VK_SAMPLE_COUNT_1_BIT;
 	image.tiling        = VK_IMAGE_TILING_OPTIMAL;
-	image.usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	/* copied out for a frontend's temporal upscaler */
+	image.usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 	image.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
 	image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	if ( vkCreateImage( vkr.device, &image, NULL, &vkr.depth ) != VK_SUCCESS )
@@ -1763,11 +2526,12 @@ static qboolean VKR_MakeLayouts( void )
 	sizes[0].type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 	sizes[0].descriptorCount = HWR_MAX_IMAGES + VKR_MAX_DEFERRED;
 	sizes[1].type            = VK_DESCRIPTOR_TYPE_SAMPLER;
-	sizes[1].descriptorCount = HWR_SAMPLERS;
+	/* the plain samplers, a biased set and the one it replaced */
+	sizes[1].descriptorCount = HWR_SAMPLERS * 3;
 	memset( &pool, 0, sizeof( pool ) );
 	pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 	pool.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-	pool.maxSets       = HWR_MAX_IMAGES + VKR_MAX_DEFERRED + HWR_SAMPLERS;
+	pool.maxSets       = HWR_MAX_IMAGES + VKR_MAX_DEFERRED + HWR_SAMPLERS * 3;
 	pool.poolSizeCount = 2;
 	pool.pPoolSizes    = sizes;
 	if ( vkCreateDescriptorPool( vkr.device, &pool, NULL, &vkr.descPool ) != VK_SUCCESS )
@@ -1832,6 +2596,7 @@ static void VKR_Destroy( void )
 		return;
 	vkDeviceWaitIdle( vkr.device );
 	VKR_DestroySlots();
+	VKR_DestroyMotion();
 	VKR_FreeImages();
 	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
 	for ( i = 0; i < VKR_PIPELINE_TABLE; i++ )
@@ -1850,8 +2615,14 @@ static void VKR_Destroy( void )
 		vkUnmapMemory( vkr.device, vkr.stagingMemory );
 	VKR_DestroyBuffer( &vkr.staging, &vkr.stagingMemory );
 	for ( i = 0; i < HWR_SAMPLERS; i++ )
+	{
 		if ( vkr.samplers[i] )
 			vkDestroySampler( vkr.device, vkr.samplers[i], NULL );
+		if ( vkr.biasSamplers[i] )
+			vkDestroySampler( vkr.device, vkr.biasSamplers[i], NULL );
+		if ( vkr.oldBiasSamplers[i] )
+			vkDestroySampler( vkr.device, vkr.oldBiasSamplers[i], NULL );
+	}
 	if ( vkr.descPool )
 		vkDestroyDescriptorPool( vkr.device, vkr.descPool, NULL );
 	if ( vkr.pipelineLayout )
@@ -1866,6 +2637,8 @@ static void VKR_Destroy( void )
 		vkDestroyShaderModule( vkr.device, vkr.fragShader, NULL );
 	if ( vkr.renderPass )
 		vkDestroyRenderPass( vkr.device, vkr.renderPass, NULL );
+	if ( vkr.renderPassKeep )
+		vkDestroyRenderPass( vkr.device, vkr.renderPassKeep, NULL );
 	if ( vkr.depthView )
 		vkDestroyImageView( vkr.device, vkr.depthView, NULL );
 	if ( vkr.depth )
@@ -1914,7 +2687,10 @@ static const hwr_backend_t vkr_backend = {
 	VKR_Precreate,
 	VKR_SavePipelineCache,
 	VKR_Shutdown,
-	NULL
+	NULL,
+	VKR_UpscalerReady,
+	vkr_clipCorrection,
+	1.0f
 };
 
 const hwr_backend_t *VKR_Init( int width, int height )
@@ -1944,9 +2720,12 @@ const hwr_backend_t *VKR_Init( int width, int height )
 	vkGetPhysicalDeviceMemoryProperties( vkr.gpu, &vkr.memProps );
 	vkGetPhysicalDeviceProperties( vkr.gpu, &props );
 	vkr.nonCoherentAtom = props.limits.nonCoherentAtomSize;
+	vkr.maxLodBias      = props.limits.maxSamplerLodBias;
 	vkr.depthFormat     = VKR_PickDepthFormat();
 
-	if ( !VKR_MakeRenderPass() || !VKR_MakeDepth() || !VKR_MakeLayouts() ||
+	if ( !VKR_MakeRenderPass( qfalse, &vkr.renderPass ) ||
+		!VKR_MakeRenderPass( qtrue, &vkr.renderPassKeep ) ||
+		!VKR_MakeDepth() || !VKR_MakeLayouts() ||
 		!VKR_MakeSamplers() || !VKR_AllocSamplerSets() || !VKR_MakeUploads() )
 	{
 		ri.Printf( PRINT_WARNING, "Vulkan: creating the renderer's objects failed\n" );

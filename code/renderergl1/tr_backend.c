@@ -598,6 +598,13 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	// clear the z buffer, set the modelview, etc
 	RB_BeginDrawingView ();
 
+#ifdef HAVE_HWR
+	// a frontend's temporal upscaler: the main view's entity draws are kept
+	if ( hwr_active ) {
+		UPS_BeginView();
+	}
+#endif
+
 	// draw everything
 	oldEntityNum = -1;
 	backEnd.currentEntity = &tr.worldEntity;
@@ -743,6 +750,12 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if ( depthRange ) {
 		RB_SetDepthRange (0, 1);
 	}
+
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		UPS_EndView();
+	}
+#endif
 
 	if (r_drawSun->integer) {
 		RB_DrawSun(0.1, tr.sunShader);

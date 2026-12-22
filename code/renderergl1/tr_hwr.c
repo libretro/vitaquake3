@@ -92,6 +92,9 @@ void HWR_ComputeMvp( const float *correction, float *mvp )
 		}
 	}
 
+	/* a frontend's temporal upscaler: this frame's jitter */
+	UPS_ApplyJitter( proj );
+
 	if ( correction )
 	{
 		HWR_MatMul( correction, proj, apiProj );
@@ -104,6 +107,7 @@ void HWR_ComputeMvp( const float *correction, float *mvp )
 void HWR_TopDownRect( const int *gl, int *px, int *py, int *pw, int *ph )
 {
 	int x = gl[0], y = hwr.height - ( gl[1] + gl[3] ), w = gl[2], h = gl[3];
+	int x0, y0, x1, y1;
 
 	/* the GL rectangle, flipped, within the frame */
 	if ( x < 0 ) { w += x; x = 0; }
@@ -112,10 +116,39 @@ void HWR_TopDownRect( const int *gl, int *px, int *py, int *pw, int *ph )
 	if ( y + h > hwr.height ) h = hwr.height - y;
 	if ( w < 0 ) w = 0;
 	if ( h < 0 ) h = 0;
-	*px = x;
-	*py = y;
-	*pw = w;
-	*ph = h;
+	if ( hwr.renderWidth == hwr.width && hwr.renderHeight == hwr.height )
+	{
+		*px = x;
+		*py = y;
+		*pw = w;
+		*ph = h;
+		return;
+	}
+	/* in render pixels: edges that meet in the game's meet in these */
+	x0 = (int)( x * hwr.renderScale[0] + 0.5f );
+	x1 = (int)( ( x + w ) * hwr.renderScale[0] + 0.5f );
+	y0 = (int)( y * hwr.renderScale[1] + 0.5f );
+	y1 = (int)( ( y + h ) * hwr.renderScale[1] + 0.5f );
+	*px = x0;
+	*py = y0;
+	*pw = x1 - x0;
+	*ph = y1 - y0;
+}
+
+void HWR_TopDownViewport( float *v )
+{
+	v[0] = (float)hwr.viewport[0] * hwr.renderScale[0];
+	v[1] = (float)( hwr.height - ( hwr.viewport[1] + hwr.viewport[3] ) ) * hwr.renderScale[1];
+	v[2] = (float)hwr.viewport[2] * hwr.renderScale[0];
+	v[3] = (float)hwr.viewport[3] * hwr.renderScale[1];
+}
+
+void HWR_FrameSize( int *width, int *height )
+{
+	if ( !hwr_active || hwr.renderWidth <= 0 || hwr.renderHeight <= 0 )
+		return;
+	*width  = hwr.renderWidth;
+	*height = hwr.renderHeight;
 }
 
 /*
@@ -129,6 +162,9 @@ void HWR_ResetState( int width, int height )
 	memset( &hwr, 0, sizeof( hwr ) );
 	hwr.width  = width;
 	hwr.height = height;
+	hwr.renderWidth    = width;
+	hwr.renderHeight   = height;
+	hwr.renderScale[0] = hwr.renderScale[1] = 1.0f;
 	hwr.tcScale[0] = hwr.tcScale[1] = 1.0f;
 	hwr.depthRange[1] = 1.0f;
 	hwr.viewport[2] = hwr.scissor[2] = width;
@@ -464,6 +500,7 @@ static qboolean HWR_Ready( void )
 		return qfalse;
 	if ( !hwr.frameOpen )
 	{
+		UPS_BeginFrame();
 		hwr_backend->BeginFrame();
 		if ( !hwr.frameOpen )
 			return qfalse;
@@ -852,6 +889,8 @@ static void HWR_DrawIndexed( const glIndex_t *indexes, int numIndexes, qboolean 
 	}
 	hwr_backend->Draw( offset, numIndexes, lines );
 	hwr.drawn = qtrue;
+	if ( !lines )
+		UPS_RecordDraw( offset, numIndexes );
 }
 
 void HWR_DrawElements( int numIndexes, const glIndex_t *indexes )
