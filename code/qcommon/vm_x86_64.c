@@ -536,6 +536,103 @@ static void VM_JitLoad( vmjitState_t *st, int mask, const char *load, int loadle
 	VM_JitPushed( st );
 }
 
+/* the value c above the top, as a CONST that an instruction then popped
+ * leaves it */
+static void VM_JitLeaveAbove( vmjitState_t *st, int c ) {
+	VMJIT_EMIT( st, "\x41\xc7\x44\x9e\x04" );	/* mov [r14+rbx*4+4], c */
+	VM_JitInt( st, c );
+}
+
+/* An instruction and the next as one, where nothing jumps to the next.
+ * Returns how many instructions it did: 2, or 0 for none. Each leaves the
+ * operand stack, above its top too, as the two would. */
+static int VM_JitPair( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, const byte *target, int i ) {
+	const vmjitIns_t *in = &ins[i], *next = &ins[i + 1];
+	int mask = vm->dataMask;
+	int c = in->operand;
+
+	if ( i + 1 >= st->count || target[i + 1] )
+		return 0;
+
+	if ( in->op == OP_LOCAL && ( next->op == OP_LOAD4 || next->op == OP_LOAD2 || next->op == OP_LOAD1 ) ) {
+		/* a local's value: the address is overwritten by it */
+		VM_JitPushing( st );
+		VMJIT_EMIT( st, "\x41\x8d\x85" );		/* lea eax, [r13+n] */
+		VM_JitInt( st, c );
+		VM_JitMaskEax( st, mask );
+		if ( next->op == OP_LOAD4 )
+			VMJIT_EMIT( st, "\x41\x8b\x04\x04" );	/* mov eax, [r12+rax] */
+		else if ( next->op == OP_LOAD2 )
+			VMJIT_EMIT( st, "\x41\x0f\xb7\x04\x04" );	/* movzx eax, word [r12+rax] */
+		else
+			VMJIT_EMIT( st, "\x41\x0f\xb6\x04\x04" );	/* movzx eax, byte [r12+rax] */
+		VM_JitPushed( st );
+		return 2;
+	}
+
+	if ( in->op != OP_CONST )
+		return 0;
+
+	if ( next->op == OP_LOAD4 || next->op == OP_LOAD2 || next->op == OP_LOAD1 ) {
+		/* a global's value, at an address known now */
+		VM_JitPushing( st );
+		if ( next->op == OP_LOAD4 )
+			VMJIT_EMIT( st, "\x41\x8b\x84\x24" );	/* mov eax, [r12+disp32] */
+		else if ( next->op == OP_LOAD2 )
+			VMJIT_EMIT( st, "\x41\x0f\xb7\x84\x24" );	/* movzx eax, word [r12+disp32] */
+		else
+			VMJIT_EMIT( st, "\x41\x0f\xb6\x84\x24" );	/* movzx eax, byte [r12+disp32] */
+		VM_JitInt( st, c & mask );
+		VM_JitPushed( st );
+		return 2;
+	}
+
+	/* TOP op c: what is under TOP stays as it was */
+	switch ( next->op ) {
+	case OP_ADD: case OP_SUB: case OP_BAND: case OP_BOR: case OP_BXOR:
+	case OP_MULI: case OP_MULU:
+		VM_JitTop( st );
+		switch ( next->op ) {
+		case OP_ADD:  VMJIT_EMIT( st, "\x05" ); break;		/* add eax, c */
+		case OP_SUB:  VMJIT_EMIT( st, "\x2d" ); break;		/* sub eax, c */
+		case OP_BAND: VMJIT_EMIT( st, "\x25" ); break;		/* and eax, c */
+		case OP_BOR:  VMJIT_EMIT( st, "\x0d" ); break;		/* or eax, c */
+		case OP_BXOR: VMJIT_EMIT( st, "\x35" ); break;		/* xor eax, c */
+		default:      VMJIT_EMIT( st, "\x69\xc0" ); break;	/* imul eax, eax, c */
+		}
+		VM_JitInt( st, c );
+		VM_JitLeaveAbove( st, c );
+		VM_JitPushed( st );
+		return 2;
+	case OP_LSH: case OP_RSHI: case OP_RSHU:
+		VM_JitTop( st );
+		VMJIT_EMIT( st, "\xc1" );
+		VM_JitByte( st, next->op == OP_LSH ? 0xe0 : next->op == OP_RSHI ? 0xf8 : 0xe8 );	/* shl/sar/shr eax, c */
+		VM_JitByte( st, c & 31 );
+		VM_JitLeaveAbove( st, c );
+		VM_JitPushed( st );
+		return 2;
+	case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+	case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU: {
+		static const char jcc[10][2] = {
+			{ 0x0f, (char)0x84 }, { 0x0f, (char)0x85 }, { 0x0f, (char)0x8c }, { 0x0f, (char)0x8e },
+			{ 0x0f, (char)0x8f }, { 0x0f, (char)0x8d }, { 0x0f, (char)0x82 }, { 0x0f, (char)0x86 },
+			{ 0x0f, (char)0x87 }, { 0x0f, (char)0x83 } };
+
+		VM_JitTop( st );
+		VM_JitLeaveAbove( st, c );
+		VM_JitDec( st );
+		VM_JitForget( st );
+		VMJIT_EMIT( st, "\x3d" );			/* cmp eax, c */
+		VM_JitInt( st, c );
+		VM_JitBranch( st, jcc[next->op - OP_EQ], next->operand );
+		return 2;
+	}
+	default:
+		return 0;
+	}
+}
+
 /* the operand stack and the register cache, by what an instruction does */
 static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, int i ) {
 	const vmjitIns_t *in = &ins[i];
@@ -981,10 +1078,21 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 
 	VM_JitPrologue( &st, vm );
 	for ( i = 0; i < count; i++ ) {
+		int done;
+
 		st.insOfs[i] = st.len;
 		if ( target[i] )
 			VM_JitForget( &st );
-		VM_JitInstruction( &st, vm, ins, i );
+		done = VM_JitPair( &st, vm, ins, target, i );
+		if ( !done ) {
+			VM_JitInstruction( &st, vm, ins, i );
+			continue;
+		}
+		/* nothing jumps into a pair; a computed jump there is an error */
+		while ( --done ) {
+			i++;
+			st.insOfs[i] = -1;
+		}
 	}
 	/* a branch to the end, or a fall off it */
 	st.insOfs[count] = st.len;
@@ -996,7 +1104,8 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	for ( i = 0; i < st.numPatches; i++ ) {
 		const vmjitPatch_t *p = &st.patches[i];
 		int to = p->target == VMJIT_TO_ERROR ? st.errorOfs
-			: p->target == VMJIT_TO_EXIT ? st.exitOfs : st.insOfs[p->target];
+			: p->target == VMJIT_TO_EXIT ? st.exitOfs
+			: st.insOfs[p->target] < 0 ? st.errorOfs : st.insOfs[p->target];
 		int rel = to - ( p->pos + 4 );
 
 		st.buf[p->pos] = (byte)( rel & 0xff );
@@ -1021,7 +1130,8 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	((vmjitHeader_t *)mem)->size = total;
 
 	for ( i = 0; i < count; i++ )
-		vm->instructionPointers[i] = (intptr_t)( mem + codeOfs + st.insOfs[i] );
+		vm->instructionPointers[i] = (intptr_t)( mem + codeOfs
+			+ ( st.insOfs[i] < 0 ? st.errorOfs : st.insOfs[i] ) );
 
 #if VMJIT_WIN64
 	{
