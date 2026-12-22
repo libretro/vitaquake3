@@ -955,6 +955,76 @@ void S_ByteSwapRawSamples( int samples, int width, int s_channels, const byte *d
 
 /*
 ============
+S_RawResample
+
+Music and cinematics rarely come at the output's rate. Between two samples of
+theirs the output follows the cubic through the four around it. Where one call
+ends the next goes on, so that a track neither clicks from block to block nor
+drifts off its speed.
+============
+*/
+typedef struct {
+	int		rate, channels;
+	int		phase;			// between around[1] and around[2], in 1/dma.speed
+	float	around[4][2];
+} rawResample_t;
+
+static rawResample_t	s_rawResample[MAX_RAW_STREAMS];
+
+static void S_RawResample( int stream, int samples, int rate, int width, int channels,
+	const byte *data, int volumeLeft, int volumeRight )
+{
+	rawResample_t			*rs = &s_rawResample[stream];
+	portable_samplepair_t	*rawsamples = s_rawsamples[stream];
+	const int				volume[2] = { volumeLeft, volumeRight };
+	const float				step = 1.0f / dma.speed;
+	int						next = 0;
+
+	if ( rs->rate != rate || rs->channels != channels ) {
+		Com_Memset( rs, 0, sizeof( *rs ) );
+		rs->rate = rate;
+		rs->channels = channels;
+	}
+
+	for ( ;; ) {
+		int		out[2];
+		int		c, dst;
+		float	t;
+
+		while ( rs->phase >= dma.speed ) {
+			if ( next == samples )
+				return;
+			for ( c = 0 ; c < 2 ; c++ ) {
+				const int at = next * channels + ( channels == 2 ? c : 0 );
+
+				rs->around[0][c] = rs->around[1][c];
+				rs->around[1][c] = rs->around[2][c];
+				rs->around[2][c] = rs->around[3][c];
+				rs->around[3][c] = width == 2 ? ((const short *)data)[at]
+					: ( data[at] - 128 ) * 256;
+			}
+			next++;
+			rs->phase -= dma.speed;
+		}
+
+		t = rs->phase * step;
+		for ( c = 0 ; c < 2 ; c++ ) {
+			const float a = rs->around[0][c], b = rs->around[1][c];
+			const float d = rs->around[2][c], e = rs->around[3][c];
+
+			out[c] = (int)( ( b + 0.5f * t * ( d - a + t * ( 2.0f * a - 5.0f * b + 4.0f * d - e
+				+ t * ( 3.0f * ( b - d ) + e - a ) ) ) ) * volume[c] );
+		}
+		dst = s_rawend[stream] & ( MAX_RAW_SAMPLES - 1 );
+		s_rawend[stream]++;
+		rawsamples[dst].left = out[0];
+		rawsamples[dst].right = out[1];
+		rs->phase += rate;
+	}
+}
+
+/*
+============
 S_Base_RawSamples
 
 Music streaming
@@ -963,8 +1033,7 @@ Music streaming
 void S_Base_RawSamples( int stream, int samples, int rate, int width, int s_channels, const byte *data, float volume, int entityNum)
 {
 	int		i;
-	int		src, dst;
-	float	scale;
+	int		dst;
 	int		intVolumeLeft, intVolumeRight;
 	portable_samplepair_t *rawsamples;
 
@@ -999,79 +1068,20 @@ void S_Base_RawSamples( int stream, int samples, int rate, int width, int s_chan
 		s_rawend[stream] = s_soundtime;
 	}
 
-	scale = (float)rate / dma.speed;
-
-//Com_Printf ("%i < %i < %i\n", s_soundtime, s_paintedtime, s_rawend[stream]);
-	if (s_channels == 2 && width == 2)
-	{
-		if (scale == 1.0)
-		{	// optimized case
-			for (i=0 ; i<samples ; i++)
-			{
-				dst = s_rawend[stream]&(MAX_RAW_SAMPLES-1);
-				s_rawend[stream]++;
-				rawsamples[dst].left = ((short *)data)[i*2] * intVolumeLeft;
-				rawsamples[dst].right = ((short *)data)[i*2+1] * intVolumeRight;
-			}
-		}
-		else
+	if (rate == dma.speed && s_channels == 2 && width == 2)
+	{	// optimized case
+		for (i=0 ; i<samples ; i++)
 		{
-			for (i=0 ; ; i++)
-			{
-				src = i*scale;
-				if (src >= samples)
-					break;
-				dst = s_rawend[stream]&(MAX_RAW_SAMPLES-1);
-				s_rawend[stream]++;
-				rawsamples[dst].left = ((short *)data)[src*2] * intVolumeLeft;
-				rawsamples[dst].right = ((short *)data)[src*2+1] * intVolumeRight;
-			}
-		}
-	}
-	else if (s_channels == 1 && width == 2)
-	{
-		for (i=0 ; ; i++)
-		{
-			src = i*scale;
-			if (src >= samples)
-				break;
 			dst = s_rawend[stream]&(MAX_RAW_SAMPLES-1);
 			s_rawend[stream]++;
-			rawsamples[dst].left = ((short *)data)[src] * intVolumeLeft;
-			rawsamples[dst].right = ((short *)data)[src] * intVolumeRight;
+			rawsamples[dst].left = ((short *)data)[i*2] * intVolumeLeft;
+			rawsamples[dst].right = ((short *)data)[i*2+1] * intVolumeRight;
 		}
 	}
-	else if (s_channels == 2 && width == 1)
+	else if (rate > 0)
 	{
-		intVolumeLeft *= 256;
-		intVolumeRight *= 256;
-
-		for (i=0 ; ; i++)
-		{
-			src = i*scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend[stream]&(MAX_RAW_SAMPLES-1);
-			s_rawend[stream]++;
-			rawsamples[dst].left = ((char *)data)[src*2] * intVolumeLeft;
-			rawsamples[dst].right = ((char *)data)[src*2+1] * intVolumeRight;
-		}
-	}
-	else if (s_channels == 1 && width == 1)
-	{
-		intVolumeLeft *= 256;
-		intVolumeRight *= 256;
-
-		for (i=0 ; ; i++)
-		{
-			src = i*scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend[stream]&(MAX_RAW_SAMPLES-1);
-			s_rawend[stream]++;
-			rawsamples[dst].left = (((byte *)data)[src]-128) * intVolumeLeft;
-			rawsamples[dst].right = (((byte *)data)[src]-128) * intVolumeRight;
-		}
+		S_RawResample( stream, samples, rate, width, s_channels, data,
+			intVolumeLeft, intVolumeRight );
 	}
 
 	if ( s_rawend[stream] > s_soundtime + MAX_RAW_SAMPLES ) {
@@ -1358,7 +1368,8 @@ void S_UpdateBackgroundTrack( void ) {
 		bufferSamples = MAX_RAW_SAMPLES - (s_rawend[0] - s_soundtime);
 
 		// decide how much data needs to be read from the file
-		fileSamples = bufferSamples * s_backgroundStream->info.rate / dma.speed;
+		// (one less: the resampler may have one left over from the last)
+		fileSamples = ( bufferSamples - 1 ) * s_backgroundStream->info.rate / dma.speed;
 
 		if (!fileSamples)
 			return;
