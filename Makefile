@@ -263,11 +263,18 @@ else
 	$(CC) $(fpic) $(SHARED) -o $@ $(OBJECTS) $(LDFLAGS)
 endif
 
+# Each object also writes the headers it includes to a .d file, read back
+# below, so that changing a header rebuilds every file that uses it: a
+# struct a header changes must have the same layout in all of them.
+DEPFLAGS ?= -MMD -MP
+
 %.o: %.c
-	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<
+	$(CC) $(CFLAGS) $(fpic) $(DEPFLAGS) -c -o $@ $<
+
+-include $(OBJECTS:.o=.d)
 
 clean:
-	rm -f $(OBJECTS) $(TARGET) $(TARGET_NRO)
+	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) $(TARGET_NRO)
 
 .PHONY: clean
 
