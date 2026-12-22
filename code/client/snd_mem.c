@@ -32,7 +32,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "snd_local.h"
 #include "snd_codec.h"
 
-#define DEF_COMSOUNDMEGS "8"
 
 /*
 ===============================================================================
@@ -43,6 +42,7 @@ memory management
 */
 
 static	sndBuffer	*buffer = NULL;
+static	int			bufferChunks = 0;
 static	sndBuffer	*freelist = NULL;
 static	int inUse = 0;
 static	int totalInUse = 0;
@@ -84,13 +84,27 @@ void SND_setup(void)
 	sndBuffer *p, *q;
 	/* Sound buffer pool, byte-derived so the size is honest regardless of
 	 * sizeof(sndBuffer) (which grew when SND_CHUNK_SIZE was raised to 1024).
-	 * 8 MB matches stock Quake 3's default soundMegs; it is a soft LRU cache
-	 * (SND_malloc evicts via S_FreeOldestSound when full), so this only bounds
-	 * how much sound stays resident, and it is far larger than any single
-	 * baseq3 sound, so a load never deadlocks the eviction loop. */
-	const int soundMegs = 8;
-	int scs = (soundMegs * 1024 * 1024) / sizeof(sndBuffer);
-	if (buffer == NULL) buffer = malloc(scs*sizeof(sndBuffer) );
+	 * Sounds are kept resampled to the output rate. Stock Quake 3 kept 8 MB
+	 * of them at 22 kHz; at 44.1 or 48 kHz that holds less than half of what
+	 * a map and a few players register, and what it pushed out was read,
+	 * inflated and resampled again the first time it played, in that frame.
+	 * 16 MB per 22.05 kHz holds them (a five-player bot match on an
+	 * OpenArena map uses about 18 MB at 48 kHz), made here at registration,
+	 * never during play. It stays a soft LRU cache: SND_malloc evicts via
+	 * S_FreeOldestSound when full, and it is far larger than any single
+	 * sound, so a load never deadlocks the eviction loop. The sounds are all
+	 * forgotten when this runs (S_Base_BeginRegistration), so it may be made
+	 * again at another size. */
+	int rate = dma.speed > 0 ? dma.speed : 22050;
+	int scs = (int)(((double)rate / 22050.0 * 16.0 * 1024.0 * 1024.0) / sizeof(sndBuffer));
+	if (buffer != NULL && bufferChunks != scs) {
+		free(buffer);
+		buffer = NULL;
+	}
+	if (buffer == NULL) {
+		buffer = malloc(scs*sizeof(sndBuffer) );
+		bufferChunks = scs;
+	}
 	// allocate the stack based hunk allocator
 	if (sfxScratchBuffer == NULL) sfxScratchBuffer = malloc(SND_CHUNK_SIZE * sizeof(short) * 4);	//Hunk_Alloc(SND_CHUNK_SIZE * sizeof(short) * 4);
 	sfxScratchPointer = NULL;
