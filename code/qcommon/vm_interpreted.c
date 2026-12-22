@@ -188,6 +188,14 @@ enum
 	VMINT_OP_CONST_STORE1,		/* CONST c, STORE1 */
 	VMINT_OP_LOAD1_SEX8,		/* LOAD1, SEX8 */
 	VMINT_OP_CONST_CALL,		/* CONST a, CALL */
+	VMINT_OP_LOCAL_CONST_EQ,	/* LOCAL n, LOAD4, CONST c, EQ target; and so on */
+	VMINT_OP_LOCAL_CONST_NE,
+	VMINT_OP_LOCAL_CONST_LTI,
+	VMINT_OP_LOCAL_CONST_LEI,
+	VMINT_OP_LOCAL_CONST_GTI,
+	VMINT_OP_LOCAL_CONST_GEI,
+	VMINT_OP_LOCAL_CONST_STORE1,	/* LOCAL n, LOAD4, CONST c, STORE1 */
+	VMINT_OP_LOCAL_LOCAL_ADD,	/* LOCAL a, LOAD4, LOCAL b, LOAD4, ADD */
 	VMINT_OP_COUNT
 };
 
@@ -216,6 +224,12 @@ static void VM_FuseInstructions( vm_t *vm, int count )
 			code[at[i]] = next4 == OP_ADD ? VMINT_OP_LOCAL_SET_ADD : VMINT_OP_LOCAL_SET_SUB;
 		else if ( op == OP_LOAD1 && next == OP_SEX8 )
 			code[at[i]] = VMINT_OP_LOAD1_SEX8;
+		else if ( op == OP_LOCAL && next == OP_LOAD4 && next2 == OP_CONST && next3 >= OP_EQ && next3 <= OP_GEI )
+			code[at[i]] = VMINT_OP_LOCAL_CONST_EQ + ( next3 - OP_EQ );
+		else if ( op == OP_LOCAL && next == OP_LOAD4 && next2 == OP_CONST && next3 == OP_STORE1 )
+			code[at[i]] = VMINT_OP_LOCAL_CONST_STORE1;
+		else if ( op == OP_LOCAL && next == OP_LOAD4 && next2 == OP_LOCAL && next3 == OP_LOAD4 && next4 == OP_ADD )
+			code[at[i]] = VMINT_OP_LOCAL_LOCAL_ADD;
 		else if ( op == OP_LOCAL && next == OP_LOAD4 )
 			code[at[i]] = next2 == OP_ARG ? VMINT_OP_LOCAL_LOAD4_ARG : VMINT_OP_LOCAL_LOAD4;
 		else if ( op == OP_LOCAL && next == OP_LOCAL && next2 == OP_LOAD4 && next3 == OP_STORE4 )
@@ -562,7 +576,15 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 			[VMINT_OP_LOCAL_SET_SUB]     = &&vmint_VMINT_OP_LOCAL_SET_SUB,
 			[VMINT_OP_CONST_STORE1]      = &&vmint_VMINT_OP_CONST_STORE1,
 			[VMINT_OP_LOAD1_SEX8]        = &&vmint_VMINT_OP_LOAD1_SEX8,
-			[VMINT_OP_CONST_CALL]        = &&vmint_VMINT_OP_CONST_CALL
+			[VMINT_OP_CONST_CALL]        = &&vmint_VMINT_OP_CONST_CALL,
+			[VMINT_OP_LOCAL_CONST_EQ]    = &&vmint_VMINT_OP_LOCAL_CONST_EQ,
+			[VMINT_OP_LOCAL_CONST_NE]    = &&vmint_VMINT_OP_LOCAL_CONST_NE,
+			[VMINT_OP_LOCAL_CONST_LTI]   = &&vmint_VMINT_OP_LOCAL_CONST_LTI,
+			[VMINT_OP_LOCAL_CONST_LEI]   = &&vmint_VMINT_OP_LOCAL_CONST_LEI,
+			[VMINT_OP_LOCAL_CONST_GTI]   = &&vmint_VMINT_OP_LOCAL_CONST_GTI,
+			[VMINT_OP_LOCAL_CONST_GEI]   = &&vmint_VMINT_OP_LOCAL_CONST_GEI,
+			[VMINT_OP_LOCAL_CONST_STORE1] = &&vmint_VMINT_OP_LOCAL_CONST_STORE1,
+			[VMINT_OP_LOCAL_LOCAL_ADD]   = &&vmint_VMINT_OP_LOCAL_LOCAL_ADD
 		};
 #endif
 
@@ -1083,6 +1105,51 @@ vmint_call:
 		VMINT_CASE(VMINT_OP_LOCAL_SET_SUB):
 			VMINT_LOCAL_SET( (unsigned) v2 - (unsigned) v1 );
 #undef VMINT_LOCAL_SET
+		/* the local's value and c are left above the top, which is where
+		 * it was */
+#define VMINT_LOCAL_CONST_BRANCH( test ) \
+			v2 = *(int *) &image[ ( r2 + programStack ) & dataMask ]; \
+			v1 = codeImage[ programCounter + 3 ]; \
+			opStack[(uint8_t) (opStackOfs + 1)] = v2; \
+			opStack[(uint8_t) (opStackOfs + 2)] = v1; \
+			if ( test ) \
+				programCounter = codeImage[ programCounter + 5 ]; \
+			else \
+				programCounter += 6; \
+			VMINT_NEXT2
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_EQ):
+			VMINT_LOCAL_CONST_BRANCH( v2 == v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_NE):
+			VMINT_LOCAL_CONST_BRANCH( v2 != v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_LTI):
+			VMINT_LOCAL_CONST_BRANCH( v2 < v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_LEI):
+			VMINT_LOCAL_CONST_BRANCH( v2 <= v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_GTI):
+			VMINT_LOCAL_CONST_BRANCH( v2 > v1 );
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_GEI):
+			VMINT_LOCAL_CONST_BRANCH( v2 >= v1 );
+#undef VMINT_LOCAL_CONST_BRANCH
+		VMINT_CASE(VMINT_OP_LOCAL_CONST_STORE1):
+			/* the byte at the address the local holds; the address and c
+			 * are left above the top, which is where it was */
+			v2 = *(int *) &image[ ( r2 + programStack ) & dataMask ];
+			v1 = codeImage[ programCounter + 3 ];
+			opStack[(uint8_t) (opStackOfs + 1)] = v2;
+			opStack[(uint8_t) (opStackOfs + 2)] = v1;
+			image[ v2 & dataMask ] = v1;
+			programCounter += 5;
+			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_LOCAL_LOCAL_ADD):
+			/* pushes a + b; b's value is left above the top */
+			v1 = *(int *) &image[ ( codeImage[ programCounter + 3 ] + programStack ) & dataMask ];
+			v2 = *(int *) &image[ ( r2 + programStack ) & dataMask ];
+			opStackOfs++;
+			opStack[(uint8_t) (opStackOfs + 1)] = v1;
+			r1 = r0;
+			r0 = opStack[opStackOfs] = (int)((unsigned) v2 + (unsigned) v1);
+			programCounter += 6;
+			VMINT_NEXT2;
 		VMINT_CASE(VMINT_OP_CONST_STORE1):
 			/* the address under it is popped; c is left above the top */
 			opStack[(uint8_t) (opStackOfs + 1)] = r2;
