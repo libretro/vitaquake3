@@ -239,7 +239,7 @@ ifneq (,$(filter libnx libounce,$(platform)))
   COMPILE_ARCH=aarch64
 endif
 
-CFLAGS   += -Wall -D__LIBRETRO__ $(fpic) -DARCH_STRING=\"$(COMPILE_ARCH)\" -DNO_VM_COMPILED -DBOTLIB -DPRODUCT_VERSION=\"1.36_GIT_ba68b99c-2018-01-23\"
+CFLAGS   += -Wall -fno-math-errno -D__LIBRETRO__ $(fpic) -DARCH_STRING=\"$(COMPILE_ARCH)\" -DNO_VM_COMPILED -DBOTLIB -DPRODUCT_VERSION=\"1.36_GIT_ba68b99c-2018-01-23\"
 CXXFLAGS += -Wall -D__LIBRETRO__ $(fpic) -fpermissive -fno-rtti -fno-exceptions -std=gnu++11
 
 ifneq (,$(filter unix webos,$(platform)))
