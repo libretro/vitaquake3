@@ -872,9 +872,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	}
 
 	RB_SetGL2D();
-	
-	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	
+
 	float texcoords[] = {
 		0.5f / cols,  0.5f / rows,
 		( cols - 0.5f ) / cols ,  0.5f / rows,
@@ -900,6 +898,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		return;
 	}
 #endif
+	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
 	qglColor4f( tr.identityLight, tr.identityLight, tr.identityLight, 1 );
 	
 	qglVertexPointer(3, GL_FLOAT, 0, vertices);
