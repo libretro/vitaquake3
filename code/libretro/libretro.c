@@ -1205,7 +1205,7 @@ Sys_Init
 void Sys_Init(void) {
     Cmd_AddCommand("in_restart", Sys_In_Restart_f);
     Cvar_Set("arch", OS_STRING " " ARCH_STRING);
-    Cvar_Set("name", Sys_GetCurrentUser());
+    /* the player's name: retro_run, once the config has given its own */
 }
 
 /*
@@ -2202,7 +2202,13 @@ void retro_run(void)
 		Com_Init(commandLine);
 		NET_Init();
 		update_variables(false);
-		Cvar_Set("name", Sys_GetCurrentUser());
+		/* the frontend's user name, unless the player has named themselves
+		 * in the menu (the config keeps that) */
+		{
+			const char *name = Cvar_VariableString("name");
+			if (!name[0] || !Q_stricmp(name, "UnnamedPlayer"))
+				Cvar_Set("name", Sys_GetCurrentUser());
+		}
 		first_boot = false;
 		core_initialized = true;
 	}

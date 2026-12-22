@@ -75,6 +75,14 @@ if ! grep -q 'seta name "Pad"' "$out/menu/baseoa/q3config.cfg"; then
 	echo "FAIL osk: the name typed on the on-screen keyboard was not kept"
 	exit 1
 fi
+# Started again on that config, the game keeps the name: the frontend's
+# user name is for a player who has not chosen one.
+$harness "$core" "$out/menu/baseoa/pak0.pk3" 100 "$out/keep_" > "$out/keep.log" 2>&1 || true
+if ! grep -q 'seta name "Pad"' "$out/menu/baseoa/q3config.cfg"; then
+	grep 'seta name' "$out/menu/baseoa/q3config.cfg"
+	echo "FAIL keep: the next start put the default name back"
+	exit 1
+fi
 # Option off: the pad's in-game keys reach the menus as before, so B
 # selects instead of going back and the D-pad script does not quit.
 HEADLESS_OPTIONS=vitaquakeiii_menu_nav=disabled run optoff menu 260 stay "$dpad"

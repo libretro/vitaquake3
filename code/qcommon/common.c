@@ -2632,11 +2632,8 @@ void Com_ExecuteCfg(void)
 	}
 	
 	// the gamepad buttons do what the chosen controller layout says
+	// (the left stick moves through the joystick axes, not keys)
 	gp_layout_apply();
-	Cbuf_AddText("bind LANALOG_LEFT \"+moveleft\"\n");
-	Cbuf_AddText("bind LANALOG_RIGHT \"+moveright\"\n");
-	Cbuf_AddText("bind LANALOG_UP \"+forward\"\n");
-	Cbuf_AddText("bind LANALOG_DOWN \"+back\"\n");
 }
 
 /*

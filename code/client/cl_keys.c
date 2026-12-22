@@ -139,6 +139,25 @@ keyname_t keynames[] =
 	{"JOY31", K_JOY31},
 	{"JOY32", K_JOY32},
 
+	// the gamepad's buttons in game, named as on the RetroPad (the menus
+	// show these names); the first name of a key is the one shown and saved
+	{"PAD_B", K_AUX1},
+	{"PAD_A", K_AUX2},
+	{"PAD_Y", K_AUX3},
+	{"PAD_X", K_AUX4},
+	{"PAD_L", K_AUX5},
+	{"PAD_R", K_AUX6},
+	{"AUX7", K_AUX7},
+	{"AUX8", K_AUX8},
+	{"AUX9", K_AUX9},
+	{"AUX10", K_AUX10},
+	{"PAD_L2", K_AUX11},
+	{"PAD_R2", K_AUX12},
+	{"PAD_L3", K_AUX13},
+	{"PAD_R3", K_AUX14},
+	{"PAD_SELECT", K_AUX15},
+	{"AUX16", K_AUX16},
+	// earlier names, so older configs still bind
 	{"CROSS", K_AUX1},
 	{"CIRCLE", K_AUX2},
 	{"SQUARE", K_AUX3},
@@ -154,7 +173,6 @@ keyname_t keynames[] =
 	{"AUX13", K_AUX13},
 	{"AUX14", K_AUX14},
 	{"AUX15", K_AUX15},
-	{"AUX16", K_AUX16},
 
 	{"KP_HOME",			K_KP_HOME },
 	{"KP_UPARROW",		K_KP_UPARROW },
