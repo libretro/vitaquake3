@@ -40,10 +40,12 @@ else
          COREDEFINES += -DD3D12R_TEST_DXBC
       endif
    endif
-   # deko3d (tr_dk.c), Switch only: the frontend's device, libnx's deko3d.h;
-   # the frontend links libdeko3d. Its shaders come built (tr_dk_dksh.h).
+   # deko3d (tr_dk.c), Switch only: the frontend's device; the frontend
+   # links libdeko3d. deko3d.h is in the tree (code/deko3d), for toolchains
+   # without the deko3d package; libnx's own comes first where it is there.
+   # Its shaders come built (tr_dk_dksh.h).
    ifeq ($(HAVE_DEKO3D), 1)
-      COREDEFINES   += -DHAVE_DEKO3D
+      COREDEFINES   += -DHAVE_DEKO3D -I$(CORE_DIR)/code/deko3d/include
    endif
 endif
 
