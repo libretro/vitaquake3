@@ -281,10 +281,10 @@ gp_layout_t modern = {
       {"JOY_LEFT",  "+moveleft"},     {"JOY_RIGHT", "+moveright"},
       {"JOY_DOWN",  "+back"},         {"JOY_UP",    "+forward"},
       {"JOY_B",     "+movedown"},     {"JOY_A",     "+moveright"},
-      {"JOY_X",     "+moveup"},       {"JOY_Y",     "+moveleft"},
-      {"JOY_L",     "impulse 12"},    {"JOY_R",     "impulse 10"},
+      {"JOY_X",     "+moveleft"},     {"JOY_Y",     "+moveup"},
+      {"JOY_L",     "weapprev"},      {"JOY_R",     "weapnext"},
       {"JOY_L2",    "+jump"},         {"JOY_R2",    "+attack"},
-      {"JOY_SELECT","+showscores"},   {"JOY_START", "togglemenu"},
+      {"JOY_SELECT","+scores"},   {"JOY_START", "togglemenu"},
       { 0 },
    },
 };
@@ -312,12 +312,12 @@ gp_layout_t classic = {
    {
       {"JOY_LEFT",  "+left"},         {"JOY_RIGHT", "+right"},
       {"JOY_DOWN",  "+back"},         {"JOY_UP",    "+forward"},
-      {"JOY_B",     "+jump"} ,        {"JOY_A",     "impulse 10"},
+      {"JOY_B",     "+jump"} ,        {"JOY_A",     "weapnext"},
       {"JOY_X",     "+klook"},        {"JOY_Y",     "+attack"},
       {"JOY_L",     "+moveleft"},     {"JOY_R",     "+moveright"},
       {"JOY_L2",    "+lookup"},       {"JOY_R2",    "+lookdown"},
       {"JOY_L3",    "+movedown"},     {"JOY_R3",    "+moveup"},
-      {"JOY_SELECT","+togglewalk"},   {"JOY_START", "togglemenu"},
+      {"JOY_SELECT","toggle cl_run"},   {"JOY_START", "togglemenu"},
       { 0 },
    },
 };
@@ -348,9 +348,9 @@ gp_layout_t classic_alt = {
       {"JOY_B",     "+lookdown"},     {"JOY_A",     "+right"},
       {"JOY_X",     "+lookup"},       {"JOY_Y",     "+left"},
       {"JOY_L",     "+jump"},         {"JOY_R",     "+attack"},
-      {"JOY_L2",    "+speed"},          {"JOY_R2",    "impulse 10"},
-      {"JOY_L3",    "+movedown"},     {"JOY_R3",    "impulse 12"},
-      {"JOY_SELECT","+togglewalk"},   {"JOY_START", "togglemenu"},
+      {"JOY_L2",    "+speed"},        {"JOY_R2",    "weapnext"},
+      {"JOY_L3",    "+movedown"},     {"JOY_R3",    "weapprev"},
+      {"JOY_SELECT","toggle cl_run"},   {"JOY_START", "togglemenu"},
       { 0 },
    },
 };
@@ -1342,16 +1342,42 @@ void retro_deinit(void)
    libretro_supports_bitmasks = false;
 }
 
-void gp_layout_set_bind(gp_layout_t gp_layout)
+/* The key each name in the layouts stands for: the key the gamepad sends
+ * in game for that button (in_gp_game_keys). Start is left out: it sends
+ * Escape, which always opens the menu. */
+static const struct { const char *name; int key; } gp_layout_keys[] = {
+   { "JOY_B",      K_AUX1 },       { "JOY_Y",      K_AUX3 },
+   { "JOY_SELECT", K_AUX15 },
+   { "JOY_UP",     K_UPARROW },    { "JOY_DOWN",   K_DOWNARROW },
+   { "JOY_LEFT",   K_LEFTARROW },  { "JOY_RIGHT",  K_RIGHTARROW },
+   { "JOY_A",      K_AUX2 },       { "JOY_X",      K_AUX4 },
+   { "JOY_L",      K_AUX5 },       { "JOY_R",      K_AUX6 },
+   { "JOY_L2",     K_AUX11 },      { "JOY_R2",     K_AUX12 },
+   { "JOY_L3",     K_AUX13 },      { "JOY_R3",     K_AUX14 },
+};
+
+/* Binds the chosen layout's buttons. Com_ExecuteCfg calls this after the
+ * config files, so the layout wins over binds a config saved for the same
+ * buttons; with the keyboard chosen it binds nothing. */
+void gp_layout_apply(void)
 {
-   char buf[100];
-   unsigned i;
-   for (i=0; gp_layout.bind[i].key; ++i)
-   {
-      snprintf(buf, sizeof(buf), "bind %s \"%s\"\n", gp_layout.bind[i].key,
-                                                   gp_layout.bind[i].com);
-      Cbuf_AddText(buf);
-   }
+   unsigned i, k;
+
+   if (!gp_layoutp)
+      return;
+   for (i = 0; gp_layoutp->bind[i].key; ++i)
+      for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
+         if (!strcmp(gp_layoutp->bind[i].key, gp_layout_keys[k].name))
+            Key_SetBinding(gp_layout_keys[k].key, gp_layoutp->bind[i].com);
+}
+
+/* Before the engine has started (a frontend plugs the pad in before the
+ * first frame) the binds wait for Com_ExecuteCfg. */
+static void gp_layout_set_bind(gp_layout_t *gp_layout)
+{
+   gp_layoutp = gp_layout;
+   if (core_initialized)
+      gp_layout_apply();
 }
 
 bool initial_resolution_set = false;
@@ -1577,20 +1603,21 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
          case RETRO_DEVICE_JOYPAD:
             quake_devices[port] = RETRO_DEVICE_JOYPAD;
             environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, classic.desc);
-            gp_layout_set_bind(classic);
+            gp_layout_set_bind(&classic);
             break;
          case RETRO_DEVICE_JOYPAD_ALT:
             quake_devices[port] = RETRO_DEVICE_JOYPAD;
             environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, classic_alt.desc);
-            gp_layout_set_bind(classic_alt);
+            gp_layout_set_bind(&classic_alt);
             break;
          case RETRO_DEVICE_MODERN:
             quake_devices[port] = RETRO_DEVICE_MODERN;
             environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, modern.desc);
-            gp_layout_set_bind(modern);
+            gp_layout_set_bind(&modern);
             break;
          case RETRO_DEVICE_KEYBOARD:
             quake_devices[port] = RETRO_DEVICE_KEYBOARD;
+            gp_layoutp = NULL;
             break;
          case RETRO_DEVICE_NONE:
          default:
@@ -2991,10 +3018,10 @@ void Key_Event(int key, int value, int time){
 
 /* indexed by RETRO_DEVICE_ID_JOYPAD_*, then the IN_GP_SRC_LSTICK_* */
 static const int in_gp_game_keys[IN_GP_SRC_COUNT] = {
-	K_AUX1, K_AUX3, K_ENTER, K_ESCAPE,                    /* B Y Select Start */
+	K_AUX1, K_AUX3, K_AUX15, K_ESCAPE,                    /* B Y Select Start */
 	K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW,    /* D-pad */
 	K_AUX2, K_AUX4, K_AUX5, K_AUX6,                       /* A X L R */
-	0, 0, 0, 0,                                           /* L2 R2 L3 R3 */
+	K_AUX11, K_AUX12, K_AUX13, K_AUX14,                   /* L2 R2 L3 R3 */
 	K_AUX7, K_AUX8, K_AUX9, K_AUX10                       /* left stick */
 };
 static const int in_gp_menu_keys[IN_GP_SRC_COUNT] = {

@@ -56,8 +56,8 @@ typedef struct {
 keyname_t keynames[] =
 {
 	{"TAB", K_TAB},
-	{"SELECT", K_ENTER},
-	{"START", K_ESCAPE},
+	{"ENTER", K_ENTER},
+	{"ESCAPE", K_ESCAPE},
 	{"SPACE", K_SPACE},
 	{"BACKSPACE", K_BACKSPACE},
 	{"UPARROW", K_UPARROW},

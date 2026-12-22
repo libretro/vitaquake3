@@ -2615,6 +2615,8 @@ For controlling environment variables
 ==================
 */
 
+void gp_layout_apply(void);
+
 void Com_ExecuteCfg(void)
 {
 	Cbuf_ExecuteText(EXEC_NOW, "exec default.cfg\n");
@@ -2629,14 +2631,8 @@ void Com_ExecuteCfg(void)
 		Cbuf_Execute();
 	}
 	
-	// Setting default keys
-	Cbuf_AddText("bind SELECT \"+scores\"\n");
-	Cbuf_AddText("bind CROSS \"+moveup\"\n");
-	Cbuf_AddText("bind CIRCLE \"+button2\"\n");
-	Cbuf_AddText("bind SQUARE \"+movedown\"\n");
-	Cbuf_AddText("bind TRIANGLE \"weapnext\"\n");
-	Cbuf_AddText("bind LTRIGGER \"+zoom\"\n");
-	Cbuf_AddText("bind RTRIGGER \"+attack\"\n");
+	// the gamepad buttons do what the chosen controller layout says
+	gp_layout_apply();
 	Cbuf_AddText("bind LANALOG_LEFT \"+moveleft\"\n");
 	Cbuf_AddText("bind LANALOG_RIGHT \"+moveright\"\n");
 	Cbuf_AddText("bind LANALOG_UP \"+forward\"\n");

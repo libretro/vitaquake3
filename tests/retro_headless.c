@@ -1687,9 +1687,18 @@ int main(int argc, char **argv)
 		fprintf(stderr, "core did not ask for a hardware context\n");
 		return 1;
 	}
-	/* a frontend plugs a gamepad into port 0 after loading */
+	/* a frontend plugs a gamepad into port 0 after loading;
+	 * HEADLESS_DEVICE=alt or modern picks the other gamepad layouts */
 	if (getenv("HEADLESS_PAD"))
-		retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+	{
+		const char *dev = getenv("HEADLESS_DEVICE");
+		unsigned id     = RETRO_DEVICE_JOYPAD;
+		if (dev && !strcmp(dev, "alt"))
+			id = RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1);
+		else if (dev && !strcmp(dev, "modern"))
+			id = RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 2);
+		retro_set_controller_port_device(0, id);
+	}
 	retro_get_system_av_info(&av);
 	fb_w = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
