@@ -21,455 +21,194 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+/* snd_codec_ogg.c -- Ogg Vorbis, which OpenArena's music and some of its
+ * sounds are in, decoded by libretro-common's rvorbis.
+ *
+ * Music is decoded from a small window of the file as it plays; a sound
+ * effect is decoded whole. */
 
-// OGG support is enabled by this define
-#ifdef USE_CODEC_VORBIS
-
-// includes for the Q3 sound system
 #include "client.h"
 #include "snd_codec.h"
+#include <formats/rvorbis.h>
 
-// includes for the OGG codec
-#include <errno.h>
-#define OV_EXCLUDE_STATIC_CALLBACKS
-#include <vorbis/vorbisfile.h>
+#define OGG_INPUT_SIZE		8192
+#define OGG_SAMPLEWIDTH		2		/* 16 bits */
 
-// The OGG codec can return the samples in a number of different formats,
-// we use the standard signed short format.
-#define OGG_SAMPLEWIDTH 2
+typedef struct {
+	rvorbis_stream_t	*decoder;
+	byte				in[OGG_INPUT_SIZE];
+	int					inPos, inEnd;	/* what is left of it to decode */
+	int					fileLeft;		/* and of the file to read */
+	qboolean			ended;
+} oggStream_t;
 
-// Q3 OGG codec
-snd_codec_t ogg_codec =
-{
+static void *S_OGG_CodecLoad( const char *filename, snd_info_t *info );
+static snd_stream_t *S_OGG_CodecOpenStream( const char *filename );
+static int S_OGG_CodecReadStream( snd_stream_t *stream, int bytes, void *buffer );
+static void S_OGG_CodecCloseStream( snd_stream_t *stream );
+static qboolean S_OGG_CodecRewindStream( snd_stream_t *stream );
+
+snd_codec_t ogg_codec = {
 	"ogg",
 	S_OGG_CodecLoad,
 	S_OGG_CodecOpenStream,
 	S_OGG_CodecReadStream,
 	S_OGG_CodecCloseStream,
+	S_OGG_CodecRewindStream,
 	NULL
 };
 
-// callbacks for vobisfile
-
-// fread() replacement
-size_t S_OGG_Callback_read(void *ptr, size_t size, size_t nmemb, void *datasource)
+/* qfalse when the file has no more */
+static qboolean S_OGG_Fill( snd_stream_t *stream, oggStream_t *ogg )
 {
-	snd_stream_t *stream;
-	int byteSize = 0;
-	int bytesRead = 0;
-	size_t nMembRead = 0;
+	int size;
 
-	// check if input is valid
-	if(!ptr)
-	{
-		errno = EFAULT; 
-		return 0;
+	memmove( ogg->in, ogg->in + ogg->inPos, ogg->inEnd - ogg->inPos );
+	ogg->inEnd -= ogg->inPos;
+	ogg->inPos = 0;
+
+	size = OGG_INPUT_SIZE - ogg->inEnd;
+	if ( size > ogg->fileLeft )
+		size = ogg->fileLeft;
+	if ( size > 0 )
+		size = FS_Read( ogg->in + ogg->inEnd, size, stream->file );
+	if ( size <= 0 ) {
+		ogg->fileLeft = 0;
+		return qfalse;
 	}
-	
-	if(!(size && nmemb))
-	{
-		// It's not an error, caller just wants zero bytes!
-		errno = 0;
-		return 0;
-	}
- 
-	if(!datasource)
-	{
-		errno = EBADF; 
-		return 0;
-	}
-	
-	// we use a snd_stream_t in the generic pointer to pass around
-	stream = (snd_stream_t *) datasource;
-
-	// FS_Read does not support multi-byte elements
-	byteSize = nmemb * size;
-
-	// read it with the Q3 function FS_Read()
-	bytesRead = FS_Read(ptr, byteSize, stream->file);
-
-	// update the file position
-	stream->pos += bytesRead;
-
-	// this function returns the number of elements read not the number of bytes
-	nMembRead = bytesRead / size;
-
-	// even if the last member is only read partially
-	// it is counted as a whole in the return value	
-	if(bytesRead % size)
-	{
-		nMembRead++;
-	}
-	
-	return nMembRead;
+	ogg->inEnd += size;
+	ogg->fileLeft -= size;
+	return qtrue;
 }
 
-// fseek() replacement
-int S_OGG_Callback_seek(void *datasource, ogg_int64_t offset, int whence)
+/* Decodes up to so many frames; none of them, and only as far as the
+ * headers go, without a buffer. */
+static int S_OGG_Decode( snd_stream_t *stream, oggStream_t *ogg, short *out, int frames )
 {
-	snd_stream_t *stream;
-	int retVal = 0;
+	int done = 0;
 
-	// check if input is valid
-	if(!datasource)
-	{
-		errno = EBADF; 
-		return -1;
-	}
+	while ( !ogg->ended ) {
+		size_t	read = 0, wrote = 0;
+		int		result;
 
-	// snd_stream_t in the generic pointer
-	stream = (snd_stream_t *) datasource;
+		rvorbis_stream_set_in( ogg->decoder, ogg->in + ogg->inPos, ogg->inEnd - ogg->inPos );
+		rvorbis_stream_set_out_s16( ogg->decoder,
+			out ? out + done * stream->info.channels : NULL, frames - done );
+		result = rvorbis_stream_process( ogg->decoder, &read, &wrote );
+		ogg->inPos += (int)read;
+		done += (int)wrote;
 
-	// we must map the whence to its Q3 counterpart
-	switch(whence)
-	{
-		case SEEK_SET :
-		{
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) offset, FS_SEEK_SET);
-
-			// something has gone wrong, so we return here
-			if(retVal < 0)
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos = (int) offset;
+		if ( result == RVORBIS_STREAM_OK )
 			break;
-		}
-  
-		case SEEK_CUR :
-		{
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) offset, FS_SEEK_CUR);
-
-			// something has gone wrong, so we return here
-			if(retVal < 0)
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos += (int) offset;
-			break;
-		}
- 
-		case SEEK_END :
-		{
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) offset, FS_SEEK_END);
-
-			// something has gone wrong, so we return here
-			if(retVal < 0)
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos = stream->length + (int) offset;
-			break;
-		}
-  
-		default :
-		{
-			// unknown whence, so we return an error
-			errno = EINVAL;
-			return -1;
-		}
+		if ( result != RVORBIS_STREAM_NEED_IN || !S_OGG_Fill( stream, ogg ) )
+			ogg->ended = qtrue;
 	}
-
-	// stream->pos shouldn't be smaller than zero or bigger than the filesize
-	stream->pos = (stream->pos < 0) ? 0 : stream->pos;
-	stream->pos = (stream->pos > stream->length) ? stream->length : stream->pos;
-
-	return 0;
+	return done;
 }
 
-// fclose() replacement
-int S_OGG_Callback_close(void *datasource)
+static snd_stream_t *S_OGG_CodecOpenStream( const char *filename )
 {
-	// we do nothing here and close all things manually in S_OGG_CodecCloseStream()
-	return 0;
-}
+	snd_stream_t	*stream = S_CodecUtilOpen( filename, &ogg_codec );
+	oggStream_t		*ogg;
+	rvorbis_info	info;
 
-// ftell() replacement
-long S_OGG_Callback_tell(void *datasource)
-{
-	snd_stream_t   *stream;
+	if ( !stream )
+		return NULL;
 
-	// check if input is valid
-	if(!datasource)
-	{
-		errno = EBADF;
-		return -1;
-	}
-
-	// snd_stream_t in the generic pointer
-	stream = (snd_stream_t *) datasource;
-
-	return (long) FS_FTell(stream->file);
-}
-
-// the callback structure
-const ov_callbacks S_OGG_Callbacks =
-{
- &S_OGG_Callback_read,
- &S_OGG_Callback_seek,
- &S_OGG_Callback_close,
- &S_OGG_Callback_tell
-};
-
-/*
-=================
-S_OGG_CodecOpenStream
-=================
-*/
-snd_stream_t *S_OGG_CodecOpenStream(const char *filename)
-{
-	snd_stream_t *stream;
-
-	// OGG codec control structure
-	OggVorbis_File *vf;
-
-	// some variables used to get informations about the OGG 
-	vorbis_info *OGGInfo;
-	ogg_int64_t numSamples;
-
-	// check if input is valid
-	if(!filename)
-	{
+	ogg = Z_SysMalloc( sizeof( *ogg ) );
+	stream->ptr = ogg;
+	ogg->fileLeft = stream->length;
+	ogg->decoder = rvorbis_stream_new();
+	if ( ogg->decoder )
+		S_OGG_Decode( stream, ogg, NULL, 0 );
+	if ( !ogg->decoder || !rvorbis_stream_info( ogg->decoder, &info )
+		|| info.channels < 1 || info.channels > 2 || !info.sample_rate ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: %s is no mono or stereo Ogg Vorbis file\n", filename );
+		S_OGG_CodecCloseStream( stream );
 		return NULL;
 	}
 
-	// Open the stream
-	stream = S_CodecUtilOpen(filename, &ogg_codec);
-	if(!stream)
-	{
-		return NULL;
-	}
-
-	// alloctate the OggVorbis_File
-	vf = Z_SysMalloc(sizeof(OggVorbis_File));
-	if(!vf)
-	{
-		S_CodecUtilClose(&stream);
-
-		return NULL;
-	}
-
-	// open the codec with our callbacks and stream as the generic pointer
-	if(ov_open_callbacks(stream, vf, NULL, 0, S_OGG_Callbacks) != 0)
-	{
-		Z_Free(vf);
-
-		S_CodecUtilClose(&stream);
-
-		return NULL;
-	}
-
-	// the stream must be seekable
-	if(!ov_seekable(vf))
-	{
-		ov_clear(vf);
-
-		Z_Free(vf);
-
-		S_CodecUtilClose(&stream);
-
-		return NULL;
-	}
- 
-	// we only support OGGs with one substream
-	if(ov_streams(vf) != 1)
-	{
-		ov_clear(vf);
-
-		Z_Free(vf);
-
-		S_CodecUtilClose(&stream);
-
-		return NULL;  
-	}
-
-	// get the info about channels and rate
-	OGGInfo = ov_info(vf, 0);
-	if(!OGGInfo)
-	{
-		ov_clear(vf);
-
-		Z_Free(vf);
-
-		S_CodecUtilClose(&stream);
-
-		return NULL;  
-	}
-
-	// get the number of sample-frames in the OGG
-	numSamples = ov_pcm_total(vf, 0);
-
-	// fill in the info-structure in the stream
-	stream->info.rate = OGGInfo->rate;
+	stream->info.rate = info.sample_rate;
 	stream->info.width = OGG_SAMPLEWIDTH;
-	stream->info.channels = OGGInfo->channels;
-	stream->info.samples = numSamples;
-	stream->info.size = stream->info.samples * stream->info.channels * stream->info.width;
-	stream->info.dataofs = 0;
-
-	// We use stream->pos for the file pointer in the compressed ogg file 
-	stream->pos = 0;
-	
-	// We use the generic pointer in stream for the OGG codec control structure
-	stream->ptr = vf;
-
+	stream->info.channels = info.channels;
 	return stream;
 }
 
-/*
-=================
-S_OGG_CodecCloseStream
-=================
-*/
-void S_OGG_CodecCloseStream(snd_stream_t *stream)
+static void S_OGG_CodecCloseStream( snd_stream_t *stream )
 {
-	// check if input is valid
-	if(!stream)
-	{
-		return;
-	}
-	
-	// let the OGG codec cleanup its stuff
-	ov_clear((OggVorbis_File *) stream->ptr);
+	oggStream_t *ogg = stream->ptr;
 
-	// free the OGG codec control struct
-	Z_Free(stream->ptr);
-
-	// close the stream
-	S_CodecUtilClose(&stream);
+	if ( ogg->decoder )
+		rvorbis_stream_free( ogg->decoder );
+	Z_Free( ogg );
+	S_CodecUtilClose( &stream );
 }
 
-/*
-=================
-S_OGG_CodecReadStream
-=================
-*/
-int S_OGG_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
+static int S_OGG_CodecReadStream( snd_stream_t *stream, int bytes, void *buffer )
 {
-	// buffer handling
-	int bytesRead, bytesLeft, c;
-	char *bufPtr;
-	
-	// Bitstream for the decoder
-	int BS = 0;
+	const int frameSize = stream->info.channels * OGG_SAMPLEWIDTH;
 
-	// big endian machines want their samples in big endian order
-	int IsBigEndian = 0;
-
-#	ifdef Q3_BIG_ENDIAN
-	IsBigEndian = 1;
-#	endif // Q3_BIG_ENDIAN
-
-	// check if input is valid
-	if(!(stream && buffer))
-	{
-		return 0;
-	}
-
-	if(bytes <= 0)
-	{
-		return 0;
-	}
-
-	bytesRead = 0;
-	bytesLeft = bytes;
-	bufPtr = buffer;
-
-	// cycle until we have the requested or all available bytes read
-	while(-1)
-	{
-		// read some bytes from the OGG codec
-		c = ov_read((OggVorbis_File *) stream->ptr, bufPtr, bytesLeft, IsBigEndian, OGG_SAMPLEWIDTH, 1, &BS);
-		
-		// no more bytes are left
-		if(c <= 0)
-		{
-			break;
-		}
-
-		bytesRead += c;
-		bytesLeft -= c;
-		bufPtr += c;
-  
-		// we have enough bytes
-		if(bytesLeft <= 0)
-		{
-			break;
-		}
-	}
-
-	return bytesRead;
+	return S_OGG_Decode( stream, stream->ptr, buffer, bytes / frameSize ) * frameSize;
 }
 
-/*
-=====================================================================
-S_OGG_CodecLoad
-
-We handle S_OGG_CodecLoad as a special case of the streaming functions 
-where we read the whole stream at once.
-======================================================================
-*/
-void *S_OGG_CodecLoad(const char *filename, snd_info_t *info)
+/* The headers stay parsed */
+static qboolean S_OGG_CodecRewindStream( snd_stream_t *stream )
 {
-	snd_stream_t *stream;
-	byte *buffer;
-	int bytesRead;
-	
-	// check if input is valid
-	if(!(filename && info))
-	{
+	oggStream_t *ogg = stream->ptr;
+
+	FS_Seek( stream->file, 0, FS_SEEK_SET );
+	ogg->fileLeft = stream->length;
+	ogg->inPos = ogg->inEnd = 0;
+	ogg->ended = qfalse;
+	rvorbis_stream_rewind( ogg->decoder );
+	return qtrue;
+}
+
+static void *S_OGG_CodecLoad( const char *filename, snd_info_t *info )
+{
+	snd_stream_t	*stream = S_CodecUtilOpen( filename, &ogg_codec );
+	rvorbis			*decoder;
+	rvorbis_info	ogg;
+	byte			*file;
+	short			*buffer = NULL;
+	unsigned		frames;
+	int				length, got, done = 0, error = 0;
+
+	if ( !stream )
+		return NULL;
+	length = stream->length;
+	file = Z_SysMalloc( length + 1 );
+	length = FS_Read( file, length, stream->file );
+	S_CodecUtilClose( &stream );
+
+	decoder = length > 0 ? rvorbis_open_memory( file, length, &error, NULL ) : NULL;
+	if ( decoder ) {
+		ogg = rvorbis_get_info( decoder );
+		frames = rvorbis_stream_length_in_samples( decoder );
+		if ( ogg.channels >= 1 && ogg.channels <= 2 && ogg.sample_rate
+			&& frames && frames < 0x10000000 ) {
+			buffer = Hunk_AllocateTempMemory( frames * ogg.channels * OGG_SAMPLEWIDTH );
+			while ( done < (int)frames && ( got = rvorbis_get_samples_s16_interleaved( decoder,
+				ogg.channels, buffer + done * ogg.channels,
+				( (int)frames - done ) * ogg.channels ) ) > 0 )
+				done += got;
+		}
+		rvorbis_close( decoder );
+	}
+	Z_Free( file );
+
+	if ( !done ) {
+		if ( buffer )
+			Hunk_FreeTempMemory( buffer );
+		Com_Printf( S_COLOR_YELLOW "WARNING: %s is no mono or stereo Ogg Vorbis file\n", filename );
 		return NULL;
 	}
-	
-	// open the file as a stream
-	stream = S_OGG_CodecOpenStream(filename);
-	if(!stream)
-	{
-		return NULL;
-	}
-	
-	// copy over the info
-	info->rate = stream->info.rate;
-	info->width = stream->info.width;
-	info->channels = stream->info.channels;
-	info->samples = stream->info.samples;
-	info->size = stream->info.size;
-	info->dataofs = stream->info.dataofs;
 
-	// allocate a buffer
-	// this buffer must be free-ed by the caller of this function
-    	buffer = Hunk_AllocateTempMemory(info->size);
-	if(!buffer)
-	{
-		S_OGG_CodecCloseStream(stream);
-	
-		return NULL;	
-	}
-
-	// fill the buffer
-	bytesRead = S_OGG_CodecReadStream(stream, info->size, buffer);
-	
-	// we don't even have read a single byte
-	if(bytesRead <= 0)
-	{
-		Hunk_FreeTempMemory(buffer);
-		S_OGG_CodecCloseStream(stream);
-
-		return NULL;	
-	}
-
-	S_OGG_CodecCloseStream(stream);
-	
+	info->rate = ogg.sample_rate;
+	info->width = OGG_SAMPLEWIDTH;
+	info->channels = ogg.channels;
+	info->samples = done;
+	info->size = done * ogg.channels * OGG_SAMPLEWIDTH;
+	info->dataofs = 0;
 	return buffer;
 }
-
-#endif // USE_CODEC_VORBIS

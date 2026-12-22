@@ -39,6 +39,7 @@ void S_Base_StopBackgroundTrack( void );
 
 snd_stream_t	*s_backgroundStream = NULL;
 static char		s_backgroundLoop[MAX_QPATH];
+static char		s_backgroundName[MAX_QPATH];	// what s_backgroundStream plays
 //static char		s_backgroundMusic[MAX_QPATH]; //TTimo: unused
 
 
@@ -1291,12 +1292,13 @@ static void S_OpenBackgroundStream( const char *filename ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: couldn't open music file %s\n", filename );
 		return;
 	}
+	Q_strncpyz( s_backgroundName, filename, sizeof( s_backgroundName ) );
 
 	if(com_stef)
 		return;
 
 	if(s_backgroundStream->info.channels != 2 || s_backgroundStream->info.rate != 22050) {
-		Com_Printf(S_COLOR_YELLOW "WARNING: music file %s is not 22k stereo\n", filename );
+		Com_DPrintf(S_COLOR_YELLOW "WARNING: music file %s is not 22k stereo\n", filename );
 	}
 }
 
@@ -1336,6 +1338,7 @@ void S_UpdateBackgroundTrack( void ) {
 	byte	raw[30000];		// just enough to fit in a mac stack frame
 	int		fileBytes;
 	int		r;
+	qboolean	restarted = qfalse;
 
 	if(!s_backgroundStream) {
 		return;
@@ -1379,15 +1382,22 @@ void S_UpdateBackgroundTrack( void ) {
 			// add to raw buffer
 			S_Base_RawSamples(0, fileSamples, s_backgroundStream->info.rate,
 				s_backgroundStream->info.width, s_backgroundStream->info.channels, raw, s_musicVolume->value, -1);
+			restarted = qfalse;
 		}
 		else
 		{
 			// loop
-			if(s_backgroundLoop[0])
+			if(s_backgroundLoop[0] && !restarted)
 			{
-				S_OpenBackgroundStream( s_backgroundLoop );
-				if(!s_backgroundStream)
-					return;
+				// the same file is not opened again in the middle of the game
+				if(Q_stricmp(s_backgroundLoop, s_backgroundName)
+					|| !S_CodecRewindStream(s_backgroundStream))
+				{
+					S_OpenBackgroundStream( s_backgroundLoop );
+					if(!s_backgroundStream)
+						return;
+				}
+				restarted = qtrue;	// nothing right after this: it has no sound
 			}
 			else
 			{

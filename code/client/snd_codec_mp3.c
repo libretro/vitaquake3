@@ -49,6 +49,7 @@ static void *S_MP3_CodecLoad( const char *filename, snd_info_t *info );
 static snd_stream_t *S_MP3_CodecOpenStream( const char *filename );
 static int S_MP3_CodecReadStream( snd_stream_t *stream, int bytes, void *buffer );
 static void S_MP3_CodecCloseStream( snd_stream_t *stream );
+static qboolean S_MP3_CodecRewindStream( snd_stream_t *stream );
 
 snd_codec_t mp3_codec = {
 	"mp3",
@@ -56,6 +57,7 @@ snd_codec_t mp3_codec = {
 	S_MP3_CodecOpenStream,
 	S_MP3_CodecReadStream,
 	S_MP3_CodecCloseStream,
+	S_MP3_CodecRewindStream,
 	NULL
 };
 
@@ -154,6 +156,24 @@ static void S_MP3_ReadTags( snd_stream_t *stream, mp3Stream_t *mp3 )
 	rmp3dec_init( &mp3->decoder );
 }
 
+/* From the start of the file to the first frame that sounds */
+static qboolean S_MP3_Start( snd_stream_t *stream, mp3Stream_t *mp3 )
+{
+	mp3->fileLeft = stream->length;
+	mp3->inPos = mp3->inEnd = 0;
+	mp3->pcmPos = mp3->pcmEnd = 0;
+	mp3->skip = 0;
+	rmp3dec_init( &mp3->decoder );
+	S_MP3_ReadTags( stream, mp3 );
+	return mp3->left && S_MP3_NextFrame( stream, mp3 );
+}
+
+static qboolean S_MP3_CodecRewindStream( snd_stream_t *stream )
+{
+	FS_Seek( stream->file, 0, FS_SEEK_SET );
+	return S_MP3_Start( stream, stream->ptr );
+}
+
 static snd_stream_t *S_MP3_CodecOpenStream( const char *filename )
 {
 	snd_stream_t *stream = S_CodecUtilOpen( filename, &mp3_codec );
@@ -163,14 +183,11 @@ static snd_stream_t *S_MP3_CodecOpenStream( const char *filename )
 		return NULL;
 
 	mp3 = Z_SysMalloc( sizeof( *mp3 ) );
-	mp3->fileLeft = stream->length;
-	rmp3dec_init( &mp3->decoder );
-	S_MP3_ReadTags( stream, mp3 );
 	stream->ptr = mp3;
 	stream->pos = 0;
 
 	/* the first frame says what the track is */
-	if ( !mp3->left || !S_MP3_NextFrame( stream, mp3 ) ) {
+	if ( !S_MP3_Start( stream, mp3 ) ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: %s is no MP3 file\n", filename );
 		S_MP3_CodecCloseStream( stream );
 		return NULL;

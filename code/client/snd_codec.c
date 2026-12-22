@@ -128,9 +128,7 @@ void S_CodecInit()
 	S_CodecRegister(&opus_codec);
 #endif
 
-#ifdef USE_CODEC_VORBIS
 	S_CodecRegister(&ogg_codec);
-#endif
 
 	S_CodecRegister(&mp3_codec);
 
@@ -201,6 +199,12 @@ void S_CodecCloseStream(snd_stream_t *stream)
 int S_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
 {
 	return stream->codec->read(stream, bytes, buffer);
+}
+
+// Starts it again without opening it again; qfalse if it cannot
+qboolean S_CodecRewindStream(snd_stream_t *stream)
+{
+	return stream->codec->rewind && stream->codec->rewind(stream);
 }
 
 //=======================================================================

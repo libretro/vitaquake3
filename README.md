@@ -91,6 +91,9 @@ The **Sound Samplerate (Hint)** option selects the output rate:
 
 Changing the samplerate requires a core restart.
 
+Music and sounds can be WAV, Ogg Vorbis (OpenArena's music) or MP3 (Elite Force's
+music and voices).
+
 ## Input
 
 Assign a controller type per port from the frontend's Controls menu. Four device

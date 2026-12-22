@@ -44,6 +44,7 @@ snd_codec_t opus_codec =
 	S_OggOpus_CodecOpenStream,
 	S_OggOpus_CodecReadStream,
 	S_OggOpus_CodecCloseStream,
+	NULL,
 	NULL
 };
 

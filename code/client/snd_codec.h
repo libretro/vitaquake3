@@ -54,6 +54,7 @@ typedef void *(*CODEC_LOAD)(const char *filename, snd_info_t *info);
 typedef snd_stream_t *(*CODEC_OPEN)(const char *filename);
 typedef int (*CODEC_READ)(snd_stream_t *stream, int bytes, void *buffer);
 typedef void (*CODEC_CLOSE)(snd_stream_t *stream);
+typedef qboolean (*CODEC_REWIND)(snd_stream_t *stream);
 
 // Codec data structure
 struct snd_codec_s
@@ -63,6 +64,7 @@ struct snd_codec_s
 	CODEC_OPEN open;
 	CODEC_READ read;
 	CODEC_CLOSE close;
+	CODEC_REWIND rewind;	// NULL: the file has to be opened again
 	snd_codec_t *next;
 };
 
@@ -74,6 +76,7 @@ void *S_CodecLoad(const char *filename, snd_info_t *info);
 snd_stream_t *S_CodecOpenStream(const char *filename);
 void S_CodecCloseStream(snd_stream_t *stream);
 int S_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
+qboolean S_CodecRewindStream(snd_stream_t *stream);
 
 // Util functions (used by codecs)
 snd_stream_t *S_CodecUtilOpen(const char *filename, snd_codec_t *codec);
@@ -89,14 +92,8 @@ int S_WAV_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
 // MP3 codec (snd_codec_mp3.c)
 extern snd_codec_t mp3_codec;
 
-// Ogg Vorbis codec
-#ifdef USE_CODEC_VORBIS
+// Ogg Vorbis codec (snd_codec_ogg.c)
 extern snd_codec_t ogg_codec;
-void *S_OGG_CodecLoad(const char *filename, snd_info_t *info);
-snd_stream_t *S_OGG_CodecOpenStream(const char *filename);
-void S_OGG_CodecCloseStream(snd_stream_t *stream);
-int S_OGG_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
-#endif // USE_CODEC_VORBIS
 
 // Ogg Opus codec
 #ifdef USE_CODEC_OPUS

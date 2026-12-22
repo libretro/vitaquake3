@@ -95,6 +95,7 @@ SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/net/net_compat.c \
 				$(LIBRETRO_COMM_DIR)/net/net_socket.c \
 				$(LIBRETRO_COMM_DIR)/formats/mp3/rmp3.c \
+				$(LIBRETRO_COMM_DIR)/formats/vorbis/rvorbis.c \
 				$(LIBRETRO_COMM_DIR)/formats/jpeg/rjpeg.c \
 				$(LIBRETRO_COMM_DIR)/formats/jpeg/rjpeg_encode.c \
 				$(LIBRETRO_COMM_DIR)/formats/image/image_cms.c
