@@ -129,97 +129,121 @@ void SND_shutdown(void)
 
 /*
 ================
-ResampleSfx
+S_SfxCoefs
 
-resample / decimate to the current source rate
+A sound's rate and the output's repeat their alignment after a few hundred
+samples (22050 to 48000 Hz: after 320). For each of those positions between
+two samples, the weights of the four samples around it, in 1/16384, that
+follow the cubic through them.
 ================
 */
-static int ResampleSfx( sfx_t *sfx, int channels, int inrate, int inwidth, int samples, byte *data, qboolean compressed ) {
-	int		outcount;
-	int		srcsample;
-	float	stepscale;
-	int		i, j;
-	int		sample, samplefrac, fracstep;
-	int			part;
-	sndBuffer	*chunk;
-	
-	stepscale = (float)inrate / dma.speed;	// this is usually 0.5, 1, or 2
+#define SFX_MAX_PHASES	2048
 
-	outcount = samples / stepscale;
+static short	s_sfxCoefs[SFX_MAX_PHASES][4];
+static int		s_sfxCoefsIn, s_sfxCoefsOut;	// the rates they are for
+static int		s_sfxPhases;					// positions between two samples
+static int		s_sfxStep;						// of them from one output sample to the next
 
-	srcsample = 0;
-	samplefrac = 0;
-	fracstep = stepscale * 256 * channels;
-	chunk = sfx->soundData;
+static void S_SfxCoefs( int inrate )
+{
+	int a = inrate, b = dma.speed, i;
 
-	for (i=0 ; i<outcount ; i++)
-	{
-		srcsample += samplefrac >> 8;
-		samplefrac &= 255;
-		samplefrac += fracstep;
-		for (j=0 ; j<channels ; j++)
-		{
-			if( inwidth == 2 ) {
-				sample = ( ((short *)data)[srcsample+j] );
-			} else {
-				sample = (unsigned int)( (unsigned char)(data[srcsample+j]) - 128) << 8;
-			}
-			part = (i*channels+j)&(SND_CHUNK_SIZE-1);
-			if (part == 0) {
-				sndBuffer	*newchunk;
-				newchunk = SND_malloc();
-				if (chunk == NULL) {
-					sfx->soundData = newchunk;
-				} else {
-					chunk->next = newchunk;
-				}
-				chunk = newchunk;
-			}
+	if ( s_sfxCoefsIn == inrate && s_sfxCoefsOut == dma.speed )
+		return;
+	s_sfxCoefsIn = inrate;
+	s_sfxCoefsOut = dma.speed;
 
-			chunk->sndChunk[part] = sample;
-		}
+	while ( b ) {
+		const int r = a % b;
+		a = b;
+		b = r;
+	}
+	s_sfxPhases = dma.speed / a;
+	s_sfxStep = inrate / a;
+	if ( s_sfxPhases > SFX_MAX_PHASES ) {
+		// an odd rate: to the nearest position
+		s_sfxStep = (int)( (double)SFX_MAX_PHASES * inrate / dma.speed + 0.5 );
+		s_sfxPhases = SFX_MAX_PHASES;
+		if ( s_sfxStep < 1 )
+			s_sfxStep = 1;
 	}
 
-	return outcount;
+	for ( i = 0 ; i < s_sfxPhases ; i++ ) {
+		const float	f = (float)i / s_sfxPhases;
+		short		*c = s_sfxCoefs[i];
+
+		c[0] = (short)( 8192.0f * f * ( f * ( 2.0f - f ) - 1.0f ) );
+		c[2] = (short)( 8192.0f * f * ( f * ( 4.0f - 3.0f * f ) + 1.0f ) );
+		c[3] = (short)( 8192.0f * f * f * ( f - 1.0f ) );
+		c[1] = 16384 - c[0] - c[2] - c[3];	// a steady level stays as it is
+	}
+}
+
+static ID_INLINE int S_SfxSample( const byte *data, int width, int index )
+{
+	return width == 2 ? ((const short *)data)[index] : ( data[index] - 128 ) * 256;
+}
+
+static int S_SfxLength( int inrate, int samples )
+{
+	return (int)( (double)samples * dma.speed / inrate );
 }
 
 /*
 ================
 ResampleSfx
 
-resample / decimate to the current source rate
+Resamples to the output's rate, into raw, or without it into the sound's own
+chunks. Returns the length in samples.
 ================
 */
-static int ResampleSfxRaw( short *sfx, int channels, int inrate, int inwidth, int samples, byte *data ) {
-	int			outcount;
-	int			srcsample;
-	float		stepscale;
-	int			i, j;
-	int			sample, samplefrac, fracstep;
-	
-	stepscale = (float)inrate / dma.speed;	// this is usually 0.5, 1, or 2
+static int ResampleSfx( sfx_t *sfx, short *raw, int channels, int inrate, int inwidth, int samples, const byte *data ) {
+	const int	outcount = S_SfxLength( inrate, samples );
+	sndBuffer	*chunk = NULL;
+	short		*out = raw;
+	int			room = raw ? outcount * channels : 0;
+	int			at = 0, phase = 0;
+	int			i, j, k;
 
-	outcount = samples / stepscale;
+	S_SfxCoefs( inrate );
 
-	srcsample = 0;
-	samplefrac = 0;
-	fracstep = stepscale * 256 * channels;
+	for ( i = 0 ; i < outcount ; i++ ) {
+		const short *c = s_sfxCoefs[phase];
 
-	for (i=0 ; i<outcount ; i++)
-	{
-		srcsample += samplefrac >> 8;
-		samplefrac &= 255;
-		samplefrac += fracstep;
-		for (j=0 ; j<channels ; j++)
-		{
-			if( inwidth == 2 ) {
-				sample = LittleShort ( ((short *)data)[srcsample+j] );
-			} else {
-				sample = (int)( (unsigned char)(data[srcsample+j]) - 128) << 8;
-			}
-			sfx[i*channels+j] = sample;
+		if ( !room ) {
+			sndBuffer *newchunk = SND_malloc();
+
+			if ( chunk )
+				chunk->next = newchunk;
+			else
+				sfx->soundData = newchunk;
+			chunk = newchunk;
+			out = chunk->sndChunk;
+			room = SND_CHUNK_SIZE;
 		}
+
+		for ( j = 0 ; j < channels ; j++ ) {
+			int sum = 8192;
+
+			for ( k = 0 ; k < 4 ; k++ ) {
+				int from = at + k - 1;
+
+				if ( from < 0 )
+					from = 0;
+				else if ( from >= samples )
+					from = samples - 1;
+				sum += c[k] * S_SfxSample( data, inwidth, from * channels + j );
+			}
+			sum >>= 14;
+			*out++ = sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum;
+		}
+		room -= channels;
+
+		phase += s_sfxStep;
+		at += phase / s_sfxPhases;
+		phase %= s_sfxPhases;
 	}
+
 	return outcount;
 }
 
@@ -253,8 +277,6 @@ qboolean S_LoadSound( sfx_t *sfx )
 		Com_DPrintf(S_COLOR_YELLOW "WARNING: %s is not a 22kHz audio file\n", sfx->soundName);
 	}
 
-	samples = Hunk_AllocateTempMemory(info.channels * info.samples * sizeof(short) * 2);
-
 	sfx->lastTimeUsed = Com_Milliseconds()+1;
 
 	// each of these compression schemes works just fine
@@ -266,29 +288,18 @@ qboolean S_LoadSound( sfx_t *sfx )
 	if( info.channels == 1 && sfx->soundCompressed == qtrue) {
 		sfx->soundCompressionMethod = 1;
 		sfx->soundData = NULL;
-		sfx->soundLength = ResampleSfxRaw( samples, info.channels, info.rate, info.width, info.samples, data + info.dataofs );
+		samples = Hunk_AllocateTempMemory( S_SfxLength( info.rate, info.samples ) * sizeof( short ) );
+		sfx->soundLength = ResampleSfx( sfx, samples, info.channels, info.rate, info.width, info.samples, data + info.dataofs );
 		S_AdpcmEncodeSound(sfx, samples);
-#if 0
-	} else if (info.channels == 1 && info.samples>(SND_CHUNK_SIZE*16) && info.width >1) {
-		sfx->soundCompressionMethod = 3;
-		sfx->soundData = NULL;
-		sfx->soundLength = ResampleSfxRaw( samples, info.channels, info.rate, info.width, info.samples, (data + info.dataofs) );
-		encodeMuLaw( sfx, samples);
-	} else if (info.channels == 1 && info.samples>(SND_CHUNK_SIZE*6400) && info.width >1) {
-		sfx->soundCompressionMethod = 2;
-		sfx->soundData = NULL;
-		sfx->soundLength = ResampleSfxRaw( samples, info.channels, info.rate, info.width, info.samples, (data + info.dataofs) );
-		encodeWavelet( sfx, samples);
-#endif
+		Hunk_FreeTempMemory(samples);
 	} else {
 		sfx->soundCompressionMethod = 0;
 		sfx->soundData = NULL;
-		sfx->soundLength = ResampleSfx( sfx, info.channels, info.rate, info.width, info.samples, data + info.dataofs, qfalse );
+		sfx->soundLength = ResampleSfx( sfx, NULL, info.channels, info.rate, info.width, info.samples, data + info.dataofs );
 	}
 
 	sfx->soundChannels = info.channels;
 	
-	Hunk_FreeTempMemory(samples);
 	Hunk_FreeTempMemory(data);
 
 	return qtrue;
