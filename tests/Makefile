@@ -15,6 +15,11 @@ INCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon \
 TEST_CFLAGS := -O2 -g -Wall -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DNO_VM_COMPILED -DBOTLIB \
 	-std=gnu99 $(INCLUDES) $(SANITIZE)
 
+# vm_jit_test builds only the VM sources, with the compiler for this machine
+VM_SOURCES := $(CORE_DIR)/code/qcommon/vm_interpreted.c $(CORE_DIR)/code/qcommon/vm_x86_64.c
+VM_CFLAGS := -O2 -g -Wall -fno-math-errno -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DBOTLIB \
+	-std=gnu99 -I$(CORE_DIR)/code/qcommon -I$(CORE_DIR)/code/libretro-common/include $(SANITIZE)
+
 all: run
 
 core:
@@ -50,18 +55,22 @@ huffman_test: huffman_test.c core
 		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
 		-lGL -lm -lpthread -ldl
 
-run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test
+vm_jit_test: vm_jit_test.c $(VM_SOURCES)
+	$(CC) $(VM_CFLAGS) -o $@ vm_jit_test.c $(VM_SOURCES) -lm
+
+run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test vm_jit_test
 	./gl1_draw_test
 	./zone_state_test
 	./vm_call_test
 	./jpeg_test
 	./huffman_test
+	./vm_jit_test
 	sh ./jpeg_sources.sh $(CORE_DIR)
 	sh ./savestate_globals.sh $(CORE_DIR)
 	sh ./no_glfinish.sh $(CORE_DIR)
 
 clean:
 	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o \
-		jpeg_test jpeg_test.o huffman_test huffman_test.o
+		jpeg_test jpeg_test.o huffman_test huffman_test.o vm_jit_test
 
 .PHONY: all core run clean

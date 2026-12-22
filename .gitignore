@@ -64,3 +64,4 @@ tests/zone_state_test
 tests/vm_call_test
 tests/jpeg_test
 tests/huffman_test
+tests/vm_jit_test
