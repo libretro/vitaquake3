@@ -36,6 +36,8 @@
  * HEADLESS_PAD plugs a gamepad into port 0 and plays a script on it (see
  * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
  * HEADLESS_OPTIONS="key=value ..." sets core options.
+ * HEADLESS_MOUSE="F:dx,dy ..." plugs a keyboard and mouse into port 0 and
+ * moves the mouse by dx,dy on frame F (each step for that frame alone).
  *
  * Built for Windows (and run under Wine), it offers Direct3D instead:
  * HEADLESS_D3D11=N the libretro D3D11 interface, version 2 with N sync
@@ -1369,12 +1371,34 @@ static int pad_parse(const char *script)
 }
 
 static void input_poll_cb(void) {}
+/* HEADLESS_MOUSE: the motion on this frame, if a step names it */
+static int16_t mouse_delta(unsigned id)
+{
+	const char *script = getenv("HEADLESS_MOUSE");
+	unsigned f;
+	int dx, dy, n;
+
+	if (!script || (id != RETRO_DEVICE_ID_MOUSE_X && id != RETRO_DEVICE_ID_MOUSE_Y))
+		return 0;
+	while (sscanf(script, "%u:%d,%d%n", &f, &dx, &dy, &n) == 3)
+	{
+		if (f == frame_no)
+			return (int16_t)(id == RETRO_DEVICE_ID_MOUSE_X ? dx : dy);
+		script += n;
+		while (*script == ' ')
+			script++;
+	}
+	return 0;
+}
+
 static int16_t input_state_cb(unsigned p, unsigned d, unsigned i, unsigned id)
 {
 	unsigned k, cur = PAD_MAX_STEPS;
 
 	if (p != 0)
 		return 0;
+	if (d == RETRO_DEVICE_MOUSE)
+		return mouse_delta(id);
 	for (k = 0; k < pad_nsteps && pad_steps[k].frame <= frame_no; k++)
 		cur = k;
 	if (cur == PAD_MAX_STEPS)
@@ -1878,6 +1902,8 @@ int main(int argc, char **argv)
 	}
 	/* a frontend plugs a gamepad into port 0 after loading;
 	 * HEADLESS_DEVICE=alt or modern picks the other gamepad layouts */
+	if (getenv("HEADLESS_MOUSE"))
+		retro_set_controller_port_device(0, RETRO_DEVICE_KEYBOARD);
 	if (getenv("HEADLESS_PAD"))
 	{
 		const char *dev = getenv("HEADLESS_DEVICE");

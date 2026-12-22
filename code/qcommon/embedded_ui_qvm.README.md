@@ -34,6 +34,10 @@ Stock-format (vq3) bytecode of ioquake3's `q3_ui`, at the revision
   or the buttons under them, and up and down a column. When the pointer has
   put the focus on a mouse-only item (some menus have one covering the
   whole screen), a move starts from the item that had the focus before.
+- the pointer (`ui_atoms.c`): drawn only while the mouse is in use. It is
+  hidden until the mouse first moves, stays 3 seconds after the mouse
+  stops, then fades out over half a second; a keyboard or gamepad never
+  shows it.
 
 The image before the arrow-key change had no recorded source. The patch's
 other edits rebuild it so that every string and its data match, and the
