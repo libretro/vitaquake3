@@ -22,15 +22,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 
-/* VMs are compiled to native code (vm_x86_64.c) on x86-64 Windows, Linux and
- * macOS, where a process may make memory executable; if it cannot, or with
- * NO_VM_COMPILED given, they are interpreted, as on every other platform. */
+/* VMs are compiled to native code on x86-64 Windows, Linux and macOS
+ * (vm_x86_64.c) and on ARM64 Linux and Android (vm_aarch64.c), where a
+ * process may make memory executable; if it cannot, or with NO_VM_COMPILED
+ * given, they are interpreted, as on every other platform. */
 #if defined( __APPLE__ )
 #include <TargetConditionals.h>
 #endif
 #if !defined( NO_VM_COMPILED ) && !( ( defined( __x86_64__ ) || defined( _M_X64 ) ) \
 	&& ( defined( _WIN32 ) || ( defined( __linux__ ) && !defined( __ANDROID__ ) ) \
-		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) )
+		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) ) \
+	&& !( defined( __aarch64__ ) && defined( __linux__ ) )
 #define NO_VM_COMPILED
 #endif
 

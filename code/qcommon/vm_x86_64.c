@@ -51,8 +51,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * fails, VM_Compile clears vm->compiled and the VM is interpreted. */
 
 #include "vm_local.h"
+#include "vm_jit.h"
 
-#ifndef NO_VM_COMPILED
+#if !defined( NO_VM_COMPILED ) && ( defined( __x86_64__ ) || defined( _M_X64 ) )
 
 #include <stdlib.h>
 #include <string.h>
@@ -60,8 +61,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <sys/mman.h>
 #endif
 
 /* the entry frame, above the saved registers */
@@ -110,12 +109,6 @@ typedef struct {
 	int		exitOfs;
 	int		prologEnd[9];	/* Windows unwind: where each prologue step ends */
 } vmjitState_t;
-
-typedef struct {
-	int		op;
-	int		operand;
-	int		intPc;		/* the interpreter's code position of it */
-} vmjitIns_t;
 
 /* what VM_JitDestroy needs: at the start of the executable buffer */
 typedef struct {
@@ -258,58 +251,6 @@ static void VM_JitBlockCopy( int dest, int src, int n ) {
 
 static void VM_JitError( vm_t *vm ) {
 	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range", vm->name );
-}
-
-/*
-=================
-Decoding
-=================
-*/
-
-static qboolean VM_JitDecode( vmHeader_t *header, vmjitIns_t *ins ) {
-	const byte *code = (const byte *)header + header->codeOffset;
-	int count = header->instructionCount;
-	int bytePc = 0, intPc = 0, i;
-
-	for ( i = 0; i < count; i++ ) {
-		int op;
-
-		if ( bytePc >= header->codeLength )
-			return qfalse;
-		op = code[bytePc++];
-		ins[i].op = op;
-		ins[i].operand = 0;
-		ins[i].intPc = intPc++;
-
-		switch ( op ) {
-		case OP_ENTER: case OP_CONST: case OP_LOCAL: case OP_LEAVE:
-		case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-		case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU:
-		case OP_EQF: case OP_NEF: case OP_LTF: case OP_LEF: case OP_GTF: case OP_GEF:
-		case OP_BLOCK_COPY:
-			if ( bytePc + 4 > header->codeLength )
-				return qfalse;
-			ins[i].operand = (int)( (unsigned)code[bytePc] | ( (unsigned)code[bytePc + 1] << 8 )
-				| ( (unsigned)code[bytePc + 2] << 16 ) | ( (unsigned)code[bytePc + 3] << 24 ) );
-			bytePc += 4;
-			intPc++;
-			break;
-		case OP_ARG:
-			if ( bytePc >= header->codeLength )
-				return qfalse;
-			ins[i].operand = code[bytePc++];
-			intPc++;
-			break;
-		default:
-			break;
-		}
-
-		/* as VM_PrepareInterpreter: a branch goes to an instruction, or to
-		 * the end */
-		if ( op >= OP_EQ && op <= OP_GEF && ( ins[i].operand < 0 || ins[i].operand > count ) )
-			return qfalse;
-	}
-	return qtrue;
 }
 
 /*
@@ -924,86 +865,6 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	}
 }
 
-/* Instructions code can arrive at other than from the one before: branch
- * and jump table targets, functions, and the returns from calls. Without a
- * jump table and with a computed jump, any of them. */
-static void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target ) {
-	int i;
-
-	memset( target, 0, count + 1 );
-	target[0] = 1;
-	for ( i = 0; i < count; i++ ) {
-		switch ( ins[i].op ) {
-		case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-		case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU:
-		case OP_EQF: case OP_NEF: case OP_LTF: case OP_LEF: case OP_GTF: case OP_GEF:
-			target[ins[i].operand] = 1;
-			break;
-		case OP_ENTER:
-			target[i] = 1;
-			break;
-		case OP_CALL:
-			target[i + 1] = 1;
-			break;
-		case OP_CONST:
-			if ( i + 1 < count && ins[i + 1].op == OP_CALL && ins[i].operand >= 0
-				&& ins[i].operand < count )
-				target[ins[i].operand] = 1;
-			break;
-		case OP_JUMP:
-			if ( !vm->jumpTableTargets )
-				memset( target, 1, count + 1 );
-			break;
-		default:
-			break;
-		}
-	}
-	for ( i = 0; i < vm->numJumpTableTargets; i++ ) {
-		int t = ((int *)vm->jumpTableTargets)[i];
-
-		if ( t >= 0 && t < count )
-			target[t] = 1;
-	}
-}
-
-/*
-=================
-Executable memory
-=================
-*/
-
-static byte *VM_JitAllocExec( size_t size ) {
-#ifdef _WIN32
-	return (byte *)VirtualAlloc( NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE );
-#else
-	void *p = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
-
-	return p == MAP_FAILED ? NULL : (byte *)p;
-#endif
-}
-
-static qboolean VM_JitProtectExec( byte *mem, size_t size ) {
-#ifdef _WIN32
-	DWORD old;
-
-	if ( !VirtualProtect( mem, size, PAGE_EXECUTE_READ, &old ) )
-		return qfalse;
-	FlushInstructionCache( GetCurrentProcess(), mem, size );
-	return qtrue;
-#else
-	return mprotect( mem, size, PROT_READ | PROT_EXEC ) == 0;
-#endif
-}
-
-static void VM_JitFreeExec( byte *mem, size_t size ) {
-#ifdef _WIN32
-	(void)size;
-	VirtualFree( mem, 0, MEM_RELEASE );
-#else
-	munmap( mem, size );
-#endif
-}
-
 static void VM_JitDestroy( vm_t *self ) {
 	vmjitHeader_t *hdr = (vmjitHeader_t *)self->codeBase;
 
@@ -1211,4 +1072,4 @@ int VM_CallCompiled( vm_t *vm, int *args ) {
 	return r;
 }
 
-#endif /* !NO_VM_COMPILED */
+#endif

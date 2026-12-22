@@ -16,7 +16,8 @@ TEST_CFLAGS := -O2 -g -Wall -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -
 	-std=gnu99 $(INCLUDES) $(SANITIZE)
 
 # vm_jit_test builds only the VM sources, with the compiler for this machine
-VM_SOURCES := $(CORE_DIR)/code/qcommon/vm_interpreted.c $(CORE_DIR)/code/qcommon/vm_x86_64.c
+VM_SOURCES := $(CORE_DIR)/code/qcommon/vm_interpreted.c $(CORE_DIR)/code/qcommon/vm_jit.c \
+	$(CORE_DIR)/code/qcommon/vm_x86_64.c $(CORE_DIR)/code/qcommon/vm_aarch64.c
 VM_CFLAGS := -O2 -g -Wall -fno-math-errno -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DBOTLIB \
 	-std=gnu99 -I$(CORE_DIR)/code/qcommon -I$(CORE_DIR)/code/libretro-common/include $(SANITIZE)
 
