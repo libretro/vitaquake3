@@ -151,3 +151,47 @@ jobs:
           make -j"$(nproc)" platform=win CC=x86_64-w64-mingw32-gcc RENDERER_GL2=1
           make clean platform=win RENDERER_GL2=1
           make -j"$(nproc)" platform=win CC=i686-w64-mingw32-gcc
+
+  # The platforms that only the buildbot would build otherwise
+  switch:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: libnx, without and with the deko3d renderer
+        run: |
+          PATH="$DEVKITPRO/devkitA64/bin:$PATH"
+          make -j"$(nproc)" platform=libnx
+          sh tests/switch_symbols.sh vitaquake3_libretro_libnx.a
+          make clean platform=libnx
+          make -j"$(nproc)" platform=libnx HAVE_DEKO3D=1
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: The four ABIs, with the runner's own NDK
+        run: |
+          ndk=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
+          "$ndk/ndk-build" -C jni -j"$(nproc)"
+      - name: QVM compilers against bionic
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          sh tests/android_vm.sh "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" "$RUNNER_TEMP/vm"
+
+  apple:
+    # ARMv7 (ios9) is left to the buildbot: current Xcodes have no SDK for it
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: macOS, iOS and tvOS
+        run: |
+          n=$(sysctl -n hw.ncpu)
+          make -j"$n" platform=osx
+          make clean platform=osx
+          make -j"$n" platform=ios-arm64
+          make clean platform=ios-arm64
+          make -j"$n" platform=tvos-arm64

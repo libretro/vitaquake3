@@ -34,6 +34,11 @@ int main(void)
 }
 #else
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+/* bionic starts no static ARM64 program whose TLS is aligned to less than 64 */
+__thread char vmjt_tls_align __attribute__((aligned(64), used)) = 1;
+#endif
+
 /* ---- the engine around the VM ---- */
 
 vm_t *currentVM;
