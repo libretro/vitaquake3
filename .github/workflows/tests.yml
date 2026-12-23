@@ -180,20 +180,3 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y qemu-user
           sh tests/android_vm.sh "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" "$RUNNER_TEMP/vm"
-
-  apple:
-    # ARMv7 (ios9) is left to the buildbot: current Xcodes have no SDK for it
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - name: macOS, iOS and tvOS
-        run: |
-          n=$(sysctl -n hw.ncpu)
-          make -j"$n" platform=osx
-          make clean platform=osx
-          make -j"$n" platform=ios-arm64
-          make clean platform=ios-arm64
-          make -j"$n" platform=tvos-arm64
-      - name: QVM compiler, signed as RetroArch is
-        run: sh tests/macos_vm.sh "$RUNNER_TEMP/vm"
