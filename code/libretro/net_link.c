@@ -43,7 +43,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define NETLINK_YIELD_MSEC	5000		/* after starting a match in which another's goes first */
 #define NETLINK_SINGLE_PLAYER	2		/* g_gametype */
 
-/* link_lobby, which the head to head menu sets */
+/* link_lobby, which the Link Play menu sets */
 #define NETLINK_LOBBY_OUT	0
 #define NETLINK_LOBBY_IN	1
 #define NETLINK_LOBBY_HOST	2			/* it has started a match */
@@ -216,7 +216,7 @@ who is there
 */
 
 /* What this console is up to, for the others' menus:
- *   linkHere "game" protocol "player"			its head to head menu is up
+ *   linkHere "game" protocol "player"			its Link Play menu is up
  *   linkHost "game" protocol "player" "map"	it runs a match to join */
 static void NETLINK_Say( const char *map )
 {
@@ -286,7 +286,7 @@ static void NETLINK_SetCvar( const char *name, const char *value )
 		Cvar_Set( name, value );
 }
 
-/* What the head to head menu shows, in cvars:
+/* What the Link Play menu shows, in cvars:
  *   link_others	the consoles on the bus beside this one
  *   link_players	the names of those whose menu is up, one a line
  *   link_host		the address of one that runs a match, and

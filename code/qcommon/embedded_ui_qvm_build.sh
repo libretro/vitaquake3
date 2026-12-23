@@ -1,52 +1,85 @@
 #!/bin/sh
-# Rebuilds embedded_ui_qvm.h: ioquake3's q3_ui at a fixed revision, with
-# embedded_ui_qvm.patch applied, compiled to a vq3 ui.qvm with the QVM
-# tools (q3lcc, q3asm) of the OpenArena game code the tests build their
-# modules with, linked in ioquake3's own order, then deflated into the
-# header by embedded_ui_qvm_gen.py.
-#   sh embedded_ui_qvm_build.sh            writes embedded_ui_qvm.h beside it
-#   sh embedded_ui_qvm_build.sh out.qvm    also keeps the ui.qvm
+# Rebuilds the menus that the core carries, embedded_ui_qvm.h (Quake III: Arena:
+# ioquake3's q3_ui) and embedded_ui_oa_qvm.h (OpenArena 0.8.8's own q3_ui):
+# each at a fixed revision, with its patch applied and embedded_ui_link.inc
+# added, compiled to a ui.qvm with the QVM tools (q3lcc, q3asm) of the
+# OpenArena game code the tests build their modules with, linked in the game's
+# own order, then deflated into the header by embedded_ui_qvm_gen.py.
+#   sh embedded_ui_qvm_build.sh            writes the headers beside it
+#   sh embedded_ui_qvm_build.sh <dir>      also keeps ui.qvm and ui_oa.qvm there,
+#                                          and OpenArena's as it was, ui_oa_stock.qvm
 set -e
 ioq3_rev=2d3151f65e23f5959020ba030d68db546b6729f5
-oa_rev=5478aad23b12857d265103f6aa2f5258c78799c8
+oa_rev=1006052f780ca42db9ae17ea9226e2455952fbe5
+tools_rev=5478aad23b12857d265103f6aa2f5258c78799c8
 here=$(cd "$(dirname "$0")" && pwd)
+[ -z "$1" ] || keep=$(cd "$1" && pwd)
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
-git -C "$dir" init -q oa
-git -C "$dir/oa" fetch -q --depth 1 https://github.com/OpenArena/gamecode.git $oa_rev
-git -C "$dir/oa" checkout -q FETCH_HEAD
-# its QVM build makes the tools on the way
-make -C "$dir/oa" -j"$(nproc)" BUILD_GAME_SO=0 BUILD_GAME_QVM=1 BUILD_MISSIONPACK=0 >/dev/null 2>&1
-tools=$(echo "$dir"/oa/build/release-*/tools)
+fetch() { # <dir> <repository> <revision>
+	git -C "$dir" init -q "$1"
+	git -C "$dir/$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+	git -C "$dir/$1" checkout -q FETCH_HEAD
+}
 
-git -C "$dir" init -q ioq3
-git -C "$dir/ioq3" fetch -q --depth 1 https://github.com/ioquake/ioq3.git $ioq3_rev
-git -C "$dir/ioq3" checkout -q FETCH_HEAD
+# compile <source tree> <out.qvm> <q3lcc options> <files, in linking order>
+compile() {
+	code=$dir/$1/code; qvm=$2; opts=$3; shift 3
+	rm -rf "$dir/asm"; mkdir "$dir/asm"
+	n=0; list=
+	for f in "$@"; do
+		n=$((n + 1))
+		asm=$dir/asm/$(printf %02d $n)_$(basename "$f").asm
+		(cd "$code/$(dirname "$f")" && "$tools/q3lcc" -DQ3_VM -S -Wf-target=bytecode -Wf-g -DUI $opts \
+			-o "$asm" "$(basename "$f").c")
+		list="$list $asm"
+	done
+	"$tools/q3asm" -vq3 -o "$qvm" $list "$code/ui/ui_syscalls.asm" > /dev/null
+}
+
+# the QVM build of the game code makes the tools on the way
+fetch tools OpenArena/gamecode $tools_rev
+make -C "$dir/tools" -j"$(nproc)" BUILD_GAME_SO=0 BUILD_GAME_QVM=1 BUILD_MISSIONPACK=0 >/dev/null 2>&1
+tools=$(echo "$dir"/tools/build/release-*/tools)
+
+fetch ioq3 ioquake/ioq3 $ioq3_rev
 patch -s -p1 -d "$dir/ioq3" < "$here/embedded_ui_qvm.patch"
+cp "$here/embedded_ui_link.inc" "$dir/ioq3/code/q3_ui/ui_link.c"
+compile ioq3 "$dir/ui.qvm" "" q3_ui/ui_main game/bg_misc game/bg_lib \
+	q3_ui/ui_addbots q3_ui/ui_atoms q3_ui/ui_cdkey q3_ui/ui_cinematics q3_ui/ui_confirm \
+	q3_ui/ui_connect q3_ui/ui_controls2 q3_ui/ui_credits q3_ui/ui_demo2 q3_ui/ui_display \
+	q3_ui/ui_gameinfo q3_ui/ui_ingame q3_ui/ui_link q3_ui/ui_loadconfig q3_ui/ui_menu \
+	q3_ui/ui_mfield q3_ui/ui_mods q3_ui/ui_network q3_ui/ui_options q3_ui/ui_playermodel \
+	q3_ui/ui_players q3_ui/ui_playersettings q3_ui/ui_preferences q3_ui/ui_qmenu \
+	q3_ui/ui_removebots q3_ui/ui_saveconfig q3_ui/ui_serverinfo q3_ui/ui_servers2 \
+	q3_ui/ui_setup q3_ui/ui_sound q3_ui/ui_sparena q3_ui/ui_specifyserver q3_ui/ui_splevel \
+	q3_ui/ui_sppostgame q3_ui/ui_spskill q3_ui/ui_startserver q3_ui/ui_team \
+	q3_ui/ui_teamorders q3_ui/ui_video qcommon/q_math qcommon/q_shared
+python3 "$here/embedded_ui_qvm_gen.py" "$dir/ui.qvm" embedded_ui_qvm "Quake III: Arena" > "$here/embedded_ui_qvm.h"
 
-code=$dir/ioq3/code
-n=0
-for f in q3_ui/ui_main.c game/bg_misc.c game/bg_lib.c q3_ui/ui_addbots.c q3_ui/ui_atoms.c \
-	q3_ui/ui_cdkey.c q3_ui/ui_cinematics.c q3_ui/ui_confirm.c q3_ui/ui_connect.c \
-	q3_ui/ui_controls2.c q3_ui/ui_credits.c q3_ui/ui_demo2.c q3_ui/ui_display.c \
-	q3_ui/ui_gameinfo.c q3_ui/ui_ingame.c q3_ui/ui_link.c q3_ui/ui_loadconfig.c q3_ui/ui_menu.c \
-	q3_ui/ui_mfield.c q3_ui/ui_mods.c q3_ui/ui_network.c q3_ui/ui_options.c \
-	q3_ui/ui_playermodel.c q3_ui/ui_players.c q3_ui/ui_playersettings.c \
-	q3_ui/ui_preferences.c q3_ui/ui_qmenu.c q3_ui/ui_removebots.c q3_ui/ui_saveconfig.c \
-	q3_ui/ui_serverinfo.c q3_ui/ui_servers2.c q3_ui/ui_setup.c q3_ui/ui_sound.c \
-	q3_ui/ui_sparena.c q3_ui/ui_specifyserver.c q3_ui/ui_splevel.c q3_ui/ui_sppostgame.c \
-	q3_ui/ui_spskill.c q3_ui/ui_startserver.c q3_ui/ui_team.c q3_ui/ui_teamorders.c \
-	q3_ui/ui_video.c qcommon/q_math.c qcommon/q_shared.c; do
-	n=$((n + 1))
-	asm=$dir/$(printf %02d $n)_$(basename "${f%.c}").asm
-	(cd "$code/$(dirname "$f")" && "$tools/q3lcc" -DQ3_VM -S -Wf-target=bytecode -Wf-g -DUI \
-		-o "$asm" "$(basename "$f")")
-	echo "$asm" >> "$dir/list"
-done
-echo "$code/ui/ui_syscalls.asm" >> "$dir/list"
-"$tools/q3asm" -vq3 -o "$dir/ui.qvm" $(cat "$dir/list") >/dev/null
+# openarena <out.qvm> [q3_ui/ui_link]
+openarena() {
+	compile oa "$1" "-DUI_LINK_OPENARENA" q3_ui/ui_main game/bg_misc game/bg_lib \
+		q3_ui/ui_addbots q3_ui/ui_atoms q3_ui/ui_cdkey q3_ui/ui_challenges q3_ui/ui_cinematics \
+		q3_ui/ui_confirm q3_ui/ui_connect q3_ui/ui_controls2 q3_ui/ui_credits q3_ui/ui_demo2 \
+		q3_ui/ui_display q3_ui/ui_firstconnect q3_ui/ui_gameinfo q3_ui/ui_ingame $2 \
+		q3_ui/ui_loadconfig q3_ui/ui_menu q3_ui/ui_mfield q3_ui/ui_mods q3_ui/ui_network \
+		q3_ui/ui_options q3_ui/ui_password q3_ui/ui_playermodel q3_ui/ui_players \
+		q3_ui/ui_playersettings q3_ui/ui_preferences q3_ui/ui_qmenu q3_ui/ui_removebots \
+		q3_ui/ui_saveconfig q3_ui/ui_serverinfo q3_ui/ui_servers2 q3_ui/ui_setup \
+		q3_ui/ui_sound q3_ui/ui_sparena q3_ui/ui_specifyserver q3_ui/ui_splevel \
+		q3_ui/ui_sppostgame q3_ui/ui_spskill q3_ui/ui_startserver q3_ui/ui_team \
+		q3_ui/ui_teamorders q3_ui/ui_video q3_ui/ui_votemenu q3_ui/ui_votemenu_fraglimit \
+		q3_ui/ui_votemenu_timelimit q3_ui/ui_votemenu_gametype q3_ui/ui_votemenu_kick \
+		q3_ui/ui_votemenu_map q3_ui/ui_votemenu_custom qcommon/q_math qcommon/q_shared
+}
+fetch oa OpenArena/gamecode $oa_rev
+[ -z "$keep" ] || openarena "$keep/ui_oa_stock.qvm"
+patch -s -p1 -d "$dir/oa" < "$here/embedded_ui_oa_qvm.patch"
+cp "$here/embedded_ui_link.inc" "$dir/oa/code/q3_ui/ui_link.c"
+openarena "$dir/ui_oa.qvm" q3_ui/ui_link
+python3 "$here/embedded_ui_qvm_gen.py" "$dir/ui_oa.qvm" embedded_ui_oa_qvm "OpenArena 0.8.8" > "$here/embedded_ui_oa_qvm.h"
 
-python3 "$here/embedded_ui_qvm_gen.py" "$dir/ui.qvm" > "$here/embedded_ui_qvm.h"
-[ -z "$1" ] || cp "$dir/ui.qvm" "$1"
-echo "wrote $here/embedded_ui_qvm.h"
+[ -z "$keep" ] || cp "$dir/ui.qvm" "$dir/ui_oa.qvm" "$keep/"
+echo "wrote $here/embedded_ui_qvm.h and embedded_ui_oa_qvm.h"

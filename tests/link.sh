@@ -1,12 +1,14 @@
 #!/bin/sh
-# A head to head match over a frontend's link bus (code/libretro/net_link.c):
+# A match of Link Play, one over a frontend's link bus (code/libretro/net_link.c):
 # consoles on RetroArch's own bus and scheduler, each with its own gamepad and
 # game folder, from the core's main menu into one match. What the server logs
 # says who came, who went and which match it was. Then the same match with the
 # consoles run in the other order, and saved, played on and loaded, must show
 # the same pictures.
 #   link.sh <core.so> <oa-vm.pk3> <out-dir> [RetroArch's source folder]
-# Without the last, RetroArch's libretro-common is fetched.
+# Without the last, RetroArch's libretro-common is fetched. OA_UI, if set, is the
+# ui.qvm of OpenArena 0.8.8 (embedded_ui_qvm_build.sh keeps one,
+# ui_oa_stock.qvm): the match is then played from OpenArena's menus too.
 set -e
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,12 +39,13 @@ for name in Alfa Bravo Carol; do
 done
 
 fail() { echo "FAIL $1"; exit 1; }
+game=baseq3
 # link <name> <consoles> <frames>
 link() {
 	set -- "$1" "$2" "$3" 0 ""
 	while [ $4 -lt $2 ]; do
-		rm -f "$out/c$4/baseq3/q3config.cfg"
-		set -- "$1" "$2" "$3" $(($4 + 1)) "$5 $out/c$4/baseq3/pak0.pk3"
+		rm -f "$out/c$4/$game/q3config.cfg"
+		set -- "$1" "$2" "$3" $(($4 + 1)) "$5 $out/c$4/$game/pak0.pk3"
 	done
 	"$out/retro_link" "$core" "$out/$1." $3 $5 > "$out/$1.log" 2>&1 \
 		|| { grep -v "andidate\|^Detected\|^Scanning\|^Found" "$out/$1.log" | tail -8; fail "$1"; }
@@ -53,7 +56,7 @@ not_said() { ! grep "$3" "$out/$1.$2.log" || fail "$1: console $2 said that"; }
 
 small=vitaquakeiii_resolution=480x272
 export LINK_OPTIONS0=$small LINK_OPTIONS1=$small LINK_OPTIONS2=$small
-# Down twice to HEAD TO HEAD, A: the menu opens on FIGHT
+# Down twice to LINK PLAY, A: the menu opens on FIGHT
 in0="80:down 84:- 88:down 92:- 100:a 104:-"
 in1="100:down 104:- 108:down 112:- 120:a 124:-"
 move0="330:lup 370:lup+rright/40 400:lup+r2 440:rleft/60+lup 470:-"
@@ -111,4 +114,28 @@ said three 0 "Bravo.* entered the game"
 said three 0 "Carol.* entered the game"
 echo "ok   three consoles"
 
-echo "ok   $(basename "$core") plays head to head over a link"
+# OpenArena: 0.8.8's menus are the core's own with the item in them, any
+# others are left as they are
+if [ -n "$OA_UI" ]; then
+	game=baseoa
+	for n in 0 1; do
+		mkdir -p "$out/c$n/baseoa"
+		for p in "$data"/*.pk3; do ln -sf "$p" "$out/c$n/baseoa/"; done
+		ln -sf "$vm" "$out/c$n/baseoa/zzz-vm.pk3"
+		rm -f "$out/c$n/baseoa/zzzz-ui.pk3"
+		cp "$out/c$n/baseq3/autoexec.cfg" "$out/c$n/baseoa/"
+	done
+	link oa_other 2 300
+	said oa_other 0 "vm/ui.qvm"
+	not_said oa_other 0 "vm/ui.qvm (embedded)"
+	for n in 0 1; do
+		python3 -c "import sys, zipfile
+zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED).write(sys.argv[2], 'vm/ui.qvm')" "$out/c$n/baseoa/zzzz-ui.pk3" "$OA_UI"
+	done
+	link oa 2 500
+	said oa 0 "vm/ui.qvm (embedded)"
+	said oa 0 "Bravo.* entered the game"
+	echo "ok   OpenArena"
+fi
+
+echo "ok   $(basename "$core") plays over a link"

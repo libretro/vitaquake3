@@ -39,11 +39,14 @@ jobs:
           sh tests/determinism.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/det"
           sh tests/savestate.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss"
           sh tests/sound.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/sound"
-      - name: Head to head over a link
+      - name: Link Play
         run: |
           make clean
           make -j"$(nproc)"
-          sh tests/link.sh "$PWD/vitaquake3_libretro.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/link"
+          # the core's own menus from source, and OpenArena 0.8.8's as released
+          mkdir "$RUNNER_TEMP/ui"
+          sh code/qcommon/embedded_ui_qvm_build.sh "$RUNNER_TEMP/ui"
+          OA_UI="$RUNNER_TEMP/ui/ui_oa_stock.qvm" sh tests/link.sh "$PWD/vitaquake3_libretro.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/link"
       - name: GL2 renderer and savestates (ASan, UBSan, LeakSan)
         run: |
           make clean

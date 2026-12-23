@@ -119,7 +119,7 @@ types are provided:
 The right-stick / mouse look axis can be inverted with the **Invert Y Axis**
 option (default on).
 
-## Head to head (link cable)
+## Link Play (link cable)
 
 In a frontend that joins several consoles with a link cable, such as RetroArch's
 `--session`, the core is one player's console and the cable is the network between
@@ -130,10 +130,11 @@ network is used, and nothing has to be set up:
 retroarch -L vitaquake3_libretro.so --session baseq3/pak0.pk3 baseq3/pak0.pk3
 ```
 
-With Quake III: Arena, the main menu then has **HEAD TO HEAD**. It shows how many
+In Quake III: Arena and OpenArena 0.8.8, the main menu then has **LINK PLAY**. It shows how many
 consoles are on the link and who is waiting in the same menu. Whoever presses
 **FIGHT** starts a match with the game type (free for all, tournament, team
-deathmatch, capture the flag), map, limits and bots set on his screen, and the others
+deathmatch, capture the flag; in OpenArena also its own, from One Flag Capture to
+Domination), map, limits and bots set on his screen, and the others
 who have the menu up are taken along; opening it later joins the match that runs.
 If two press it at once, the first console's match is played. The settings are
 remembered.
@@ -143,8 +144,8 @@ remembered.
 - With two players in it, a match does not stop for one player's menu or pause.
 - All need the same game and, as on a pure server, the same paks. Who does not have
   the map is told so and is back in the menu.
-- OpenArena, Team Arena, Urban Terror, Q3 Rally and Elite Force bring their own
-  menus, which have no such item. There, one player starts a server in the game's
+- Other versions of OpenArena, mods, Team Arena, Urban Terror, Q3 Rally and Elite
+  Force bring their own menus, which have no such item. There, one player starts a server in the game's
   multiplayer menu, and the others find it among the local servers in the server
   list, or type `connect link0` in the console (`link1` for the second console's).
 - Savestates and rewind work while linked, as the frontend saves all the consoles and

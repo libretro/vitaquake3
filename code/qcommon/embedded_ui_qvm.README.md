@@ -1,18 +1,30 @@
-# embedded_ui_qvm.h
+# The core's own menus
 
-`embedded_ui_qvm.h` contains a baseq3 `ui.qvm` baked into the core, stored
-**zlib-compressed** to keep the binary small (~95 KB compressed vs ~312 KB
-raw). `vm.c` inflates it once at load with libretro-common's rinflate (`VM_ArmEmbeddedUI`).
+`embedded_ui_qvm.h` (Quake III: Arena) and `embedded_ui_oa_qvm.h` (OpenArena
+0.8.8) each contain a `ui.qvm` baked into the core, stored
+**zlib-compressed** to keep the binary small (~95 KB and ~110 KB, a third of what
+they are inflated). `vm.c` inflates the one it needs at load with libretro-common's
+rinflate (`VM_ArmEmbeddedUI`).
 
-At runtime the engine uses this embedded copy for the `ui` VM **unless** a loose
-`baseq3/vm/ui.qvm` is present in a real game directory on disk, in which case
-that file overrides the embedded copy (see `VM_Create` / `VM_Restart` in
-`vm.c`, gated by `FS_LooseFileExists`).
+At runtime (`VM_UseEmbeddedUI` in `vm.c`) the engine uses one for the `ui` VM
 
-## What it is
+- in `baseq3`;
+- in `baseoa`, when the game's own menus are those of OpenArena 0.8.8, which is
+  told by the text in them: another version's go with another game, and a mod's or a
+  newer build's are there for a reason;
 
-Stock-format (vq3) bytecode of ioquake3's `q3_ui`, at the revision
-`embedded_ui_qvm_build.sh` names, with `embedded_ui_qvm.patch` applied:
+**unless** a loose `vm/ui.qvm` is present in a real game directory on disk
+(`FS_LooseFileExists`), which overrides it, or the player is on somebody else's
+pure server, which expects the menus of the game's pak.
+
+## What they are
+
+Stock-format (vq3) bytecode of ioquake3's `q3_ui` and of OpenArena's, at the
+revisions `embedded_ui_qvm_build.sh` names, with `embedded_ui_qvm.patch` and
+`embedded_ui_oa_qvm.patch` applied. OpenArena's revision gives the released
+`ui.qvm` text for text. Both patches make the same changes, where the menus have
+the item in question (OpenArena's has no "Sound System:" but "OpenAL:", and no
+"Color Depth:"):
 
 - *System > Graphics*: the **"Fullscreen:"** item removed, its value held at
   on (the core always renders into the frontend's framebuffer); the
@@ -38,25 +50,26 @@ Stock-format (vq3) bytecode of ioquake3's `q3_ui`, at the revision
   hidden until the mouse first moves, stays 3 seconds after the mouse
   stops, then fades out over half a second; a keyboard or gamepad never
   shows it.
-- **Head to head** (`ui_link.c`, new; `ui_menu.c`): one more item in the main
-  menu when the frontend has a link bus (the `link_present` cvar, which the
-  core's `code/libretro/net_link.c` sets). It shows who is on the link, sets
-  up a match against them, and joins one that another console starts.
+- **Link Play** (`embedded_ui_link.inc`, shared by both; `ui_menu.c`): one more
+  item in the main menu when the frontend has a link bus (the `link_present` cvar,
+  which the core's `code/libretro/net_link.c` sets). It shows who is on the link,
+  sets up a match against them, and joins one that another console starts.
+  OpenArena's has its other game types as well.
 
-The image before the arrow-key change had no recorded source. The patch's
+The baseq3 image before the arrow-key change had no recorded source. The patch's
 other edits rebuild it so that every string and its data match, and the
 System menus it changes draw pixel for pixel the same (checked headless with
 OpenArena's assets under baseq3).
 
-## Regenerating the header
+## Regenerating the headers
 
 ```sh
 sh embedded_ui_qvm_build.sh
 ```
 
-It fetches ioquake3 and the OpenArena game code (for its QVM tools,
-`q3lcc`/`q3asm`, the same revision `tests/oa_qvms.sh` uses), applies the
-patch, compiles each `q3_ui` file with `q3lcc -DUI` in ioquake3's own order,
-links them with `q3asm -vq3` (the 1.32b-compatible format, magic
-`0x12721444`) and writes the header with `embedded_ui_qvm_gen.py`. To change
-the menus, change the patch and run it again.
+It fetches ioquake3 and the OpenArena game code (0.8.8's for the menus, and the
+revision `tests/oa_qvms.sh` uses for its QVM tools, `q3lcc`/`q3asm`), applies the
+patches, compiles each `q3_ui` file in the game's own order, links them with
+`q3asm -vq3` (the 1.32b-compatible format, magic `0x12721444`) and writes the
+headers with `embedded_ui_qvm_gen.py`. To change the menus, change the patches or
+`embedded_ui_link.inc` and run it again.

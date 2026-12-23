@@ -34,8 +34,10 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
+#include <encodings/crc32.h>
 #include <encodings/deflate.h>
 #include "embedded_ui_qvm.h"
+#include "embedded_ui_oa_qvm.h"
 #include "../libretro/net_link.h"
 
 
@@ -44,24 +46,34 @@ vm_t	*lastVM    = NULL;
 int		vm_debugLevel;
 
 /* When non-NULL, VM_LoadQVM reads the VM image from this in-memory buffer
- * instead of the filesystem. Used to load the embedded ui.qvm baked into the
- * core when the user has not supplied a loose baseq3/vm/ui.qvm override. The
- * embedded image is stored zlib-compressed; VM_ArmEmbeddedUI inflates it here. */
+ * instead of the filesystem. Used to load one of the ui.qvms baked into the
+ * core (VM_UseEmbeddedUI). They are stored zlib-compressed; VM_ArmEmbeddedUI
+ * inflates one here. */
 static const unsigned char *vm_embeddedImage    = NULL;
 static int                  vm_embeddedImageLen  = 0;
+
+/* The game directory of OpenArena; the other embedded menus are baseq3's */
+static qboolean VM_IsOpenArena( void )
+{
+	return !Q_stricmp( FS_GetCurrentGameDir(), "baseoa" ) ? qtrue : qfalse;
+}
 
 /*
 ==============
 VM_ArmEmbeddedUI / VM_DisarmEmbeddedUI
 
-Inflate the compressed embedded ui.qvm into a temporary buffer and point the
+Inflate the game's compressed embedded ui.qvm into a temporary buffer and point the
 loader at it. Returns qtrue on success. The buffer is released by
 VM_DisarmEmbeddedUI after the VM has been loaded.
 ==============
 */
 static qboolean VM_ArmEmbeddedUI( void )
 {
-	unsigned char *buf = (unsigned char *)Z_Malloc( embedded_ui_qvm_len );
+	qboolean       oa       = VM_IsOpenArena();
+	const unsigned char *z  = oa ? embedded_ui_oa_qvm_z : embedded_ui_qvm_z;
+	unsigned int   zlen     = oa ? embedded_ui_oa_qvm_z_len : embedded_ui_qvm_z_len;
+	unsigned int   len      = oa ? embedded_ui_oa_qvm_len : embedded_ui_qvm_len;
+	unsigned char *buf      = (unsigned char *)Z_Malloc( len );
 	void          *inflater = rinflate_new( 15 ); /* zlib-wrapped */
 	size_t         wrote    = 0;
 	int            ret;
@@ -73,12 +85,12 @@ static qboolean VM_ArmEmbeddedUI( void )
 		return qfalse;
 	}
 
-	rinflate_set_in( inflater, embedded_ui_qvm_z, embedded_ui_qvm_z_len );
-	rinflate_set_out( inflater, buf, embedded_ui_qvm_len );
+	rinflate_set_in( inflater, z, zlen );
+	rinflate_set_out( inflater, buf, len );
 	ret = rinflate_process( inflater, NULL, &wrote );
 	rinflate_free( inflater );
 
-	if ( ret != RDEFLATE_PROCESS_END || wrote != embedded_ui_qvm_len )
+	if ( ret != RDEFLATE_PROCESS_END || wrote != len )
 	{
 		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded ui.qvm\n" );
 		Z_Free( buf );
@@ -86,7 +98,7 @@ static qboolean VM_ArmEmbeddedUI( void )
 	}
 
 	vm_embeddedImage    = (const unsigned char *)buf;
-	vm_embeddedImageLen = (int)embedded_ui_qvm_len;
+	vm_embeddedImageLen = (int)len;
 	return qtrue;
 }
 
@@ -587,20 +599,67 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 
 /*
 =================
+VM_IsOpenArena088UI
+
+Whether the game's own menus are those of OpenArena 0.8.8, which the embedded
+ones are made from: other versions, and what a mod or a newer build puts in
+their place, have a cgame and a server that go with other menus. Told by the
+text in them, which is the same whatever compiler they came out of.
+=================
+*/
+#define OA088_UI_DATA	14768
+#define OA088_UI_LIT	31732
+#define OA088_UI_BSS	601088
+#define OA088_UI_CRC	0x8880bca9u		/* of the lit segment */
+
+static qboolean VM_IsOpenArena088UI( void )
+{
+	void		*buffer = NULL;
+	long		length = FS_ReadFile( "vm/ui.qvm", &buffer );
+	vmHeader_t	header;
+	qboolean	is = qfalse;
+
+	if ( !buffer )
+		return qfalse;
+	/* up to the jump tables, which the older of the two formats has not */
+	if ( length > 8 * 4 )
+	{
+		Com_Memset( &header, 0, sizeof( header ) );
+		Com_Memcpy( &header, buffer, 8 * 4 );
+		if ( LittleLong( header.dataLength ) == OA088_UI_DATA
+			&& LittleLong( header.litLength ) == OA088_UI_LIT
+			&& LittleLong( header.bssLength ) == OA088_UI_BSS )
+		{
+			const int offset = LittleLong( header.dataOffset );
+
+			if ( offset > 0 && offset <= length - OA088_UI_DATA - OA088_UI_LIT )
+				is = encoding_crc32( 0, (const uint8_t *)buffer + offset + OA088_UI_DATA,
+					OA088_UI_LIT ) == OA088_UI_CRC ? qtrue : qfalse;
+		}
+	}
+	FS_FreeFile( buffer );
+	return is;
+}
+
+/*
+=================
 VM_UseEmbeddedUI
 
-The embedded ui.qvm is the baseq3 UI: use it only for baseq3 and only when
-no loose vm/ui.qvm overrides it. Not on a pure server of somebody else's
-either: it expects the menus of a pak that it has as well, and drops a
-player without. (One on the link bus is another copy of this core.)
+The embedded menus are baseq3's and OpenArena 0.8.8's: use them only for these
+and only when no loose vm/ui.qvm overrides them. Not on a pure server of
+somebody else's either: it expects the menus of a pak that it has as well, and
+drops a player without. (One on the link bus is another copy of this core.)
 =================
 */
 static qboolean VM_UseEmbeddedUI( const char *module )
 {
-	return !Q_stricmp( module, "ui" )
-		&& !Q_stricmp( FS_GetCurrentGameDir(), "baseq3" )
-		&& !FS_LooseFileExists( "vm/ui.qvm" )
-		&& ( !FS_ServerIsPure() || com_sv_running->integer || NETLINK_OnLink() );
+	if ( Q_stricmp( module, "ui" ) || FS_LooseFileExists( "vm/ui.qvm" ) )
+		return qfalse;
+	if ( FS_ServerIsPure() && !com_sv_running->integer && !NETLINK_OnLink() )
+		return qfalse;
+	if ( VM_IsOpenArena() )
+		return VM_IsOpenArena088UI();
+	return !Q_stricmp( FS_GetCurrentGameDir(), "baseq3" ) ? qtrue : qfalse;
 }
 
 /*
@@ -714,12 +773,10 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 
 	Q_strncpyz(vm->name, module, sizeof(vm->name));
 
-	/* The core embeds a baseq3 ui.qvm (with the windowed/fullscreen menu item
-	 * removed). Use it for the "ui" module unless the user has supplied a loose
-	 * baseq3/vm/ui.qvm on disk, which overrides the embedded copy, or is not
-	 * playing the base game. Bytecode interpreter only (the embedded image
-	 * is plain vq3 bytecode); a native dll request still goes through the
-	 * normal search. */
+	/* The core has menus of its own for baseq3 and OpenArena
+	 * (embedded_ui_qvm.README.md), which VM_UseEmbeddedUI picks when they fit.
+	 * Bytecode interpreter only (the embedded image is plain vq3 bytecode); a
+	 * native dll request still goes through the normal search. */
 	if ( interpret != VMI_NATIVE
 			&& VM_UseEmbeddedUI( module )
 			&& VM_ArmEmbeddedUI() )

@@ -1,0 +1,520 @@
+Changes to OpenArena 0.8.8's q3_ui for the ui.qvm this core embeds for it;
+applied by embedded_ui_qvm_build.sh to the revision of OpenArena's game code
+it names (patch -p1). They are those of embedded_ui_qvm.patch, which says
+more about each:
+
+ui_video.c, System > Graphics: no "Fullscreen:" item, its value held at on; no
+"Voodoo" GL driver; no "Texture Quality:" item, and the colour depth no longer
+written.
+ui_sound.c, System > Sound: no "Sound Quality:" or "OpenAL:" items.
+ui_qmenu.c: the arrow keys go by where things are on the screen.
+ui_atoms.c, ui_local.h: the pointer is drawn only while the mouse is in use.
+ui_menu.c, ui_local.h: "Link Play" in the main menu when the frontend has a
+link bus, with the items a little closer together then. The menu itself is
+embedded_ui_link.inc.
+
+--- a/code/q3_ui/ui_qmenu.c
++++ b/code/q3_ui/ui_qmenu.c
+@@ -1584,6 +1584,133 @@
+ 
+ /*
+ =================
++Menu_MiddlesApart
++
++How far apart the middles of two items are across an arrow's way (dirx
++set: up or down; else left or right), at most 1023: what tells apart two
++items equally near.
++=================
++*/
++static int Menu_MiddlesApart( const menucommon_s *a, const menucommon_s *b, int dirx )
++{
++	int	d;
++
++	if ( dirx )
++		d = ( a->top + a->bottom ) / 2 - ( b->top + b->bottom ) / 2;
++	else
++		d = ( a->left + a->right ) / 2 - ( b->left + b->right ) / 2;
++	if ( d < 0 )
++		d = -d;
++	return d > 1023 ? 1023 : d;
++}
++
++/*
++=================
++Menu_SpatialScore
++
++How far item lies from "from" the way of an arrow (dirx or diry is -1 or
++1, the other 0): its distance that way plus three times its distance
++across, which is 0 where the two overlap, as rows of text of different
++widths do, and how far apart their middles are after that. -1 where it
++does not lie that way: up or down, an item whose
++middle is not past from's edge; sideways, one in another row that lies
++more across than along, or any in another row unless offRow.
++=================
++*/
++static int Menu_SpatialScore( const menucommon_s *from, const menucommon_s *item,
++	int dirx, int diry, qboolean offRow )
++{
++	int	along, across;
++
++	if ( dirx )
++	{
++		along  = ( ( item->left + item->right ) / 2 - ( from->left + from->right ) / 2 ) * dirx;
++		across = item->top > from->bottom ? item->top - from->bottom
++			: ( from->top > item->bottom ? from->top - item->bottom : 0 );
++		if ( across > 0 && across > along )
++			return -1;
++	}
++	else
++	{
++		int	y = ( item->top + item->bottom ) / 2;
++
++		if ( diry > 0 ? y <= from->bottom : y >= from->top )
++			return -1;
++		along  = ( y - ( from->top + from->bottom ) / 2 ) * diry;
++		across = item->left > from->right ? item->left - from->right
++			: ( from->left > item->right ? from->left - item->right : 0 );
++	}
++	if ( along <= 0 || ( across > 0 && !offRow ) )
++		return -1;
++	return ( along + 3 * across ) * 1024 + Menu_MiddlesApart( from, item, dirx );
++}
++
++/*
++=================
++Menu_MoveSpatially
++
++An arrow key that the item with focus has no use for moves the focus to
++the nearest item that way which the keys could reach (Menu_SpatialScore).
++One in the same row or column comes first. Up or down with none, it goes
++round to the other end of the column, and only then to another column.
++Returns whether it moved.
++=================
++*/
++static qboolean Menu_MoveSpatially( menuframework_s *m, int dirx, int diry )
++{
++	menucommon_s	*from, *item;
++	int				pass, score, best, bestScore, i;
++
++	if ( m->cursor < 0 || m->cursor >= m->nitems )
++		return qfalse;
++	from = ( menucommon_s * ) m->items[m->cursor];
++	/* the pointer over a mouse-only item, such as one that covers the
++	 * screen, took the focus from where the keys had it: start there */
++	if ( ( from->flags & QMF_MOUSEONLY ) && m->cursor_prev >= 0 && m->cursor_prev < m->nitems &&
++		!( ( ( menucommon_s * ) m->items[m->cursor_prev] )->flags & ( QMF_GRAYED|QMF_MOUSEONLY|QMF_INACTIVE|QMF_HIDDEN ) ) )
++		from = ( menucommon_s * ) m->items[m->cursor_prev];
++	best = -1;
++	bestScore = 0;
++	/* sideways: the same row, then other rows; up or down: the same
++	 * column, then round it, then other columns */
++	for ( pass = 0; pass < 3 && best < 0; pass++ )
++	{
++		if ( dirx && pass == 1 )
++			continue;
++		for ( i = 0; i < m->nitems; i++ )
++		{
++			item = ( menucommon_s * ) m->items[i];
++			if ( item == from || i == m->cursor || ( item->flags & ( QMF_GRAYED|QMF_MOUSEONLY|QMF_INACTIVE|QMF_HIDDEN ) ) )
++				continue;
++			if ( pass == 1 )
++			{
++				/* the far end of this column */
++				if ( item->right < from->left || item->left > from->right )
++					continue;
++				score = ( ( ( item->top + item->bottom ) / 2 ) * diry + 1000 ) * 1024
++					+ Menu_MiddlesApart( from, item, dirx );
++			}
++			else
++				score = Menu_SpatialScore( from, item, dirx, diry, pass == 2 );
++			if ( score < 0 )
++				continue;
++			if ( best < 0 || score < bestScore )
++			{
++				best = i;
++				bestScore = score;
++			}
++		}
++	}
++	if ( best < 0 )
++		return qfalse;
++	m->cursor_prev = m->cursor;
++	m->cursor = best;
++	Menu_CursorMoved( m );
++	return qtrue;
++}
++
++/*
++=================
+ Menu_DefaultKey
+ =================
+ */
+@@ -1651,6 +1778,11 @@
+ 			break;
+ #endif
+ 		case K_UPARROW:
++			if ( Menu_MoveSpatially( m, 0, -1 ) ) {
++				sound = menu_move_sound;
++				break;
++			}
++			/* nothing in its column: the item before it */
+ 			cursor_prev    = m->cursor;
+ 			m->cursor_prev = m->cursor;
+ 			m->cursor--;
+@@ -1661,8 +1793,22 @@
+ 			}
+ 			break;
+ 
+-		case K_TAB:
++		case K_LEFTARROW:
++		case K_RIGHTARROW:
++			/* a field moves its caret with these */
++			if ( item && item->type != MTYPE_FIELD &&
++				Menu_MoveSpatially( m, key == K_LEFTARROW ? -1 : 1, 0 ) )
++				sound = menu_move_sound;
++			break;
++
+ 		case K_DOWNARROW:
++			if ( Menu_MoveSpatially( m, 0, 1 ) ) {
++				sound = menu_move_sound;
++				break;
++			}
++			/* nothing in its column: the item after it */
++			/* fall through */
++		case K_TAB:
+ 			cursor_prev    = m->cursor;
+ 			m->cursor_prev = m->cursor;
+ 			m->cursor++;
+--- a/code/q3_ui/ui_sound.c
++++ b/code/q3_ui/ui_sound.c
+@@ -114,18 +114,6 @@
+ 		trap_Cvar_SetValue( "s_musicvolume", soundOptionsInfo.musicvolume.curvalue / 10 );
+ 		break;
+ 
+-	case ID_QUALITY:
+-		if( soundOptionsInfo.quality.curvalue ) {
+-			trap_Cvar_SetValue( "s_khz", 22 );
+-			trap_Cvar_SetValue( "s_compression", 0 );
+-		}
+-		else {
+-			trap_Cvar_SetValue( "s_khz", 11 );
+-			trap_Cvar_SetValue( "s_compression", 1 );
+-		}
+-		UI_ForceMenuOff();
+-		trap_Cmd_ExecuteText( EXEC_APPEND, "snd_restart\n" );
+-		break;
+ /*
+ 	case ID_A3D:
+ 		if( soundOptionsInfo.a3d.curvalue ) {
+@@ -138,16 +126,6 @@
+ 		break;
+ */
+ 
+-	case ID_OPENAL:
+-		if( soundOptionsInfo.openal.curvalue ) {
+-			trap_Cmd_ExecuteText( EXEC_NOW, "s_useopenal 1\n" );
+-		}
+-		else {
+-			trap_Cmd_ExecuteText( EXEC_NOW, "s_useopenal 0\n" );
+-		}
+-		soundOptionsInfo.openal.curvalue = (int)trap_Cvar_VariableValue( "s_useopenal" );
+-		break;
+-
+ 	case ID_BACK:
+ 		UI_PopMenu();
+ 		break;
+@@ -303,9 +281,7 @@
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.network );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.sfxvolume );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.musicvolume );
+-	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.quality );
+ //	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.a3d );
+-	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.openal );
+ 	Menu_AddItem( &soundOptionsInfo.menu, ( void * ) &soundOptionsInfo.back );
+ 
+ 	soundOptionsInfo.sfxvolume.curvalue = trap_Cvar_VariableValue( "s_volume" ) * 10;
+--- a/code/q3_ui/ui_video.c
++++ b/code/q3_ui/ui_video.c
+@@ -686,9 +686,6 @@
+ 		trap_Cvar_SetValue( "r_mode", s_graphicsoptions.mode.curvalue );
+ 
+ 	trap_Cvar_SetValue( "r_fullscreen", s_graphicsoptions.fs.curvalue );
+-	trap_Cvar_SetValue( "r_colorbits", 0 );
+-	trap_Cvar_SetValue( "r_depthbits", 0 );
+-	trap_Cvar_SetValue( "r_stencilbits", 0 );
+ 	trap_Cvar_SetValue( "r_vertexLight", s_graphicsoptions.lighting.curvalue );
+         trap_Cvar_SetValue( "cg_autovertex", s_graphicsoptions.lighting.curvalue );
+         trap_Cvar_SetValue( "r_flares", s_graphicsoptions.flares.curvalue );
+@@ -869,7 +866,7 @@
+ 			s_graphicsoptions.mode.curvalue = 3;
+ 		}
+ 	}
+-	s_graphicsoptions.fs.curvalue = trap_Cvar_VariableValue("r_fullscreen");
++	s_graphicsoptions.fs.curvalue = 1;
+ 	s_graphicsoptions.allow_extensions.curvalue = trap_Cvar_VariableValue("r_allowExtensions");
+         s_graphicsoptions.flares.curvalue = trap_Cvar_VariableValue("r_flares");
+         s_graphicsoptions.bloom.curvalue = trap_Cvar_VariableValue("r_bloom");
+@@ -937,7 +934,6 @@
+ 	static const char *s_driver_names[] =
+ 	{
+ 		"Default",
+-		"Voodoo",
+ 		NULL
+ 	};
+ 
+@@ -1128,15 +1124,6 @@
+ 	s_graphicsoptions.mode.generic.id       = ID_MODE;
+ 	y += BIGCHAR_HEIGHT+2;
+ 
+-	// references/modifies "r_fullscreen"
+-	s_graphicsoptions.fs.generic.type     = MTYPE_SPINCONTROL;
+-	s_graphicsoptions.fs.generic.name	  = "Fullscreen:";
+-	s_graphicsoptions.fs.generic.flags	  = QMF_PULSEIFFOCUS|QMF_SMALLFONT;
+-	s_graphicsoptions.fs.generic.x	      = 400;
+-	s_graphicsoptions.fs.generic.y	      = y;
+-	s_graphicsoptions.fs.itemnames	      = enabled_names;
+-	y += BIGCHAR_HEIGHT+2;
+-
+ 	// references/modifies "r_vertexLight"
+ 	s_graphicsoptions.lighting.generic.type  = MTYPE_SPINCONTROL;
+ 	s_graphicsoptions.lighting.generic.name	 = "Lighting:";
+@@ -1184,14 +1171,6 @@
+ 	s_graphicsoptions.tq.generic.callback = GraphicsOptions_TQEvent;
+ 	y += BIGCHAR_HEIGHT+2;
+ 
+-	// references/modifies "r_textureBits"
+-	s_graphicsoptions.texturebits.generic.type  = MTYPE_SPINCONTROL;
+-	s_graphicsoptions.texturebits.generic.name	= "Texture Quality:";
+-	s_graphicsoptions.texturebits.generic.flags	= QMF_PULSEIFFOCUS|QMF_SMALLFONT;
+-	s_graphicsoptions.texturebits.generic.x	    = 400;
+-	s_graphicsoptions.texturebits.generic.y	    = y;
+-	s_graphicsoptions.texturebits.itemnames     = tq_names;
+-	y += BIGCHAR_HEIGHT+2;
+ 
+ 	// references/modifies "r_textureMode"
+ 	s_graphicsoptions.filter.generic.type   = MTYPE_SPINCONTROL;
+@@ -1256,13 +1235,11 @@
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.allow_extensions );
+         Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.ratio );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.mode );
+-	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.fs );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.lighting );
+         Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.flares );
+         Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.bloom );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.geometry );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.tq );
+-	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.texturebits );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.filter );
+         Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.aniso );
+ 	Menu_AddItem( &s_graphicsoptions.menu, ( void * ) &s_graphicsoptions.driverinfo );
+--- a/code/q3_ui/ui_atoms.c
++++ b/code/q3_ui/ui_atoms.c
+@@ -28,6 +28,10 @@
+ #include "ui_local.h"
+ 
+ uiStatic_t		uis;
++
++// how long the pointer stays after the mouse stops, then fades out
++#define UI_CURSOR_SHOW_MSEC	3000
++#define UI_CURSOR_FADE_MSEC	500
+ qboolean		m_entersound;		// after a frame, so caching won't disrupt the sound
+ 
+ void QDECL Com_Error( int level, const char *error, ... ) {
+@@ -880,6 +884,10 @@
+ 	if (!uis.activemenu)
+ 		return;
+ 
++	// the pointer shows again when the mouse moves
++	if (dx || dy)
++		uis.cursorMoveTime = uis.realtime ? uis.realtime : 1;
++
+ 	// update mouse screen position
+ 	uis.cursorx += dx;
+ 	if (uis.cursorx < -uis.bias)
+@@ -1244,9 +1252,24 @@
+ 		}
+ 	}
+ 
+-	// draw cursor
+-	UI_SetColor( NULL );
+-	UI_DrawHandlePic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
++	// draw cursor: only while the mouse is in use, fading out once it has
++	// been still for a while (not at all for a keyboard or gamepad)
++	if ( uis.cursorMoveTime ) {
++		int idle = uis.realtime - uis.cursorMoveTime;
++
++		if ( idle < UI_CURSOR_SHOW_MSEC ) {
++			UI_SetColor( NULL );
++			UI_DrawHandlePic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
++		} else if ( idle < UI_CURSOR_SHOW_MSEC + UI_CURSOR_FADE_MSEC ) {
++			vec4_t fade;
++
++			fade[0] = fade[1] = fade[2] = 1.0f;
++			fade[3] = 1.0f - (float)( idle - UI_CURSOR_SHOW_MSEC ) / UI_CURSOR_FADE_MSEC;
++			UI_SetColor( fade );
++			UI_DrawHandlePic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
++			UI_SetColor( NULL );
++		}
++	}
+ 
+ #ifndef NDEBUG
+ 	if (uis.debug)
+--- a/code/q3_ui/ui_local.h
++++ b/code/q3_ui/ui_local.h
+@@ -430,6 +430,12 @@
+ extern void UI_CinematicsMenu_Cache( void );
+ 
+ //
++// ui_link.c
++//
++extern qboolean UI_LinkPresent( void );
++extern void UI_LinkMenu( void );
++
++//
+ // ui_mods.c
+ //
+ extern void UI_ModsMenu( void );
+@@ -656,6 +662,7 @@
+ 	float				bias;
+ 	qboolean			demoversion;
+ 	qboolean			firstdraw;
++	int					cursorMoveTime;	// realtime the mouse last moved; 0 if not since start
+ } uiStatic_t;
+ 
+ extern void			UI_Init( void );
+--- a/code/q3_ui/ui_menu.c
++++ b/code/q3_ui/ui_menu.c
+@@ -41,9 +41,11 @@
+ #define ID_TEAMARENA		15
+ #define ID_MODS					16
+ #define ID_EXIT					17
++#define ID_LINK					18
+ 
+ #define MAIN_BANNER_MODEL				"models/mapobjects/banner/banner5.md3"
+ #define MAIN_MENU_VERTICAL_SPACING		34
++#define MAIN_MENU_CLOSE_SPACING			30		// with one item more, above the text at the bottom
+ 
+ 
+ typedef struct {
+@@ -51,6 +53,7 @@
+ 
+ 	menutext_s		singleplayer;
+ 	menutext_s		multiplayer;
++	menutext_s		link;
+ 	menutext_s		setup;
+ 	menutext_s		demos;
+ 	//menutext_s		cinematics;
+@@ -110,6 +113,10 @@
+                 UI_FirstConnectMenu();
+ 		break;
+ 
++	case ID_LINK:
++		UI_LinkMenu();
++		break;
++
+ 	case ID_SETUP:
+ 		UI_SetupMenu();
+ 		break;
+@@ -283,6 +290,7 @@
+ */
+ void UI_MainMenu( void ) {
+ 	int		y;
++	int		spacing = UI_LinkPresent() ? MAIN_MENU_CLOSE_SPACING : MAIN_MENU_VERTICAL_SPACING;
+ 	qboolean teamArena = qfalse;
+ 	int		style = UI_CENTER | UI_DROPSHADOW;
+ 
+@@ -327,7 +335,7 @@
+ 	s_main.singleplayer.color				= color_red;
+ 	s_main.singleplayer.style				= style;
+ 
+-	y += MAIN_MENU_VERTICAL_SPACING;
++	y += spacing;
+ 	s_main.multiplayer.generic.type			= MTYPE_PTEXT;
+ 	s_main.multiplayer.generic.flags		= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.multiplayer.generic.x			= 320;
+@@ -338,7 +346,20 @@
+ 	s_main.multiplayer.color				= color_red;
+ 	s_main.multiplayer.style				= style;
+ 
+-	y += MAIN_MENU_VERTICAL_SPACING;
++	if ( UI_LinkPresent() ) {
++		y += spacing;
++		s_main.link.generic.type			= MTYPE_PTEXT;
++		s_main.link.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
++		s_main.link.generic.x				= 320;
++		s_main.link.generic.y				= y;
++		s_main.link.generic.id				= ID_LINK;
++		s_main.link.generic.callback		= Main_MenuEvent;
++		s_main.link.string					= "LINK PLAY";
++		s_main.link.color					= color_red;
++		s_main.link.style					= style;
++	}
++
++	y += spacing;
+ 	s_main.setup.generic.type				= MTYPE_PTEXT;
+ 	s_main.setup.generic.flags				= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.setup.generic.x					= 320;
+@@ -349,7 +370,7 @@
+ 	s_main.setup.color						= color_red;
+ 	s_main.setup.style						= style;
+ 
+-	y += MAIN_MENU_VERTICAL_SPACING;
++	y += spacing;
+ 	s_main.demos.generic.type				= MTYPE_PTEXT;
+ 	s_main.demos.generic.flags				= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.demos.generic.x					= 320;
+@@ -360,7 +381,7 @@
+ 	s_main.demos.color						= color_red;
+ 	s_main.demos.style						= style;
+ 
+-	/*y += MAIN_MENU_VERTICAL_SPACING;
++	/*y += spacing;
+ 	s_main.cinematics.generic.type			= MTYPE_PTEXT;
+ 	s_main.cinematics.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.cinematics.generic.x				= 320;
+@@ -371,7 +392,7 @@
+ 	s_main.cinematics.color					= color_red;
+ 	s_main.cinematics.style					= style;*/
+ 
+-        y += MAIN_MENU_VERTICAL_SPACING;
++        y += spacing;
+ 	s_main.challenges.generic.type			= MTYPE_PTEXT;
+ 	s_main.challenges.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.challenges.generic.x				= 320;
+@@ -384,7 +405,7 @@
+ 
+ 	if (UI_TeamArenaExists()) {
+ 		teamArena = qtrue;
+-		y += MAIN_MENU_VERTICAL_SPACING;
++		y += spacing;
+ 		s_main.teamArena.generic.type			= MTYPE_PTEXT;
+ 		s_main.teamArena.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 		s_main.teamArena.generic.x				= 320;
+@@ -396,7 +417,7 @@
+ 		s_main.teamArena.style					= style;
+ 	}
+ 
+-	y += MAIN_MENU_VERTICAL_SPACING;
++	y += spacing;
+ 	s_main.mods.generic.type			= MTYPE_PTEXT;
+ 	s_main.mods.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.mods.generic.x				= 320;
+@@ -407,7 +428,7 @@
+ 	s_main.mods.color					= color_red;
+ 	s_main.mods.style					= style;
+ 
+-	y += MAIN_MENU_VERTICAL_SPACING;
++	y += spacing;
+ 	s_main.exit.generic.type				= MTYPE_PTEXT;
+ 	s_main.exit.generic.flags				= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+ 	s_main.exit.generic.x					= 320;
+@@ -420,6 +441,9 @@
+ 
+ 	Menu_AddItem( &s_main.menu,	&s_main.singleplayer );
+ 	Menu_AddItem( &s_main.menu,	&s_main.multiplayer );
++	if ( UI_LinkPresent() ) {
++		Menu_AddItem( &s_main.menu,	&s_main.link );
++	}
+ 	Menu_AddItem( &s_main.menu,	&s_main.setup );
+ 	Menu_AddItem( &s_main.menu,	&s_main.demos );
+ 	//Menu_AddItem( &s_main.menu,	&s_main.cinematics );

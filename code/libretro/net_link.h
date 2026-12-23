@@ -25,7 +25,7 @@ void		NETLINK_Unload( void );
 void		NETLINK_BeginRun( void );
 void		NETLINK_EndRun( qboolean leave );
 
-/* Once a frame, before the packets: who is there, and the head to head menu */
+/* Once a frame, before the packets: who is there, and the Link Play menu */
 void		NETLINK_Frame( void );
 
 qboolean	NETLINK_GetPacket( netadr_t *from, msg_t *msg );
