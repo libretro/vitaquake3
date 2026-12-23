@@ -119,6 +119,40 @@ types are provided:
 The right-stick / mouse look axis can be inverted with the **Invert Y Axis**
 option (default on).
 
+## Head to head (link cable)
+
+In a frontend that joins several consoles with a link cable, such as RetroArch's
+`--session`, the core is one player's console and the cable is the network between
+them: 2 or more of them play one match, each with its own screen and gamepad. No
+network is used, and nothing has to be set up:
+
+```
+retroarch -L vitaquake3_libretro.so --session baseq3/pak0.pk3 baseq3/pak0.pk3
+```
+
+With Quake III: Arena, the main menu then has **HEAD TO HEAD**. It shows how many
+consoles are on the link and who is waiting in the same menu. Whoever presses
+**FIGHT** starts a match with the game type (free for all, tournament, team
+deathmatch, capture the flag), map, limits and bots set on his screen, and the others
+who have the menu up are taken along; opening it later joins the match that runs.
+If two press it at once, the first console's match is played. The settings are
+remembered.
+
+- The console that started the match runs it. When its player leaves, the match is
+  over for everyone; anybody else can leave, and come back through the same menu.
+- With two players in it, a match does not stop for one player's menu or pause.
+- All need the same game and, as on a pure server, the same paks. Who does not have
+  the map is told so and is back in the menu.
+- OpenArena, Team Arena, Urban Terror, Q3 Rally and Elite Force bring their own
+  menus, which have no such item. There, one player starts a server in the game's
+  multiplayer menu, and the others find it among the local servers in the server
+  list, or type `connect link0` in the console (`link1` for the second console's).
+- Savestates and rewind work while linked, as the frontend saves all the consoles and
+  the cable together.
+
+Without a link, none of this shows and the core plays as before. How it works is told
+in `code/libretro/net_link.c`; `tests/link.sh` plays it.
+
 ## Pak checking
 
 **Strict Pak Checking** controls how strict the core is about game data:
