@@ -105,24 +105,34 @@ endif
 endif
 
 
+# iOS (ios-arm64, ios9: ARMv7) and tvOS (tvos-arm64): OpenGL ES only, so the
+# OpenGL ES renderer (Makefile.common). Its functions come from the frontend:
+# no GL framework is linked. An app may not make memory executable there, so the
+# QVMs are interpreted (vm_local.h).
 else ifneq (,$(findstring ios,$(platform)))
    TARGET := $(TARGET_NAME)_libretro_ios.dylib
-	fpic := -fPIC
-	SHARED := -dynamiclib
-
+   fpic := -fPIC
+   SHARED := -dynamiclib -framework CoreFoundation
+   HAVE_GLES = 1
 ifeq ($(IOSSDK),)
    IOSSDK := $(shell xcodebuild -version -sdk iphoneos Path)
 endif
-
-	DEFINES := -DIOS
-	CC = cc -arch armv7 -isysroot $(IOSSDK)
-ifeq ($(platform),ios9)
-CC     += -miphoneos-version-min=8.0
-CXXFLAGS += -miphoneos-version-min=8.0
+ifeq ($(platform),ios-arm64)
+   APPLE_ARCH := arm64
 else
-CC     += -miphoneos-version-min=5.0
-CXXFLAGS += -miphoneos-version-min=5.0
+   APPLE_ARCH := armv7
 endif
+   CC = clang -arch $(APPLE_ARCH) -isysroot $(IOSSDK) -miphoneos-version-min=8.0
+else ifeq ($(platform), tvos-arm64)
+   TARGET := $(TARGET_NAME)_libretro_tvos.dylib
+   fpic := -fPIC
+   SHARED := -dynamiclib -framework CoreFoundation
+   HAVE_GLES = 1
+ifeq ($(IOSSDK),)
+   IOSSDK := $(shell xcodebuild -version -sdk appletvos Path)
+endif
+   APPLE_ARCH := arm64
+   CC = clang -arch $(APPLE_ARCH) -isysroot $(IOSSDK) -mappletvos-version-min=11.0
 else ifneq (,$(findstring qnx,$(platform)))
 	TARGET := $(TARGET_NAME)_libretro_qnx.so
    fpic := -fPIC
@@ -239,8 +249,10 @@ endif
 ifeq ($(COMPILE_ARCH),axp)
   COMPILE_ARCH=alpha
 endif
-ifneq (,$(filter libnx libounce,$(platform)))
+ifneq (,$(filter libnx libounce ios-arm64 tvos-arm64,$(platform)))
   COMPILE_ARCH=aarch64
+else ifneq (,$(findstring ios,$(platform)))
+  COMPILE_ARCH=arm
 endif
 
 # The VM interpreter reads its int stack as floats

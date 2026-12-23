@@ -187,7 +187,8 @@ The core builds with the standard libretro Makefile. Pick a target with the
 make platform=unix      # Linux (.so)
 make platform=osx       # macOS (.dylib)
 make platform=win       # Windows (.dll)
-make platform=ios       # iOS
+make platform=ios-arm64 # iOS (ios9 for ARMv7)
+make platform=tvos-arm64 # tvOS
 make platform=libnx     # Nintendo Switch
 make platform=vita      # PS Vita
 make platform=emscripten

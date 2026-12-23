@@ -161,6 +161,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define ARCH_STRING "aarch64"
 #endif
 #define Q3_LITTLE_ENDIAN
+#elif defined __arm__	/* ARMv7 iOS; ARCH_STRING is the Makefile's */
+#define Q3_LITTLE_ENDIAN
 #endif
 
 #define DLL_EXT ".dylib"
