@@ -39,6 +39,11 @@ jobs:
           sh tests/determinism.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/det"
           sh tests/savestate.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss"
           sh tests/sound.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/sound"
+      - name: Head to head over a link
+        run: |
+          make clean
+          make -j"$(nproc)"
+          sh tests/link.sh "$PWD/vitaquake3_libretro.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/link"
       - name: GL2 renderer and savestates (ASan, UBSan, LeakSan)
         run: |
           make clean
