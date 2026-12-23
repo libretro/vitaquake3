@@ -36,6 +36,7 @@ and one exported function: Perform
 #include "vm_local.h"
 #include <encodings/deflate.h>
 #include "embedded_ui_qvm.h"
+#include "../libretro/net_link.h"
 
 
 vm_t	*currentVM = NULL;
@@ -589,14 +590,17 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 VM_UseEmbeddedUI
 
 The embedded ui.qvm is the baseq3 UI: use it only for baseq3 and only when
-no loose vm/ui.qvm overrides it.
+no loose vm/ui.qvm overrides it. Not on a pure server of somebody else's
+either: it expects the menus of a pak that it has as well, and drops a
+player without. (One on the link bus is another copy of this core.)
 =================
 */
 static qboolean VM_UseEmbeddedUI( const char *module )
 {
 	return !Q_stricmp( module, "ui" )
 		&& !Q_stricmp( FS_GetCurrentGameDir(), "baseq3" )
-		&& !FS_LooseFileExists( "vm/ui.qvm" );
+		&& !FS_LooseFileExists( "vm/ui.qvm" )
+		&& ( !FS_ServerIsPure() || com_sv_running->integer || NETLINK_OnLink() );
 }
 
 /*

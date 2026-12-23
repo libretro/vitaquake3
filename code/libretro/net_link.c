@@ -192,6 +192,11 @@ void NETLINK_HostHeard( void )
 	s_netlinkState.hostHeard = qtrue;
 }
 
+qboolean NETLINK_OnLink( void )
+{
+	return clc.state >= CA_CONNECTING && clc.serverAddress.type == NA_LINK;
+}
+
 qboolean NETLINK_MayBe( netadr_t from, netadr_t known )
 {
 	return from.type == NA_LINK && known.type == NA_LINK;

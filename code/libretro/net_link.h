@@ -41,6 +41,9 @@ qboolean	NETLINK_MayBe( netadr_t from, netadr_t known );
 /* The server that this console plays on has been heard. */
 void		NETLINK_HostHeard( void );
 
+/* Whether it is another console on the link bus */
+qboolean	NETLINK_OnLink( void );
+
 /* server/sv_main.c: how many clients are on the link bus and have been silent
  * for so long; with a reason, they are dropped for it. */
 int			SV_LinkClients( const char *drop, int silent );

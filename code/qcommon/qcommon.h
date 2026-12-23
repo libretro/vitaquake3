@@ -653,6 +653,9 @@ void	FS_FreeFileList( char **list );
 qboolean FS_FileExists( const char *file );
 qboolean FS_LooseFileExists( const char *file );
 
+qboolean FS_ServerIsPure( void );
+// whether the server that this client is on has said which paks may be used
+
 qboolean FS_CreatePath (char *OSPath);
 
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, int enableDll);

@@ -3981,6 +3981,15 @@ void FS_ClearPakReferences( int flags ) {
 
 /*
 =====================
+FS_ServerIsPure
+=====================
+*/
+qboolean FS_ServerIsPure( void ) {
+	return fs_numServerPaks != 0;
+}
+
+/*
+=====================
 FS_PureServerSetLoadedPaks
 
 If the string is empty, all data sources will be allowed.
