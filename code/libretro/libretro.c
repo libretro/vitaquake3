@@ -1998,7 +1998,14 @@ size_t retro_serialize_size(void)
 
 bool retro_serialize(void *data_, size_t size)
 {
-   return core_initialized && SS_Save(data_, size);
+   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+
+   if (!core_initialized)
+      return false;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+      context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   return SS_Save(data_, size,
+         context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
 }
 
 bool retro_unserialize(const void *data_, size_t size)

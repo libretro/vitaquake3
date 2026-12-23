@@ -141,6 +141,7 @@ typedef struct {
 	entityState_t	entityBaselines[MAX_GENTITIES];	// for delta compression when not in previous frame
 
 	entityState_t	parseEntities[MAX_PARSE_ENTITIES];
+	int			parseEntitiesCleared;	// those before this index, no snapshot has: all zeros
 } clientActive_t;
 
 extern	clientActive_t		cl;

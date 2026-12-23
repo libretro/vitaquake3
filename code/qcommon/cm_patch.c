@@ -1241,6 +1241,35 @@ struct patchCollide_s	*CM_GeneratePatchCollide( int width, int height, vec3_t *p
 	return pf;
 }
 
+/* Widens low to high to take in what CM_GeneratePatchCollide allocated for pc;
+ * returns how much of the hunk that was. */
+size_t CM_PatchCollideExtent( const struct patchCollide_s *pc, byte **low, byte **high ) {
+	byte	*block[3];
+	size_t	size[3], total = 0;
+	int		i;
+
+	block[0] = (byte *)pc;
+	size[0] = sizeof( *pc );
+	block[1] = (byte *)pc->facets;
+	size[1] = pc->numFacets * sizeof( *pc->facets );
+	block[2] = (byte *)pc->planes;
+	size[2] = pc->numPlanes * sizeof( *pc->planes );
+	for ( i = 0; i < 3; i++ ) {
+		size[i] = ( size[i] + 31 ) & ~(size_t)31;	/* as Hunk_Alloc rounds */
+		if ( !size[i] ) {
+			continue;
+		}
+		if ( !*low || block[i] < *low ) {
+			*low = block[i];
+		}
+		if ( !*high || block[i] + size[i] > *high ) {
+			*high = block[i] + size[i];
+		}
+		total += size[i];
+	}
+	return total;
+}
+
 /*
 ================================================================================
 

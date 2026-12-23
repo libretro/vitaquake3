@@ -193,6 +193,38 @@ void CL_ParsePacketEntities( msg_t *msg, clSnapshot_t *oldframe, clSnapshot_t *n
 
 /*
 ================
+CL_ClearOldParseEntities
+
+Clears the entities that no snapshot has any more. Nothing reads them, but
+a savestate has all of the array, and is faster over zeros.
+================
+*/
+static void CL_ClearOldParseEntities( void ) {
+	int		i, oldest = cl.parseEntitiesNum;
+
+	for ( i = 0; i < PACKET_BACKUP; i++ ) {
+		const clSnapshot_t	*snap = &cl.snapshots[i];
+
+		if ( snap->valid && snap->parseEntitiesNum < oldest
+			&& cl.parseEntitiesNum - snap->parseEntitiesNum < MAX_PARSE_ENTITIES ) {
+			oldest = snap->parseEntitiesNum;
+		}
+	}
+	i = cl.parseEntitiesNum - MAX_PARSE_ENTITIES;
+	if ( i < cl.parseEntitiesCleared ) {
+		i = cl.parseEntitiesCleared;
+	}
+	for ( ; i < oldest; i++ ) {
+		Com_Memset( &cl.parseEntities[i & ( MAX_PARSE_ENTITIES - 1 )], 0,
+			sizeof( cl.parseEntities[0] ) );
+	}
+	if ( oldest > cl.parseEntitiesCleared ) {
+		cl.parseEntitiesCleared = oldest;
+	}
+}
+
+/*
+================
 CL_ParseSnapshot
 
 If the snapshot is parsed properly, it will be copied to
@@ -318,6 +350,7 @@ void CL_ParseSnapshot( msg_t *msg ) {
 	}
 	// save the frame off in the backup array for later delta comparisons
 	cl.snapshots[cl.snap.messageNum & PACKET_MASK] = cl.snap;
+	CL_ClearOldParseEntities();
 
 	if (cl_shownet->integer == 3) {
 		Com_Printf( "   snapshot:%i  delta:%i  ping:%i\n", cl.snap.messageNum,

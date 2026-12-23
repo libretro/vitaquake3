@@ -22,7 +22,7 @@ renderer restart since (Com_SavestateGeneration).
 #include "qcommon.h"
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
-#define SS_VERSION	4
+#define SS_VERSION	5
 #define SS_MAX_STATIC	32
 /* Sanitizer builds also check that the ranges skipped as static really did
  * not change between a save and its load. */
@@ -116,24 +116,129 @@ static size_t	ss_sizeHigh;
 
 qboolean CL_SavestateBlocked( void );
 
-void SS_Write( ssStream_t *s, const void *src, size_t len ) {
-	if ( s->failed || len > s->size - s->pos ) {
-		s->failed = qtrue;
-		return;
-	}
-	if ( s->data ) {
-		Com_Memcpy( s->data + s->pos, src, len );
-	}
-	s->pos += len;
+/* Over half of a state is pages of zeros: tables sized for the worst case, and
+ * the VMs' memory, rounded up to a power of two. After the data of a large
+ * block comes a map with a byte for each of its pages, 0 for one of zeros. A
+ * load clears such a page if it is not clear already, without reading it from
+ * the state; and a state for run-ahead does not have it written either. */
+#define SS_PAGE			4096
+#define SS_PAGED_MIN	( 8 * SS_PAGE )
+
+static size_t SS_MapSize( size_t len ) {
+	return len < SS_PAGED_MIN ? 0 : ( len + SS_PAGE - 1 ) / SS_PAGE;
 }
 
-qboolean SS_Read( ssStream_t *s, void *dst, size_t len ) {
-	if ( s->failed || len > s->size - s->pos ) {
+static qboolean SS_Fits( ssStream_t *s, size_t len ) {
+	size_t	left = s->size - s->pos;
+
+	if ( s->failed || len > left || SS_MapSize( len ) > left - len ) {
 		s->failed = qtrue;
 		return qfalse;
 	}
-	Com_Memcpy( dst, s->data + s->pos, len );
-	s->pos += len;
+	return qtrue;
+}
+
+/* The size of the page of a block of len at at */
+#define SS_PAGE_LEN( len, at )	( ( len ) - ( at ) < SS_PAGE ? ( len ) - ( at ) : SS_PAGE )
+
+static qboolean SS_IsZero( const byte *p, size_t len ) {
+	const size_t	*w = (const size_t *)p;
+	size_t			any = 0, words = len / sizeof( *w ), i, k;
+
+	if ( ( (size_t)p | len ) & ( sizeof( *w ) - 1 ) ) {
+		for ( i = 0; i < len; i++ ) {
+			any |= p[i];
+		}
+		return !any;
+	}
+	/* most pages that are not zero show it at once; of the others, a loop
+	 * that leaves only every 64 words is one that compilers vectorize */
+	for ( i = 0; i < words && i < 8; i++ ) {
+		any |= w[i];
+	}
+	for ( ; !any && i + 64 <= words; i += 64 ) {
+		for ( k = 0; k < 64; k++ ) {
+			any |= w[i + k];
+		}
+	}
+	for ( ; i < words; i++ ) {
+		any |= w[i];
+	}
+	return !any;
+}
+
+void SS_Write( ssStream_t *s, const void *src, size_t len ) {
+	const byte	*from = (const byte *)src;
+	byte		*to, *map;
+	size_t		at, end, pages = SS_MapSize( len );
+
+	if ( !SS_Fits( s, len ) ) {
+		return;
+	}
+	if ( s->data && !pages ) {
+		Com_Memcpy( s->data + s->pos, src, len );
+	} else if ( s->data ) {
+		to = s->data + s->pos;
+		map = to + len;
+		for ( at = 0; at < len; at += SS_PAGE ) {
+			map[at / SS_PAGE] = !SS_IsZero( from + at, SS_PAGE_LEN( len, at ) );
+		}
+		/* runs of pages that are alike */
+		for ( at = 0; at < len; at = end ) {
+			for ( end = at + SS_PAGE; end < len
+				&& map[end / SS_PAGE] == map[at / SS_PAGE]; end += SS_PAGE ) {
+				continue;
+			}
+			if ( end > len ) {
+				end = len;
+			}
+			if ( map[at / SS_PAGE] ) {
+				Com_Memcpy( to + at, from + at, end - at );
+			} else if ( !s->scratch ) {
+				Com_Memset( to + at, 0, end - at );
+			}
+		}
+	}
+	s->pos += len + pages;
+}
+
+qboolean SS_Read( ssStream_t *s, void *dst, size_t len ) {
+	byte		*to = (byte *)dst;
+	const byte	*from, *map;
+	size_t		at, end, n, pages = SS_MapSize( len );
+
+	if ( !SS_Fits( s, len ) ) {
+		return qfalse;
+	}
+	from = s->data + s->pos;
+	if ( !pages ) {
+		Com_Memcpy( dst, from, len );
+	} else {
+		map = from + len;
+		for ( at = 0; at < len; at = end ) {
+			end = at + SS_PAGE;
+			if ( map[at / SS_PAGE] ) {
+				while ( end < len && map[end / SS_PAGE] ) {
+					end += SS_PAGE;
+				}
+				Com_Memcpy( to + at, from + at, ( end < len ? end : len ) - at );
+			} else {
+				n = SS_PAGE_LEN( len, at );
+				if ( !SS_IsZero( to + at, n ) ) {
+					Com_Memset( to + at, 0, n );
+				}
+			}
+		}
+	}
+	s->pos += len + pages;
+	return qtrue;
+}
+
+qboolean SS_Skip( ssStream_t *s, size_t len ) {
+	if ( !SS_Fits( s, len ) ) {
+		return qfalse;
+	}
+	s->pos += len + SS_MapSize( len );
 	return qtrue;
 }
 
@@ -152,11 +257,9 @@ static void SS_VisitCheck( void *ctx, void *ptr, size_t len, size_t cap ) {
 
 	(void)ptr;
 	(void)len;
-	if ( !SS_Read( s, &l, sizeof( l ) ) || l > cap || l > s->size - s->pos ) {
+	if ( !SS_Read( s, &l, sizeof( l ) ) || l > cap || !SS_Skip( s, l ) ) {
 		s->failed = qtrue;
-		return;
 	}
-	s->pos += l;
 }
 
 /* Restores a region; what the live state uses past the saved length is
@@ -246,10 +349,8 @@ static void SS_HunkPieces( ssStream_t *s, byte *base, int len, ssHunkOp_t op ) {
 			SS_Write( s, cursor, stop - cursor );
 		} else if ( op == SS_HUNK_READ ) {
 			SS_Read( s, cursor, stop - cursor );
-		} else if ( (size_t)( stop - cursor ) > s->size - s->pos ) {
-			s->failed = qtrue;
 		} else {
-			s->pos += stop - cursor;
+			SS_Skip( s, stop - cursor );
 		}
 		if ( k < ss_numStatic ) {
 			cursor = ss_static[k].p + ss_static[k].n;
@@ -325,7 +426,9 @@ size_t SS_Size( void ) {
 	return ss_sizeHigh;
 }
 
-qboolean SS_Save( void *data, size_t size ) {
+/* scratch: for the same instance to load, and nothing else; what a load does
+ * not look at is then left as it was in the buffer. */
+qboolean SS_Save( void *data, size_t size, qboolean scratch ) {
 	ssStream_t	s;
 
 	if ( !data || !SS_Ready() ) {
@@ -335,6 +438,7 @@ qboolean SS_Save( void *data, size_t size ) {
 	s.size = size;
 	s.pos = 0;
 	s.failed = qfalse;
+	s.scratch = scratch;
 	SS_Stream( &s );
 	return !s.failed;
 }

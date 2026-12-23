@@ -1000,10 +1000,12 @@ typedef struct ssStream_s {
 	size_t		size;
 	size_t		pos;
 	qboolean	failed;
+	qboolean	scratch;	/* see SS_Save */
 } ssStream_t;
 
 void		SS_Write( ssStream_t *s, const void *src, size_t len );
 qboolean	SS_Read( ssStream_t *s, void *dst, size_t len );
+qboolean	SS_Skip( ssStream_t *s, size_t len );	/* what SS_Write wrote with len */
 void		*Z_StateZone( qboolean small );
 void		Z_StateWrite( ssStream_t *s, qboolean small );
 qboolean	Z_StateCheck( ssStream_t *s, qboolean small );
@@ -1025,7 +1027,7 @@ void		Com_AheadHold( void );
  * loads. */
 extern	qboolean	com_frameUnseen;
 size_t		SS_Size( void );
-qboolean	SS_Save( void *data, size_t size );
+qboolean	SS_Save( void *data, size_t size, qboolean scratch );
 qboolean	SS_Load( const void *data, size_t size );
 
 void Com_TouchMemory( void );

@@ -488,6 +488,9 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 	int			i, j;
 	int			c;
 	cPatch_t	*patch;
+	int			numPatches;
+	byte		*low = NULL, *high = NULL;
+	size_t		collideBytes = 0;
 	vec3_t		points[MAX_PATCH_VERTS];
 	int			width, height;
 	int			shaderNum;
@@ -502,6 +505,16 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 	if (verts->filelen % sizeof(*dv))
 		Com_Error (ERR_DROP, "MOD_LoadBmodel: funny lump size");
 
+	// the patches themselves first, as traces write to them; what they point
+	// to is then one piece of the hunk that nothing writes to again
+	numPatches = 0;
+	for ( i = 0 ; i < count ; i++ ) {
+		if ( LittleLong( in[i].surfaceType ) == MST_PATCH ) {
+			numPatches++;
+		}
+	}
+	patch = Hunk_Alloc( numPatches * sizeof( *patch ), h_high );
+
 	// scan through all the surfaces, but only load patches,
 	// not planar faces
 	for ( i = 0 ; i < count ; i++, in++ ) {
@@ -510,7 +523,7 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 		}
 		// FIXME: check for non-colliding patches
 
-		cm.surfaces[ i ] = patch = Hunk_Alloc( sizeof( *patch ), h_high );
+		cm.surfaces[ i ] = patch;
 
 		// load the full drawverts onto the stack
 		width = LittleLong( in->patchWidth );
@@ -533,6 +546,14 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 
 		// create the internal facet structure
 		patch->pc = CM_GeneratePatchCollide( width, height, points );
+		collideBytes += CM_PatchCollideExtent( patch->pc, &low, &high );
+		patch++;
+	}
+
+	// unless something else came between them
+	if ( collideBytes && (size_t)( high - low ) == collideBytes ) {
+		cm.patchCollides = low;
+		cm.patchCollideBytes = (int)collideBytes;
 	}
 }
 
@@ -850,7 +871,8 @@ SS_REGIONS( SS_CmLoad ) {
 
 /* Collision data only written while loading, which savestates skip. The box
  * hull at the end of planes, brushsides, leafs and leafbrushes is rewritten
- * per trace, and brushes and patches carry trace stamps, so those stay. */
+ * per trace, and brushes and patches carry trace stamps, so those stay; what
+ * the patches point to does not change. */
 void CM_StaticRegions( ssVisit_t visit, void *ctx ) {
 	visit( ctx, cm.shaders, cm.numShaders * sizeof( *cm.shaders ), 0 );
 	visit( ctx, cm.brushsides, cm.numBrushSides * sizeof( *cm.brushsides ), 0 );
@@ -862,4 +884,5 @@ void CM_StaticRegions( ssVisit_t visit, void *ctx ) {
 	visit( ctx, cm.cmodels, cm.numSubModels * sizeof( *cm.cmodels ), 0 );
 	visit( ctx, cm.visibility, (size_t)cm.numClusters * cm.clusterBytes, 0 );
 	visit( ctx, cm.entityString, cm.numEntityChars, 0 );
+	visit( ctx, cm.patchCollides, cm.patchCollideBytes, 0 );
 }

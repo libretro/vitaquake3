@@ -124,6 +124,8 @@ typedef struct {
 
 	int			numSurfaces;
 	cPatch_t	**surfaces;			// non-patches will be NULL
+	byte		*patchCollides;		// what their pc point to, in one piece; NULL if not
+	int			patchCollideBytes;
 
 	int			floodvalid;
 	int			checkcount;					// incremented on each trace
@@ -192,6 +194,7 @@ qboolean CM_BoundsIntersectPoint( const vec3_t mins, const vec3_t maxs, const ve
 // cm_patch.c
 
 struct patchCollide_s	*CM_GeneratePatchCollide( int width, int height, vec3_t *points );
+size_t CM_PatchCollideExtent( const struct patchCollide_s *pc, byte **low, byte **high );
 void CM_TraceThroughPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
 qboolean CM_PositionTestInPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
 void CM_ClearLevelPatches( void );

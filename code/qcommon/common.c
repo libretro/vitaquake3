@@ -1195,8 +1195,8 @@ qboolean Z_StateCheck( ssStream_t *s, qboolean small ) {
 		if ( aoff && ( !b || aoff < (int)( (byte *)b - (byte *)zone ) ) ) {
 			noff = aoff;
 			nsize = hdr.size;
-			s->pos += hdr.size;
-			if ( !Z_StateNextSaved( s, zone, small, &aoff, &hdr ) ) {
+			if ( !SS_Skip( s, hdr.size )
+				|| !Z_StateNextSaved( s, zone, small, &aoff, &hdr ) ) {
 				return qfalse;
 			}
 		} else {
