@@ -224,37 +224,6 @@ static void VM_JitArgVm( vmjitState_t *st ) {
 
 /*
 =================
-Helpers called from generated code
-=================
-*/
-
-/* A system call, as OP_CALL to a negative address in the interpreter does it
- * once it has saved the return position at image[programStack]. */
-static int VM_JitSyscall( vm_t *vm, int programStack, int target ) {
-	byte *image = vm->dataBase;
-	intptr_t args[MAX_VMSYSCALL_ARGS];
-	int *imagePtr;
-	int i;
-
-	vm->programStack = programStack - 4;
-	*(int *)&image[programStack + 4] = -1 - target;
-
-	imagePtr = (int *)&image[programStack];
-	for ( i = 0; i < MAX_VMSYSCALL_ARGS; i++ )
-		args[i] = *( ++imagePtr );
-	return (int)vm->systemCall( args );
-}
-
-static void VM_JitBlockCopy( int dest, int src, int n ) {
-	VM_BlockCopy( (unsigned)dest, (unsigned)src, (size_t)(unsigned)n );
-}
-
-static void VM_JitError( vm_t *vm ) {
-	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range", vm->name );
-}
-
-/*
-=================
 Code generation
 =================
 */

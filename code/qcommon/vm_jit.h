@@ -34,6 +34,11 @@ typedef struct {
 qboolean VM_JitDecode( vmHeader_t *header, vmjitIns_t *ins );
 void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target );
 
+/* called from compiled code */
+int VM_JitSyscall( vm_t *vm, int programStack, int target );
+void VM_JitBlockCopy( int dest, int src, int n );
+void VM_JitError( vm_t *vm );
+
 /* Memory for compiled code: written at write, then, after VM_JitProtectExec,
  * run at exec. Those are the same address everywhere but on the Switch. */
 typedef struct {

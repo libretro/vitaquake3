@@ -20,10 +20,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-/* What the QVM compilers (vm_x86_64.c, vm_aarch64.c,
- * vm_armv7.c, vm_x86.c) share: decoding the
- * bytecode, finding the instructions code can jump to, and executable
- * memory. */
+/* What the QVM compilers (vm_x86_64.c, vm_aarch64.c, vm_armv7.c, vm_x86.c)
+ * share: decoding the bytecode, finding the instructions code can jump to,
+ * what compiled code calls, and executable memory. */
 
 #include "vm_local.h"
 #include "vm_jit.h"
@@ -136,6 +135,30 @@ void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target
 		if ( t >= 0 && t < count )
 			target[t] = 1;
 	}
+}
+
+/*
+=================
+Called from compiled code
+=================
+*/
+
+/* A system call, as OP_CALL to a negative address in the interpreter does it
+ * once it has saved the return position at image[programStack]. */
+int VM_JitSyscall( vm_t *vm, int programStack, int target ) {
+	int *stack = (int *)&vm->dataBase[programStack];
+
+	vm->programStack = programStack - 4;
+	stack[1] = -1 - target;
+	return VM_CallSystem( vm, stack + 1 );
+}
+
+void VM_JitBlockCopy( int dest, int src, int n ) {
+	VM_BlockCopy( (unsigned)dest, (unsigned)src, (size_t)(unsigned)n );
+}
+
+void VM_JitError( vm_t *vm ) {
+	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range", vm->name );
 }
 
 /*

@@ -310,35 +310,6 @@ static void VM_JitCallHelper( vmjitState_t *st, vmjitHelper_t fn ) {
 
 /*
 =================
-Helpers called from generated code
-=================
-*/
-
-static int VM_JitSyscall( vm_t *vm, int programStack, int target ) {
-	byte *image = vm->dataBase;
-	intptr_t args[MAX_VMSYSCALL_ARGS];
-	int *imagePtr;
-	int i;
-
-	vm->programStack = programStack - 4;
-	*(int *)&image[programStack + 4] = -1 - target;
-
-	imagePtr = (int *)&image[programStack];
-	for ( i = 0; i < MAX_VMSYSCALL_ARGS; i++ )
-		args[i] = *( ++imagePtr );
-	return (int)vm->systemCall( args );
-}
-
-static void VM_JitBlockCopy( int dest, int src, int n ) {
-	VM_BlockCopy( (unsigned)dest, (unsigned)src, (size_t)(unsigned)n );
-}
-
-static void VM_JitError( vm_t *vm ) {
-	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range", vm->name );
-}
-
-/*
-=================
 Register cache, as in vm_x86_64.c: every pushed value is written to its
 slot; between instructions w0 may also hold the top slot's value and w1 the
 one under it. Code that is jumped to starts with nothing cached.

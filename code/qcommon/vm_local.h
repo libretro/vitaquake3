@@ -223,3 +223,23 @@ const char *VM_ValueToSymbol( vm_t *vm, int value );
 void VM_LogSyscalls( int *args );
 
 void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n);
+
+/* The engine's system call with the arguments at args, on the VM's stack: the
+ * call's number, then up to MAX_VMSYSCALL_ARGS - 1 more. The engine wants
+ * them as wide as a pointer; where an int is, it reads them where they are. */
+static ID_INLINE int VM_CallSystem( vm_t *vm, int *args ) {
+	if ( sizeof( intptr_t ) == sizeof( int ) )
+		return (int)vm->systemCall( (intptr_t *)args );
+	else {
+		intptr_t wide[MAX_VMSYSCALL_ARGS];
+		/* One by one, which the volatile keeps a compiler to: the VM has just
+		 * written them so, and a CPU makes a vector load of several such
+		 * stores wait until they are in the cache. */
+		const volatile int *from = args;
+		int i;
+
+		for ( i = 0; i < MAX_VMSYSCALL_ARGS; i++ )
+			wide[i] = from[i];
+		return (int)vm->systemCall( wide );
+	}
+}
