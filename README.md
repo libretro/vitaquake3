@@ -173,8 +173,6 @@ other frontend languages fall back to English.
 
 ## Not supported
 
-- **Save states** and rewind — the engine holds too much live state to snapshot;
-  `retro_serialize_size` reports 0.
 - **SRAM / memory mapping** — no cartridge-style memory is exposed. In-game
   settings and mod data persist normally through the engine's own config/write path.
 - **Rumble.**
