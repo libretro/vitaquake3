@@ -34,8 +34,9 @@ int main(void)
 }
 #else
 
-#if defined(__ANDROID__) && defined(__aarch64__)
-/* bionic starts no static ARM64 program whose TLS is aligned to less than 64 */
+#if defined(__ANDROID__) && (defined(__aarch64__) || defined(__arm__))
+/* bionic starts no static ARM64 program whose TLS is aligned to less than 64,
+ * and no ARM one to less than 32 */
 __thread char vmjt_tls_align __attribute__((aligned(64), used)) = 1;
 #endif
 

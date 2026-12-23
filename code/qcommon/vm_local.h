@@ -24,7 +24,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 /* VMs are compiled to native code on x86-64 Windows, Linux, Android and macOS
  * (vm_x86_64.c) and on ARM64 Linux, Android, macOS and the Switch
- * (vm_aarch64.c; VMJIT_LIBNX is the Makefile's for libnx), where a process
+ * (vm_aarch64.c; VMJIT_LIBNX is the Makefile's for libnx), and on ARMv7
+ * Linux, webOS and Android with an FPU (vm_armv7.c), where a process
  * may make memory executable; if it cannot, or with NO_VM_COMPILED
  * given, they are interpreted, as on every other platform. */
 #if defined( __APPLE__ )
@@ -34,7 +35,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 	&& ( defined( _WIN32 ) || defined( __linux__ ) \
 		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) ) \
 	&& !( defined( __aarch64__ ) && ( defined( __linux__ ) || defined( VMJIT_LIBNX ) \
-		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) )
+		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) ) \
+	&& !( defined( __arm__ ) && defined( __linux__ ) && defined( __ARMEL__ ) \
+		&& defined( __ARM_ARCH ) && __ARM_ARCH >= 7 && defined( __ARM_FP ) )
 #define NO_VM_COMPILED
 #endif
 
