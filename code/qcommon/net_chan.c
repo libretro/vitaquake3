@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "../libretro/net_link.h"
 
 /*
 
@@ -564,6 +565,18 @@ void NET_SendPacket( netsrc_t sock, int length, const void *data, netadr_t to ) 
 	if ( to.type == NA_BAD ) {
 		return;
 	}
+	if ( to.type == NA_LINK ) {
+		NETLINK_SendPacket( length, data, to );
+		return;
+	}
+	if ( to.type == NA_BROADCAST && to.port == BigShort( PORT_SERVER ) ) {
+		// a search of the LAN, of which the link bus is another
+		netadr_t link = to;
+
+		link.type = NA_LINK;
+		link.ip[0] = NETLINK_EVERYONE;
+		NETLINK_SendPacket( length, data, link );
+	}
 
 	if ( sock == NS_CLIENT && cl_packetdelay->integer > 0 ) {
 		NET_QueuePacket( length, data, to, cl_packetdelay->integer );
@@ -648,6 +661,10 @@ int NET_StringToAdr( const char *s, netadr_t *a, netadrtype_t family )
 		Com_Memset (a, 0, sizeof(*a));
 		a->type = NA_LOOPBACK;
 // as NA_LOOPBACK doesn't require ports report port was given.
+		return 1;
+	}
+
+	if ( NETLINK_StringToAdr( s, a ) ) {
 		return 1;
 	}
 

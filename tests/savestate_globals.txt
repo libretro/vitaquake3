@@ -89,6 +89,7 @@ libretro config: BASEGAME in_gp_menu_nav audio_sample_rate binaryPath classic cl
 libretro const: gp_stef_binds
 libretro scratch: desc error list pak_fname port_1 ports s search
 libretro session: context_needs_reinit core_initialized first_boot first_reset funcs inited initial_resolution_set libretro_shared_context hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp
+net_link io: s_netlink s_netlinkInRun s_netlinkPort
 snd_main cvar: s_doppler s_musicVolume s_volume
 snd_main config: s_disabled s_limitRise s_outputRate s_registration s_started s_stepDecay
 snd_main alloc: s_knownSfx s_numSfx s_sfxHash

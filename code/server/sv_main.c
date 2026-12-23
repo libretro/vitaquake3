@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "../libretro/net_link.h"
 
 #ifdef USE_VOIP
 cvar_t *sv_voip;
@@ -384,6 +385,7 @@ static long SVC_HashForAddress( netadr_t address ) {
 	long		hash = 0;
 
 	switch ( address.type ) {
+		case NA_LINK:
 		case NA_IP:  ip = address.ip;  size = 4; break;
 		case NA_IP6: ip = address.ip6; size = 16; break;
 		default: break;
@@ -414,8 +416,9 @@ static leakyBucket_t *SVC_BucketForAddress( netadr_t address, int burst, int per
 
 	for ( bucket = bucketHashes[ hash ]; bucket; bucket = bucket->next ) {
 		switch ( bucket->type ) {
+			case NA_LINK:
 			case NA_IP:
-				if ( memcmp( bucket->ipv._4, address.ip, 4 ) == 0 ) {
+				if ( bucket->type == address.type && memcmp( bucket->ipv._4, address.ip, 4 ) == 0 ) {
 					return bucket;
 				}
 				break;
@@ -456,6 +459,7 @@ static leakyBucket_t *SVC_BucketForAddress( netadr_t address, int burst, int per
 		if ( bucket->type == NA_BAD ) {
 			bucket->type = address.type;
 			switch ( address.type ) {
+				case NA_LINK:
 				case NA_IP:  Com_Memcpy( bucket->ipv._4, address.ip, 4 );   break;
 				case NA_IP6: Com_Memcpy( bucket->ipv._6, address.ip6, 16 ); break;
 				default: break;
@@ -861,7 +865,8 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 		if (cl->state == CS_FREE) {
 			continue;
 		}
-		if ( !NET_CompareBaseAdr( from, cl->netchan.remoteAddress ) ) {
+		if ( !NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
+			&& !NETLINK_MayBe( from, cl->netchan.remoteAddress ) ) {
 			continue;
 		}
 		// it is possible to have multiple clients from a single IP
@@ -880,6 +885,9 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 
 		// make sure it is a valid, in sequence packet
 		if (SV_Netchan_Process(cl, msg)) {
+			if ( from.type == NA_LINK ) {
+				cl->netchan.remoteAddress = from;	// its number now
+			}
 			// zombie clients still need to do the Netchan_Process
 			// to make sure they don't need to retransmit the final
 			// reliable message, but they don't do any other processing
@@ -891,6 +899,29 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 		}
 		return;
 	}
+}
+
+
+/*
+===================
+SV_LinkClients
+===================
+*/
+int SV_LinkClients( const char *drop, int silent ) {
+	int			i, count = 0;
+	client_t	*cl;
+
+	for (i=0, cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
+		if (cl->state < CS_CONNECTED || cl->netchan.remoteAddress.type != NA_LINK
+			|| svs.time - cl->lastPacketTime < silent) {
+			continue;
+		}
+		count++;
+		if (drop) {
+			SV_DropClient( cl, drop );
+		}
+	}
+	return count;
 }
 
 

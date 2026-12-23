@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.c -- server code for dealing with clients
 
 #include "server.h"
+#include "../libretro/net_link.h"
 
 static void SV_CloseDownload( client_t *cl );
 
@@ -311,6 +312,23 @@ static qboolean SV_IsBanned(netadr_t *from, qboolean isexception)
 
 /*
 ==================
+SV_SameClient
+
+Whether a connection request comes from one that is there already
+==================
+*/
+static qboolean SV_SameClient( const client_t *cl, netadr_t from, int qport )
+{
+	if ( NETLINK_MayBe( from, cl->netchan.remoteAddress ) ) {
+		return cl->netchan.qport == qport ? qtrue : qfalse;
+	}
+	return NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
+		&& ( cl->netchan.qport == qport
+		|| from.port == cl->netchan.remoteAddress.port ) ? qtrue : qfalse;
+}
+
+/*
+==================
 SV_DirectConnect
 
 A "connect" OOB command has been received
@@ -378,9 +396,7 @@ void SV_DirectConnect( netadr_t from ) {
 		if ( cl->state == CS_FREE ) {
 			continue;
 		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
+		if ( SV_SameClient( cl, from, qport ) ) {
 			if (( svs.time - cl->lastConnectTime) 
 				< (sv_reconnectlimit->integer * 1000)) {
 				Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
@@ -462,9 +478,7 @@ void SV_DirectConnect( netadr_t from ) {
 		if ( cl->state == CS_FREE ) {
 			continue;
 		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
+		if ( SV_SameClient( cl, from, qport ) ) {
 			Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
 			newcl = cl;
 
@@ -1297,12 +1311,16 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			}
 			// verify the second to be the ui checksum
 			pArg = Cmd_Argv(nCurArg++);
-			if (!pArg || *pArg == '@' || atoi(pArg) != nChkSum2 ) {
-				bGood = qfalse;
-				break;
+			// (another console on the link has none when its menus are the
+			// core's own, embedded_ui_qvm.h, and not from a pk3)
+			if (cl->netchan.remoteAddress.type != NA_LINK || *pArg != '@') {
+				if (!pArg || *pArg == '@' || atoi(pArg) != nChkSum2 ) {
+					bGood = qfalse;
+					break;
+				}
+				// should be sitting at the delimeter now
+				pArg = Cmd_Argv(nCurArg++);
 			}
-			// should be sitting at the delimeter now
-			pArg = Cmd_Argv(nCurArg++);
 			if (*pArg != '@') {
 				bGood = qfalse;
 				break;

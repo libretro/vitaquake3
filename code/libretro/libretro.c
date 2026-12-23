@@ -25,6 +25,7 @@
 #include "../qcommon/qcommon.h"
 #include "../client/client.h"
 #include "../client/snd_public.h"
+#include "net_link.h"
 
 #ifndef RENDERER_GL2
 #include "glsm.h"
@@ -1971,6 +1972,7 @@ static void core_teardown(void)
 void retro_unload_game(void)
 {
    core_teardown();
+   NETLINK_Unload();
 }
 
 unsigned retro_get_region(void)
@@ -2158,6 +2160,7 @@ bool retro_load_game(const struct retro_game_info *info)
 	environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 	
 	update_variables(true);
+	NETLINK_Load(environ_cb, framerate);
 
 	extract_directory(g_rom_dir, info->path, sizeof(g_rom_dir));
 	
@@ -2268,9 +2271,11 @@ void retro_run(void)
 		if (hwr_context)
 			HWR_EndRun();
 #endif
+		NETLINK_EndRun(qtrue);
 		return;
 	}
 	sys_exit_armed = true;
+	NETLINK_BeginRun();
 
 #ifdef RENDERER_GL2
 	/* Draw into the frontend's framebuffer. The renderer binds it itself when
@@ -2384,6 +2389,7 @@ void retro_run(void)
 	
 	audio_callback();
 	sys_exit_armed = false;
+	NETLINK_EndRun(qfalse);
 #ifdef HAVE_HWR
 	if (hwr_context)
 		HWR_EndRun();
@@ -3759,6 +3765,9 @@ qboolean NET_CompareBaseAdrMask(netadr_t a, netadr_t b, int netmask)
 	if (a.type == NA_LOOPBACK)
 		return qtrue;
 
+	if (a.type == NA_LINK)
+		return a.ip[0] == b.ip[0] ? qtrue : qfalse;
+
 	if(a.type == NA_IP)
 	{
 		addra = (byte *) &a.ip;
@@ -3813,6 +3822,8 @@ const char	*NET_AdrToString (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_LINK)
+		Com_sprintf (s, sizeof(s), "link%i", a.ip[0]);
 	else if (a.type == NA_IP)
 	{
 		struct sockaddr_storage sadr;
@@ -3833,6 +3844,8 @@ const char	*NET_AdrToStringwPort (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_LINK)
+		Com_sprintf (s, sizeof(s), "link%i", a.ip[0]);
 	else if(a.type == NA_IP)
 		Com_sprintf(s, sizeof(s), "%s:%hu", NET_AdrToString(a), ntohs(a.port));
 
@@ -3997,7 +4010,7 @@ qboolean Sys_IsLANAddress( netadr_t adr ) {
 	qboolean differed;
 	byte *compareadr, *comparemask, *compareip;
 
-	if( adr.type == NA_LOOPBACK ) {
+	if( adr.type == NA_LOOPBACK || adr.type == NA_LINK ) {
 		return qtrue;
 	}
 
@@ -4564,6 +4577,7 @@ Called from NET_Poll which uses select() to determine which sockets have seen ac
 ====================
 */
 
+/* Without fdr, what has come over the link bus */
 void NET_Event(fd_set *fdr)
 {
 	byte bufData[MAX_MSGLEN + 1];
@@ -4574,7 +4588,7 @@ void NET_Event(fd_set *fdr)
 	{
 		MSG_Init(&netmsg, bufData, sizeof(bufData));
 
-		if(NET_GetPacket(&from, &netmsg, fdr))
+		if(fdr ? NET_GetPacket(&from, &netmsg, fdr) : NETLINK_GetPacket(&from, &netmsg))
 		{
 			if(net_dropsim->value > 0.0f && net_dropsim->value <= 100.0f)
 			{
@@ -4605,6 +4619,9 @@ void NET_Poll(void)
 	fd_set fdr;
 	int retval;
 	SOCKET highestfd = INVALID_SOCKET;
+
+	NETLINK_Frame();
+	NET_Event(NULL);
 
 	FD_ZERO(&fdr);
 

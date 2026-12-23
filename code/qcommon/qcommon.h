@@ -174,6 +174,7 @@ typedef enum {
 	NA_IP,
 	NA_IP6,
 	NA_MULTICAST6,
+	NA_LINK,					// another console on the frontend's link bus: libretro/net_link.h
 	NA_UNSPEC
 } netadrtype_t;
 

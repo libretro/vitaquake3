@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cl_main.c  -- client main loop
 
 #include "client.h"
+#include "../libretro/net_link.h"
 #include <limits.h>
 
 #include "../sys/sys_local.h"
@@ -1674,6 +1675,11 @@ void CL_Disconnect_f( void ) {
 	SCR_StopCinematic();
 	Cvar_Set("ui_singlePlayerActive", "0");
 	if ( clc.state != CA_DISCONNECTED && clc.state != CA_CINEMATIC ) {
+		if ( com_sv_running->integer ) {
+			// here, as nothing is said to the clients once an error
+			// is on its way
+			SV_Shutdown( "The host has left" );
+		}
 		Com_Error (ERR_DISCONNECT, "Disconnected from server");
 	}
 }
@@ -1703,6 +1709,7 @@ void CL_Connect_f( void ) {
 	const char	*serverString;
 	int argc = Cmd_Argc();
 	netadrtype_t family = NA_UNSPEC;
+	netadr_t link;
 
 	if ( argc != 2 && argc != 3 ) {
 		Com_Printf( "usage: connect [-4|-6] server\n");
@@ -1728,8 +1735,11 @@ void CL_Connect_f( void ) {
 
 	Cvar_Set("ui_singlePlayerActive", "0");
 
-	// fire a message off to the motd server
-	CL_RequestMotd();
+	// fire a message off to the motd server, unless it is only to the
+	// next console
+	if ( !NETLINK_StringToAdr( server, &link ) ) {
+		CL_RequestMotd();
+	}
 
 	// clear any previous "server full" type messages
 	clc.serverMessage[0] = 0;
@@ -1777,6 +1787,11 @@ void CL_Connect_f( void ) {
 		
 		// Set a client challenge number that ideally is mirrored back by the server.
 		clc.challenge = (((unsigned int)Com_Rand() << 16) ^ (unsigned int)Com_Rand()) ^ Com_Milliseconds();
+	}
+
+	if ( clc.serverAddress.type == NA_LINK ) {
+		// all that a server on the link bus tells clients apart by
+		Cvar_Set( "net_qport", va( "%i", NETLINK_Qport( Cvar_VariableIntegerValue( "net_qport" ) ) ) );
 	}
 
 	Key_SetCatcher( 0 );
@@ -2865,7 +2880,8 @@ void CL_PacketEvent( netadr_t from, msg_t *msg ) {
 	//
 	// packet from server
 	//
-	if ( !NET_CompareAdr( from, clc.netchan.remoteAddress ) ) {
+	if ( !NET_CompareAdr( from, clc.netchan.remoteAddress )
+		&& !NETLINK_MayBe( from, clc.netchan.remoteAddress ) ) {
 		Com_DPrintf ("%s:sequenced packet without connection\n"
 			, NET_AdrToStringwPort( from ) );
 		// FIXME: send a client disconnect?
@@ -2874,6 +2890,10 @@ void CL_PacketEvent( netadr_t from, msg_t *msg ) {
 
 	if (!CL_Netchan_Process( &clc.netchan, msg) ) {
 		return;		// out of order, duplicated, etc
+	}
+	if ( from.type == NA_LINK ) {
+		clc.netchan.remoteAddress = clc.serverAddress = from;	// its number now
+		NETLINK_HostHeard();
 	}
 
 	// the header is different lengths for reliable and unreliable messages
@@ -3849,6 +3869,7 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
 			{
 				case NA_BROADCAST:
 				case NA_IP:
+				case NA_LINK:
 					type = 1;
 					break;
 				case NA_IP6:

@@ -22,7 +22,7 @@ renderer restart since (Com_SavestateGeneration).
 #include "qcommon.h"
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
-#define SS_VERSION	3
+#define SS_VERSION	4
 #define SS_MAX_STATIC	32
 /* Sanitizer builds also check that the ranges skipped as static really did
  * not change between a save and its load. */
@@ -52,6 +52,7 @@ SS_REGIONS( SS_Cvar );
 SS_REGIONS( SS_Cmd );
 SS_REGIONS( SS_Vm );
 SS_REGIONS( SS_NetChan );
+SS_REGIONS( SS_NetLink );
 SS_REGIONS( SS_CmLoad );
 SS_REGIONS( SS_SvMain );
 SS_REGIONS( SS_SvWorld );
@@ -85,7 +86,7 @@ SS_REGIONS( SS_BotMemory );
 SS_REGIONS( SS_Precomp );
 
 static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
-	SS_Common, SS_Cvar, SS_Cmd, SS_Vm, SS_NetChan, SS_CmLoad,
+	SS_Common, SS_Cvar, SS_Cmd, SS_Vm, SS_NetChan, SS_NetLink, SS_CmLoad,
 	SS_SvMain, SS_SvWorld,
 	SS_ClMain, SS_ClCgame, SS_ClConsole, SS_ClInput, SS_ClKeys, SS_ClParse,
 	SS_ClUi, SS_ClOsk, SS_Sound, SS_Libretro,
