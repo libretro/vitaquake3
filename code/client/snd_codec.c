@@ -1,7 +1,6 @@
 /*
 ===========================================================================
 Copyright (C) 1999-2005 Id Software, Inc.
-Copyright (C) 2005 Stuart Dalton (badcdev@gmail.com)
 
 This file is part of Quake III Arena source code.
 
@@ -20,238 +19,181 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+/* snd_codec.c -- finds the decoder for a sound or music file */
 
 #include "client.h"
 #include "snd_codec.h"
 
-static snd_codec_t *codecs;
+/* .wav is tried first where a name says nothing */
+static const snd_codec_t *const s_codecs[] = { &wav_codec, &mp3_codec, &ogg_codec };
 
-/*
-=================
-S_CodecGetSound
-
-Opens/loads a sound, tries codec based on the sound's file extension
-then tries all supported codecs.
-=================
-*/
-static void *S_CodecGetSound(const char *filename, snd_info_t *info)
+/* Opens the file for a codec to look at. */
+snd_stream_t *S_CodecOpenFile( const char *filename, const snd_codec_t *codec )
 {
-	snd_codec_t *codec;
-	snd_codec_t *orgCodec = NULL;
-	qboolean	orgNameFailed = qfalse;
-	char		localName[ MAX_QPATH ];
-	const char	*ext;
-	char		altName[ MAX_QPATH ];
-	void		*rtn = NULL;
+	snd_stream_t	*stream;
+	fileHandle_t	file;
+	int				length = FS_FOpenFileRead( filename, &file, qtrue );
 
-	Q_strncpyz(localName, filename, MAX_QPATH);
-
-	ext = COM_GetExtension(localName);
-
-	if( *ext )
-	{
-		// Look for the correct loader and use it
-		for( codec = codecs; codec; codec = codec->next )
-		{
-			if( !Q_stricmp( ext, codec->ext ) )
-			{
-				// Load
-				if( info )
-					rtn = codec->load(localName, info);
-				else
-					rtn = codec->open(localName);
-				break;
-			}
-		}
-
-		// A loader was found
-		if( codec )
-		{
-			if( !rtn )
-			{
-				// Loader failed, most likely because the file isn't there;
-				// try again without the extension
-				orgNameFailed = qtrue;
-				orgCodec = codec;
-				COM_StripExtension( filename, localName, MAX_QPATH );
-			}
-			else
-			{
-				// Something loaded
-				return rtn;
-			}
-		}
-	}
-
-	// Try and find a suitable match using all
-	// the sound codecs supported
-	for( codec = codecs; codec; codec = codec->next )
-	{
-		if( codec == orgCodec )
-			continue;
-
-		Com_sprintf( altName, sizeof (altName), "%s.%s", localName, codec->ext );
-
-		// Load
-		if( info )
-			rtn = codec->load(altName, info);
-		else
-			rtn = codec->open(altName);
-
-		if( rtn )
-		{
-			if( orgNameFailed )
-			{
-				Com_DPrintf(S_COLOR_YELLOW "WARNING: %s not present, using %s instead\n",
-						filename, altName );
-			}
-
-			return rtn;
-		}
-	}
-
-	Com_Printf(S_COLOR_YELLOW "WARNING: Failed to %s sound %s!\n", info ? "load" : "open", filename);
-
-	return NULL;
-}
-
-/*
-=================
-S_CodecInit
-=================
-*/
-void S_CodecInit()
-{
-	codecs = NULL;
-
-#ifdef USE_CODEC_OPUS
-	S_CodecRegister(&opus_codec);
-#endif
-
-	S_CodecRegister(&ogg_codec);
-
-	S_CodecRegister(&mp3_codec);
-
-// Register wav codec last so that it is always tried first when a file extension was not found
-	S_CodecRegister(&wav_codec);
-}
-
-/*
-=================
-S_CodecShutdown
-=================
-*/
-void S_CodecShutdown()
-{
-	codecs = NULL;
-}
-
-/*
-=================
-S_CodecRegister
-=================
-*/
-void S_CodecRegister(snd_codec_t *codec)
-{
-	codec->next = codecs;
-	codecs = codec;
-}
-
-/*
-=================
-S_CodecLoad
-=================
-*/
-void *S_CodecLoad(const char *filename, snd_info_t *info)
-{
-	// Elite Force's German voices are in a directory of their own
-	if(com_stef && !Q_stricmpn(filename, "sound/voice", 11)
-		&& !Q_stricmp(Cvar_VariableString("s_language"), "DEUTSCH"))
-	{
-		char localName[MAX_QPATH];
-		void *rtn;
-
-		Q_strncpyz(localName, filename, sizeof(localName));
-		memcpy(localName + 8, "x_d", 3);
-		rtn = S_CodecGetSound(localName, info);
-		if(rtn)
-			return rtn;
-	}
-
-	return S_CodecGetSound(filename, info);
-}
-
-/*
-=================
-S_CodecOpenStream
-=================
-*/
-snd_stream_t *S_CodecOpenStream(const char *filename)
-{
-	return S_CodecGetSound(filename, NULL);
-}
-
-void S_CodecCloseStream(snd_stream_t *stream)
-{
-	stream->codec->close(stream);
-}
-
-int S_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
-{
-	return stream->codec->read(stream, bytes, buffer);
-}
-
-// Starts it again without opening it again; qfalse if it cannot
-qboolean S_CodecRewindStream(snd_stream_t *stream)
-{
-	return stream->codec->rewind && stream->codec->rewind(stream);
-}
-
-//=======================================================================
-// Util functions (used by codecs)
-
-/*
-=================
-S_CodecUtilOpen
-=================
-*/
-snd_stream_t *S_CodecUtilOpen(const char *filename, snd_codec_t *codec)
-{
-	snd_stream_t *stream;
-	fileHandle_t hnd;
-	int length;
-
-	// Try to open the file
-	length = FS_FOpenFileRead(filename, &hnd, qtrue);
-	if(!hnd)
-	{
-		Com_DPrintf("Can't read sound file %s\n", filename);
+	if ( !file )
 		return NULL;
-	}
 
-	// Allocate a stream
-	stream = Z_SysMalloc(sizeof(snd_stream_t));
-	if(!stream)
-	{
-		FS_FCloseFile(hnd);
-		return NULL;
-	}
-
-	// Copy over, return
+	stream = Z_SysMalloc( sizeof( *stream ) );
 	stream->codec = codec;
-	stream->file = hnd;
-	stream->length = length;
+	stream->file = file;
+	stream->length = stream->fileLeft = length;
+	stream->left = stream->leftAtStart = -1;
 	return stream;
 }
 
-/*
-=================
-S_CodecUtilClose
-=================
-*/
-void S_CodecUtilClose(snd_stream_t **stream)
+/* More of the file behind what is left in the window; qfalse without any. */
+qboolean S_CodecFill( snd_stream_t *stream )
 {
-	FS_FCloseFile((*stream)->file);
-	Z_Free(*stream);
+	int size;
+
+	memmove( stream->window, stream->window + stream->windowPos, stream->windowEnd - stream->windowPos );
+	stream->windowEnd -= stream->windowPos;
+	stream->windowPos = 0;
+
+	size = SND_WINDOW - stream->windowEnd;
+	if ( size > stream->fileLeft )
+		size = stream->fileLeft;
+	if ( size > 0 )
+		size = FS_Read( stream->window + stream->windowEnd, size, stream->file );
+	if ( size <= 0 ) {
+		stream->fileLeft = 0;
+		return qfalse;
+	}
+	stream->windowEnd += size;
+	stream->fileLeft -= size;
+	return qtrue;
+}
+
+void S_CodecSeek( snd_stream_t *stream, int offset )
+{
+	if ( offset < 0 || offset > stream->length )
+		offset = stream->length;
+	FS_Seek( stream->file, offset, FS_SEEK_SET );
+	stream->fileLeft = stream->length - offset;
+	stream->windowPos = stream->windowEnd = 0;
+}
+
+/* Frames of one channel, in the first half of where they go, to both. */
+void S_CodecToStereo( float *out, int frames, int channels )
+{
+	if ( channels == 1 )
+		while ( --frames >= 0 )
+			out[frames * 2] = out[frames * 2 + 1] = out[frames];
+}
+
+static qboolean S_CodecTry( const snd_codec_t *codec, const char *filename,
+	snd_pcm_t *pcm, snd_stream_t **stream )
+{
+	if ( pcm )
+		return codec->load( filename, pcm );
+
+	*stream = S_CodecOpenFile( filename, codec );
+	if ( !*stream )
+		return qfalse;
+	if ( codec->open( *stream ) && ( (*stream)->channels == 1 || (*stream)->channels == 2 )
+		&& (*stream)->rate >= 1000 && (*stream)->rate <= 192000 )
+		return qtrue;
+	Com_Printf( S_COLOR_YELLOW "WARNING: %s cannot be played\n", filename );
+	S_CodecCloseStream( *stream );
 	*stream = NULL;
+	return qfalse;
+}
+
+/* By the name's extension, and where there is no such file, by each of the
+ * others: the games name .wav files that packs have as something else. */
+static qboolean S_CodecFind( const char *filename, snd_pcm_t *pcm, snd_stream_t **stream )
+{
+	const snd_codec_t	*tried = NULL;
+	const char			*ext = COM_GetExtension( filename );
+	char				name[MAX_QPATH];
+	int					i;
+
+	if ( *ext ) {
+		for ( i = 0; i < ARRAY_LEN( s_codecs ); i++ )
+			if ( !Q_stricmp( ext, s_codecs[i]->ext ) )
+				break;
+		if ( i < ARRAY_LEN( s_codecs ) ) {
+			tried = s_codecs[i];
+			if ( S_CodecTry( tried, filename, pcm, stream ) )
+				return qtrue;
+		}
+	}
+
+	for ( i = 0; i < ARRAY_LEN( s_codecs ); i++ ) {
+		if ( s_codecs[i] == tried )
+			continue;
+		if ( tried )
+			COM_StripExtension( filename, name, sizeof( name ) );
+		else
+			Q_strncpyz( name, filename, sizeof( name ) );
+		Q_strcat( name, sizeof( name ), va( ".%s", s_codecs[i]->ext ) );
+		if ( S_CodecTry( s_codecs[i], name, pcm, stream ) )
+			return qtrue;
+	}
+	return qfalse;
+}
+
+qboolean S_CodecLoad( const char *filename, snd_pcm_t *pcm )
+{
+	/* Elite Force's German voices are in a directory of their own */
+	if ( com_stef && !Q_stricmpn( filename, "sound/voice", 11 )
+		&& !Q_stricmp( Cvar_VariableString( "s_language" ), "DEUTSCH" ) ) {
+		char name[MAX_QPATH];
+
+		Q_strncpyz( name, filename, sizeof( name ) );
+		memcpy( name + 8, "x_d", 3 );
+		if ( S_CodecFind( name, pcm, NULL ) )
+			return qtrue;
+	}
+	return S_CodecFind( filename, pcm, NULL );
+}
+
+snd_stream_t *S_CodecOpenStream( const char *filename )
+{
+	snd_stream_t *stream = NULL;
+
+	S_CodecFind( filename, NULL, &stream );
+	return stream;
+}
+
+void S_CodecCloseStream( snd_stream_t *stream )
+{
+	stream->codec->close( stream );
+	FS_FCloseFile( stream->file );
+	Z_Free( stream );
+}
+
+/* Less than asked for is not the end yet; nothing is. */
+int S_CodecReadStream( snd_stream_t *stream, float *out, int frames )
+{
+	int got;
+
+	while ( stream->skip && !stream->ended ) {
+		got = stream->codec->read( stream, out, stream->skip < frames ? stream->skip : frames );
+		if ( got <= 0 )
+			return 0;
+		stream->skip -= got;
+	}
+	if ( stream->left >= 0 && frames > stream->left )
+		frames = stream->left;
+	if ( frames <= 0 || stream->ended )
+		return 0;
+	got = stream->codec->read( stream, out, frames );
+	if ( stream->left >= 0 )
+		stream->left -= got;
+	return got;
+}
+
+/* To the start again without opening the file again */
+void S_CodecRewindStream( snd_stream_t *stream )
+{
+	S_CodecSeek( stream, stream->dataStart );
+	stream->ended = qfalse;
+	stream->skip = stream->skipAtStart;
+	stream->left = stream->leftAtStart;
+	stream->codec->rewind( stream );
 }

@@ -1449,7 +1449,7 @@ void CL_Disconnect( qboolean showMainMenu ) {
 	}
 
 	SCR_StopCinematic ();
-	S_ClearSoundBuffer();
+	S_StopSounds();
 
 	// send a disconnect message to the server
 	// send it a few times in case one is dropped
@@ -2985,7 +2985,6 @@ void CL_Frame ( int msec ) {
 			cls.frametime = msec;
 			cls.realtime += cls.frametime;
 			SCR_UpdateScreen();
-			S_Update();
 			Con_RunConsole();
 			cls.framecount++;
 			return;
@@ -3072,9 +3071,6 @@ void CL_Frame ( int msec ) {
 
 	// update the screen
 	SCR_UpdateScreen();
-
-	// update audio
-	S_Update();
 
 #ifdef USE_VOIP
 	CL_CaptureVoip();

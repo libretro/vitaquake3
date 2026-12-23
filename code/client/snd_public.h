@@ -19,64 +19,54 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-
+/* snd_public.h -- the sound system as the rest of the engine sees it */
 
 void S_Init( void );
 void S_Shutdown( void );
 
-// if origin is NULL, the sound will be dynamically sourced from the entity
-void S_StartSound( vec3_t origin, int entnum, int entchannel, sfxHandle_t sfx );
+/* The rate sound is mixed at, set before S_Init. */
+extern int	s_outputRate;
+
+/* Mixes the sound of one video frame, 1/fps of a second, as interleaved
+ * stereo into out, which has room for room frames, and from there into out16
+ * where the frontend takes that. Without out nobody hears it: the sounds only
+ * move on. Returns the frames that the video frame has. */
+int S_Render( float *out, short *out16, int room, int fps );
+
+/* if origin is NULL, the sound will be dynamically sourced from the entity */
+void S_StartSound( const vec3_t origin, int entnum, int entchannel, sfxHandle_t sfx );
 void S_StartLocalSound( sfxHandle_t sfx, int channelNum );
 
 void S_StartBackgroundTrack( const char *intro, const char *loop );
 void S_StopBackgroundTrack( void );
 
-// cinematics and voice-over-network will send raw samples
-// 1.0 volume will be direct output of source samples
-void S_RawSamples(int stream, int samples, int rate, int width, int channels,
-				   const byte *data, float volume, int entityNum);
+/* A cinematic's sound. It decodes its next stereo frames to where S_RawLend
+ * says, NULL when there is no room for them, and tells with S_RawCommit how
+ * many it did. S_RawReset before the first. */
+void S_RawReset( void );
+short *S_RawLend( int rate, int frames );
+void S_RawCommit( int frames );
 
-// stop all sounds and the background track
+/* all sounds stop, the second with the background track */
+void S_StopSounds( void );
 void S_StopAllSounds( void );
 
-// all continuous looping sounds must be added before calling S_Update
+/* all continuous looping sounds must be added before calling S_Respatialize */
 void S_ClearLoopingSounds( qboolean killall );
 void S_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, sfxHandle_t sfx );
 void S_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, sfxHandle_t sfx );
-void S_StopLoopingSound(int entityNum );
+void S_StopLoopingSound( int entityNum );
 
-// recompute the relative volumes for all running sounds
-// relative to the given entityNum / orientation
+/* recompute the relative volumes for all running sounds
+ * relative to the given entityNum / orientation */
 void S_Respatialize( int entityNum, const vec3_t origin, vec3_t axis[3], int inwater );
 
-// let the sound system know where an entity currently is
+/* let the sound system know where an entity currently is */
 void S_UpdateEntityPosition( int entityNum, const vec3_t origin );
 
-void S_Update( void );
-
 void S_DisableSounds( void );
-
 void S_BeginRegistration( void );
 
-// RegisterSound will allways return a valid sample, even if it
-// has to create a placeholder.  This prevents continuous filesystem
-// checks for missing files
-sfxHandle_t	S_RegisterSound( const char *sample, qboolean compressed );
-
-void S_DisplayFreeMemory(void);
-
-void S_ClearSoundBuffer( void );
-
-void SNDDMA_Activate( void );
-
-void S_UpdateBackgroundTrack( void );
-
-
-#ifdef USE_VOIP
-void S_StartCapture( void );
-int S_AvailableCaptureSamples( void );
-void S_Capture( int samples, byte *data );
-void S_StopCapture( void );
-void S_MasterGain( float gain );
-#endif
-
+/* A sound that cannot be found gives 0, and is not looked for again until the
+ * next S_BeginRegistration. */
+sfxHandle_t S_RegisterSound( const char *sample, qboolean compressed );

@@ -39,6 +39,10 @@
  * HEADLESS_MOUSE="F:dx,dy ..." plugs a keyboard and mouse into port 0 and
  * moves the mouse by dx,dy on frame F (each step for that frame alone).
  *
+ * HEADLESS_AUDIO=FILE writes the sound that is heard to FILE, as interleaved
+ * stereo 32-bit float, and fails the run if a sample is no number or past full
+ * scale. The core may hand it over as float, unless HEADLESS_AUDIO_S16.
+ *
  * Built for Windows (and run under Wine), it offers Direct3D instead:
  * HEADLESS_D3D9=N the libretro Direct3D 9 interface with N sync indexes;
  * HEADLESS_D3D11=N the libretro D3D11 interface, version 2 with N sync
@@ -168,6 +172,7 @@ static unsigned ss_from, ss_to, ss_pass, ss_stale;
 /* HEADLESS_RUNAHEAD=N:M runs each frame N..M-1 the way single-instance
  * run-ahead does: save, run a frame nobody sees, load, run it again. */
 static unsigned ra_from, ra_to, ra_hidden;
+static size_t audio_batch_float_cb(const float *d, size_t n);
 static uint32_t *ss_hash[2];
 
 /* ---- Vulkan frontend ---- */
@@ -1260,15 +1265,21 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
 		*(const char **)data = vfs_mode ? vfs_sys_dir : sys_dir;
 		return true;
-	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
-		*(int *)data = 3;
+	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		/* run-ahead's hidden frames are neither seen nor heard */
+		*(int *)data = ra_hidden ? 4 : 3;
+		return true;
+	case RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		if (!getenv("HEADLESS_AUDIO") || getenv("HEADLESS_AUDIO_S16"))
+			return false;
+		((struct retro_audio_sample_float_callback *)data)->batch = audio_batch_float_cb;
 		return true;
 	case RETRO_ENVIRONMENT_GET_VARIABLE: {
 		struct retro_variable *var = data;
 		var->value = option_value(var->key);
 		return var->value != NULL;
 	}
-	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		return getenv("HEADLESS_PAD_BITMASKS") != NULL;
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 		*(bool *)data = false;
@@ -1560,7 +1571,47 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 }
 
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
-static size_t audio_batch_cb(const int16_t *d, size_t n) { (void)d; return n; }
+
+/* HEADLESS_AUDIO */
+static FILE *audio_file;
+static unsigned long audio_frames, audio_bad;
+static float audio_peak;
+
+static size_t audio_batch_float_cb(const float *d, size_t n)
+{
+	size_t i;
+
+	if (!getenv("HEADLESS_AUDIO"))
+		return n;
+	if (!audio_file && !(audio_file = fopen(getenv("HEADLESS_AUDIO"), "wb")))
+		return n;
+	for (i = 0; i < n * 2; i++) {
+		float a = d[i] < 0 ? -d[i] : d[i];
+		if (!(a <= 1.0f))
+			audio_bad++;
+		else if (a > audio_peak)
+			audio_peak = a;
+	}
+	audio_frames += n;
+	fwrite(d, 8, n, audio_file);
+	return n;
+}
+
+static size_t audio_batch_cb(const int16_t *d, size_t n)
+{
+	float  f[1024];
+	size_t i, at, k;
+
+	if (ra_hidden)
+		audio_bad++;	/* nobody asked for this */
+	for (at = 0; at < n; at += k) {
+		k = n - at < 512 ? n - at : 512;
+		for (i = 0; i < k * 2; i++)
+			f[i] = d[at * 2 + i] / 32768.0f;
+		audio_batch_float_cb(f, k);
+	}
+	return n;
+}
 /* HEADLESS_PAD: scripted gamepad on port 0, "FRAME:STATE ..." - from FRAME
  * on, until the next entry, STATE is held: '+'-joined buttons (b y select
  * start up down left right a x l r l2 r2 l3 r3) and full stick pushes
@@ -2325,6 +2376,11 @@ int main(int argc, char **argv)
 		frames += ss_to - ss_from;
 	}
 
+	if (audio_file) {
+		fclose(audio_file);
+		printf("audio: %lu frames, peak %.3f, %lu bad samples\n", audio_frames, audio_peak, audio_bad);
+	}
+
 	retro_unload_game();
 	retro_deinit();
 	destroy_vk_context(1);
@@ -2357,9 +2413,9 @@ int main(int argc, char **argv)
 	printf("%d frames presented, %d saved\n", frames_seen, captures);
 	if (getenv("HEADLESS_EXPECT_SHUTDOWN")) {
 		printf("shutdown %s, process still running\n", shutdown_requested ? "requested" : "NOT requested");
-		return shutdown_requested && !vfs_misses ? 0 : 1;
+		return shutdown_requested && !vfs_misses && !audio_bad ? 0 : 1;
 	}
 	if (state_bad)
 		fprintf(stderr, "%d handed-over state problems\n", state_bad);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses ? 0 : 1;
+	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
 }

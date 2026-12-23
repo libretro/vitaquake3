@@ -1,7 +1,6 @@
 /*
 ===========================================================================
 Copyright (C) 1999-2005 Id Software, Inc.
-Copyright (C) 2005 Stuart Dalton (badcdev@gmail.com)
 
 This file is part of Quake III Arena source code.
 
@@ -20,6 +19,7 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+/* snd_codec.h -- sound and music files */
 
 #ifndef _SND_CODEC_H_
 #define _SND_CODEC_H_
@@ -27,81 +27,65 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 
-typedef struct snd_info_s
-{
-	int rate;
-	int width;
-	int channels;
-	int samples;
-	int size;
-	int dataofs;
-} snd_info_t;
+/* A sound effect, decoded: what S_PcmAlloc gave, native 16 bit samples,
+ * interleaved */
+typedef struct {
+	short	*pcm;
+	int		rate;
+	int		channels;	/* 1 or 2 */
+	int		frames;
+} snd_pcm_t;
 
 typedef struct snd_codec_s snd_codec_t;
 
-typedef struct snd_stream_s
-{
-	snd_codec_t *codec;
-	fileHandle_t file;
-	snd_info_t info;
-	int length;
-	int pos;
-	void *ptr;
+#define SND_WINDOW		16384	/* more than any frame of any format */
+
+/* A track being played. Its file is read through a small window. */
+typedef struct {
+	const snd_codec_t	*codec;
+	fileHandle_t		file;
+	int					length;			/* of the file, in bytes */
+	int					fileLeft;		/* of them not read yet */
+	int					rate;
+	int					channels;		/* 1 or 2 */
+	void				*decoder;
+	qboolean			ended;
+	int					skip;			/* frames to drop from the start */
+	int					skipAtStart;
+	int					left;			/* until the end; -1 when not told */
+	int					leftAtStart;
+	int					dataStart;		/* where in the file the sound begins */
+	int					width;			/* of a sample, of .wav */
+	int					windowPos, windowEnd;
+	byte				window[SND_WINDOW];
 } snd_stream_t;
 
-// Codec functions
-typedef void *(*CODEC_LOAD)(const char *filename, snd_info_t *info);
-typedef snd_stream_t *(*CODEC_OPEN)(const char *filename);
-typedef int (*CODEC_READ)(snd_stream_t *stream, int bytes, void *buffer);
-typedef void (*CODEC_CLOSE)(snd_stream_t *stream);
-typedef qboolean (*CODEC_REWIND)(snd_stream_t *stream);
-
-// Codec data structure
-struct snd_codec_s
-{
-	char *ext;
-	CODEC_LOAD load;
-	CODEC_OPEN open;
-	CODEC_READ read;
-	CODEC_CLOSE close;
-	CODEC_REWIND rewind;	// NULL: the file has to be opened again
-	snd_codec_t *next;
+struct snd_codec_s {
+	const char	*ext;
+	qboolean	( *load )( const char *filename, snd_pcm_t *pcm );
+	/* the stream is there with its file open; qfalse if it is no such file */
+	qboolean	( *open )( snd_stream_t *stream );
+	/* up to so many frames, as stereo float, straight into out; 0 at the end */
+	int			( *read )( snd_stream_t *stream, float *out, int frames );
+	/* back to the start: the file and the window are there already */
+	void		( *rewind )( snd_stream_t *stream );
+	void		( *close )( snd_stream_t *stream );
 };
 
-// Codec management
-void S_CodecInit( void );
-void S_CodecShutdown( void );
-void S_CodecRegister(snd_codec_t *codec);
-void *S_CodecLoad(const char *filename, snd_info_t *info);
-snd_stream_t *S_CodecOpenStream(const char *filename);
-void S_CodecCloseStream(snd_stream_t *stream);
-int S_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
-qboolean S_CodecRewindStream(snd_stream_t *stream);
+extern const snd_codec_t	wav_codec, mp3_codec, ogg_codec;
 
-// Util functions (used by codecs)
-snd_stream_t *S_CodecUtilOpen(const char *filename, snd_codec_t *codec);
-void S_CodecUtilClose(snd_stream_t **stream);
+qboolean		S_CodecLoad( const char *filename, snd_pcm_t *pcm );
+snd_stream_t	*S_CodecOpenStream( const char *filename );
+void			S_CodecCloseStream( snd_stream_t *stream );
+int				S_CodecReadStream( snd_stream_t *stream, float *out, int frames );
+void			S_CodecRewindStream( snd_stream_t *stream );
 
-// WAV Codec
-extern snd_codec_t wav_codec;
-void *S_WAV_CodecLoad(const char *filename, snd_info_t *info);
-snd_stream_t *S_WAV_CodecOpenStream(const char *filename);
-void S_WAV_CodecCloseStream(snd_stream_t *stream);
-int S_WAV_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
+/* for the codecs */
+snd_stream_t	*S_CodecOpenFile( const char *filename, const snd_codec_t *codec );
+qboolean		S_CodecFill( snd_stream_t *stream );
+void			S_CodecSeek( snd_stream_t *stream, int offset );
+void			S_CodecToStereo( float *out, int frames, int channels );
+short			*S_PcmAlloc( int frames, int channels );
+void			S_PcmFree( short *pcm );
 
-// MP3 codec (snd_codec_mp3.c)
-extern snd_codec_t mp3_codec;
-
-// Ogg Vorbis codec (snd_codec_ogg.c)
-extern snd_codec_t ogg_codec;
-
-// Ogg Opus codec
-#ifdef USE_CODEC_OPUS
-extern snd_codec_t opus_codec;
-void *S_OggOpus_CodecLoad(const char *filename, snd_info_t *info);
-snd_stream_t *S_OggOpus_CodecOpenStream(const char *filename);
-void S_OggOpus_CodecCloseStream(snd_stream_t *stream);
-int S_OggOpus_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer);
-#endif // USE_CODEC_OPUS
-
-#endif // !_SND_CODEC_H_
+#endif

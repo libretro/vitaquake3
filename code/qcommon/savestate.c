@@ -11,7 +11,7 @@ the process that wrote it. It holds:
    that never change once loaded (the *_StaticRegions functions),
  - the data of the VMs loaded above the marks, cgame and ui (SS_Vm),
  - the game's zone blocks (Z_StateWrite).
-The renderer, sound, cinematics and file system are not part of it and keep
+The renderer, music, cinematics and file system are not part of it and keep
 their own state across a load. A load is refused unless the layout it was
 saved against still stands: same process, and no map change or VM or
 renderer restart since (Com_SavestateGeneration).
@@ -22,7 +22,7 @@ renderer restart since (Com_SavestateGeneration).
 #include "qcommon.h"
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
-#define SS_VERSION	2
+#define SS_VERSION	3
 #define SS_MAX_STATIC	32
 /* Sanitizer builds also check that the ranges skipped as static really did
  * not change between a save and its load. */
@@ -63,6 +63,7 @@ SS_REGIONS( SS_ClKeys );
 SS_REGIONS( SS_ClParse );
 SS_REGIONS( SS_ClUi );
 SS_REGIONS( SS_ClOsk );
+SS_REGIONS( SS_Sound );
 SS_REGIONS( SS_Libretro );
 SS_REGIONS( SS_AasBspq3 );
 SS_REGIONS( SS_AasMain );
@@ -87,7 +88,7 @@ static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 	SS_Common, SS_Cvar, SS_Cmd, SS_Vm, SS_NetChan, SS_CmLoad,
 	SS_SvMain, SS_SvWorld,
 	SS_ClMain, SS_ClCgame, SS_ClConsole, SS_ClInput, SS_ClKeys, SS_ClParse,
-	SS_ClUi, SS_ClOsk, SS_Libretro,
+	SS_ClUi, SS_ClOsk, SS_Sound, SS_Libretro,
 	SS_AasBspq3, SS_AasMain, SS_AasMove, SS_AasReach, SS_AasRoute,
 	SS_AasRoutealt, SS_AasSample, SS_AiChar, SS_AiChat, SS_AiGoal, SS_AiMove,
 	SS_AiWeap, SS_AiWeight, SS_Ea, SS_BotInterface, SS_LibVar, SS_BotMemory,

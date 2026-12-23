@@ -1,7 +1,6 @@
 /*
 ===========================================================================
 Copyright (C) 1999-2005 Id Software, Inc.
-Copyright (C) 2005 Stuart Dalton (badcdev@gmail.com)
 
 This file is part of Quake III Arena source code.
 
@@ -20,273 +19,150 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+/* snd_codec_wav.c -- .wav files of plain samples, 8 to 32 bits */
 
 #include "client.h"
 #include "snd_codec.h"
 
-/*
-=================
-FGetLittleLong
-=================
-*/
-static int FGetLittleLong( fileHandle_t f ) {
-	int		v;
-
-	FS_Read( &v, sizeof(v), f );
-
-	return LittleLong( v);
-}
-
-/*
-=================
-FGetLittleShort
-=================
-*/
-static short FGetLittleShort( fileHandle_t f ) {
-	short	v;
-
-	FS_Read( &v, sizeof(v), f );
-
-	return LittleShort( v);
-}
-
-/*
-=================
-S_ReadChunkInfo
-=================
-*/
-static int S_ReadChunkInfo(fileHandle_t f, char *name)
+static unsigned S_WAV_Long( const byte *p )
 {
-	int len, r;
-
-	name[4] = 0;
-
-	r = FS_Read(name, 4, f);
-	if(r != 4)
-		return -1;
-
-	len = FGetLittleLong(f);
-	if( len < 0 ) {
-		Com_Printf( S_COLOR_YELLOW "WARNING: Negative chunk length\n" );
-		return -1;
-	}
-
-	return len;
+	return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24;
 }
 
-/*
-=================
-S_FindRIFFChunk
-
-Returns the length of the data in the chunk, or -1 if not found
-=================
-*/
-static int S_FindRIFFChunk( fileHandle_t f, char *chunk ) {
-	char	name[5];
-	int		len;
-
-	while( ( len = S_ReadChunkInfo(f, name) ) >= 0 )
-	{
-		// If this is the right chunk, return
-		if( !Q_strncmp( name, chunk, 4 ) )
-			return len;
-
-		len = PAD( len, 2 );
-
-		// Not the right chunk - skip it
-		FS_Seek( f, len, FS_SEEK_CUR );
-	}
-
-	return -1;
-}
-
-/*
-=================
-S_ByteSwapRawSamples
-=================
-*/
-static void S_ByteSwapRawSamples( int samples, int width, int s_channels, const byte *data ) {
-	int		i;
-
-	if ( width != 2 ) {
-		return;
-	}
-	if ( LittleShort( 256 ) == 256 ) {
-		return;
-	}
-
-	if ( s_channels == 2 ) {
-		samples <<= 1;
-	}
-	for ( i = 0 ; i < samples ; i++ ) {
-		((short *)data)[i] = LittleShort( ((short *)data)[i] );
-	}
-}
-
-/*
-=================
-S_ReadRIFFHeader
-=================
-*/
-static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
+static qboolean S_WAV_Get( snd_stream_t *stream, byte *to, int size )
 {
-	char dump[16];
-	int bits;
-	int fmtlen = 0;
-
-	// skip the riff wav header
-	FS_Read(dump, 12, file);
-
-	// Scan for the format chunk
-	if((fmtlen = S_FindRIFFChunk(file, "fmt ")) < 0)
-	{
-		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"fmt\" chunk\n");
+	if ( size > stream->fileLeft || FS_Read( to, size, stream->file ) != size )
 		return qfalse;
-	}
-
-	// Save the parameters
-	FGetLittleShort(file); // wav_format
-	info->channels = FGetLittleShort(file);
-	info->rate = FGetLittleLong(file);
-	FGetLittleLong(file);
-	FGetLittleShort(file);
-	bits = FGetLittleShort(file);
-
-	if( bits < 8 )
-	{
-	  Com_Printf( S_COLOR_RED "ERROR: Less than 8 bit sound is not supported\n");
-	  return qfalse;
-	}
-
-	info->width = bits / 8;
-	info->dataofs = 0;
-
-	// Skip the rest of the format chunk if required
-	if(fmtlen > 16)
-	{
-		fmtlen -= 16;
-		FS_Seek( file, fmtlen, FS_SEEK_CUR );
-	}
-
-	// Scan for the data chunk
-	if( (info->size = S_FindRIFFChunk(file, "data")) < 0)
-	{
-		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"data\" chunk\n");
-		return qfalse;
-	}
-	info->samples = (info->size / info->width) / info->channels;
-
+	stream->fileLeft -= size;
 	return qtrue;
 }
 
-// WAV codec
-snd_codec_t wav_codec =
+/* To the samples; everything that the file says is held to what it has. */
+static qboolean S_WAV_Open( snd_stream_t *stream )
 {
-	"wav",
-	S_WAV_CodecLoad,
-	S_WAV_CodecOpenStream,
-	S_WAV_CodecReadStream,
-	S_WAV_CodecCloseStream,
-	NULL,
-	NULL
-};
+	byte	head[16];
+	int		size, format, frame = 0;
 
-/*
-=================
-S_WAV_CodecLoad
-=================
-*/
-void *S_WAV_CodecLoad(const char *filename, snd_info_t *info)
-{
-	fileHandle_t file;
-	void *buffer;
+	if ( !S_WAV_Get( stream, head, 12 ) || memcmp( head, "RIFF", 4 ) || memcmp( head + 8, "WAVE", 4 ) )
+		return qfalse;
 
-	// Try to open the file
-	FS_FOpenFileRead(filename, &file, qtrue);
-	if(!file)
-	{
-		return NULL;
+	while ( S_WAV_Get( stream, head, 8 ) ) {
+		const unsigned chunk = S_WAV_Long( head + 4 );
+
+		size = chunk > (unsigned)stream->fileLeft ? stream->fileLeft : (int)chunk;
+		if ( !memcmp( head, "data", 4 ) ) {
+			if ( !frame )
+				return qfalse;
+			stream->dataStart = stream->length - stream->fileLeft;
+			stream->left = stream->leftAtStart = size / frame;
+			return qtrue;
+		}
+		if ( !memcmp( head, "fmt ", 4 ) && size >= 16 ) {
+			if ( !S_WAV_Get( stream, head, 16 ) )
+				return qfalse;
+			size -= 16;
+			format = head[0] | head[1] << 8;
+			stream->channels = head[2] | head[3] << 8;
+			stream->rate = (int)S_WAV_Long( head + 4 );
+			stream->width = ( head[14] | head[15] << 8 ) / 8;
+			if ( ( format != 1 && format != 0xFFFE ) || stream->channels < 1 || stream->channels > 2
+				|| stream->width < 1 || stream->width > 4 )
+				return qfalse;
+			frame = stream->channels * stream->width;
+		}
+		S_CodecSeek( stream, stream->length - stream->fileLeft + ( ( size + 1 ) & ~1 ) );
 	}
-
-	// Read the RIFF header
-	if(!S_ReadRIFFHeader(file, info))
-	{
-		FS_FCloseFile(file);
-		Com_Printf( S_COLOR_RED "ERROR: Incorrect/unsupported format in \"%s\"\n",
-				filename);
-		return NULL;
-	}
-
-	// Allocate some memory
-	buffer = Hunk_AllocateTempMemory(info->size);
-	if(!buffer)
-	{
-		FS_FCloseFile(file);
-		Com_Printf( S_COLOR_RED "ERROR: Out of memory reading \"%s\"\n",
-				filename);
-		return NULL;
-	}
-
-	// Read, byteswap
-	FS_Read(buffer, info->size, file);
-	S_ByteSwapRawSamples(info->samples, info->width, info->channels, (byte *)buffer);
-
-	// Close and return
-	FS_FCloseFile(file);
-	return buffer;
+	return qfalse;
 }
 
-/*
-=================
-S_WAV_CodecOpenStream
-=================
-*/
-snd_stream_t *S_WAV_CodecOpenStream(const char *filename)
+/* The top 16 bits of a sample, and all of one as float */
+static int S_WAV_Sample( const byte *p, int width )
 {
-	snd_stream_t *rv;
-
-	// Open
-	rv = S_CodecUtilOpen(filename, &wav_codec);
-	if(!rv)
-		return NULL;
-
-	// Read the RIFF header
-	if(!S_ReadRIFFHeader(rv->file, &rv->info))
-	{
-		S_CodecUtilClose(&rv);
-		return NULL;
-	}
-
-	return rv;
+	return width == 1 ? ( p[0] - 128 ) * 256 : (short)( p[width - 2] | p[width - 1] << 8 );
 }
 
-/*
-=================
-S_WAV_CodecCloseStream
-=================
-*/
-void S_WAV_CodecCloseStream(snd_stream_t *stream)
+static float S_WAV_SampleFloat( const byte *p, int width )
 {
-	S_CodecUtilClose(&stream);
+	if ( width <= 2 )
+		return S_WAV_Sample( p, width ) * ( 1.0f / 32768.0f );
+	return (int)( (unsigned)p[width - 1] << 24 | p[width - 2] << 16 | p[width - 3] << 8 )
+		* ( 1.0f / 2147483648.0f );
 }
 
-/*
-=================
-S_WAV_CodecReadStream
-=================
-*/
-int S_WAV_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
+/* The file's samples go to the end of where the converted ones go, which
+ * are never longer, and are converted from there from the first on. */
+static int S_WAV_Read( snd_stream_t *stream, float *out, int frames )
 {
-	int remaining = stream->info.size - stream->pos;
-	int samples;
+	const int	width = stream->width, count = frames * stream->channels;
+	const byte	*from = (byte *)( out + count ) - count * width;
+	int			i, got;
 
-	if(remaining <= 0)
+	got = FS_Read( (byte *)from, count * width, stream->file ) / ( width * stream->channels );
+	if ( got <= 0 ) {
+		stream->ended = qtrue;
 		return 0;
-	if(bytes > remaining)
-		bytes = remaining;
-	stream->pos += bytes;
-	samples = (bytes / stream->info.width) / stream->info.channels;
-	FS_Read(buffer, bytes, stream->file);
-	S_ByteSwapRawSamples(samples, stream->info.width, stream->info.channels, buffer);
-	return bytes;
+	}
+	for ( i = 0; i < got * stream->channels; i++ )
+		out[i] = S_WAV_SampleFloat( from + i * width, width );
+	S_CodecToStereo( out, got, stream->channels );
+	return got;
 }
+
+static void S_WAV_Rewind( snd_stream_t *stream )
+{
+}
+
+static void S_WAV_Close( snd_stream_t *stream )
+{
+}
+
+static qboolean S_WAV_Load( const char *filename, snd_pcm_t *pcm )
+{
+	snd_stream_t	*stream = S_CodecOpenFile( filename, &wav_codec );
+	const byte		*from;
+	int				width, count, i;
+
+	if ( !stream )
+		return qfalse;
+
+	pcm->pcm = NULL;
+	if ( S_WAV_Open( stream ) && stream->left > 0 ) {
+		pcm->rate = stream->rate;
+		pcm->channels = stream->channels;
+		pcm->frames = stream->left;
+		width = stream->width;
+		count = pcm->frames * pcm->channels;
+		if ( width <= 2 ) {
+			/* read to where it stays, 8 bits to the second half of it */
+			pcm->pcm = S_PcmAlloc( pcm->frames, pcm->channels );
+			if ( pcm->pcm ) {
+				from = (byte *)( pcm->pcm + count ) - count * width;
+				FS_Read( (byte *)from, count * width, stream->file );
+#ifndef Q3_BIG_ENDIAN
+				if ( width == 1 )
+#endif
+				for ( i = 0; i < count; i++ )
+					pcm->pcm[i] = S_WAV_Sample( from + i * width, width );
+			}
+		} else {
+			byte *file = Hunk_AllocateTempMemory( count * width );
+
+			FS_Read( file, count * width, stream->file );
+			pcm->pcm = S_PcmAlloc( pcm->frames, pcm->channels );
+			for ( i = 0; pcm->pcm && i < count; i++ )
+				pcm->pcm[i] = S_WAV_Sample( file + i * width, width );
+			Hunk_FreeTempMemory( file );
+		}
+	}
+	S_CodecCloseStream( stream );
+
+	if ( !pcm->pcm ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: %s is no .wav file of plain mono or stereo samples\n", filename );
+		return qfalse;
+	}
+	return qtrue;
+}
+
+const snd_codec_t wav_codec = {
+	"wav", S_WAV_Load, S_WAV_Open, S_WAV_Read, S_WAV_Rewind, S_WAV_Close
+};

@@ -24,7 +24,7 @@
 #endif
 #include "../qcommon/qcommon.h"
 #include "../client/client.h"
-#include "../client/snd_local.h"
+#include "../client/snd_public.h"
 
 #ifndef RENDERER_GL2
 #include "glsm.h"
@@ -98,15 +98,11 @@ void DKR_ContextDestroyed( void );
 #endif
 
 #define SAMPLE_RATE_DEFAULT	48000
-/* One-frame linear output buffer, in stereo sample-pairs. Sized for the
- * worst-case rate/framerate combination the "Sound Samplerate" option allows
- * (96 kHz at a low framerate) plus headroom; at 48 kHz / 60 fps the engine
- * writes 800 pairs here per frame and audio_callback hands them straight to the
- * frontend. No ring, no wrap. */
-#define AUDIO_BUFFER_SIZE	16384
+/* Room for the sound of one video frame, in stereo frames: 96 kHz at 12 fps. */
+#define AUDIO_BUFFER_SIZE	8192
 
 /* Output sample rate, resolved from the "Sound Samplerate (Hint)" core option
- * at startup (update_audio_samplerate) before SNDDMA_Init reads it. */
+ * at startup (update_audio_samplerate) before S_Init reads it. */
 static int audio_sample_rate = SAMPLE_RATE_DEFAULT;
 
 /* Backported from upstream libretro.h: lets "Auto" match the frontend's target
@@ -118,9 +114,8 @@ static int audio_sample_rate = SAMPLE_RATE_DEFAULT;
 int framerate = 165;
 static int invert_y_axis = 1;
 static int in_gp_menu_nav = 1;	/* gamepad drives menus by keys (option) */
-static int16_t audio_buffer[AUDIO_BUFFER_SIZE * 2];   /* interleaved L,R int16 */
-static float   audio_buffer_f[AUDIO_BUFFER_SIZE * 2]; /* interleaved L,R float */
-static unsigned audio_batch_frames_max = AUDIO_BUFFER_SIZE; /* backpressure cap, stereo frames */
+static float   audio_buffer_f[AUDIO_BUFFER_SIZE * 2];	/* what S_Render mixes into */
+static int16_t audio_buffer[AUDIO_BUFFER_SIZE * 2];	/* where the frontend takes no float */
 static bool libretro_shared_context = false;
 static bool widescreen_enabled      = false;
 
@@ -141,8 +136,6 @@ static unsigned frame_ms_remainder   = 0;     /* carry of the 1000 % framerate r
  * statically linked console frontends and multi-instance hosts). */
 extern bool     first_boot;
 extern bool     initial_resolution_set;
-extern qboolean snd_inited;
-extern uint8_t  psp2_inited;
 extern uint8_t  inited;
 
 /* Shared teardown helper, defined alongside retro_unload_game. Forward-declared
@@ -239,15 +232,9 @@ static retro_log_printf_t log_cb;
 static retro_video_refresh_t video_cb;
 static retro_audio_sample_t audio_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
-/* Float batch output, negotiated per-game via
- * RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT. use_float_output stays 0 (and
- * audio_batch_cb_float NULL) on any frontend that doesn't support it, leaving
- * the int16 path unchanged. */
+/* For float sound (RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT); NULL where
+ * the frontend takes 16 bits only. */
 static retro_audio_sample_batch_float_t audio_batch_cb_float = NULL;
-static int use_float_output = 0;
-/* Engine-side float-output state (defined in snd_mix.c). */
-extern int    s_float_output;
-extern float *snd_float_buffer;
 retro_environment_t environ_cb;
 static retro_input_poll_t poll_cb;
 static retro_input_state_t input_cb;
@@ -1582,7 +1569,7 @@ static int nearest_supported_rate(unsigned host_rate)
  * RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE and snaps to the nearest advertised
  * value; if the frontend doesn't implement the call it keeps the default
  * (48 kHz), so frontends without the call see no change. An explicit
- * "32000".."96000" is taken verbatim. Resolved before SNDDMA_Init reads it. */
+ * "32000".."96000" is taken verbatim. Resolved before S_Init reads it. */
 static void update_audio_samplerate(void)
 {
 	struct retro_variable var;
@@ -1605,7 +1592,7 @@ static void update_audio_samplerate(void)
 			chosen = atoi(var.value);  /* "32000".."96000" */
 	}
 
-	audio_sample_rate = chosen;
+	audio_sample_rate = s_outputRate = chosen;
 }
 
 /* the "Compile Game Code" option: on unless set to disabled */
@@ -1644,7 +1631,7 @@ static void update_variables(bool startup)
 			framerate    = 60;
 
 		/* Sound output rate is fixed for the session; resolve it once at
-		 * startup, before SNDDMA_Init reads audio_sample_rate. */
+		 * startup, before S_Init reads it. */
 		update_audio_samplerate();
 	}
 	
@@ -1947,8 +1934,6 @@ static void core_teardown(void)
    first_boot             = true;
    first_reset            = true;
    inited                 = 0;
-   psp2_inited            = 0;
-   snd_inited             = qfalse;
    initial_resolution_set = false;
    context_needs_reinit   = true;
    frame_time_us          = 0;
@@ -2045,79 +2030,37 @@ unsigned retro_api_version(void)
 
 char full_game_dir[256];
 
-static void audio_process(void)
-{
-}
-
+/* This frame's sound goes from the mixer straight to the frontend: as float in
+ * the buffer that it is mixed in, or as the 16 bits made of that. While the
+ * frontend wants none (run-ahead's hidden frames, fast-forward) the sounds
+ * only move on, as they are part of the savestates. */
 static void audio_callback(void)
 {
-	/* Frame-locked: the engine mixed exactly one video frame's worth of audio
-	 * (frame_samps stereo pairs) into the linear output buffer during
-	 * Com_Frame -> S_Update -> S_Update_. Hand that buffer straight to the
-	 * frontend. No DMA read cursor, no ring, no wrap. */
-	unsigned frame_samps            = audio_sample_rate / framerate; /* stereo pairs */
-	unsigned audio_frames_remaining = frame_samps;
-	uint64_t av_flags               = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
-	int      push_audio;
+	int            av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+	const float   *f        = audio_buffer_f;
+	const int16_t *s        = audio_buffer;
+	int            frames;
 
-	if (!snd_inited)
-		return;
-
-	/* Let the frontend tell us when audio output isn't needed.
-	 * HARD_DISABLE_AUDIO (e.g. a run-ahead secondary instance whose audio is
-	 * never consumed): the mixer is output-only and never feeds back into game
-	 * state, so skip the whole step. AUDIO cleared without HARD_DISABLE (e.g.
-	 * fast-forward): still mix so engine state advances correctly, just don't
-	 * push the buffer. Older frontends that don't implement env 47 fall through
-	 * with both flags set. */
+	/* a frontend without this callback leaves both set */
 	environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_flags);
-	if (av_flags & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO)
-		return;
-	push_audio = (av_flags & RETRO_AV_ENABLE_AUDIO) != 0;
-
-	if (!push_audio)
-		return;
-
-	if (use_float_output)
+	if (!(av_flags & RETRO_AV_ENABLE_AUDIO) || (av_flags & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO))
 	{
-		float *p_f = audio_buffer_f;
-		do
-		{
-			unsigned to_write =
-				(audio_frames_remaining > audio_batch_frames_max) ?
-				audio_batch_frames_max : audio_frames_remaining;
-			unsigned written = audio_batch_cb_float(p_f, to_write);
-
-			if (written == 0)
-				break;	/* frontend can't accept any more this frame */
-			if (written < to_write)
-				audio_batch_frames_max = written;
-
-			audio_frames_remaining -= written;
-			p_f                    += written << 1;
-		}
-		while (audio_frames_remaining > 0);
+		S_Render(NULL, NULL, AUDIO_BUFFER_SIZE, framerate);
 		return;
 	}
 
+	frames = S_Render(audio_buffer_f, audio_batch_cb_float ? NULL : audio_buffer,
+		AUDIO_BUFFER_SIZE, framerate);
+	while (frames > 0)
 	{
-		int16_t *p = audio_buffer;
-		do
-		{
-			unsigned to_write =
-				(audio_frames_remaining > audio_batch_frames_max) ?
-				audio_batch_frames_max : audio_frames_remaining;
-			unsigned written = audio_batch_cb(p, to_write);
+		const int written = (int)(audio_batch_cb_float
+			? audio_batch_cb_float(f, frames) : audio_batch_cb(s, frames));
 
-			if (written == 0)
-				break;
-			if (written < to_write)
-				audio_batch_frames_max = written;
-
-			audio_frames_remaining -= written;
-			p                      += written << 1;
-		}
-		while (audio_frames_remaining > 0);
+		if (written <= 0)
+			break;	/* it takes no more in this frame */
+		f      += written * 2;
+		s      += written * 2;
+		frames -= written;
 	}
 }
 
@@ -2137,25 +2080,14 @@ bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 
-	/* Negotiate float audio output once for this game's lifetime. If the
-	 * frontend supports it we commit to float; otherwise the int16 path is used
-	 * unchanged. (Contract: do this once per load, never mix formats mid-game.)
-	 * SNDDMA_Init runs later in this function via the engine init and picks up
-	 * use_float_output. */
-	use_float_output     = 0;
+	/* Float or 16-bit sound, once for as long as this game is loaded. */
 	audio_batch_cb_float = NULL;
-	audio_batch_frames_max = AUDIO_BUFFER_SIZE;
 	{
 		struct retro_audio_sample_float_callback fcb;
 		fcb.batch = NULL;
-		if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT, &fcb)
-			&& fcb.batch)
-		{
+		if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT, &fcb))
 			audio_batch_cb_float = fcb.batch;
-			use_float_output     = 1;
-		}
 	}
-	s_float_output = use_float_output;
 
 	if (!initialize_opengl())
 	{
@@ -2424,7 +2356,6 @@ void retro_run(void)
       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 #endif
 	
-	audio_process();
 	audio_callback();
 	sys_exit_armed = false;
 #ifdef HAVE_HWR
@@ -2994,86 +2925,6 @@ qboolean Sys_DllExtension(const char *name)
     }
 
     return qfalse;
-}
-
-/* snd_dma.c */
-
-qboolean snd_inited = qfalse;
-uint8_t psp2_inited = 0;
-
-/*
-===============
-SNDDMA_Init
-===============
-*/
-qboolean SNDDMA_Init(void)
-{
-	if (psp2_inited) return qtrue;
-	psp2_inited = 1;
-	dma.samplebits = 16;
-	dma.speed = audio_sample_rate;
-	dma.channels = 2;
-	dma.samples = AUDIO_BUFFER_SIZE * 2;        /* mono samples in the buffer */
-	dma.buffer = (byte *)audio_buffer;
-	/* Stereo pairs the engine mixes per video frame; S_Update_ paints exactly
-	 * this many into the linear buffer that audio_callback then pushes. */
-	dma.samples_per_frame = audio_sample_rate / framerate;
-
-	/* Wire the engine's float output to our linear float buffer; s_float_output
-	 * is (re)asserted from the negotiation result so a reload picks up the
-	 * current frontend's capability. */
-	snd_float_buffer = audio_buffer_f;
-	s_float_output   = use_float_output;
-	memset(audio_buffer,   0, sizeof(audio_buffer));
-	memset(audio_buffer_f, 0, sizeof(audio_buffer_f));
-
-	snd_inited = qtrue;
-
-	return qtrue;
-}
-
-/*
-===============
-SNDDMA_GetDMAPos
-
-Frame-locked model: there is no DMA read cursor, but the engine's raw-stream
-bookkeeping still queries position. Playback position is the monotonic paint
-position (sample pairs), so report it in mono samples to match the legacy
-contract (s_soundtime = GetDMAPos/channels).
-===============
-*/
-int SNDDMA_GetDMAPos(void)
-{
-	return 0;
-}
-
-/*
-===============
-SNDDMA_Shutdown
-===============
-*/
-void SNDDMA_Shutdown(void)
-{
-}
-
-/*
-===============
-SNDDMA_Submit
-
-Send sound to device if buffer isn't really the dma buffer
-===============
-*/
-void SNDDMA_Submit(void)
-{
-}
-
-/*
-===============
-SNDDMA_BeginPainting
-===============
-*/
-void SNDDMA_BeginPainting (void)
-{
 }
 
 void GLimp_Shutdown( void )

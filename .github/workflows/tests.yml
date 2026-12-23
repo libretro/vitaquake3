@@ -37,6 +37,7 @@ jobs:
           sh tests/no_exit.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/noexit"
           sh tests/determinism.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/det"
           sh tests/savestate.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss"
+          sh tests/sound.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/sound"
       - name: GL2 renderer and savestates (ASan, UBSan, LeakSan)
         run: |
           make clean

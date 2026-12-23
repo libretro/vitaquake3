@@ -76,8 +76,14 @@ core restart.
 
 ## Audio
 
-Output is 16-bit by default, with per-game float batch output negotiated
-automatically when the frontend supports it.
+Each frame's sound is mixed once, in float, in the buffer that is handed to the
+frontend; a frontend that takes no float gets it rounded to 16 bits with dither.
+Sound effects are read where they were loaded, at the rate of their file, and
+brought to the output's rate as they are mixed; music is decoded a frame at a time
+straight into its resampler's buffer. Volumes glide from frame to frame, sounds
+that are cut off fade within a couple of milliseconds, and a limiter keeps loud
+moments from clipping. What plays is part of the savestates, so run-ahead and
+rewind sound right.
 
 The **Sound Samplerate (Hint)** option selects the output rate:
 
@@ -85,9 +91,8 @@ The **Sound Samplerate (Hint)** option selects the output rate:
   frontend — not simply picking a bigger number — is what avoids the extra
   resampling, filtering and group delay a mismatch would introduce. Falls back to
   48 kHz if the frontend doesn't report a target rate.
-- **32 / 44 / 48 / 96 kHz** are taken verbatim. Higher fixed rates give the
-  music-stream resampler finer time resolution but do little for Quake's own
-  low-rate sound effects.
+- **32 / 44 / 48 / 96 kHz** are taken verbatim. Higher fixed rates do
+  little for Quake's own low-rate sound effects.
 
 Changing the samplerate requires a core restart.
 

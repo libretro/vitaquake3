@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # file system, unzip and cinematics keep their own state across a load
 for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.o \
-	"$core"/code/client/cl_*.o "$core"/code/libretro/libretro.o; do
+	"$core"/code/client/cl_*.o "$core"/code/client/snd_*.o "$core"/code/libretro/libretro.o; do
 	stem=$(basename "$o" .o)
 	case $stem in files|unzip|ioapi|cl_cin|cl_avi|cl_curl) continue ;; esac
 	[ -f "$o" ] || { echo "FAIL $o not built"; exit 1; }
