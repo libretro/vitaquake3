@@ -1,7 +1,8 @@
 #!/bin/sh
-# The frontend's Restart (retro_reset): from a bot match, from a video, from
-# the console, with commands still waiting, twice in a row and under run-ahead,
-# it must end in the main menu, and that menu must start a match again.
+# The frontend's Restart (retro_reset): from a bot match, a match being
+# recorded, a demo, a video, the console and a submenu, with commands still
+# waiting, twice in a row and under run-ahead, it must end in the main menu,
+# and that menu must start a match again.
 #   restart.sh <core.so> <oa-vm.pk3> <out-dir>
 set -e
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
@@ -58,6 +59,10 @@ restarted match "$match" 400 300 HEADLESS_RESTART=300
 restarted twice "$match" 400 300 HEADLESS_RESTART=300,301
 restarted runahead "$match" 400 300 HEADLESS_RESTART=300 HEADLESS_RUNAHEAD=3:399
 restarted video 'wait 5\ncinematic idlogo.RoQ\n' 120 40 HEADLESS_RESTART=40
+# while a demo is recorded, which must be left whole; then from that demo
+restarted demo "${match}wait 60\nrecord restart\n" 400 300 HEADLESS_RESTART=300
+restarted demo 'wait 5\ndemo restart\n' 120 60 HEADLESS_RESTART=60
+grep -aq "Demo file: demos/restart" "$out/demo.log" || { echo "FAIL demo: none was recorded"; exit 1; }
 restarted console 'wait 5\ntoggleconsole\n' 120 60 HEADLESS_RESTART=60
 restarted submenu 'wait 5\nlevelselect\n' 120 60 HEADLESS_RESTART=60
 # a map still waiting to be started is not started

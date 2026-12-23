@@ -102,6 +102,17 @@ LINK_GONE=0:350 link gone_host 2 700
 said gone_host 1 "not on the link any more"
 echo "ok   either console can go"
 
+# The frontend's Restart leaves the match for the main menu as the menu's own
+# way out does: one restarts and comes back, then the one who runs the match
+# does, which ends it for the other
+LINK_RESTART=1:350 LINK_PAD1="$in1 440:down 444:- 448:down 452:- 460:a 464:-" link restart 2 700
+said restart 0 "Bravo.* disconnected"
+not_said restart 0 "timed out\|left the link"
+[ $(grep -c "Bravo.* entered the game" "$out/restart.0.log") = 2 ] || fail "restart: Bravo did not come back"
+LINK_RESTART=0:350 LINK_PAD0="$in0 200:a 204:- 440:down 444:- 448:down 452:- 460:a 464:- 540:a 544:-" link restart_host 2 900
+said restart_host 1 "The host has left"
+echo "ok   either console restarts"
+
 # Consoles that run at different rates
 LINK_OPTIONS1="$small vitaquakeiii_framerate=144" link rates 2 500
 said rates 0 "Bravo.* entered the game"

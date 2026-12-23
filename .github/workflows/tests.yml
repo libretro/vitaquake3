@@ -96,6 +96,7 @@ jobs:
           make -j"$(nproc)" SANITIZER=address,undefined
           cp vitaquake3_libretro.so "$RUNNER_TEMP/vk.so"
           HEADLESS_VULKAN=2 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vk"
+          HEADLESS_VULKAN=2 sh tests/restart.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkrs"
           HEADLESS_VULKAN=3 sh tests/savestate.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkss"
           HEADLESS_VULKAN=2 sh tests/determinism.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkdet"
           sh tests/upscaler.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkups"
@@ -117,8 +118,8 @@ jobs:
           sudo apt-get install -y mingw-w64 wine64 libvkd3d1 xvfb mesa-vulkan-drivers libvulkan1 openarena-data openarena-088-data
       - name: Build OpenArena QVMs
         run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
-      - name: GL1 renderer's Direct3D 11 and 12 backends, under Wine
-        # Direct3D 11 is wined3d on llvmpipe, Direct3D 12 vkd3d on lavapipe;
+      - name: GL1 renderer's Direct3D 9, 11 and 12 backends, under Wine
+        # Direct3D 9 and 11 are wined3d on llvmpipe, Direct3D 12 vkd3d on lavapipe;
         # vkd3d runs no DXIL, so this build's Direct3D 12 draws with the DXBC
         env:
           WINE: /usr/lib/wine/wine64
@@ -130,6 +131,9 @@ jobs:
           xvfb-run -a sh -c '
             set -e
             d="$RUNNER_TEMP/d3d.dll"; vm="$RUNNER_TEMP/oa-vm.pk3"; o="$RUNNER_TEMP"
+            HEADLESS_D3D9=2 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d9"
+            HEADLESS_D3D9=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d9reset"
+            HEADLESS_D3D9=3 sh tests/savestate.sh "$d" "$vm" "$o/d3d9ss"
             HEADLESS_D3D11=2 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11"
             HEADLESS_D3D11=1 HEADLESS_D3D11_V1=1 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11v1"
             HEADLESS_D3D11=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d11reset"
@@ -137,7 +141,10 @@ jobs:
             HEADLESS_D3D12=2 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12"
             HEADLESS_D3D12=1 HEADLESS_D3D12_V1=1 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12v1"
             HEADLESS_D3D12=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$d" "$vm" "$o/d3d12reset"
-            HEADLESS_D3D12=3 sh tests/savestate.sh "$d" "$vm" "$o/d3d12ss"'
+            HEADLESS_D3D12=3 sh tests/savestate.sh "$d" "$vm" "$o/d3d12ss"
+            HEADLESS_D3D9=2 sh tests/restart.sh "$d" "$vm" "$o/d3d9rs"
+            HEADLESS_D3D11=2 sh tests/restart.sh "$d" "$vm" "$o/d3d11rs"
+            HEADLESS_D3D12=2 sh tests/restart.sh "$d" "$vm" "$o/d3d12rs"'
 
   windows-cross:
     runs-on: ubuntu-24.04

@@ -17,6 +17,7 @@
  *                     runs again: every picture and sound must repeat, and
  *                     the bus must end the same
  *   LINK_GONE         console:frame: that console is unloaded before that frame
+ *   LINK_RESTART      console:frame: retro_reset on that console before that frame
  *   LINK_KEEP         a file for a console's two last states of that that differ
  *   LINK_HASHES       a file for a line a frame of each console: compare runs
  *   LINK_PICK         reversed: consoles run in the other order
@@ -70,6 +71,7 @@ typedef struct {
 	void  (*init)(void);
 	void  (*deinit)(void);
 	void  (*run)(void);
+	void  (*reset)(void);
 	bool  (*load)(const struct retro_game_info *);
 	void  (*unload)(void);
 	void  (*av_info)(struct retro_system_av_info *);
@@ -358,7 +360,7 @@ static int start(console_t *c, const char *core, const char *out, const char *co
 	SYM(set_environment, "retro_set_environment"); SYM(set_video, "retro_set_video_refresh");
 	SYM(set_audio, "retro_set_audio_sample"); SYM(set_batch, "retro_set_audio_sample_batch");
 	SYM(set_poll, "retro_set_input_poll"); SYM(set_state, "retro_set_input_state");
-	SYM(init, "retro_init"); SYM(deinit, "retro_deinit"); SYM(run, "retro_run");
+	SYM(init, "retro_init"); SYM(deinit, "retro_deinit"); SYM(run, "retro_run"); SYM(reset, "retro_reset");
 	SYM(load, "retro_load_game"); SYM(unload, "retro_unload_game");
 	SYM(av_info, "retro_get_system_av_info"); SYM(set_port, "retro_set_controller_port_device");
 	SYM(state_len, "retro_serialize_size"); SYM(serialize, "retro_serialize"); SYM(unserialize, "retro_unserialize");
@@ -449,8 +451,8 @@ static int is_shot(unsigned frame)
 
 int main(int argc, char **argv)
 {
-	unsigned  frames, frame, from = 0, to = 0, gone_at = 0, pass = 0;
-	int       gone = -1, i;
+	unsigned  frames, frame, from = 0, to = 0, gone_at = 0, restart_at = 0, pass = 0;
+	int       gone = -1, restart = -1, i;
 	uint64_t *seen = NULL, targets[MAX_CONSOLES];
 	uint64_t  bus_end = 0;
 	void     *bus_state = NULL;
@@ -467,6 +469,8 @@ int main(int argc, char **argv)
 		return 2;
 	if (getenv("LINK_GONE"))
 		sscanf(getenv("LINK_GONE"), "%d:%u", &gone, &gone_at);
+	if (getenv("LINK_RESTART"))
+		sscanf(getenv("LINK_RESTART"), "%d:%u", &restart, &restart_at);
 	if (getenv("LINK_HASHES"))
 		hashes = fopen(getenv("LINK_HASHES"), "w");
 	dpy = get_dpy(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
@@ -490,6 +494,11 @@ int main(int argc, char **argv)
 	for (frame = 0; frame < frames; frame++) {
 		if (gone >= 0 && frame == gone_at && consoles[gone].on)
 			stop(&consoles[gone]);
+		if (restart >= 0 && frame == restart_at) {
+			enter(&consoles[restart]);
+			consoles[restart].reset();
+			link_sched_leave(sched);
+		}
 
 		if (to && frame == from && !pass) {
 			bus_len = link_bus_save_size(bus);
