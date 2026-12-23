@@ -50,8 +50,6 @@ typedef struct {
 	int					channels;		/* 1 or 2 */
 	void				*decoder;
 	qboolean			ended;
-	int					skip;			/* frames to drop from the start */
-	int					skipAtStart;
 	int					left;			/* until the end; -1 when not told */
 	int					leftAtStart;
 	int					dataStart;		/* where in the file the sound begins */

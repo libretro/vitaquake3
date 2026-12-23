@@ -172,12 +172,6 @@ int S_CodecReadStream( snd_stream_t *stream, float *out, int frames )
 {
 	int got;
 
-	while ( stream->skip && !stream->ended ) {
-		got = stream->codec->read( stream, out, stream->skip < frames ? stream->skip : frames );
-		if ( got <= 0 )
-			return 0;
-		stream->skip -= got;
-	}
 	if ( stream->left >= 0 && frames > stream->left )
 		frames = stream->left;
 	if ( frames <= 0 || stream->ended )
@@ -193,7 +187,6 @@ void S_CodecRewindStream( snd_stream_t *stream )
 {
 	S_CodecSeek( stream, stream->dataStart );
 	stream->ended = qfalse;
-	stream->skip = stream->skipAtStart;
 	stream->left = stream->leftAtStart;
 	stream->codec->rewind( stream );
 }
