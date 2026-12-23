@@ -29,10 +29,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifndef NO_VM_COMPILED
 
-#ifdef _WIN32
+#if defined( _WIN32 )
 #include <windows.h>
+#elif defined( VMJIT_LIBNX )
+#include <stdlib.h>
+#include <switch/result.h>
+#include <switch/kernel/jit.h>
 #else
 #include <sys/mman.h>
+#endif
+#if defined( __APPLE__ ) && defined( __aarch64__ )
+#include <pthread.h>
 #endif
 #include <string.h>
 
@@ -136,38 +143,90 @@ Executable memory
 =================
 */
 
-byte *VM_JitAllocExec( size_t size ) {
-#ifdef _WIN32
-	return (byte *)VirtualAlloc( NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE );
-#else
-	void *p = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
+/* Three ways to it:
+ * - elsewhere, pages that are writable first and executable instead after
+ * - ARM64 macOS lets a signed app like RetroArch have such memory only with
+ *   MAP_JIT; it is writable or executable by thread, and each thread starts
+ *   with executable
+ * - the Switch (libnx) maps it twice, once to write and once to run, and only
+ *   where the homebrew loader has the system calls for it */
+qboolean VM_JitAllocExec( vmjitExec_t *mem, size_t size ) {
+#if defined( VMJIT_LIBNX )
+	Jit *jit = (Jit *)calloc( 1, sizeof( *jit ) );
 
-	return p == MAP_FAILED ? NULL : (byte *)p;
+	memset( mem, 0, sizeof( *mem ) );
+	if ( !jit )
+		return qfalse;
+	if ( R_FAILED( jitCreate( jit, size ) ) ) {
+		free( jit );
+		return qfalse;
+	}
+	mem->os = jit;
+	mem->size = size;
+	if ( R_FAILED( jitTransitionToWritable( jit ) ) ) {
+		VM_JitFreeExec( mem );
+		return qfalse;
+	}
+	mem->write = (byte *)jitGetRwAddr( jit );
+	mem->exec = (byte *)jitGetRxAddr( jit );
+	return qtrue;
+#else
+	void *p;
+
+	memset( mem, 0, sizeof( *mem ) );
+#if defined( _WIN32 )
+	p = VirtualAlloc( NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE );
+	if ( !p )
+		return qfalse;
+#elif defined( __APPLE__ ) && defined( __aarch64__ )
+	p = mmap( NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+		MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0 );
+	if ( p == MAP_FAILED )
+		return qfalse;
+	pthread_jit_write_protect_np( 0 );
+#else
+	p = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
+	if ( p == MAP_FAILED )
+		return qfalse;
+#endif
+	mem->write = mem->exec = (byte *)p;
+	mem->size = size;
+	return qtrue;
 #endif
 }
 
-qboolean VM_JitProtectExec( byte *mem, size_t size ) {
-#ifdef _WIN32
+/* After this nothing is written to it. */
+qboolean VM_JitProtectExec( vmjitExec_t *mem ) {
+#if defined( _WIN32 )
 	DWORD old;
 
-	if ( !VirtualProtect( mem, size, PAGE_EXECUTE_READ, &old ) )
+	if ( !VirtualProtect( mem->exec, mem->size, PAGE_EXECUTE_READ, &old ) )
 		return qfalse;
-	FlushInstructionCache( GetCurrentProcess(), mem, size );
+	FlushInstructionCache( GetCurrentProcess(), mem->exec, mem->size );
 	return qtrue;
+#elif defined( VMJIT_LIBNX )
+	/* flushes the caches as well */
+	return R_SUCCEEDED( jitTransitionToExecutable( (Jit *)mem->os ) ) ? qtrue : qfalse;
 #else
-	if ( mprotect( mem, size, PROT_READ | PROT_EXEC ) != 0 )
+#if defined( __APPLE__ ) && defined( __aarch64__ )
+	pthread_jit_write_protect_np( 1 );
+#else
+	if ( mprotect( mem->exec, mem->size, PROT_READ | PROT_EXEC ) != 0 )
 		return qfalse;
-	__builtin___clear_cache( (char *)mem, (char *)mem + size );
+#endif
+	__builtin___clear_cache( (char *)mem->exec, (char *)mem->exec + mem->size );
 	return qtrue;
 #endif
 }
 
-void VM_JitFreeExec( byte *mem, size_t size ) {
-#ifdef _WIN32
-	(void)size;
-	VirtualFree( mem, 0, MEM_RELEASE );
+void VM_JitFreeExec( vmjitExec_t *mem ) {
+#if defined( _WIN32 )
+	VirtualFree( mem->exec, 0, MEM_RELEASE );
+#elif defined( VMJIT_LIBNX )
+	jitClose( (Jit *)mem->os );
+	free( mem->os );
 #else
-	munmap( mem, size );
+	munmap( mem->exec, mem->size );
 #endif
 }
 

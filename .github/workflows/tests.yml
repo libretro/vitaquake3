@@ -195,3 +195,5 @@ jobs:
           make -j"$n" platform=ios-arm64
           make clean platform=ios-arm64
           make -j"$n" platform=tvos-arm64
+      - name: QVM compiler, signed as RetroArch is
+        run: sh tests/macos_vm.sh "$RUNNER_TEMP/vm"

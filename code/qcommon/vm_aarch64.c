@@ -46,7 +46,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *   x25  the vm_t
  *
  * Code is generated once, when the VM is loaded, into a heap buffer, then
- * copied into memory made read-and-execute only, with the instruction cache
+ * copied into executable memory (vm_jit.c), with the instruction cache
  * flushed for it. If any of that fails, the VM is interpreted. */
 
 #include "vm_local.h"
@@ -122,7 +122,7 @@ typedef struct {
 
 /* what VM_JitDestroy needs: at the start of the executable buffer */
 typedef struct {
-	size_t		size;
+	vmjitExec_t	mem;
 } vmjitHeader_t;
 
 /*
@@ -791,11 +791,12 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 }
 
 static void VM_JitDestroy( vm_t *self ) {
-	vmjitHeader_t *hdr = (vmjitHeader_t *)self->codeBase;
+	vmjitExec_t mem;
 
-	if ( !hdr )
+	if ( !self->codeBase )
 		return;
-	VM_JitFreeExec( self->codeBase, hdr->size );
+	mem = ((vmjitHeader_t *)self->codeBase)->mem;
+	VM_JitFreeExec( &mem );
 	self->codeBase = NULL;
 }
 
@@ -806,7 +807,7 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	int count = header->instructionCount;
 	int headerSize, i;
 	size_t total;
-	byte *mem;
+	vmjitExec_t mem;
 
 	vm->compiled = qfalse;
 	if ( count <= 0 )
@@ -856,23 +857,22 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 
 	headerSize = (int)( ( sizeof( vmjitHeader_t ) + 15 ) & ~15 );
 	total = (size_t)headerSize + (size_t)st.len * 4;
-	mem = VM_JitAllocExec( total );
-	if ( !mem )
+	if ( !VM_JitAllocExec( &mem, total ) )
 		goto fail;
-	memset( mem, 0, headerSize );
-	memcpy( mem + headerSize, st.buf, (size_t)st.len * 4 );
-	((vmjitHeader_t *)mem)->size = total;
+	memset( mem.write, 0, headerSize );
+	memcpy( mem.write + headerSize, st.buf, (size_t)st.len * 4 );
+	((vmjitHeader_t *)mem.write)->mem = mem;
 
 	for ( i = 0; i < count; i++ )
-		vm->instructionPointers[i] = (intptr_t)( mem + headerSize
+		vm->instructionPointers[i] = (intptr_t)( mem.exec + headerSize
 			+ (size_t)( st.insOfs[i] < 0 ? st.errorOfs : st.insOfs[i] ) * 4 );
 
-	if ( !VM_JitProtectExec( mem, total ) ) {
-		VM_JitFreeExec( mem, total );
+	if ( !VM_JitProtectExec( &mem ) ) {
+		VM_JitFreeExec( &mem );
 		goto fail;
 	}
 
-	vm->codeBase = mem;
+	vm->codeBase = mem.exec;
 	vm->entryOfs = headerSize;
 	vm->destroy = VM_JitDestroy;
 	vm->compiled = qtrue;

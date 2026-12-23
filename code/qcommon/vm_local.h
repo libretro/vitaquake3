@@ -23,8 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 
 /* VMs are compiled to native code on x86-64 Windows, Linux, Android and macOS
- * (vm_x86_64.c) and on ARM64 Linux and Android (vm_aarch64.c), where a
- * process may make memory executable; if it cannot, or with NO_VM_COMPILED
+ * (vm_x86_64.c) and on ARM64 Linux, Android, macOS and the Switch
+ * (vm_aarch64.c; VMJIT_LIBNX is the Makefile's for libnx), where a process
+ * may make memory executable; if it cannot, or with NO_VM_COMPILED
  * given, they are interpreted, as on every other platform. */
 #if defined( __APPLE__ )
 #include <TargetConditionals.h>
@@ -32,7 +33,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #if !defined( NO_VM_COMPILED ) && !( ( defined( __x86_64__ ) || defined( _M_X64 ) ) \
 	&& ( defined( _WIN32 ) || defined( __linux__ ) \
 		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) ) \
-	&& !( defined( __aarch64__ ) && defined( __linux__ ) )
+	&& !( defined( __aarch64__ ) && ( defined( __linux__ ) || defined( VMJIT_LIBNX ) \
+		|| ( defined( __APPLE__ ) && !TARGET_OS_IPHONE ) ) )
 #define NO_VM_COMPILED
 #endif
 

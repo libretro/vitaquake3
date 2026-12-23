@@ -112,7 +112,7 @@ typedef struct {
 
 /* what VM_JitDestroy needs: at the start of the executable buffer */
 typedef struct {
-	size_t		size;
+	vmjitExec_t	mem;
 #if VMJIT_WIN64
 	RUNTIME_FUNCTION	*func;
 #endif
@@ -867,6 +867,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 
 static void VM_JitDestroy( vm_t *self ) {
 	vmjitHeader_t *hdr = (vmjitHeader_t *)self->codeBase;
+	vmjitExec_t mem;
 
 	if ( !hdr )
 		return;
@@ -874,7 +875,8 @@ static void VM_JitDestroy( vm_t *self ) {
 	if ( hdr->func )
 		RtlDeleteFunctionTable( hdr->func );
 #endif
-	VM_JitFreeExec( self->codeBase, hdr->size );
+	mem = hdr->mem;
+	VM_JitFreeExec( &mem );
 	self->codeBase = NULL;
 }
 
@@ -920,7 +922,7 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	int unwindOfs;
 #endif
 	size_t total;
-	byte *mem;
+	vmjitExec_t mem;
 
 	vm->compiled = qfalse;
 	if ( count <= 0 )
@@ -983,42 +985,41 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	unwindOfs = (int)( ( total + 7 ) & ~7 );
 	total = (size_t)unwindOfs + 64 + sizeof( RUNTIME_FUNCTION );
 #endif
-	mem = VM_JitAllocExec( total );
-	if ( !mem )
+	if ( !VM_JitAllocExec( &mem, total ) )
 		goto fail;
-	memset( mem, 0, headerSize );
-	memcpy( mem + codeOfs, st.buf, st.len );
-	((vmjitHeader_t *)mem)->size = total;
+	memset( mem.write, 0, headerSize );
+	memcpy( mem.write + codeOfs, st.buf, st.len );
+	((vmjitHeader_t *)mem.write)->mem = mem;
 
 	for ( i = 0; i < count; i++ )
-		vm->instructionPointers[i] = (intptr_t)( mem + codeOfs
+		vm->instructionPointers[i] = (intptr_t)( mem.exec + codeOfs
 			+ ( st.insOfs[i] < 0 ? st.errorOfs : st.insOfs[i] ) );
 
 #if VMJIT_WIN64
 	{
-		RUNTIME_FUNCTION *func = (RUNTIME_FUNCTION *)( mem + unwindOfs + 64 );
-		int size = VM_JitUnwindInfo( &st, mem + unwindOfs );
+		RUNTIME_FUNCTION *func = (RUNTIME_FUNCTION *)( mem.write + unwindOfs + 64 );
+		int size = VM_JitUnwindInfo( &st, mem.write + unwindOfs );
 
 		(void)size;
 		func->BeginAddress = (DWORD)codeOfs;
 		func->EndAddress = (DWORD)( codeOfs + st.len );
 		func->UnwindData = (DWORD)unwindOfs;
-		((vmjitHeader_t *)mem)->func = func;
+		((vmjitHeader_t *)mem.write)->func = func;
 	}
 #endif
 
-	if ( !VM_JitProtectExec( mem, total ) ) {
-		VM_JitFreeExec( mem, total );
+	if ( !VM_JitProtectExec( &mem ) ) {
+		VM_JitFreeExec( &mem );
 		goto fail;
 	}
 #if VMJIT_WIN64
-	if ( !RtlAddFunctionTable( ((vmjitHeader_t *)mem)->func, 1, (DWORD64)(size_t)mem ) ) {
-		VM_JitFreeExec( mem, total );
+	if ( !RtlAddFunctionTable( ((vmjitHeader_t *)mem.exec)->func, 1, (DWORD64)(size_t)mem.exec ) ) {
+		VM_JitFreeExec( &mem );
 		goto fail;
 	}
 #endif
 
-	vm->codeBase = mem;
+	vm->codeBase = mem.exec;
 	vm->entryOfs = codeOfs;
 	vm->destroy = VM_JitDestroy;
 	vm->compiled = qtrue;
