@@ -271,6 +271,13 @@ static void VM_JitPrologue( vmjitState_t *st, vm_t *vm ) {
 	VMJIT_EMIT( st, "\x41\x55" );			st->prologEnd[5] = st->len;	/* push r13 */
 	VMJIT_EMIT( st, "\x41\x56" );			st->prologEnd[6] = st->len;	/* push r14 */
 	VMJIT_EMIT( st, "\x41\x57" );			st->prologEnd[7] = st->len;	/* push r15 */
+#if VMJIT_WIN64
+	/* the stack grows a page at a time: touch those the frame would skip */
+	VMJIT_EMIT( st, "\x48\x85\x84\x24" );		/* test [rsp-4096], rax */
+	VM_JitInt( st, -4096 );
+	VMJIT_EMIT( st, "\x48\x85\x84\x24" );		/* test [rsp-8192], rax */
+	VM_JitInt( st, -8192 );
+#endif
 	VMJIT_EMIT( st, "\x48\x81\xec" );		/* sub rsp, FRAME */
 	VM_JitInt( st, VMJIT_FRAME );
 	st->prologEnd[8] = st->len;
