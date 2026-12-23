@@ -51,16 +51,36 @@ void QDECL Com_Error(int code, const char *fmt, ...)
 void QDECL Com_Printf(const char *fmt, ...) { (void)fmt; }
 
 #ifdef HUNK_DEBUG
+/* what the program being loaded has allocated, freed as the next replaces it */
+#define VMJT_BLOCKS	32
+typedef struct {
+	void	*blocks[VMJT_BLOCKS];
+	int	count;
+} vmjtBlocks_t;
+
+static vmjtBlocks_t vmjt_blocks[2], *vmjt_loading = &vmjt_blocks[0];
+
+static void *vmjt_alloc(size_t size)
+{
+	void *block = calloc(1, size);
+
+	if (vmjt_loading->count == VMJT_BLOCKS) {
+		printf("FAIL: more than %d blocks for one program\n", VMJT_BLOCKS);
+		exit(1);
+	}
+	return vmjt_loading->blocks[vmjt_loading->count++] = block;
+}
+
 void *Hunk_AllocDebug(int size, ha_pref preference, char *label, char *file, int line)
 {
 	(void)preference; (void)label; (void)file; (void)line;
-	return calloc(1, size);
+	return vmjt_alloc(size);
 }
 #else
 void *Hunk_Alloc(int size, ha_pref preference)
 {
 	(void)preference;
-	return calloc(1, size);
+	return vmjt_alloc(size);
 }
 #endif
 
@@ -176,6 +196,9 @@ static void vmjt_load(vmjtRun_t *run, int compiled)
 	if (vm->destroy)
 		vm->destroy(vm);
 	memset(vm, 0, sizeof(*vm));
+	vmjt_loading = &vmjt_blocks[compiled];
+	while (vmjt_loading->count)
+		free(vmjt_loading->blocks[--vmjt_loading->count]);
 	strcpy(vm->name, compiled ? "jit" : "interp");
 	if (!run->mem)
 		run->mem = (byte *)malloc(VMJT_MEM + 16);	/* loads may read 3 bytes past */
@@ -187,7 +210,7 @@ static void vmjt_load(vmjtRun_t *run, int compiled)
 	vm->systemCall = vmjt_syscall;
 	vm->instructionCount = vmjt_count;
 	vm->codeLength = vmjt_len;
-	vm->instructionPointers = (intptr_t *)calloc(vmjt_count, sizeof(intptr_t));
+	vm->instructionPointers = (intptr_t *)vmjt_alloc(vmjt_count * sizeof(intptr_t));
 	if (vmjt_numJtrg) {
 		vm->numJumpTableTargets = vmjt_numJtrg;
 		vm->jumpTableTargets = (byte *)vmjt_jtrg;

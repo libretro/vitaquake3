@@ -17,14 +17,19 @@ for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.
 	case $stem in files|unzip|ioapi|cl_cin|cl_avi|cl_curl) continue ;; esac
 	[ -f "$o" ] || { echo "FAIL $o not built"; exit 1; }
 	# __-names are the compiler's (sanitizer bookkeeping)
+	# and constants that hold pointers, .data.rel.ro, are written by the
+	# loader alone; which of them are left as symbols is up to the options
+	nm -f sysv "$o" | awk -F'[ |]+' -v s="$stem" '$3 ~ /^[bBdDCgGsS]$/ && $NF ~ /^\.data\.rel\.ro/ {
+		n = $1; sub(/\.[0-9]+$/, "", n); print s, n }' >> "$tmp/constant"
 	nm "$o" | awk -v s="$stem" 'NF == 3 && $2 ~ /^[bBdDCgGsS]$/ && $3 !~ /^__/ {
 		n = $3; sub(/\.[0-9]+$/, "", n); print s, n }'
 	sed -nE 's/.*SS_(VAR|VARLEN|FIELDS)\( *([A-Za-z_][A-Za-z0-9_]*).*/\2/p' "${o%.o}.c" |
 		sed "s/^/$stem /" >> "$tmp/saved"
 done | sort -u > "$tmp/globals"
 touch "$tmp/saved"
+sort -u "$tmp/constant" -o "$tmp/constant"
 awk '!/^#/ && NF > 2 { for (i = 3; i <= NF; i++) print $1, $i }' "$list" | sort -u > "$tmp/listed"
-sort -u "$tmp/saved" "$tmp/listed" > "$tmp/known"
+sort -u "$tmp/saved" "$tmp/listed" "$tmp/constant" > "$tmp/known"
 
 missing=$(comm -23 "$tmp/globals" "$tmp/known")
 stale=$(comm -13 "$tmp/globals" "$tmp/listed")

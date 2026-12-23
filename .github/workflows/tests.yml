@@ -2,9 +2,15 @@ name: Tests
 
 on: [push, pull_request]
 
+# a newer push makes the run of the one before it pointless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   gl1-renderer:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install GL headers
@@ -19,6 +25,7 @@ jobs:
 
   render-smoke:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Mesa (llvmpipe), GL headers and OpenArena data
@@ -57,11 +64,12 @@ jobs:
           sh tests/savestate.sh "$RUNNER_TEMP/gl2.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/ss2"
       - name: GLES renderer on softpipe (ASan, UBSan, LeakSan)
         # llvmpipe crashes in its own mediump (fp16) shader code under GLES;
-        # softpipe is slower but correct, so this run is shorter.
+        # softpipe is slower but correct, so this run is shorter and smaller.
         env:
           GALLIUM_DRIVER: softpipe
           SMOKE_MENU_FRAMES: 60
           SMOKE_MAP_FRAMES: 150
+          HEADLESS_OPTIONS: vitaquakeiii_resolution=480x272
         run: |
           make clean RENDERER_GL2=1
           make -j"$(nproc)" HAVE_GLES=1 SANITIZER=address,undefined
@@ -71,6 +79,7 @@ jobs:
 
   vulkan-renderer:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install lavapipe, the validation layer, GL headers and OpenArena data
@@ -96,6 +105,7 @@ jobs:
 
   direct3d-renderers:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install MinGW-w64, Wine (wined3d, vkd3d), lavapipe, Xvfb and OpenArena data
@@ -128,6 +138,7 @@ jobs:
 
   windows-cross:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install MinGW-w64

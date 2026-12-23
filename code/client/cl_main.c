@@ -3880,7 +3880,7 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
 					break;
 			}
 			if ( com_stef ) {
-				static char *names[] = { "", "udp", "udp6" };
+				static const char *const names[] = { "", "udp", "udp6" };
 
 				Info_SetValueForKey( cl_pinglist[i].info, "nettype", names[type] );
 			} else {
