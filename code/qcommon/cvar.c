@@ -1237,17 +1237,49 @@ Cvar_InfoString
 char *Cvar_InfoString(int bit)
 {
 	static char	info[MAX_INFO_STRING];
-	cvar_t	*var;
+	char		*start = info + sizeof(info) - 1;
+	cvar_t		*var;
 
-	info[0] = 0;
+	/* The string that Info_SetValueForKey makes, which puts each key before
+	 * those already there: built from its end, instead of looking for each
+	 * name in all of it, as no two cvars share one. Bots ask for it all
+	 * through a match. */
+	*start = 0;
 
 	for(var = cvar_vars; var; var = var->next)
 	{
-		if(var->name && (var->flags & bit))
-			Info_SetValueForKey (info, var->name, var->string);
+		size_t	nameLen, valueLen;
+
+		if(!var->name || !(var->flags & bit))
+			continue;
+
+		if(strpbrk(var->name, "\\;\"") || strpbrk(var->string, "\\;\""))
+		{
+			char	none[MAX_INFO_STRING] = "";
+
+			Info_SetValueForKey(none, var->name, var->string);	/* says why not */
+			continue;
+		}
+
+		nameLen = strlen(var->name);
+		valueLen = strlen(var->string);
+		if(!valueLen)
+			continue;
+		if(nameLen + valueLen + 2 > (size_t)(start - info))
+		{
+			Com_Printf("Info string length exceeded\n");
+			continue;
+		}
+
+		start -= valueLen;
+		memcpy(start, var->string, valueLen);
+		*--start = '\\';
+		start -= nameLen;
+		memcpy(start, var->name, nameLen);
+		*--start = '\\';
 	}
 
-	return info;
+	return start;
 }
 
 /*
