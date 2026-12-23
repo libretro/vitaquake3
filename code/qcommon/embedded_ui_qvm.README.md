@@ -1,7 +1,7 @@
 # embedded_ui_qvm.h
 
 `embedded_ui_qvm.h` contains a baseq3 `ui.qvm` baked into the core, stored
-**zlib-compressed** to keep the binary small (~92 KB compressed vs ~302 KB
+**zlib-compressed** to keep the binary small (~95 KB compressed vs ~312 KB
 raw). `vm.c` inflates it once at load with libretro-common's rinflate (`VM_ArmEmbeddedUI`).
 
 At runtime the engine uses this embedded copy for the `ui` VM **unless** a loose
@@ -38,6 +38,10 @@ Stock-format (vq3) bytecode of ioquake3's `q3_ui`, at the revision
   hidden until the mouse first moves, stays 3 seconds after the mouse
   stops, then fades out over half a second; a keyboard or gamepad never
   shows it.
+- **Head to head** (`ui_link.c`, new; `ui_menu.c`): one more item in the main
+  menu when the frontend has a link bus (the `link_present` cvar, which the
+  core's `code/libretro/net_link.c` sets). It shows who is on the link, sets
+  up a match against them, and joins one that another console starts.
 
 The image before the arrow-key change had no recorded source. The patch's
 other edits rebuild it so that every string and its data match, and the

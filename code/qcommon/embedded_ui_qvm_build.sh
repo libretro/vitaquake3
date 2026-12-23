@@ -30,7 +30,7 @@ n=0
 for f in q3_ui/ui_main.c game/bg_misc.c game/bg_lib.c q3_ui/ui_addbots.c q3_ui/ui_atoms.c \
 	q3_ui/ui_cdkey.c q3_ui/ui_cinematics.c q3_ui/ui_confirm.c q3_ui/ui_connect.c \
 	q3_ui/ui_controls2.c q3_ui/ui_credits.c q3_ui/ui_demo2.c q3_ui/ui_display.c \
-	q3_ui/ui_gameinfo.c q3_ui/ui_ingame.c q3_ui/ui_loadconfig.c q3_ui/ui_menu.c \
+	q3_ui/ui_gameinfo.c q3_ui/ui_ingame.c q3_ui/ui_link.c q3_ui/ui_loadconfig.c q3_ui/ui_menu.c \
 	q3_ui/ui_mfield.c q3_ui/ui_mods.c q3_ui/ui_network.c q3_ui/ui_options.c \
 	q3_ui/ui_playermodel.c q3_ui/ui_players.c q3_ui/ui_playersettings.c \
 	q3_ui/ui_preferences.c q3_ui/ui_qmenu.c q3_ui/ui_removebots.c q3_ui/ui_saveconfig.c \
