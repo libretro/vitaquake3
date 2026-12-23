@@ -2,10 +2,11 @@ name: Tests
 
 on: [push, pull_request]
 
-# a newer push makes the run of the one before it pointless
+# A run under way is left to finish: with a push every quarter of an hour, none
+# would otherwise. Of those waiting behind it, only the newest runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   gl1-renderer:
