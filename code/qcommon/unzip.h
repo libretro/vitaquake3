@@ -341,6 +341,11 @@ extern unz_ulong unzGetOffset (unzFile file);
 /* Set the current file offset */
 extern int unzSetOffset (unzFile file, unz_ulong pos);
 
+/* Between these two, unzGetCurrentFileInfo and going to another file take the
+   zipfile's central directory from memory: for going through all its files. */
+extern void unzHoldCentralDir (unzFile file);
+extern void unzDropCentralDir (unzFile file);
+
 
 
 #ifdef __cplusplus
