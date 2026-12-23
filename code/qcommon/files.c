@@ -4001,6 +4001,7 @@ exception of .cfg and .dat files.
 void FS_PureServerSetLoadedPaks( const char *pakSums, const char *pakNames ) {
 	int		i, c, d;
 
+	Com_AheadHold();
 	Cmd_TokenizeString( pakSums );
 
 	c = Cmd_Argc();
@@ -4061,6 +4062,7 @@ checksums to see if any pk3 files need to be auto-downloaded.
 void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames ) {
 	int		i, c, d = 0;
 
+	Com_AheadHold();
 	Cmd_TokenizeString( pakSums );
 
 	c = Cmd_Argc();

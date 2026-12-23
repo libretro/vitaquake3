@@ -1224,6 +1224,7 @@ CL_ShutdownAll
 */
 void CL_ShutdownAll(qboolean shutdownRef)
 {
+	Com_AheadHold();
 	if(clc.demorecording)
 		CL_StopRecord_f();
 
@@ -1397,6 +1398,7 @@ void CL_Disconnect( qboolean showMainMenu ) {
 	if ( !com_cl_running || !com_cl_running->integer ) {
 		return;
 	}
+	Com_AheadHold();
 
 	// shutting down the client so enter full screen ui mode
 	Cvar_Set("r_uiFullScreen", "1");
@@ -1954,6 +1956,7 @@ doesn't know what graphics to reload
 =================
 */
 void CL_Vid_Restart_f( void ) {
+	Com_AheadHold();
 
 	if(clc.demorecording)
 		CL_StopRecord_f();
@@ -2021,6 +2024,7 @@ Restart the sound subsystem
 */
 void CL_Snd_Shutdown(void)
 {
+	Com_AheadHold();
 	S_Shutdown();
 	cls.soundStarted = qfalse;
 }

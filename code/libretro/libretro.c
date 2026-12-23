@@ -2005,6 +2005,7 @@ bool retro_unserialize(const void *data_, size_t size)
 {
    if (!core_initialized || !SS_Load(data_, size))
       return false;
+   Com_SetAhead(qfalse);
 #ifdef HAVE_HWR
    /* the next frame does not follow the one shown */
    UPS_Reset();
@@ -2378,7 +2379,16 @@ void retro_run(void)
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
 		update_variables(false);
 	
+	{
+		/* a frame that run-ahead throws away does not load a map */
+		enum retro_execution_phase phase = RETRO_EXECUTION_PHASE_RETAINED;
+		if (!environ_cb(RETRO_ENVIRONMENT_GET_EXECUTION_PHASE, &phase))
+			phase = RETRO_EXECUTION_PHASE_RETAINED;
+		Com_SetAhead(phase == RETRO_EXECUTION_PHASE_SPECULATIVE);
+	}
 	Com_Frame();
+	if (Com_AheadHeld())
+		video_cb(NULL, scr_width, scr_height, 0);
 #ifndef RENDERER_GL2
 #ifdef HAVE_HWR
    if (!hwr_context)

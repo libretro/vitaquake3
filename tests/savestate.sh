@@ -68,4 +68,13 @@ if ! cmp -s "$out/rap_plain_$((ra - 1)).ppm" "$out/rap_ahead_$((ra - 1)).ppm"; t
 	echo "FAIL run-ahead with the sticks ends on a different frame than a plain run"
 	exit 1
 fi
+# Run-ahead from the menu into the map: the frames run ahead never load it, so
+# every state still loads, and the match is the one a plain run gets.
+HEADLESS_RUNAHEAD=3:$((ra - 1)) $harness "$core" "$out/ss_bots/baseoa/pak0.pk3" $ra \
+	"$out/ra_map_" > "$out/ra_map.log" 2>&1 \
+	|| { cat "$out/ra_map.log"; echo "FAIL run-ahead across a map change"; exit 1; }
+if ! cmp -s "$out/ra_plain_$((ra - 1)).ppm" "$out/ra_map_$((ra - 1)).ppm"; then
+	echo "FAIL run-ahead across a map change ends on a different frame than a plain run"
+	exit 1
+fi
 echo "ok   $(basename "$core") savestates replay identically"

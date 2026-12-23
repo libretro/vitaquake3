@@ -1269,6 +1269,11 @@ static bool env_cb(unsigned cmd, void *data)
 		/* run-ahead's hidden frames are neither seen nor heard */
 		*(int *)data = ra_hidden ? 4 : 3;
 		return true;
+	case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		if (data)
+			*(enum retro_execution_phase *)data = ra_hidden
+				? RETRO_EXECUTION_PHASE_SPECULATIVE : RETRO_EXECUTION_PHASE_RETAINED;
+		return true;
 	case RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		if (!getenv("HEADLESS_AUDIO") || getenv("HEADLESS_AUDIO_S16"))
 			return false;

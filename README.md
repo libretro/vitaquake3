@@ -148,7 +148,7 @@ remembered.
   Force bring their own menus, which have no such item. There, one player starts a server in the game's
   multiplayer menu, and the others find it among the local servers in the server
   list, or type `connect link0` in the console (`link1` for the second console's).
-- Savestates and rewind work while linked, as the frontend saves all the consoles and
+- Savestates, rewind and run-ahead work while linked, as the frontend saves all the consoles and
   the cable together.
 
 Without a link, none of this shows and the core plays as before. How it works is told

@@ -1010,6 +1010,15 @@ qboolean	Z_StateCheck( ssStream_t *s, qboolean small );
 void		Z_StateRestore( ssStream_t *s, qboolean small );
 void		Com_SavestateInvalidate( void );
 unsigned	Com_SavestateGeneration( void );
+
+/* A frame that the frontend runs ahead, to show it and then load the state
+ * from before it. No state is loaded across a map change or a restart of the
+ * client, the file system or the renderer, so such a frame ends where one
+ * would begin (Com_AheadHold) and shows nothing new; the next frame that is
+ * kept does it. */
+void		Com_SetAhead( qboolean ahead );
+qboolean	Com_AheadHeld( void );
+void		Com_AheadHold( void );
 size_t		SS_Size( void );
 qboolean	SS_Save( void *data, size_t size );
 qboolean	SS_Load( const void *data, size_t size );

@@ -264,6 +264,8 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	int			currentTime;
 	qboolean	restartClient;
 
+	Com_AheadHold();
+
 	if(com_errorEntered)
 		Sys_Error("recursive error after: %s", com_errorMessage);
 
@@ -370,6 +372,7 @@ do the appropriate things.
 void Com_Quit_f( void ) {
 	// don't try to shutdown if we are in a recursive error
 	char *p = Cmd_Args( );
+	Com_AheadHold();
 	if ( !com_errorEntered ) {
 		// Some VMs might execute "quit" command directly,
 		// which would trigger an unload of active VM error.
@@ -1481,6 +1484,7 @@ static	int		s_smallZoneTotal;
 static	unsigned	com_ssGeneration;
 
 void Com_SavestateInvalidate( void ) {
+	Com_AheadHold();
 	com_ssGeneration++;
 }
 
@@ -2607,6 +2611,7 @@ void Com_GameRestart(int checksumFeed, qboolean disconnect)
 	// make sure no recursion can be triggered
 	if(!com_gameRestarting && com_fullyInitialized)
 	{
+		Com_AheadHold();
 		com_gameRestarting = qtrue;
 		com_gameClientRestarting = com_cl_running->integer;
 
@@ -3281,6 +3286,30 @@ SS_REGIONS( SS_Common ) {
 	SS_VAR( com_pushedEventsTail );
 }
 
+/* The frame run ahead, whether Com_Frame is inside it, and whether it was
+ * ended early: until a state is loaded, or a frame that is kept, the rest of
+ * what is run ahead goes no further. */
+static qboolean	com_ahead, com_aheadRunning, com_aheadHeld;
+
+void Com_SetAhead( qboolean ahead ) {
+	com_ahead = ahead;
+	if ( !ahead ) {
+		com_aheadHeld = qfalse;
+	}
+}
+
+qboolean Com_AheadHeld( void ) {
+	return com_aheadHeld;
+}
+
+void Com_AheadHold( void ) {
+	if ( com_aheadRunning ) {
+		com_aheadRunning = qfalse;
+		com_aheadHeld = qtrue;
+		longjmp( abortframe, -1 );
+	}
+}
+
 /*
 =================
 Com_Frame
@@ -3297,9 +3326,13 @@ void Com_Frame( void ) {
 	int		timeAfter;
   
 
+	if ( com_aheadHeld ) {
+		return;
+	}
 	if ( setjmp (abortframe) ) {
 		return;			// an ERR_DROP was thrown
 	}
+	com_aheadRunning = com_ahead;
 
 	timeBeforeFirstEvents =0;
 	timeBeforeServer =0;
@@ -3443,6 +3476,7 @@ void Com_Frame( void ) {
 	Com_ReadFromPipe( );
 
 	com_frameNumber++;
+	com_aheadRunning = qfalse;
 }
 
 /*

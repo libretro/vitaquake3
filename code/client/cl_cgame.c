@@ -837,6 +837,7 @@ void CL_InitCGame( void ) {
 	int					t1, t2;
 	vmInterpret_t		interpret;
 
+	Com_AheadHold();
 	t1 = com_frameTime;
 
 	// put away the console

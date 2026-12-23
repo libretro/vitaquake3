@@ -469,6 +469,7 @@ void CL_ParseGamestate( msg_t *msg ) {
 	char			*s;
 	char oldGame[MAX_QPATH];
 
+	Com_AheadHold();
 	Con_Close();
 
 	clc.connectPacketCount = 0;

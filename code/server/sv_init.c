@@ -402,6 +402,8 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	char		systemInfo[16384];
 	const char	*p;
 
+	Com_AheadHold();
+
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
 
@@ -747,6 +749,7 @@ void SV_Shutdown( char *finalmsg ) {
 		return;
 	}
 
+	Com_AheadHold();
 	Com_Printf( "----- Server Shutdown (%s) -----\n", finalmsg );
 
 	NET_LeaveMulticast6();
