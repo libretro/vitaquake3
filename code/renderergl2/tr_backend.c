@@ -667,7 +667,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	vec4_t quadVerts[4];
 	vec2_t texCoords[4];
 
-	if ( !tr.registered ) {
+	if ( !tr.registered || com_frameUnseen ) {
 		return;
 	}
 	R_IssuePendingRenderCommands();

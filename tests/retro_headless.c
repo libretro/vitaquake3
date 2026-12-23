@@ -36,6 +36,8 @@
  * HEADLESS_PAD plugs a gamepad into port 0 and plays a script on it (see
  * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
  * HEADLESS_OPTIONS="key=value ..." sets core options.
+ * HEADLESS_UNSEEN=1 says that no frame is shown: for a run whose pictures
+ * nobody looks at.
  * HEADLESS_MOUSE="F:dx,dy ..." plugs a keyboard and mouse into port 0 and
  * moves the mouse by dx,dy on frame F (each step for that frame alone).
  *
@@ -171,7 +173,7 @@ static GLuint junk_tex, junk_buf, junk_vao;
 static unsigned ss_from, ss_to, ss_pass, ss_stale;
 /* HEADLESS_RUNAHEAD=N:M runs each frame N..M-1 the way single-instance
  * run-ahead does: save, run a frame nobody sees, load, run it again. */
-static unsigned ra_from, ra_to, ra_hidden;
+static unsigned ra_from, ra_to, ra_hidden, ra_state;
 static size_t audio_batch_float_cb(const float *d, size_t n);
 static uint32_t *ss_hash[2];
 
@@ -1267,7 +1269,12 @@ static bool env_cb(unsigned cmd, void *data)
 		return true;
 	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		/* run-ahead's hidden frames are neither seen nor heard */
-		*(int *)data = ra_hidden ? 4 : 3;
+		*(int *)data = ra_hidden ? 4 : getenv("HEADLESS_UNSEEN") ? 2 : 3;
+		return true;
+	case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		if (data)
+			*(int *)data = ra_state ? RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
+				: RETRO_SAVESTATE_CONTEXT_NORMAL;
 		return true;
 	case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		if (data)
@@ -2307,6 +2314,7 @@ int main(int argc, char **argv)
 				state_size = retro_serialize_size();
 				state = calloc(1, state_size ? state_size : 1);
 			}
+			ra_state = 1;
 			if (!retro_serialize(state, state_size)) {
 				fprintf(stderr, "runahead: saving at frame %u failed\n", frame_no);
 				return 1;
@@ -2318,6 +2326,7 @@ int main(int argc, char **argv)
 				fprintf(stderr, "runahead: loading at frame %u failed\n", frame_no);
 				return 1;
 			}
+			ra_state = 0;
 		}
 #ifdef _WIN32
 		if (d3d9_mode && reset_at && frame_no == reset_at && !ss_pass) {
@@ -2422,5 +2431,10 @@ int main(int argc, char **argv)
 	}
 	if (state_bad)
 		fprintf(stderr, "%d handed-over state problems\n", state_bad);
-	return frames_seen >= (int)frames && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
+	if (getenv("HEADLESS_UNSEEN")) {
+		if (frames_seen)
+			fprintf(stderr, "%d frames drawn that nobody sees\n", frames_seen);
+		captures = nwant;
+	}
+	return (getenv("HEADLESS_UNSEEN") ? !frames_seen : frames_seen >= (int)frames) && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
 }

@@ -242,7 +242,7 @@ static retro_input_poll_t poll_cb;
 static retro_input_state_t input_cb;
 static bool libretro_supports_bitmasks = false;
 
-static void audio_callback(void);
+static void audio_callback(int av_flags);
 
 #define MAX_PADS 1
 static unsigned quake_devices[1];
@@ -2007,8 +2007,14 @@ bool retro_unserialize(const void *data_, size_t size)
       return false;
    Com_SetAhead(qfalse);
 #ifdef HAVE_HWR
-   /* the next frame does not follow the one shown */
-   UPS_Reset();
+   /* the next frame does not follow the one shown, unless it was run-ahead
+    * that took back the frames nobody saw */
+   {
+      int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+      if (  !environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context)
+          || context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE)
+         UPS_Reset();
+   }
 #endif
    return true;
 }
@@ -2065,15 +2071,12 @@ char full_game_dir[256];
  * the buffer that it is mixed in, or as the 16 bits made of that. While the
  * frontend wants none (run-ahead's hidden frames, fast-forward) the sounds
  * only move on, as they are part of the savestates. */
-static void audio_callback(void)
+static void audio_callback(int av_flags)
 {
-	int            av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
 	const float   *f        = audio_buffer_f;
 	const int16_t *s        = audio_buffer;
 	int            frames;
 
-	/* a frontend without this callback leaves both set */
-	environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_flags);
 	if (!(av_flags & RETRO_AV_ENABLE_AUDIO) || (av_flags & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO))
 	{
 		S_Render(NULL, NULL, AUDIO_BUFFER_SIZE, framerate);
@@ -2261,6 +2264,8 @@ bool first_boot = true;
 
 void retro_run(void)
 {
+	int av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+
 	if (core_halted)
 		return;
 	if (setjmp(sys_exit_jmp))
@@ -2386,9 +2391,14 @@ void retro_run(void)
 			phase = RETRO_EXECUTION_PHASE_RETAINED;
 		Com_SetAhead(phase == RETRO_EXECUTION_PHASE_SPECULATIVE);
 	}
+	/* a frontend without this callback leaves both set */
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_flags))
+		av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+	com_frameUnseen = !(av_flags & RETRO_AV_ENABLE_VIDEO);
 	Com_Frame();
-	if (Com_AheadHeld())
+	if (com_frameUnseen || Com_AheadHeld())
 		video_cb(NULL, scr_width, scr_height, 0);
+	com_frameUnseen = qfalse;
 #ifndef RENDERER_GL2
 #ifdef HAVE_HWR
    if (!hwr_context)
@@ -2397,7 +2407,7 @@ void retro_run(void)
       gl_state_leave();
 #endif
 	
-	audio_callback();
+	audio_callback(av_flags);
 	sys_exit_armed = false;
 	NETLINK_EndRun(qfalse);
 #ifdef HAVE_HWR

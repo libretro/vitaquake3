@@ -839,7 +839,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	int			i, j;
 	int			start, end;
 
-	if ( !tr.registered ) {
+	if ( !tr.registered || com_frameUnseen ) {
 		return;
 	}
 	R_IssuePendingRenderCommands();

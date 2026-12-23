@@ -1019,6 +1019,11 @@ unsigned	Com_SavestateGeneration( void );
 void		Com_SetAhead( qboolean ahead );
 qboolean	Com_AheadHeld( void );
 void		Com_AheadHold( void );
+
+/* This frame's picture is not shown: run-ahead's own frame, or one that
+ * fast-forward drops. The renderer draws nothing for it; what it loads, it
+ * loads. */
+extern	qboolean	com_frameUnseen;
 size_t		SS_Size( void );
 qboolean	SS_Save( void *data, size_t size );
 qboolean	SS_Load( const void *data, size_t size );

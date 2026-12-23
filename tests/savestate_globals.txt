@@ -18,7 +18,7 @@ cm_patch debug: c_totalPatchBlocks c_totalPatchEdges c_totalPatchSurfaces cv cv2
 cm_patch scratch: facets numFacets numPlanes planes
 cm_polylib debug: c_active_windings c_peak_windings c_removed c_winding_allocs c_winding_points
 cmd scratch: cmd_argc cmd_args cmd_argv cmd_cmd cmd_tokenized
-common alloc: hunk_high hunk_low hunk_permanent hunk_temp hunkblocks mainzone s_hunkData s_hunkTotal s_zoneTotal smallzone com_ssGeneration com_ahead com_aheadHeld com_aheadRunning
+common alloc: hunk_high hunk_low hunk_permanent hunk_temp hunkblocks mainzone s_hunkData s_hunkTotal s_zoneTotal smallzone com_ssGeneration com_ahead com_aheadHeld com_aheadRunning com_frameUnseen
 common cvar: cl_packetdelay cl_paused com_abnormalExit com_altivec com_ansiColor com_basegame com_blood com_buildScript com_cameraMode com_cl_running com_dedicated com_developer com_fixedtime com_gamename com_homepath com_introPlayed com_journal com_legacyprotocol com_logfile com_maxfps com_maxfpsMinimized com_maxfpsUnfocused com_minimized com_pipefile com_protocol com_showtrace com_speeds com_standalone com_sv_running com_timedemo com_timescale com_unfocused com_version con_autochat sv_packetdelay sv_paused
 common config: cl_cdkey com_argc com_argv com_consoleLines com_numConsoleLines demo_protocols
 common const: emptystring numberstring Q_VMftol

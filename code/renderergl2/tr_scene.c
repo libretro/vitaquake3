@@ -465,7 +465,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 	}
 	GLimp_LogComment( "====== RE_RenderScene =====\n" );
 
-	if ( r_norefresh->integer ) {
+	if ( r_norefresh->integer || com_frameUnseen ) {
 		return;
 	}
 

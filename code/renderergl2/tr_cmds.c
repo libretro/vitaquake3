@@ -549,13 +549,18 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	if ( !tr.registered ) {
 		return;
 	}
-	cmd = R_GetCommandBufferReserved( sizeof( *cmd ), 0 );
-	if ( !cmd ) {
-		return;
-	}
-	cmd->commandId = RC_SWAP_BUFFERS;
+	if ( com_frameUnseen ) {
+		/* the 2D of a frame that nobody sees; it has no scene */
+		backEndData->commands.used = 0;
+	} else {
+		cmd = R_GetCommandBufferReserved( sizeof( *cmd ), 0 );
+		if ( !cmd ) {
+			return;
+		}
+		cmd->commandId = RC_SWAP_BUFFERS;
 
-	R_IssueRenderCommands( qtrue );
+		R_IssueRenderCommands( qtrue );
+	}
 
 	R_InitNextFrame();
 

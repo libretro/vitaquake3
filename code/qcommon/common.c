@@ -3291,6 +3291,8 @@ SS_REGIONS( SS_Common ) {
  * what is run ahead goes no further. */
 static qboolean	com_ahead, com_aheadRunning, com_aheadHeld;
 
+qboolean	com_frameUnseen;
+
 void Com_SetAhead( qboolean ahead ) {
 	com_ahead = ahead;
 	if ( !ahead ) {

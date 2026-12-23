@@ -28,10 +28,17 @@ if [ -z "$VK_ICD_FILENAMES" ] && [ -f /opt/lavapipe/lvp_icd.json ]; then
 	export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json
 fi
 
+if nm -D "$core" 2>/dev/null | grep -q __asan_init; then
+	asan="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
+	export ASAN_OPTIONS=detect_leaks=1
+	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"
+	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+fi
+
 # check <name> <pad script> <frame>: frames <frame - 1> and <frame>
 check() {
 	rm -f "$out/game/baseoa/q3config.cfg"
-	env $api=2 HEADLESS_UPSCALER=640x362 HEADLESS_PAD="$2" $harness "$core" \
+	env $api=2 HEADLESS_UPSCALER=640x362 HEADLESS_PAD="$2" LD_PRELOAD="$asan" $harness "$core" \
 		"$out/game/baseoa/pak0.pk3" $(($3 + 20)) "$out/$1_" $(($3 - 1)) $3 > "$out/$1.log" 2>&1 \
 		|| { tail -20 "$out/$1.log"; echo "FAIL $1: the run with an upscaler"; exit 1; }
 	"$out/mv_check" "$out/$1_$(($3 - 1)).ppm" "$out/$1_$3.ppm" "$out/$1_$3.mv" 0.75 \
@@ -40,4 +47,12 @@ check() {
 check turn "400:rright/60+lup/50" 561
 check strafe "400:lright" 451
 check look "400:rup/40" 431
+# Run-ahead's unseen frames leave no trace: the frame and its vectors are a
+# plain run's, so the upscaler's history goes on.
+export HEADLESS_RUNAHEAD=300:560
+check turn_ahead "400:rright/60+lup/50" 561
+unset HEADLESS_RUNAHEAD
+for f in 561.ppm 561.mv; do
+	cmp "$out/turn_$f" "$out/turn_ahead_$f" || { echo "FAIL run-ahead changes what the upscaler gets"; exit 1; }
+done
 echo "ok   $(basename "$core") hands a temporal upscaler frames whose motion vectors hold"
