@@ -232,6 +232,8 @@ extern struct retro_hw_render_callback hw_render;
 
 static retro_log_printf_t log_cb;
 static retro_video_refresh_t video_cb;
+/* whether this retro_run has called video_cb */
+static bool video_handed_over;
 static retro_audio_sample_t audio_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
 /* For float sound (RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT); NULL where
@@ -2402,9 +2404,8 @@ void retro_run(void)
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_flags))
 		av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
 	com_frameUnseen = !(av_flags & RETRO_AV_ENABLE_VIDEO);
+	video_handed_over = false;
 	Com_Frame();
-	if (com_frameUnseen || Com_AheadHeld())
-		video_cb(NULL, scr_width, scr_height, 0);
 	com_frameUnseen = qfalse;
 #ifndef RENDERER_GL2
 #ifdef HAVE_HWR
@@ -2413,6 +2414,10 @@ void retro_run(void)
    if (!libretro_shared_context)
       gl_state_leave();
 #endif
+	/* not drawn: nobody sees it, run-ahead waits at a map change, or the
+	 * engine dropped out of a game partway through. The last one stays. */
+	if (!video_handed_over)
+		video_cb(NULL, scr_width, scr_height, 0);
 	
 	audio_callback(av_flags);
 	sys_exit_armed = false;
@@ -3027,6 +3032,7 @@ uint32_t cur_width;
 void GLimp_EndFrame( void )
 {
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
+	video_handed_over = true;
 }
 #else
 void GLimp_Init( qboolean coreContext)
@@ -3091,12 +3097,14 @@ void GLimp_EndFrame( void )
 
       HWR_FrameSize(&width, &height);
       video_cb(presented ? RETRO_HW_FRAME_BUFFER_VALID : NULL, width, height, 0);
+      video_handed_over = true;
       return;
    }
 #endif
    if (!libretro_shared_context)
       gl_state_leave();
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
+	video_handed_over = true;
    if (!libretro_shared_context)
       gl_state_enter();
 	/* a loading screen goes on in this run: the frontend may have moved on

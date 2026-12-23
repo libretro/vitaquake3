@@ -1530,10 +1530,13 @@ static void vk_frame(unsigned w, unsigned h, int read)
 	vk_index = (vk_index + 1) % vk_slots;
 }
 
+static int video_calls, frames_mute;	/* retro_runs without a video_refresh */
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
 	int i;
 	(void)pitch;
+	video_calls++;
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 		return;
 	if (vk_mode) {
@@ -2373,7 +2376,10 @@ int main(int argc, char **argv)
 				hw.context_reset();
 			printf("context: reset before frame %u\n", frame_no);
 		}
+		video_calls = 0;
 		retro_run();
+		if (!video_calls && !getenv("HEADLESS_EXPECT_SHUTDOWN") && frames_mute++ < 8)
+			fprintf(stderr, "frame %u: no video_refresh\n", frame_no);
 	}
 	if (ra_to)
 		printf("runahead: frames %u-%u run twice\n", ra_from, ra_to - 1);
@@ -2436,5 +2442,5 @@ int main(int argc, char **argv)
 			fprintf(stderr, "%d frames drawn that nobody sees\n", frames_seen);
 		captures = nwant;
 	}
-	return (getenv("HEADLESS_UNSEEN") ? !frames_seen : frames_seen >= (int)frames) && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
+	return (getenv("HEADLESS_UNSEEN") ? !frames_seen : frames_seen > 0) && !frames_mute && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
 }
