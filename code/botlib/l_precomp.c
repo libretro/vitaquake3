@@ -46,7 +46,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <limits.h>
 #include <string.h>
 #include <stdarg.h>
-#include <time.h>
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -707,9 +706,7 @@ int PC_ExpandBuiltinDefine(source_t *source, token_t *deftoken, define_t *define
 										token_t **firsttoken, token_t **lasttoken)
 {
 	token_t *token;
-	time_t t;
 	
-	char *curtime;
 
 	token = PC_CopyToken(deftoken);
 	switch(define->builtin)
@@ -738,13 +735,7 @@ int PC_ExpandBuiltinDefine(source_t *source, token_t *deftoken, define_t *define
 		} //end case
 		case BUILTIN_DATE:
 		{
-			t = time(NULL);
-			curtime = ctime(&t);
-			strcpy(token->string, "\"");
-			strncat(token->string, curtime+4, 7);
-			strncat(token->string+7, curtime+20, 4);
-			strcat(token->string, "\"");
-			free(curtime);
+			strcpy(token->string, "\"Jan  1 2000\"");	/* no clock */
 			token->type = TT_NAME;
 			token->subtype = strlen(token->string);
 			*firsttoken = token;
@@ -753,12 +744,7 @@ int PC_ExpandBuiltinDefine(source_t *source, token_t *deftoken, define_t *define
 		} //end case
 		case BUILTIN_TIME:
 		{
-			t = time(NULL);
-			curtime = ctime(&t);
-			strcpy(token->string, "\"");
-			strncat(token->string, curtime+11, 8);
-			strcat(token->string, "\"");
-			free(curtime);
+			strcpy(token->string, "\"00:00:00\"");
 			token->type = TT_NAME;
 			token->subtype = strlen(token->string);
 			*firsttoken = token;

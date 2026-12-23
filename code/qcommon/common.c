@@ -196,19 +196,13 @@ void QDECL Com_Printf( const char *fmt, ... ) {
     // TTimo: only open the qconsole.log if the filesystem is in an initialized state
     //   also, avoid recursing in the qconsole.log opening (i.e. if fs_debug is on)
 		if ( !logfile && FS_Initialized() && !opening_qconsole) {
-			struct tm *newtime;
-			time_t aclock;
-
       opening_qconsole = qtrue;
-
-			time( &aclock );
-			newtime = localtime( &aclock );
 
 			logfile = FS_FOpenFileWrite( "qconsole.log" );
 			
 			if(logfile)
 			{
-				Com_Printf( "logfile opened on %s\n", asctime( newtime ) );
+				Com_Printf( "logfile opened\n" );
 			
 				if ( com_logfile->integer > 1 )
 				{
@@ -726,38 +720,31 @@ int Com_FilterPath(char *filter, char *name, int casesensitive)
 /*
 ================
 Com_RealTime
+
+The date for the game modules that ask for one. The host's is not looked at, so
+that frames replay the same anywhere: it is midnight on 1 January 2000 when the
+core starts, and moves with the frame clock. Returns it in seconds since 1970.
 ================
 */
-int Com_RealTime(qtime_t *qtime) {
-	/* The wall clock at the first call, advanced by the frame clock: it moves
-	 * with the game, not the host, so frames replay identically. */
-	static time_t base;
-	static int baseFrameTime;
-	static qboolean haveBase;
-	time_t t;
-	struct tm *tms;
+int Com_RealTime( qtime_t *qtime ) {
+	static const int	monthDays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	const int			seconds = com_frameTime / 1000;
+	int					day = seconds / 86400, month = 0;
 
-	if (!haveBase) {
-		base = time(NULL);
-		baseFrameTime = com_frameTime;
-		haveBase = qtrue;
+	if ( qtime ) {
+		Com_Memset( qtime, 0, sizeof( *qtime ) );
+		qtime->tm_sec = seconds % 60;
+		qtime->tm_min = seconds / 60 % 60;
+		qtime->tm_hour = seconds / 3600 % 24;
+		qtime->tm_wday = ( 6 + day ) % 7;	/* a Saturday */
+		qtime->tm_yday = day;				/* com_frameTime goes up to 24 days */
+		while ( day >= monthDays[month] )
+			day -= monthDays[month++];
+		qtime->tm_mday = 1 + day;
+		qtime->tm_mon = month;
+		qtime->tm_year = 100;
 	}
-	t = base + (com_frameTime - baseFrameTime) / 1000;
-	if (!qtime)
-		return t;
-	tms = localtime(&t);
-	if (tms) {
-		qtime->tm_sec = tms->tm_sec;
-		qtime->tm_min = tms->tm_min;
-		qtime->tm_hour = tms->tm_hour;
-		qtime->tm_mday = tms->tm_mday;
-		qtime->tm_mon = tms->tm_mon;
-		qtime->tm_year = tms->tm_year;
-		qtime->tm_wday = tms->tm_wday;
-		qtime->tm_yday = tms->tm_yday;
-		qtime->tm_isdst = tms->tm_isdst;
-	}
-	return t;
+	return 946684800 + seconds;
 }
 
 
@@ -2539,34 +2526,6 @@ static void __attribute__((__noreturn__)) Com_Error_f (void) {
 
 
 /*
-=============
-Com_Freeze_f
-
-Just freeze in place for a given number of seconds to test
-error recovery
-=============
-*/
-static void Com_Freeze_f (void) {
-	float	s;
-	int		start, now;
-
-	if ( Cmd_Argc() != 2 ) {
-		Com_Printf( "freeze <seconds>\n" );
-		return;
-	}
-	s = atof( Cmd_Argv(1) );
-
-	start = Com_Milliseconds();
-
-	while ( 1 ) {
-		now = Com_Milliseconds();
-		if ( ( now - start ) * 0.001 > s ) {
-			break;
-		}
-	}
-}
-
-/*
 =================
 Com_Crash_f
 
@@ -2979,7 +2938,6 @@ void Com_Init( char *commandLine ) {
 	{
 		Cmd_AddCommand ("error", Com_Error_f);
 		Cmd_AddCommand ("crash", Com_Crash_f);
-		Cmd_AddCommand ("freeze", Com_Freeze_f);
 	}
 	Cmd_AddCommand ("quit", Com_Quit_f);
 	Cmd_AddCommand ("changeVectors", MSG_ReportChangeVectors_f );
@@ -3360,13 +3318,12 @@ void Com_Frame( void ) {
 	}
 
 	/* libretro: retro_run drives exactly one simulation step per call and the
-	 * frontend owns frame pacing, so the engine never sleeps or spins to wait
-	 * for wall-clock time. Service queued server packets and poll the network
+	 * frontend owns frame pacing, so the engine never sleeps or spins. Service queued server packets and poll the network
 	 * once, non-blocking; the frame quantum comes from the virtual clock. */
 	if(com_sv_running->integer)
 		SV_SendQueuedPackets();
 
-	NET_Sleep(0);
+	NET_Poll();
 
 	IN_Frame();
 
@@ -3800,8 +3757,17 @@ void Com_RandomBytes( byte *string, int len )
 
 	/* Weak, but kept off rand() so the gameplay sequence is untouched. */
 	Com_Printf( "Com_RandomBytes: using weak randomization\n" );
-	if( !state )
-		state = (unsigned int)time( NULL ) ^ (unsigned int)(size_t)&state ^ 0x9e3779b9u;
+	if( !state ) {
+		/* what differs from one player to the next, and from one run to
+		 * the next where the system places the core at random */
+		const char *user = Sys_GetCurrentUser();
+
+		for( state = 2166136261u; user && *user; user++ )
+			state = ( state ^ (byte)*user ) * 16777619u;
+		state ^= (unsigned int)(size_t)&state ^ (unsigned int)com_frameTime;
+		if( !state )
+			state = 0x9e3779b9u;
+	}
 	for( i = 0; i < len; i++ ) {
 		state ^= state << 13;
 		state ^= state >> 17;

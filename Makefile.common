@@ -71,6 +71,10 @@ INCLUDES   :=  $(RENDERER_INCS) \
 					$(CORE_DIR)/code/sys \
 					$(LIBRETRO_COMM_DIR)/include
 
+# libretro-common without its clocks and sleeps: time is what retro_run says it
+# is, and nothing in the core can read any other (tests/no_clock.sh).
+COREDEFINES += -DRETRO_DISABLE_HOST_CLOCK
+
 INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
 SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
@@ -83,7 +87,6 @@ SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/string/rstrtod.c \
 				$(LIBRETRO_COMM_DIR)/file/file_path.c \
 				$(LIBRETRO_COMM_DIR)/file/file_path_io.c \
-				$(LIBRETRO_COMM_DIR)/time/rtime.c \
 				$(LIBRETRO_COMM_DIR)/compat/fopen_utf8.c \
 				$(LIBRETRO_COMM_DIR)/compat/compat_strl.c \
 				$(LIBRETRO_COMM_DIR)/compat/compat_posix_string.c \

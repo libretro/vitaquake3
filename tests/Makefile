@@ -73,6 +73,7 @@ run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test vm_jit_te
 	sh ./jpeg_sources.sh $(CORE_DIR)
 	sh ./savestate_globals.sh $(CORE_DIR)
 	sh ./no_glfinish.sh $(CORE_DIR)
+	[ -n "$(SANITIZER)" ] || sh ./no_clock.sh $(CORE_DIR)/vitaquake3_libretro.so
 
 clean:
 	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o \

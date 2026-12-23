@@ -71,8 +71,9 @@ restart; the rest apply live.
 if the frontend can't report one). The engine advances on a deterministic integer
 frame clock — one fixed time quantum per frame with a millisecond remainder carry —
 so the long-run rate matches the requested fps exactly, with no floating-point
-drift and no dependence on a host wall clock. Changing the framerate requires a
-core restart.
+drift. Nothing in the core reads the host's clock or calendar (`tests/no_clock.sh`
+checks that the built core cannot): a mod that asks for the date is told 1 January
+2000 plus the time played. Changing the framerate requires a core restart.
 
 ## Audio
 

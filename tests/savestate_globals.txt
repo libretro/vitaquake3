@@ -25,7 +25,7 @@ common const: emptystring numberstring Q_VMftol
 common debug: time_backend time_frontend time_game errorCount lastErrorTime printedWarning
 common io: com_journalDataFile com_journalFile debuglogfile logfile opening_qconsole pipefile rd_buffer rd_buffersize rd_flush
 common scratch: abortframe buf completionField completionString matchCount shortestMatch state accu altivec detected
-common session: com_errorEntered com_errorMessage com_fullyInitialized com_gameClientRestarting com_gameRestarting base baseFrameTime haveBase
+common session: com_errorEntered com_errorMessage com_fullyInitialized com_gameClientRestarting com_gameRestarting
 cvar cvar: cvar_cheats
 cvar scratch: info s
 huffman scratch: bloc

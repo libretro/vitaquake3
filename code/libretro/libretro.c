@@ -125,8 +125,9 @@ static bool widescreen_enabled      = false;
  * path. retro_run executes one video frame and its audio samples; a given
  * input sequence therefore produces identical output, which is what run-ahead,
  * netplay and deterministic record/replay require. The frame clock is published
- * to com_frameTime, the single engine clock that every consumer of time reads;
- * there is no Sys_Milliseconds and no host wall clock anywhere. */
+ * to com_frameTime, the single engine clock that every consumer of time reads.
+ * Nothing in the core reads the host's clock or calendar; tests/no_clock.sh
+ * checks that the built core cannot. */
 static uint64_t frame_time_us        = 0;     /* accumulated virtual time, microseconds */
 static unsigned frame_ms_remainder   = 0;     /* carry of the 1000 % framerate remainder */
 
@@ -2791,18 +2792,6 @@ void Sys_FreeFileList(char **list) {
 }
 
 /*
-==================
-Sys_Sleep
-
-Block execution for msec or until input is received.
-==================
-*/
-void Sys_Sleep(int msec) {
-    if (msec == 0)
-        return;
-}
-
-/*
 ==============
 Sys_ErrorDialog
 
@@ -4543,7 +4532,7 @@ void NET_Shutdown( void ) {
 /*
 ====================
 NET_Event
-Called from NET_Sleep which uses select() to determine which sockets have seen action.
+Called from NET_Poll which uses select() to determine which sockets have seen action.
 ====================
 */
 
@@ -4578,20 +4567,16 @@ void NET_Event(fd_set *fdr)
 
 /*
 ====================
-NET_Sleep
-Sleeps msec or until something happens on the network
+NET_Poll
+Takes in what has arrived on the network. It never waits.
 ====================
 */
-void NET_Sleep(int msec)
+void NET_Poll(void)
 {
-	struct timeval timeout;
+	struct timeval timeout = {0};
 	fd_set fdr;
 	int retval;
 	SOCKET highestfd = INVALID_SOCKET;
-
-	/* libretro: never block. retro_run owns frame pacing, so this only ever
-	 * polls the sockets non-blocking, regardless of the requested msec. */
-	msec = 0;
 
 	FD_ZERO(&fdr);
 
@@ -4601,9 +4586,6 @@ void NET_Sleep(int msec)
 
 		highestfd = ip_socket;
 	}
-
-	timeout.tv_sec = msec/1000;
-	timeout.tv_usec = (msec%1000)*1000;
 
 	retval = select(highestfd + 1, &fdr, NULL, NULL, &timeout);
 

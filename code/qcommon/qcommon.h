@@ -212,7 +212,7 @@ int		NET_StringToAdr ( const char *s, netadr_t *a, netadrtype_t family);
 qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_message);
 void		NET_JoinMulticast6(void);
 void		NET_LeaveMulticast6(void);
-void		NET_Sleep(int msec);
+void		NET_Poll(void);
 
 
 #define	MAX_MSGLEN				16384		// max length of a message, which may
@@ -1181,7 +1181,6 @@ char *Sys_ConsoleInput(void);
 
 char **Sys_ListFiles( const char *directory, const char *extension, char *filter, int *numfiles, qboolean wantsubs );
 void	Sys_FreeFileList( char **list );
-void	Sys_Sleep(int msec);
 
 qboolean Sys_LowPhysicalMemory( void );
 

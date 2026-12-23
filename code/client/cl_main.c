@@ -3006,20 +3006,13 @@ void CL_Frame ( int msec ) {
 	if( cl_autoRecordDemo->integer ) {
 		if( clc.state == CA_ACTIVE && !clc.demorecording && !clc.demoplaying ) {
 			// If not recording a demo, and we should be, start one
-			qtime_t	now;
-			char		*nowString;
+			int			number;
+			char		*demoName;
+			char		demoFile[MAX_OSPATH];
+			char		legacyFile[MAX_OSPATH];
 			char		*p;
 			char		mapName[ MAX_QPATH ];
 			char		serverName[ MAX_OSPATH ];
-
-			Com_RealTime( &now );
-			nowString = va( "%04d%02d%02d%02d%02d%02d",
-					1900 + now.tm_year,
-					1 + now.tm_mon,
-					now.tm_mday,
-					now.tm_hour,
-					now.tm_min,
-					now.tm_sec );
 
 			Q_strncpyz( serverName, clc.servername, MAX_OSPATH );
 			// Replace the ":" in the address as it is not a valid
@@ -3032,8 +3025,16 @@ void CL_Frame ( int msec ) {
 			Q_strncpyz( mapName, COM_SkipPath( cl.mapname ), sizeof( cl.mapname ) );
 			COM_StripExtension(mapName, mapName, sizeof(mapName));
 
+			// the first number that is still free
+			for( number = 0; number < 9999; number++ ) {
+				demoName = va( "%04d-%s-%s", number, serverName, mapName );
+				Com_sprintf( demoFile, sizeof( demoFile ), "demos/%s.%s%d", demoName, DEMOEXT, com_protocol->integer );
+				CL_LegacyDemoName( legacyFile, sizeof( legacyFile ), demoName );
+				if( !FS_FileExists( demoFile ) && !FS_FileExists( legacyFile ) )
+					break;
+			}
 			Cbuf_ExecuteText( EXEC_NOW,
-					va( "record %s-%s-%s", nowString, serverName, mapName ) );
+					va( "record %04d-%s-%s", number, serverName, mapName ) );
 		}
 		else if( clc.state != CA_ACTIVE && clc.demorecording ) {
 			// Recording, but not CA_ACTIVE, so stop recording
