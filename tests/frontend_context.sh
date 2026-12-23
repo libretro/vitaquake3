@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs a GL2/GLES core as a frontend with a single GL context runs it: the
+# Runs a GL core as a frontend with a single GL context runs it: the
 # core is refused a shared context, must hand over each frame with nothing
 # enabled or bound, and must draw the same pictures as with a shared context
 # although the harness leaves junk state behind after every frame.

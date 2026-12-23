@@ -641,6 +641,33 @@ void destroy_opengl(void)
 	glimp_frontend_context  = qfalse;
 }
 #else
+/* renderergl1 calls GL itself, past glsm, so glsm knows of none of the
+ * state it saves and restores: the renderer puts its own in place. */
+void GL_ResetState( void );
+void GL_LeaveState( void );
+
+static void gl_state_enter(void)
+{
+	unsigned i;
+	/* a program or an attribute array would take the place of the fixed
+	 * function's */
+	glUseProgram(0);
+	for (i = 0; i < 8; i++)
+		glDisableVertexAttribArray(i);
+	glActiveTexture(GL_TEXTURE0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+#if defined(GL_UNPACK_ROW_LENGTH) && !defined(HAVE_OPENGLES2)
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
+	GL_ResetState();
+}
+
+static void gl_state_leave(void)
+{
+	GL_LeaveState();
+	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, 0);
+}
+
 static void context_reset() { 
 	if (!context_needs_reinit)
 		return;
@@ -2262,10 +2289,8 @@ void retro_run(void)
 #endif
    {
    if (!libretro_shared_context)
-      glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+      gl_state_enter();
 	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, hw_render.get_current_framebuffer());
-	qglEnable(GL_TEXTURE_2D);
-	qglEnableClientState(GL_VERTEX_ARRAY);
    }
 #endif
 
@@ -2354,7 +2379,7 @@ void retro_run(void)
    if (!hwr_context)
 #endif
    if (!libretro_shared_context)
-      glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+      gl_state_leave();
 #endif
 	
 	audio_callback();
@@ -3037,10 +3062,13 @@ void GLimp_EndFrame( void )
    }
 #endif
    if (!libretro_shared_context)
-      glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+      gl_state_leave();
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
    if (!libretro_shared_context)
-      glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+      gl_state_enter();
+	/* a loading screen goes on in this run: the frontend may have moved on
+	 * to another framebuffer */
+	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, hw_render.get_current_framebuffer());
 }
 #endif
 

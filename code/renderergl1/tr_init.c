@@ -662,6 +662,85 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 //============================================================================
 
 /*
+** GL_ResetState
+**
+** Whatever drew last - the frontend, another core in the same context -
+** left its own state. Everything the renderer relies on is set, and
+** glState says so.
+*/
+void GL_ResetState( void )
+{
+	if ( qglBindBuffer ) {
+		qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
+	}
+
+	qglClearDepth( 1.0f );
+	qglCullFace(GL_FRONT);
+	qglColor4f (1,1,1,1);
+
+	qglEnable(GL_TEXTURE_2D);
+	qglBindTexture( GL_TEXTURE_2D, 0 );
+	glState.currenttextures[0] = 0;
+	glState.currenttmu = 0;
+	glState.texEnv[0] = 0;
+	GL_TexEnv( GL_MODULATE );
+
+	// the vertex array is always enabled, but the color and texture
+	// arrays are enabled and disabled around the compiled vertex array call
+	qglEnableClientState(GL_VERTEX_ARRAY);
+	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	qglDisableClientState(GL_COLOR_ARRAY);
+
+	glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
+	glState.faceCulling = CT_TWO_SIDED;
+
+	qglPolygonMode (GL_FRONT_AND_BACK, GL_FILL);
+	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	qglDepthRange( 0, 1 );
+	qglDepthFunc( GL_LEQUAL );
+	qglDepthMask( GL_TRUE );
+	qglEnable( GL_SCISSOR_TEST );
+	qglDisable( GL_DEPTH_TEST );
+	qglDisable( GL_CULL_FACE );
+	qglDisable( GL_BLEND );
+	qglDisable( GL_ALPHA_TEST );
+	qglDisable( GL_STENCIL_TEST );
+	qglDisable( GL_POLYGON_OFFSET_FILL );
+	qglDisable( GL_CLIP_PLANE0 );
+}
+
+/*
+** GL_LeaveState
+**
+** The frontend draws next: nothing of ours stays on. Without the arrays
+** off, its draws would have GL read our vertexes as well.
+*/
+void GL_LeaveState( void )
+{
+	qglDisableClientState(GL_VERTEX_ARRAY);
+	qglDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	qglDisableClientState(GL_COLOR_ARRAY);
+	if ( qglBindBuffer ) {
+		qglBindBuffer( GL_ARRAY_BUFFER, 0 );
+		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
+	}
+	qglBindTexture( GL_TEXTURE_2D, 0 );
+	qglDisable( GL_TEXTURE_2D );
+	qglDisable( GL_SCISSOR_TEST );
+	qglDisable( GL_DEPTH_TEST );
+	qglDisable( GL_CULL_FACE );
+	qglDisable( GL_BLEND );
+	qglDisable( GL_ALPHA_TEST );
+	qglDisable( GL_STENCIL_TEST );
+	qglDisable( GL_POLYGON_OFFSET_FILL );
+	qglDisable( GL_CLIP_PLANE0 );
+	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	qglDepthMask( GL_TRUE );
+	qglDepthRange( 0, 1 );
+}
+
+/*
 ** GL_SetDefaultState
 */
 void GL_SetDefaultState( void )
@@ -676,11 +755,7 @@ void GL_SetDefaultState( void )
 		return;
 	}
 #endif
-	qglClearDepth( 1.0f );
-
-	qglCullFace(GL_FRONT);
-
-	qglColor4f (1,1,1,1);
+	GL_ResetState();
 
 	// initialize downstream texture unit if we're running
 	// in a multitexture environment
@@ -692,27 +767,7 @@ void GL_SetDefaultState( void )
 	//->	GL_SelectTexture( 0 );
 	//->}
 
-	qglEnable(GL_TEXTURE_2D);
 	GL_TextureMode( r_textureMode->string );
-	GL_TexEnv( GL_MODULATE );
-
-	qglDepthFunc( GL_LEQUAL );
-
-	// the vertex array is always enabled, but the color and texture
-	// arrays are enabled and disabled around the compiled vertex array call
-	qglEnableClientState (GL_VERTEX_ARRAY);
-	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	//
-	// make sure our GL state vector is set correctly
-	//
-	glState.glStateBits = GLS_DEPTHTEST_DISABLE | GLS_DEPTHMASK_TRUE;
-
-	qglPolygonMode (GL_FRONT_AND_BACK, GL_FILL);
-	qglDepthMask( GL_TRUE );
-	qglDisable( GL_DEPTH_TEST );
-	qglEnable( GL_SCISSOR_TEST );
-	qglDisable( GL_CULL_FACE );
-	qglDisable( GL_BLEND );
 }
 
 /*
