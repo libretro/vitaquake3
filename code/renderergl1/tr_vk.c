@@ -638,6 +638,14 @@ uploads
 
 static void VKR_FlushUploads( void );
 
+/* The queue is in use for the wait, and a threaded frontend presents to it. */
+static void VKR_WaitDevice( void )
+{
+	vkr.vi->lock_queue( vkr.vi->handle );
+	vkDeviceWaitIdle( vkr.device );
+	vkr.vi->unlock_queue( vkr.vi->handle );
+}
+
 static void VKR_UploadBegin( vkr_upload_t *u )
 {
 	VkCommandBufferBeginInfo begin;
@@ -833,7 +841,7 @@ static void VKR_Defer( VkImage image, VkImageView view, VkDescriptorSet set, VkD
 	if ( vkr.numDeferred == VKR_MAX_DEFERRED )
 	{
 		/* never at the rates images are remade; better a stall than a leak */
-		vkDeviceWaitIdle( vkr.device );
+		VKR_WaitDevice();
 		while ( vkr.numDeferred )
 		{
 			d = &vkr.deferred[--vkr.numDeferred];
@@ -1077,7 +1085,7 @@ static void VKR_DestroyImages( void )
 {
 	VKR_DiscardFrame();
 	VKR_FlushUploads();
-	vkDeviceWaitIdle( vkr.device );
+	VKR_WaitDevice();
 	VKR_FreeImages();
 	VKR_AllocSamplerSets();
 	/* the pool's reset took the biased samplers' sets too: the device is
@@ -1160,7 +1168,7 @@ static void VKR_DestroyWorldVbo( void )
 		return;
 	/* only at a map change or shutdown, the frame dropped first */
 	VKR_FlushUploads();
-	vkDeviceWaitIdle( vkr.device );
+	VKR_WaitDevice();
 	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
 }
 
@@ -2594,7 +2602,7 @@ static void VKR_Destroy( void )
 
 	if ( !vkr.device )
 		return;
-	vkDeviceWaitIdle( vkr.device );
+	VKR_WaitDevice();
 	VKR_DestroySlots();
 	VKR_DestroyMotion();
 	VKR_FreeImages();
