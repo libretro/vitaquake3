@@ -1686,6 +1686,26 @@ void CL_Disconnect_f( void ) {
 	}
 }
 
+/*
+==================
+CL_ResetGame_f
+
+The frontend's Restart: out of whatever is on - a match, a demo, a video, a
+menu, the console - and to the main menu
+==================
+*/
+static void CL_ResetGame_f( void ) {
+	// or the end of a video plays it
+	Cvar_Set( "nextmap", "" );
+	OSK_Close();
+	Con_Close();
+	Key_ClearStates();
+	CL_Disconnect_f();	// no way back from it if there was a game
+	S_StopSounds();
+	if ( uivm )
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_MAIN );
+}
+
 
 /*
 ================
@@ -3649,6 +3669,7 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("snd_restart", CL_Snd_Restart_f);
 	Cmd_AddCommand ("vid_restart", CL_Vid_Restart_f);
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
+	Cmd_AddCommand ("resetgame", CL_ResetGame_f);
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("demo", CL_PlayDemo_f);
 	Cmd_SetCommandCompletionFunc( "demo", CL_CompleteDemoName );
@@ -3722,6 +3743,7 @@ void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit)
 	Cmd_RemoveCommand ("snd_restart");
 	Cmd_RemoveCommand ("vid_restart");
 	Cmd_RemoveCommand ("disconnect");
+	Cmd_RemoveCommand ("resetgame");
 	Cmd_RemoveCommand ("record");
 	Cmd_RemoveCommand ("demo");
 	Cmd_RemoveCommand ("cinematic");

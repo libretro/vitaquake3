@@ -1909,8 +1909,15 @@ void retro_set_environment(retro_environment_t cb)
    }
 }
 
-/* TODO/FIXME */
-void retro_reset(void) { }
+/* Back to the main menu, on the next frame: queued as a command, which a
+ * savestate made before that frame holds */
+void retro_reset(void)
+{
+   if (!core_initialized)
+      return;
+   Cbuf_Clear();
+   Cbuf_AddText("resetgame\n");
+}
 void retro_set_rumble_strong(void) { }
 void retro_unset_rumble_strong(void) { }
 

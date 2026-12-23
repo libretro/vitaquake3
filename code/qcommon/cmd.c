@@ -82,6 +82,18 @@ void Cbuf_Init (void)
 
 /*
 ============
+Cbuf_Clear
+
+Drops every command not yet run, and a wait under way
+============
+*/
+void Cbuf_Clear( void ) {
+	cmd_text.cursize = 0;
+	cmd_wait         = 0;
+}
+
+/*
+============
 Cbuf_AddText
 
 Adds command text at the end of the buffer, does NOT add a final \n

@@ -24,6 +24,8 @@
  * HEADLESS_CONTEXT_RESET=N then loses the device before frame N and gives
  * the core a new one, as a frontend reinitialising its video driver does.
  *
+ * HEADLESS_RESTART=N,M,... calls retro_reset before frames N, M, ...
+ *
  * HEADLESS_VFS gives the core a VFS (v3: files, paths, directories) and
  * its content and directories as "vfs:" paths, which only that VFS can
  * open - as Android's saf:// URIs only RetroArch's can: a file, path or
@@ -2102,6 +2104,7 @@ int main(int argc, char **argv)
 	void (*retro_deinit)(void);
 	bool (*retro_load_game)(const struct retro_game_info *);
 	void (*retro_unload_game)(void);
+	void (*retro_reset)(void);
 	void (*retro_get_system_av_info)(struct retro_system_av_info *);
 	void (*retro_run)(void);
 	size_t (*retro_serialize_size)(void);
@@ -2113,6 +2116,8 @@ int main(int argc, char **argv)
 	int ss_fail = 0;
 	struct retro_system_av_info av;
 	unsigned frames, i, reset_at = 0;
+	unsigned restarts[8];
+	int n_restarts = 0;
 	const char *slash;
 
 	if (argc < 5) {
@@ -2139,7 +2144,7 @@ int main(int argc, char **argv)
 	LOAD(core, retro_set_input_poll); LOAD(core, retro_set_input_state);
 	LOAD(core, retro_set_controller_port_device);
 	LOAD(core, retro_init); LOAD(core, retro_deinit);
-	LOAD(core, retro_load_game); LOAD(core, retro_unload_game);
+	LOAD(core, retro_load_game); LOAD(core, retro_unload_game); LOAD(core, retro_reset);
 	LOAD(core, retro_get_system_av_info); LOAD(core, retro_run);
 	LOAD(core, retro_serialize_size); LOAD(core, retro_serialize);
 	LOAD(core, retro_unserialize);
@@ -2181,6 +2186,14 @@ int main(int argc, char **argv)
 		d3d12_v1_only = getenv("HEADLESS_D3D12_V1") != NULL;
 	}
 #endif
+	if (getenv("HEADLESS_RESTART")) {
+		const char *p = getenv("HEADLESS_RESTART");
+		while (*p && n_restarts < (int)(sizeof(restarts) / sizeof(restarts[0]))) {
+			char *endp;
+			restarts[n_restarts++] = (unsigned)strtoul(p, &endp, 10);
+			p = *endp ? endp + 1 : endp;
+		}
+	}
 	if (getenv("HEADLESS_RUNAHEAD")
 		&& (sscanf(getenv("HEADLESS_RUNAHEAD"), "%u:%u", &ra_from, &ra_to) != 2
 			|| ra_from >= ra_to || ra_to > frames)) {
@@ -2375,6 +2388,14 @@ int main(int argc, char **argv)
 			if (hw.context_reset)
 				hw.context_reset();
 			printf("context: reset before frame %u\n", frame_no);
+		}
+		if (n_restarts && !ss_pass) {
+			int r;
+			for (r = 0; r < n_restarts; r++)
+				if (restarts[r] == frame_no) {
+					retro_reset();
+					printf("restart: before frame %u\n", frame_no);
+				}
 		}
 		video_calls = 0;
 		retro_run();

@@ -61,8 +61,8 @@ display path. Notable options exposed to the frontend:
 - **2D pickups rendering** — draw medkits, weapons, powerups etc. as flat 2D icons (default off).
 - **Show equipped weapon** — draw the first-person weapon model (default on).
 
-Resolution, framerate and overbrights changes are latched and take effect on core
-restart; the rest apply live.
+Resolution, framerate and overbrights changes are latched and take effect when the
+content is closed and loaded again; the rest apply live.
 
 ## Framerate
 
@@ -73,7 +73,8 @@ frame clock — one fixed time quantum per frame with a millisecond remainder ca
 so the long-run rate matches the requested fps exactly, with no floating-point
 drift. Nothing in the core reads the host's clock or calendar (`tests/no_clock.sh`
 checks that the built core cannot): a mod that asks for the date is told 1 January
-2000 plus the time played. Changing the framerate requires a core restart.
+2000 plus the time played. Changing the framerate
+requires closing the content and loading it again.
 
 ## Audio
 
@@ -95,10 +96,16 @@ The **Sound Samplerate (Hint)** option selects the output rate:
 - **32 / 44 / 48 / 96 kHz** are taken verbatim. Higher fixed rates do
   little for Quake's own low-rate sound effects.
 
-Changing the samplerate requires a core restart.
+Changing the samplerate requires closing the content and loading it again.
 
 Music and sounds can be WAV, Ogg Vorbis (OpenArena's music) or MP3 (Elite Force's
 music and voices).
+
+## Restart
+
+The frontend's Restart leaves whatever is on - a match, a demo, a video - for the
+main menu. It loads nothing again, so options that ask for the content to be
+closed and loaded again do not change with it.
 
 ## Input
 
