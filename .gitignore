@@ -1,7 +1,6 @@
 *.suprx
 *.bin
 *.o
-*.d
 *.velf
 *.elf
 *.sfo

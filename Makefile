@@ -266,24 +266,20 @@ else
 	$(CC) $(fpic) $(SHARED) -o $@ $(OBJECTS) $(LDFLAGS)
 endif
 
-# Each object also writes the headers it includes to a .d file, read back
-# below, so that changing a header rebuilds every file that uses it: a
-# struct a header changes must have the same layout in all of them.
-DEPFLAGS ?= -MMD -MP
+# Every object is older than none of the headers: one that kept its old layout
+# of a struct that a header changed would crash. Which file includes which is
+# not worked out, so a changed header rebuilds everything. The rule itself is
+# the one that devkitPro's rules have too, and takes its place.
+headers_in = $(foreach d,$(wildcard $(1)/*),$(call headers_in,$(d)) $(filter %.h,$(d)))
+HEADERS := $(call headers_in,$(CORE_DIR)/code)
 
-# An object with no .d file was built before this tracking (or its .d was
-# deleted), and nothing says which headers it was built with: it is built
-# again. Hence each object needs its .d, and a missing one counts as new.
-%.o: %.c %.d
-	$(CC) $(CFLAGS) $(fpic) $(DEPFLAGS) -c -o $@ $<
+$(OBJECTS): $(HEADERS) $(CORE_DIR)/Makefile $(CORE_DIR)/Makefile.common
 
-$(OBJECTS:.o=.d): ;
-.PRECIOUS: %.d
-
--include $(OBJECTS:.o=.d)
+%.o: %.c
+	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<
 
 clean:
-	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) $(TARGET_NRO)
+	rm -f $(OBJECTS) $(TARGET) $(TARGET_NRO)
 
 .PHONY: clean
 
