@@ -13,6 +13,8 @@ frames=${SAVESTATE_FRAMES:-700}
 mkdir -p "$out/ss_bots/baseoa" "$out/ss_menu/baseoa"
 . "$here/harness.sh"
 build_harness "$out"
+# frame against frame: a small picture tells as much, and draws much faster
+export HEADLESS_OPTIONS="${HEADLESS_OPTIONS:-vitaquakeiii_resolution=480x272}"
 for d in ss_bots ss_menu; do
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$d/baseoa/"; done
 	ln -sf "$vm" "$out/$d/baseoa/zzz-vm.pk3"

@@ -10,6 +10,8 @@ frames=${DETERMINISM_FRAMES:-900}
 mkdir -p "$out/bots/baseoa"
 . "$here/harness.sh"
 build_harness "$out"
+# frame against frame: a small picture tells as much, and draws much faster
+export HEADLESS_OPTIONS="${HEADLESS_OPTIONS:-vitaquakeiii_resolution=480x272}"
 for p in "$data"/*.pk3; do ln -sf "$p" "$out/bots/baseoa/"; done
 ln -sf "$vm" "$out/bots/baseoa/zzz-vm.pk3"
 printf 'set bot_enable 1\nset g_spSkill 4\nwait 5\nmap aggressor\nwait 60\naddbot Angelyss 4\naddbot Dark 4\naddbot Rai 4\naddbot Tanisha 4\n' \

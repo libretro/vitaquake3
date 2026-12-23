@@ -13,6 +13,7 @@ data=/usr/share/games/openarena/baseoa
 mkdir -p "$out/snd/baseoa/sound" "$out/snd/baseoa/music"
 . "$here/harness.sh"
 build_harness "$out"
+export HEADLESS_UNSEEN=1	# nobody looks: nothing is drawn, and it takes seconds
 cc -O2 -Wall "$here/snd_tone.c" -o "$out/snd_tone" -lm
 tone=$out/snd_tone
 for p in "$data"/*.pk3; do ln -sf "$p" "$out/snd/baseoa/"; done
