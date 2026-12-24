@@ -1946,6 +1946,8 @@ void retro_set_video_refresh(retro_video_refresh_t cb)
    video_cb = cb;
 }
 
+extern int old_x;
+
 /* Full teardown shared by retro_unload_game/retro_deinit. Mirrors the engine's
  * clean-quit path (Com_Quit_f) but WITHOUT Sys_Quit()/exit(), frees the buffers
  * this translation unit owns, and resets every one-shot init guard so a
@@ -1961,6 +1963,8 @@ static void core_teardown(void)
       VM_Forced_Unload_Done();
       Com_Shutdown();
       FS_Shutdown(qtrue);
+      Com_FreeMemory();
+      old_x = -1;
       core_initialized = false;
    }
 

@@ -3996,6 +3996,21 @@ qboolean FS_ServerIsPure( void ) {
 
 /*
 =====================
+FS_ForgetServerPaks
+
+What the last server said of its paks, before the memory that its names are in
+goes
+=====================
+*/
+void FS_ForgetServerPaks( void ) {
+	Com_Memset( fs_serverPakNames, 0, sizeof( fs_serverPakNames ) );
+	Com_Memset( fs_serverReferencedPakNames, 0, sizeof( fs_serverReferencedPakNames ) );
+	fs_numServerPaks = 0;
+	fs_numServerReferencedPaks = 0;
+}
+
+/*
+=====================
 FS_PureServerSetLoadedPaks
 
 If the string is empty, all data sources will be allowed.

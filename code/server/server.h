@@ -258,6 +258,7 @@ typedef struct
 
 //=============================================================================
 
+extern	qboolean	sv_operatorCommands;
 extern	serverStatic_t	svs;				// persistant server info across maps
 extern	server_t		sv;					// cleared each map
 extern	vm_t			*gvm;				// game virtual machine

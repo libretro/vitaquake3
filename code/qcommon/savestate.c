@@ -426,6 +426,22 @@ size_t SS_Size( void ) {
 	return ss_sizeHigh;
 }
 
+static void SS_VisitClear( void *ctx, void *ptr, size_t len, size_t cap ) {
+	(void)ctx;
+	Com_Memset( ptr, 0, cap > len ? cap : len );
+}
+
+/* All that a state holds as it was when the core was loaded, for the next
+ * game that is run: the engine has been shut down. */
+void SS_Clear( void ) {
+	size_t	i;
+
+	for ( i = 0; i < SS_NUM_REGIONS; i++ ) {
+		ss_regions[i]( SS_VisitClear, NULL );
+	}
+	ss_sizeHigh = 0;
+}
+
 /* scratch: for the same instance to load, and nothing else; what a load does
  * not look at is then left as it was in the buffer. */
 qboolean SS_Save( void *data, size_t size, qboolean scratch ) {

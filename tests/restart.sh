@@ -2,7 +2,7 @@
 # The frontend's Restart (retro_reset): from a bot match, a match being
 # recorded, a demo, a video, the console and a submenu, with commands still
 # waiting, twice in a row and under run-ahead, it must end in the main menu,
-# and that menu must start a match again.
+# and that menu must start a match again. And another game loaded after one.
 #   restart.sh <core.so> <oa-vm.pk3> <out-dir>
 set -e
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
@@ -79,3 +79,22 @@ if ! sed -n '/^restart:/,$p' "$out/again.log" | grep -q "Server Initialization";
 	echo "FAIL again: no match starts from the menu after a restart"; exit 1
 fi
 echo "ok   $(basename "$core") restarts into the main menu"
+
+# Another game loaded without the core being loaded again, as where it is
+# linked into the frontend: a match after the menu, and after another match,
+# is the match that it is alone
+saved=190
+run alone "$match" 200
+for d in then1 then2; do
+	mkdir -p "$out/$d/baseoa"
+	for p in "$data"/*.pk3 "$out/alone/baseoa/autoexec.cfg"; do ln -sf "$(readlink -f "$p")" "$out/$d/baseoa/"; done
+	ln -sf "$vm" "$out/$d/baseoa/zzz-vm.pk3"
+done
+saved=99
+run then '' 100 HEADLESS_THEN="$out/then1/baseoa/pak0.pk3:$out/then2/baseoa/pak0.pk3"
+for n in 1190 2190; do
+	if ! cmp -s "$out/alone_190.ppm" "$out/then_$n.ppm"; then
+		echo "FAIL then: the match is another one after another game"; exit 1
+	fi
+done
+echo "ok   $(basename "$core") plays one game after another"

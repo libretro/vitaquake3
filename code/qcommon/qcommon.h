@@ -1030,6 +1030,7 @@ void		Com_AheadHold( void );
  * loads. */
 extern	qboolean	com_frameUnseen;
 size_t		SS_Size( void );
+void		SS_Clear( void );
 qboolean	SS_Save( void *data, size_t size, qboolean scratch );
 qboolean	SS_Load( const void *data, size_t size );
 
@@ -1039,6 +1040,9 @@ void Com_TouchMemory( void );
 void Com_Init( char *commandLine );
 void Com_Frame( void );
 void Com_Shutdown( void );
+void Com_FreeMemory( void );
+void SV_BotFreeMemory( void );
+void FS_ForgetServerPaks( void );
 
 
 /*

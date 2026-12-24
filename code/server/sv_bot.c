@@ -516,6 +516,18 @@ void SV_BotInitCvars(void) {
 
 /*
 ==================
+SV_BotFreeMemory
+==================
+*/
+void SV_BotFreeMemory( void ) {
+	if ( debugpolygons ) {
+		Z_Free( debugpolygons );
+	}
+	debugpolygons = NULL;
+}
+
+/*
+==================
 SV_BotInitBotLib
 ==================
 */

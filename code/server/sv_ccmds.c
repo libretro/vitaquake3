@@ -1510,18 +1510,18 @@ static void SV_CompletePlayerName( char *args, int argNum ) {
 	}
 }
 
+qboolean	sv_operatorCommands;	// they have been added
+
 /*
 ==================
 SV_AddOperatorCommands
 ==================
 */
 void SV_AddOperatorCommands( void ) {
-	static qboolean	initialized;
-
-	if ( initialized ) {
+	if ( sv_operatorCommands ) {
 		return;
 	}
-	initialized = qtrue;
+	sv_operatorCommands = qtrue;
 
 	Cmd_AddCommand ("heartbeat", SV_Heartbeat_f);
 	Cmd_AddCommand ("kick", SV_Kick_f);

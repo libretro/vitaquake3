@@ -38,6 +38,7 @@
  * HEADLESS_PAD plugs a gamepad into port 0 and plays a script on it (see
  * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
  * HEADLESS_OPTIONS="key=value ..." sets core options.
+ * HEADLESS_THEN="content:content ..." loads others after it.
  * HEADLESS_UNSEEN=1 says that no frame is shown: for a run whose pictures
  * nobody looks at.
  * HEADLESS_MOUSE="F:dx,dy ..." plugs a keyboard and mouse into port 0 and
@@ -2415,6 +2416,45 @@ int main(int argc, char **argv)
 		}
 		printf("savestate: replayed frames %u-%u, %d problems\n", ss_from, ss_to - 1, ss_fail);
 		frames += ss_to - ss_from;
+	}
+
+	/* HEADLESS_THEN="content:content ...": each is loaded once the one before is
+	 * unloaded, with the core left where it is, as a frontend does that the core
+	 * is linked into, and run for 200 frames. The 190th is saved as frame 1190,
+	 * 2190 and so on. */
+	if (getenv("HEADLESS_THEN")) {
+		char list[4096];
+		char *p, *next;
+		unsigned base = 1000, k;
+
+		snprintf(list, sizeof(list), "%s", getenv("HEADLESS_THEN"));
+		for (p = list; p && *p; p = next, base += 1000) {
+			if ((next = strchr(p, ':')))
+				*next++ = '\0';
+			if (hw.context_destroy)
+				hw.context_destroy();
+			retro_unload_game();
+			if (vk_mode)
+				destroy_vk_context(1);
+			have_hw = 0;
+			game.path = p;
+			if (!retro_load_game(&game)) {
+				fprintf(stderr, "then: loading %s failed\n", p);
+				return 1;
+			}
+			if (vk_mode && make_vk_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			if (nwant == 64)
+				return 1;
+			want[nwant++] = base + 190;
+			for (k = 0; k < 200; k++) {
+				frame_no = base + k;
+				retro_run();
+			}
+			printf("then: %s\n", p);
+		}
 	}
 
 	if (audio_file) {

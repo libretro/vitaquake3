@@ -2592,6 +2592,7 @@ static void glsm_state_setup(void)
 
    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &glsm_max_textures);
 
+   free(gl_state.bind_textures.ids);
    gl_state.bind_textures.ids           = (GLuint*)calloc(glsm_max_textures, sizeof(GLuint));
 
    default_framebuffer                  = glsm_get_current_framebuffer();

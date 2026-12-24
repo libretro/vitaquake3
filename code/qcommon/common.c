@@ -1475,6 +1475,7 @@ static	hunkUsed_t	hunk_low, hunk_high;
 static	hunkUsed_t	*hunk_permanent, *hunk_temp;
 
 static	byte	*s_hunkData = NULL;
+static	void	*s_hunkMalloc;		// what it is in
 static	int		s_hunkTotal;
 
 static	int		s_zoneTotal;
@@ -1789,7 +1790,7 @@ void Com_InitHunkMemory( void ) {
 		s_hunkTotal = cv->integer * 1024 * 1024;
 	}
 
-	s_hunkData = calloc( s_hunkTotal + 31, 1 );
+	s_hunkMalloc = s_hunkData = calloc( s_hunkTotal + 31, 1 );
 	if ( !s_hunkData ) {
 		Com_Error( ERR_FATAL, "Hunk data failed to allocate %i megs", s_hunkTotal / (1024*1024) );
 	}
@@ -3502,6 +3503,35 @@ void Com_Shutdown (void) {
 		FS_HomeRemove( com_pipefile->string );
 	}
 
+}
+
+/*
+================
+Com_FreeMemory
+
+After everything is shut down: the engine is as it was before Com_Init, which
+may be called again.
+================
+*/
+void Com_FreeMemory( void ) {
+	FS_ForgetServerPaks();
+	SV_BotFreeMemory();
+	com_fullyInitialized = qfalse;
+	com_errorEntered = qfalse;
+	SS_Clear();
+	free( s_hunkMalloc );
+	free( mainzone );
+	free( smallzone );
+	s_hunkMalloc = NULL;
+	s_hunkData = NULL;
+	s_hunkTotal = 0;
+	Com_Memset( &hunk_low, 0, sizeof( hunk_low ) );
+	Com_Memset( &hunk_high, 0, sizeof( hunk_high ) );
+#ifdef HUNK_DEBUG
+	hunkblocks = NULL;
+#endif
+	mainzone = NULL;
+	smallzone = NULL;
 }
 
 /*

@@ -1331,4 +1331,5 @@ SS_REGIONS( SS_SvMain ) {
 	SS_VAR( sv );
 	SS_VAR( svs );
 	SS_VAR( gvm );
+	SS_VAR( sv_operatorCommands );
 }
