@@ -575,7 +575,7 @@ int BotExportTest( int parm0, char *parm1, vec3_t parm2, vec3_t parm3 ) {
 		reachnum = BotGetReachabilityToGoal( origin, newarea, -1,
 											 lastgoalareanum, lastareanum,
 											 avoidreach, avoidreachtimes, avoidreachtries,
-											 &goal, TFL_DEFAULT | TFL_FUNCBOB, TFL_DEFAULT | TFL_FUNCBOB );
+											 &goal, TFL_DEFAULT | TFL_FUNCBOB );
 		AAS_ReachabilityFromNum( reachnum, &reach );
 		AAS_ShowReachability( &reach );
 	} //end else

@@ -1841,7 +1841,11 @@ static void update_variables(bool startup)
 			else if (strcmp(var.value, "low") == 0)
 				Cvar_SetValue("cg_shadows", 1);
 			else if (strcmp(var.value, "high") == 0)
+#ifdef WOLF
+				Cvar_SetValue("cg_shadows", 1);	/* it has only these */
+#else
 				Cvar_SetValue("cg_shadows", 3);
+#endif
 		}
 		
 		var.key = "vitaquakeiii_filter";

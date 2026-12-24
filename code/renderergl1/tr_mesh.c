@@ -468,7 +468,11 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 		}
 
 		// projection shadows work fine with personal models
+#ifdef WOLF
+		if ( r_shadows->integer == 3 && tr.projectionShadowShader
+#else
 		if ( r_shadows->integer == 3
+#endif
 			&& fogNum == 0
 			&& (ent->e.renderfx & RF_SHADOW_PLANE )
 			&& shader->sort == SS_OPAQUE ) {

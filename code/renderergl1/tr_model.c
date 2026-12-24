@@ -1313,6 +1313,8 @@ static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *mod_name ) {
 			return qfalse;
 		}
 
+		surf->ident = SF_MDS;
+
 		// register the shaders
 		if ( surf->shader[0] ) {
 			sh = R_FindShader( surf->shader, LIGHTMAP_NONE, qtrue );

@@ -1048,6 +1048,11 @@ void *Z_TagMallocDebug( int size, int tag, char *label, char *file, int line );	
 void *Z_MallocDebug( int size, char *label, char *file, int line );			// returns 0 filled memory
 void *S_MallocDebug( int size, char *label, char *file, int line );			// returns 0 filled memory
 #else
+#ifdef WOLF
+#define Z_TagMalloc		wolf_Z_TagMalloc	/* names.h has the others */
+#define Z_Malloc		wolf_Z_Malloc
+#define S_Malloc		wolf_S_Malloc
+#endif
 void *Z_TagMalloc( int size, int tag );	// NOT 0 filled memory
 void *Z_Malloc( int size );			// returns 0 filled memory
 void *S_Malloc( int size );			// NOT 0 filled memory only for small allocations
