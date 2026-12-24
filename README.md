@@ -12,7 +12,8 @@
 
 A libretro core wrapping **vitaQuakeIII**, ioquake3 port, exposed
 through the libretro API. It runs Quake III: Arena and several games and mods
-built on the same engine, rendered through the frontend's OpenGL context.
+built on the same engine, drawn with the graphics API of the frontend's video
+driver: OpenGL, OpenGL ES, Vulkan, Direct3D 9, 11 or 12, or deko3d.
 
 The core identifies itself as `vitaQuakeIII` and loads `.pk3` content directly
 from disk (`need_fullpath`), so game data is read from the folder the loaded pak
@@ -49,15 +50,42 @@ Return to Castle Wolfenstein's single player runs with the engine and the game
 code that every build of the core has for it (`code/wolf`), from iortcw. Load
 `main/pak0.pk3`: the retail game's paks (`pak0.pk3`, `sp_pak1.pk3` and on), or
 those of id's free single-player demo. There is nothing to set: the core sees
-which game it is, by the folder or, where that has another name, by the pak. The levels' cutscenes, saved games (in the save directory),
-savestates and run-ahead work as they do for Quake III. Its multiplayer half is
-not in the core, nor is Enemy Territory.
+which game it is, by the folder or, where that has another name, by the pak.
+The levels' cutscenes, saved games (in the save directory), savestates and
+run-ahead work as they do for Quake III. Its multiplayer half is not in the core,
+nor is Enemy Territory.
 
 ## Rendering
 
-The core drives the classic GL1 renderer over the frontend's hardware GL context
-(via libretro's GL state manager), so it inherits the frontend's window, vsync and
-display path. Notable options exposed to the frontend:
+A build of the core has one of two renderers:
+
+- **On desktop** (Windows, Linux, macOS) and the Switch, the classic renderer,
+  with several backends. The **Renderer** option picks one; **Auto** (default) uses
+  the API of the frontend's video driver, and OpenGL where the core cannot draw with
+  that one:
+
+  | Backend     | Windows | Linux | macOS | Switch |
+  |-------------|---------|-------|-------|--------|
+  | OpenGL      | yes     | yes   | yes   | yes    |
+  | Vulkan      | yes     | yes   | yes   |        |
+  | Direct3D 9  | yes     |       |       |        |
+  | Direct3D 11 | yes     |       |       |        |
+  | Direct3D 12 | yes     |       |       |        |
+  | deko3d      |         |       |       | with `HAVE_DEKO3D=1` |
+
+- **On OpenGL ES** (Android, iOS, tvOS, webOS, Switch 2), ioquake3's shader-based
+  renderer.
+
+Both run every game above. A level is kept in the graphics card's memory and drawn
+from there, dynamic lights and fog included, a lit wall is one draw, and sprites
+that follow each other, such as smoke, are drawn together.
+
+On Vulkan and Direct3D 12, a frontend that offers cores a **temporal upscaler**
+(DLSS, FSR, XeSS) gets what it needs from the core: frames at the size it asks for,
+with depth, motion vectors and jitter. The core has no option for it; it is
+the frontend's to switch on.
+
+Options:
 
 - **Internal resolution** — from `480x272` up to `3840x2160` (default `960x544`).
   Higher than any native Q3 client thanks to the resolution-independent HUD/menu paths.
@@ -72,8 +100,8 @@ display path. Notable options exposed to the frontend:
 - **2D pickups rendering** — draw medkits, weapons, powerups etc. as flat 2D icons (default off).
 - **Show equipped weapon** — draw the first-person weapon model (default on).
 
-Resolution, framerate and overbrights changes are latched and take effect when the
-content is closed and loaded again; the rest apply live.
+Renderer, resolution, framerate and overbrights changes are latched and take effect
+when the content is closed and loaded again; the rest apply live.
 
 ## Framerate
 
@@ -86,6 +114,14 @@ drift. Nothing in the core reads the host's clock or calendar (`tests/no_clock.s
 checks that the built core cannot): a mod that asks for the date is told 1 January
 2000 plus the time played. Changing the framerate
 requires closing the content and loading it again.
+
+## Game code
+
+A game's own code, and a mod's, comes in its paks as programs for a virtual machine
+(QVM). **Compile Game Code** (default on) translates them to the processor's own
+code when they load, on x86, x86-64, ARMv7 and ARM64, where the platform lets a
+program do that. Elsewhere, or with the option off, they are interpreted, with the
+same results. A change takes effect when the code next loads, such as at the next map.
 
 ## Audio
 
@@ -134,8 +170,18 @@ types are provided:
   next/previous. Native mouselook and console access, closest to the desktop Q3
   experience.
 
-The right-stick / mouse look axis can be inverted with the **Invert Y Axis**
-option (default on).
+Return to Castle Wolfenstein and Elite Force have what is theirs on the same
+layouts: leaning, reloading and kicking in the one, alternate fire in the other. The
+frontend's Controls menu names what each button does.
+
+The right stick's vertical look axis can be inverted with the **Invert Y Axis** option
+(default on).
+
+**Gamepad Menu Navigation** (default on) makes the menus work without a pointer: the
+D-pad and the left stick move the highlight from item to item, A selects and B goes
+back. X deletes, and Y opens an on-screen keyboard where there is something to type,
+such as the player's name. The mouse still works, and its pointer hides when the mouse
+is left alone.
 
 ## Link Play (link cable)
 
@@ -208,13 +254,35 @@ make platform=win       # Windows (.dll)
 make platform=ios-arm64 # iOS (ios9 for ARMv7)
 make platform=tvos-arm64 # tvOS
 make platform=libnx     # Nintendo Switch
+make platform=libounce  # Nintendo Switch 2
+make platform=webos     # LG webOS
 make platform=vita      # PS Vita
 make platform=emscripten
+ndk-build -C jni        # Android
 ```
 
-Omitting `platform=` auto-detects the host (Linux/macOS/Windows). The core links
-against the frontend's OpenGL context, so a GL-capable libretro frontend is
-required at runtime.
+Omitting `platform=` auto-detects the host (Linux/macOS/Windows). Nothing but a
+compiler and, on Linux, the OpenGL library is needed: the headers of Vulkan and
+deko3d, and the compiled shaders, are in the tree.
+
+| Variable | |
+|---|---|
+| `HAVE_VULKAN=0`, `HAVE_D3D9=0`, `HAVE_D3D11=0`, `HAVE_D3D12=0` | leave a backend out |
+| `HAVE_DEKO3D=1` | on the Switch, the deko3d backend, for a RetroArch that is built with it too |
+| `HAVE_GLES=1` | the OpenGL ES renderer, as on Android |
+| `RENDERER_GL2=1` | the same renderer on desktop OpenGL 3.2 |
+| `DEBUG=1` | a debug build |
+| `SANITIZER=address,undefined` | a build that checks itself |
+
+Run `make clean` before building with another renderer.
+
+## Tests
+
+`make -C tests` builds and runs the unit tests. The scripts in `tests` play a built
+core without a window, on Mesa's software renderers or, for a Windows build, under
+Wine: what is drawn and heard, savestates, run-ahead, Restart, the menus from a gamepad, Link
+Play and Wolfenstein. The first lines of each say what it takes. Most need OpenArena's
+data, `wolf.sh` that of Wolfenstein's demo.
 
 ## Content setup
 
