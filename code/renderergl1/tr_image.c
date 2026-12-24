@@ -744,7 +744,8 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 	image->width = width;
 	image->height = height;
 	if (flags & IMGFLAG_CLAMPTOEDGE)
-		glWrapClampMode = GL_CLAMP;
+		// (GL_CLAMP would mix the border's black into the edges)
+		glWrapClampMode = GL_CLAMP_TO_EDGE;
 	else
 		glWrapClampMode = GL_REPEAT;
 
@@ -772,7 +773,7 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		HWR_SetImageClamp( image->texnum, glWrapClampMode == GL_CLAMP );
+		HWR_SetImageClamp( image->texnum, glWrapClampMode == GL_CLAMP_TO_EDGE );
 		glState.currenttextures[glState.currenttmu] = 0;
 	} else
 #endif
