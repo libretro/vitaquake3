@@ -37,6 +37,7 @@ void GLimp_InitExtraExtensions(void)
 	// Check if we need Intel graphics specific fixes.
 	glRefConfig.intelGraphics = qfalse;
 	glRefConfig.mapBufferRange = qfalse;
+	glRefConfig.vertexArrayObject = qfalse;
 	if (strstr((char *)qglGetString(GL_RENDERER), "Intel"))
 		glRefConfig.intelGraphics = qtrue;
 
@@ -152,6 +153,15 @@ void GLimp_InitExtraExtensions(void)
 		else
 		{
 			ri.Printf(PRINT_ALL, result[2], extension);
+		}
+
+		// vertex array objects, built-in to OpenGL ES 3.0
+		if (qglesMajorVersion >= 3)
+		{
+			QGL_ARB_vertex_array_object_PROCS;
+			glRefConfig.vertexArrayObject = r_arb_vertex_array_object->integer &&
+				qglBindVertexArray && qglDeleteVertexArrays && qglGenVertexArrays;
+			ri.Printf(PRINT_ALL, result[glRefConfig.vertexArrayObject], "GL_ARB_vertex_array_object");
 		}
 
 		// GL_EXT_map_buffer_range
