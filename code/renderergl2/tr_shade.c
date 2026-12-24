@@ -311,6 +311,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum, int cubemapIndex ) {
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 	tess.useInternalVao = qtrue;
 	tess.useCacheVao = qfalse;
+	tess.spritesBaked = qfalse;
 #ifdef WOLF
 	RB_GlFogBegin();
 	tess.glFogged = RB_GlFogOnShader( state );
@@ -1301,6 +1302,9 @@ static unsigned int RB_CalcShaderVertexAttribs( shaderCommands_t *input )
 {
 	unsigned int vertexAttribs = input->shader->vertexAttribs;
 
+	if ( input->spritesBaked )
+		vertexAttribs |= ATTR_COLOR;
+
 	if(glState.vertexAnimation)
 	{
 		vertexAttribs |= ATTR_POSITION2;
@@ -1314,9 +1318,86 @@ static unsigned int RB_CalcShaderVertexAttribs( shaderCommands_t *input )
 	return vertexAttribs;
 }
 
+/* The colours of baked sprites are the stage's, but for the overbright bits of
+ * these two, which a normalized vertex attribute has no room for. */
+static qboolean RB_StageOverbright( const shaderStage_t *pStage )
+{
+	return pStage->rgbGen == CGEN_IDENTITY || pStage->rgbGen == CGEN_EXACT_VERTEX;
+}
+
+/*
+===============
+RB_SpritesMergable
+
+Whether a's sprite and b's can be in one batch of this shader
+===============
+*/
+qboolean RB_SpritesMergable( const shader_t *shader, const trRefEntity_t *a, const trRefEntity_t *b )
+{
+	if ( !shader->spriteBake || a->e.reType != RT_SPRITE || b->e.reType != RT_SPRITE || a->mirrored != b->mirrored ||
+		( ( a->e.renderfx ^ b->e.renderfx ) & ( RF_DEPTHHACK | RF_CROSSHAIR ) ) ||
+		( ( a->stefFlags | b->stefFlags ) & STEF_RF_FORCE_ENT_ALPHA ) )
+		return qfalse;
+#ifdef WOLF
+	return !a->e.fadeStartTime && !b->e.fadeStartTime;
+#else
+	return qtrue;
+#endif
+}
+
+/*
+===============
+RB_BakeSprite
+
+Gives the four vertexes added last the colours and texture coordinates that the
+shader's stage (R_ShaderSpriteBake) has for them by the current entity and its
+time. What is left for the batch is to draw it as it is.
+===============
+*/
+void RB_BakeSprite( void )
+{
+	shaderStage_t *pStage = tess.xstages[0];
+	const int first = tess.numVertexes - 4;
+	vec4_t baseColor, vertColor, texMatrix[8];
+	float scale;
+	int i, j;
+
+	ComputeShaderColors( pStage, baseColor, vertColor, pStage->stateBits );
+	if ( RB_StageOverbright( pStage ) )
+	{
+		scale = 1.0f / MAX( MAX( baseColor[0], vertColor[0] ), 1.0f );
+		VectorScale( baseColor, scale, baseColor );
+		VectorScale( vertColor, scale, vertColor );
+	}
+	if ( pStage->bundle[0].numTexMods )
+		ComputeTexMods( pStage, TB_DIFFUSEMAP, texMatrix );
+
+	for ( i = first; i < first + 4; i++ )
+	{
+		vec4_t color;
+
+		for ( j = 0; j < 4; j++ )
+		{
+			color[j] = baseColor[j] + vertColor[j] * ( tess.color[i][j] / 65535.0f );
+			color[j] = Com_Clamp( 0.0f, 1.0f, color[j] );
+		}
+		R_VaoPackColor( tess.color[i], color );
+
+		if ( pStage->bundle[0].numTexMods )
+		{
+			const float s = tess.texCoords[i][0], t = tess.texCoords[i][1];
+
+			tess.texCoords[i][0] = s * texMatrix[0][0] + t * texMatrix[0][1] + texMatrix[0][2];
+			tess.texCoords[i][1] = s * texMatrix[1][0] + t * texMatrix[1][1] + texMatrix[1][2];
+		}
+	}
+	tess.spritesBaked = qtrue;
+}
+
 static void RB_IterateStagesGeneric( shaderCommands_t *input )
 {
 	int stage;
+	shaderStage_t bakedStage;
 	
 #ifdef WOLF
 	vec4_t fogDistanceVector = {0, 0, 0, 0}, fogDepthVector = {0, 0, 0, 0};
@@ -1356,6 +1437,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		if ( !pStage )
 		{
 			break;
+		}
+		if ( input->spritesBaked )
+		{
+			/* the vertexes have it all, but what fog does to it */
+			bakedStage = *pStage;
+			bakedStage.rgbGen = RB_StageOverbright( pStage ) ? CGEN_EXACT_VERTEX : CGEN_VERTEX;
+			bakedStage.alphaGen = AGEN_SKIP;
+			bakedStage.bundle[0].numTexMods = 0;
+			pStage = &bakedStage;
 		}
 
 		if (backEnd.depthFill)
@@ -1448,7 +1538,7 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		}
 		else
 		{
-			sp = GLSL_GetGenericShaderProgram(stage);
+			sp = GLSL_GetGenericShaderProgram(pStage);
 
 			backEnd.pc.c_genericDraws++;
 		}

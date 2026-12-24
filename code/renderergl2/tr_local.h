@@ -499,6 +499,8 @@ typedef struct shader_s {
 	int			contentFlags;
 
 	qboolean	entityMergable;			// merge across entites optimizable (smoke, blood)
+	qboolean	spriteBake;				/* sprites of it go into one batch, each with
+										 * its own colour and coordinates (RB_BakeSprite) */
 
 	qboolean	isSky;
 	skyParms_t	sky;
@@ -2244,6 +2246,7 @@ typedef struct shaderCommands_s
 	vao_t       *vao;
 	qboolean    useInternalVao;
 	qboolean    useCacheVao;
+	qboolean    spritesBaked;	/* RB_BakeSprite has been over the vertexes */
 
 	stageVars_t	svars Q_ALIGN(16);
 
@@ -2279,6 +2282,8 @@ void RB_CheckOverflow( int verts, int indexes );
 
 void R_DrawElements( int numIndexes, int firstIndex );
 void RB_StageIteratorGeneric( void );
+void RB_BakeSprite( void );
+qboolean RB_SpritesMergable( const shader_t *shader, const trRefEntity_t *a, const trRefEntity_t *b );
 void RB_StageIteratorSky( void );
 void RB_StageIteratorVertexLitTexture( void );
 void RB_StageIteratorLightmappedMultitexture( void );
@@ -2458,7 +2463,7 @@ void GLSL_SetUniformVec4(shaderProgram_t *program, int uniformNum, const vec4_t 
 void GLSL_SetUniformMat4(shaderProgram_t *program, int uniformNum, const mat4_t matrix);
 void GLSL_SetUniformMat4BoneMatrix(shaderProgram_t *program, int uniformNum, /*const*/ mat4_t *matrix, int numMatricies);
 
-shaderProgram_t *GLSL_GetGenericShaderProgram(int stage);
+shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage);
 
 /*
 ============================================================

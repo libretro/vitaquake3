@@ -297,6 +297,9 @@ static void RB_SurfaceSprite( void ) {
 	VectorScale4(ent->e.shaderRGBA, 1.0f / 255.0f, colors);
 
 	RB_AddQuadStamp( ent->e.origin, left, up, colors );
+	if ( RB_SpritesMergable( tess.shader, ent, ent ) ) {
+		RB_BakeSprite();
+	}
 }
 
 

@@ -1642,9 +1642,8 @@ void GLSL_BindProgram(shaderProgram_t * program)
 }
 
 
-shaderProgram_t *GLSL_GetGenericShaderProgram(int stage)
+shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage)
 {
-	shaderStage_t *pStage = tess.xstages[stage];
 	int shaderAttribs = 0;
 
 #ifdef WOLF
