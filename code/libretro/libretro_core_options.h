@@ -275,6 +275,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "low"
    },
    {
+      "vitaquakeiii_dynamic_lights",
+      "Dynamic Lights",
+      NULL,
+      "Rockets, explosions, muzzle flashes and the like light up what is around them.",
+      NULL,
+      NULL,
+      {
+         { "enabled",   "Enabled" },
+         { "disabled",  "Disabled" },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
       "vitaquakeiii_filter",
       "Textures Filter",
       NULL,
@@ -450,6 +464,20 @@ struct retro_core_option_v2_definition option_defs_it[] = {
          { NULL, NULL },
       },
       "low"
+   },
+   {
+      "vitaquakeiii_dynamic_lights",
+      "Luci Dinamiche",
+      NULL,
+      "Razzi, esplosioni, spari e simili illuminano ciò che li circonda.",
+      NULL,
+      NULL,
+      {
+         { "enabled",   "Attivate" },
+         { "disabled",  "Disattivate" },
+         { NULL, NULL },
+      },
+      "enabled"
    },
    {
       "vitaquakeiii_filter",

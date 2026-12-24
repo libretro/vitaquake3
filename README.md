@@ -66,6 +66,8 @@ display path. Notable options exposed to the frontend:
   derived from the internal resolution.
 - **Overbrights** — wider lighting range at the cost of some colour precision (default on).
 - **Shadows quality** — Disabled / Low / High (default Low).
+- **Dynamic lights** — whether rockets, explosions and muzzle flashes light up
+  what is around them (default on).
 - **Texture filter** — Disabled / Linear / Bilinear / Trilinear (default Bilinear).
 - **2D pickups rendering** — draw medkits, weapons, powerups etc. as flat 2D icons (default off).
 - **Show equipped weapon** — draw the first-person weapon model (default on).

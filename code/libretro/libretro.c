@@ -1863,6 +1863,12 @@ static void update_variables(bool startup)
 #endif
 		}
 		
+		var.key = "vitaquakeiii_dynamic_lights";
+		var.value = NULL;
+
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			Cvar_SetValue("r_dynamiclight", strcmp(var.value, "disabled") != 0);
+
 		var.key = "vitaquakeiii_filter";
 		var.value = NULL;
 		
