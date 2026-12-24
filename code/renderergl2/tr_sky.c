@@ -320,7 +320,17 @@ static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXY
 	int			j, k;
 	float	boxSize;
 
+#ifdef WOLF
+	if ( glfogsettings[FOG_SKY].registered ) {
+		boxSize = glfogsettings[FOG_SKY].end;
+	} else
 	boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
+	if ( boxSize < r_znear->value * 2.0 ) {
+		boxSize = r_znear->value * 2.0;
+	}
+#else
+	boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
+#endif
 	b[0] = s*boxSize;
 	b[1] = t*boxSize;
 	b[2] = boxSize;
@@ -491,7 +501,11 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 	tess.firstIndex = 0;
 }
 
+#ifdef WOLF
+static void DrawSkyBox( image_t **box )
+#else
 static void DrawSkyBox( shader_t *shader )
+#endif
 {
 	int		i;
 
@@ -554,7 +568,11 @@ static void DrawSkyBox( shader_t *shader )
 			}
 		}
 
+#ifdef WOLF
+		DrawSkySide( box[sky_texorder[i]],
+#else
 		DrawSkySide( shader->sky.outerbox[sky_texorder[i]],
+#endif
 			         sky_mins_subd,
 					 sky_maxs_subd );
 	}
@@ -809,7 +827,11 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	float		dist;
 	vec3_t		origin, vec1, vec2;
 
+#ifdef WOLF
+	if ( !backEnd.skyRenderedThisView || !shader ) {
+#else
 	if ( !backEnd.skyRenderedThisView ) {
+#endif
 		return;
 	}
 
@@ -845,6 +867,9 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 
 	// back to normal depth range
 	qglDepthRange( 0.0, 1.0 );
+#ifdef WOLF
+	backEnd.refdef.rdflags &= ~RDF_DRAWINGSKY;
+#endif
 }
 
 
@@ -864,6 +889,25 @@ void RB_StageIteratorSky( void ) {
 		return;
 	}
 
+#ifdef WOLF
+	if ( skyboxportal && !( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ) {
+		return;
+	}
+
+	// does the current fog require fastsky?
+	if ( backEnd.viewParms.glFog.registered ) {
+		if ( !backEnd.viewParms.glFog.drawsky ) {
+			return;
+		}
+	} else if ( glfogNum > FOG_NONE ) {
+		if ( !glfogsettings[FOG_CURRENT].drawsky ) {
+			return;
+		}
+	}
+
+	backEnd.refdef.rdflags |= RDF_DRAWINGSKY;
+
+#endif
 	// go through all the polygons and project them onto
 	// the sky box to see which blocks on each side need
 	// to be drawn
@@ -897,7 +941,11 @@ void RB_StageIteratorSky( void ) {
 
 		}
 
+#ifdef WOLF
+		DrawSkyBox( tess.shader->sky.outerbox );
+#else
 		DrawSkyBox( tess.shader );
+#endif
 
 		GL_SetModelviewMatrix( oldmodelview );
 	}
@@ -909,6 +957,29 @@ void RB_StageIteratorSky( void ) {
 	RB_StageIteratorGeneric();
 
 	// draw the inner skybox
+#ifdef WOLF
+	if ( tess.shader->sky.innerbox[0] && tess.shader->sky.innerbox[0] != tr.defaultImage ) {
+		mat4_t oldmodelview;
+		
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+		GL_Cull( CT_FRONT_SIDED );
+
+		{
+			// FIXME: this could be a lot cleaner
+			mat4_t trans, product;
+
+			Mat4Copy( glState.modelview, oldmodelview );
+			Mat4Translation( backEnd.viewParms.or.origin, trans );
+			Mat4Multiply( glState.modelview, trans, product );
+			GL_SetModelviewMatrix( product );
+
+		}
+
+		DrawSkyBox( tess.shader->sky.innerbox );
+
+		GL_SetModelviewMatrix( oldmodelview );
+	}
+#endif
 
 
 	// back to normal depth range

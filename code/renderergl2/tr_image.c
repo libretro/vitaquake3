@@ -3175,6 +3175,85 @@ static char *CommaParse( char **data_p ) {
 }
 
 
+#ifdef WOLF
+/*
+==============
+RE_GetSkinModel
+
+What model a skin says a part is to have, or the scale of all of them
+==============
+*/
+qboolean RE_GetSkinModel( qhandle_t skinid, const char *type, char *name ) {
+	int i;
+	skin_t      *bar;
+
+	if ( skinid < 1 || skinid >= tr.numSkins ) {
+		return qfalse;
+	}
+
+	bar = tr.skins[skinid];
+
+	if ( !Q_stricmp( type, "playerscale" ) ) {    // client is requesting scale from the skin rather than a model
+		Com_sprintf( name, MAX_QPATH, "%.2f %.2f %.2f", bar->scale[0], bar->scale[1], bar->scale[2] );
+		return qtrue;
+	}
+
+	for ( i = 0; i < bar->numModels; i++ )
+	{
+		if ( !Q_stricmp( bar->models[i]->type, type ) ) { // (SA) whoops, should've been this way
+			Q_strncpyz( name, bar->models[i]->model, sizeof( bar->models[i]->model ) );
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/*
+==============
+RE_GetShaderFromModel
+
+The shader of a surface of a brush model, without the lightmap it has in the
+world: what breaks off is lit as a model
+==============
+*/
+qhandle_t RE_GetShaderFromModel( qhandle_t modelid, int surfnum, int withlightmap ) {
+	const model_t	*model = R_GetModelByHandle( modelid );
+	const bmodel_t	*bmodel = model ? model->bmodel : NULL;
+	const msurface_t *surf;
+	const image_t	*image;
+	qboolean		mip = qtrue;
+	shader_t		*shd;
+
+	if ( !bmodel || bmodel->numSurfaces < 1 )
+		return 0;
+	/* what is out of range is the first one */
+	surf = tr.world->surfaces + bmodel->firstSurface + ( surfnum > 0 && surfnum < bmodel->numSurfaces ? surfnum : 0 );
+	if ( surf->shader->lightmapIndex <= LIGHTMAP_NONE )
+		return surf->shader->index;
+
+	for ( image = hashTable[generateHashValue( surf->shader->name )] ; image ; image = image->next ) {
+		if ( !strcmp( surf->shader->name, image->imgName ) ) {
+			mip = ( image->flags & IMGFLAG_MIPMAP ) != 0;
+			break;
+		}
+	}
+	shd = R_FindShader( surf->shader->name, LIGHTMAP_NONE, mip );
+	if ( shd->stages[0] && !shd->numDeforms ) {
+		shaderStage_t *stage = shd->stages[0];
+
+		stage->rgbGen = CGEN_LIGHTING_DIFFUSE;
+		stage->glslShaderGroup = tr.lightallShader;
+		stage->glslShaderIndex = LIGHTDEF_USE_LIGHT_VECTOR;
+		if ( stage->bundle[0].tcGen != TCGEN_TEXTURE || stage->bundle[0].numTexMods )
+			stage->glslShaderIndex |= LIGHTDEF_USE_TCGEN_AND_TCMOD;
+		shd->vertexAttribs |= ATTR_NORMAL;
+		if ( r_normalMapping->integer || r_specularMapping->integer )
+			shd->vertexAttribs |= ATTR_TANGENT;
+	}
+	return shd->index;
+}
+
+#endif
 /*
 ===============
 RE_RegisterSkin
@@ -3210,7 +3289,11 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 	for ( hSkin = 1; hSkin < tr.numSkins ; hSkin++ ) {
 		skin = tr.skins[hSkin];
 		if ( !Q_stricmp( skin->name, name ) ) {
+#ifdef WOLF
+			if( skin->numSurfaces == 0 && skin->numModels == 0 ) {
+#else
 			if( skin->numSurfaces == 0 ) {
+#endif
 				return 0;		// default skin
 			}
 			return hSkin;
@@ -3265,6 +3348,28 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 			continue;
 		}
 		
+#ifdef WOLF
+		if ( strstr( token, "md3_" ) ) {	// the model of a part
+			skinModel_t *model;
+
+			if ( skin->numModels >= MAX_PART_MODELS ) {
+				ri.Printf( PRINT_WARNING, "WARNING: Ignoring models in '%s', the max is %d!\n", name, MAX_PART_MODELS );
+				break;
+			}
+			model = skin->models[ skin->numModels ] = ri.Hunk_Alloc( sizeof( *skin->models[0] ), h_low );
+			Q_strncpyz( model->type, token, sizeof( model->type ) );
+			token = CommaParse( &text_p );
+			Q_strncpyz( model->model, token, sizeof( model->model ) );
+			skin->numModels++;
+			continue;
+		}
+		if ( strstr( token, "playerscale" ) ) {
+			token = CommaParse( &text_p );
+			skin->scale[0] = skin->scale[1] = skin->scale[2] = atof( token );
+			continue;
+		}
+
+#endif
 		// parse the shader name
 		token = CommaParse( &text_p );
 
@@ -3286,7 +3391,12 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 	}
 
 	// never let a skin have 0 shaders
+#ifdef WOLF
+	// (the loper's upper body is nothing but tags)
+	if ( skin->numSurfaces == 0 && !( strstr( name, "loper" ) && strstr( name, "upper" ) ) ) {
+#else
 	if ( skin->numSurfaces == 0 ) {
+#endif
 		return 0;		// use default skin
 	}
 

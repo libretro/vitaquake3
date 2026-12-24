@@ -15,6 +15,13 @@ uniform vec4    u_FogDistance;
 uniform vec4    u_FogDepth;
 uniform float   u_FogEyeT;
 
+#ifdef WOLF
+uniform vec4    u_GlFogDistance;
+#if defined(USE_DEFORM_VERTEXES)
+uniform vec4    u_FireRiseDir;
+#endif
+#endif // WOLF
+
 #if defined(USE_DEFORM_VERTEXES)
 uniform int     u_DeformGen;
 uniform float   u_DeformParams[5];
@@ -46,6 +53,21 @@ vec3 DeformPosition(const vec3 pos, const vec3 normal, const vec2 st)
 	float phase =     u_DeformParams[2];
 	float frequency = u_DeformParams[3];
 	float spread =    u_DeformParams[4];
+#ifdef WOLF
+	// a negative frequency: up, as fire goes; or the other way
+	float rise = 0.0;
+
+	if (frequency < 0.0)
+	{
+		frequency = -frequency;
+		rise = 1.0;
+		if (frequency > 999.0)
+		{
+			frequency -= 999.0;
+			rise = -1.0;
+		}
+	}
+#endif // WOLF
 
 	if (u_DeformGen == DGEN_BULGE)
 	{
@@ -83,6 +105,15 @@ vec3 DeformPosition(const vec3 pos, const vec3 normal, const vec2 st)
 	{
 		func = sin(value);
 	}
+
+#ifdef WOLF
+	if (rise != 0.0)
+	{
+		vec3 up = u_FireRiseDir.xyz * u_FireRiseDir.w;
+
+		return pos + up * (max(dot(up, normal) * (base + func * amplitude), 0.0) * rise);
+	}
+#endif // WOLF
 
 	return pos + normal * (base + func * amplitude);
 }
@@ -128,4 +159,7 @@ void main()
 	gl_Position = u_ModelViewProjectionMatrix * vec4(position, 1.0);
 
 	var_Scale = CalcFog(position) * u_Color.a * u_Color.a;
+#ifdef WOLF
+	var_Scale += dot(vec4(position, 1.0), u_GlFogDistance);
+#endif // WOLF
 }

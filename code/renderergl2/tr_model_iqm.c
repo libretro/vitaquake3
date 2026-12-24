@@ -1726,21 +1726,33 @@ void RB_IQMSurfaceAnimVao(srfVaoIQModel_t * surface)
 
 int R_IQMLerpTag( orientation_t *tag, iqmData_t *data,
 		  int startFrame, int endFrame, 
+#ifdef WOLF
+		  float frac, const char *tagName, int startIndex ) {
+#else
 		  float frac, const char *tagName ) {
+#endif
 	float	jointMats[IQM_MAX_JOINTS * 12];
 	int	joint;
 	char	*names = data->jointNames;
 
 	// get joint number by reading the joint names
 	for( joint = 0; joint < data->num_joints; joint++ ) {
+#ifdef WOLF
+		if( joint >= startIndex && !strcmp( tagName, names ) )
+#else
 		if( !strcmp( tagName, names ) )
+#endif
 			break;
 		names += strlen( names ) + 1;
 	}
 	if( joint >= data->num_joints ) {
 		AxisClear( tag->axis );
 		VectorClear( tag->origin );
+#ifdef WOLF
+		return -1;
+#else
 		return qfalse;
+#endif
 	}
 
 	ComputeJointMats( data, startFrame, endFrame, frac, jointMats );
@@ -1758,5 +1770,9 @@ int R_IQMLerpTag( orientation_t *tag, iqmData_t *data,
 	tag->axis[2][2] = jointMats[12 * joint + 10];
 	tag->origin[2] = jointMats[12 * joint + 11];
 
+#ifdef WOLF
+	return joint;
+#else
 	return qtrue;
+#endif
 }

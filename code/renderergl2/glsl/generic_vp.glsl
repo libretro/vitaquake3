@@ -44,6 +44,20 @@ uniform float  u_FogEyeT;
 uniform vec4   u_FogColorMask;
 #endif
 
+#ifdef WOLF
+#if defined(USE_DEFORM_VERTEXES) || defined(USE_RGBAGEN)
+uniform vec4   u_FireRiseDir;
+#endif
+#if defined(USE_RGBAGEN)
+uniform float  u_ZFadeLowest;
+uniform float  u_ZFadeHighest;
+#endif
+#if defined(USE_FOG)
+uniform vec4   u_GlFogDistance;
+uniform int    u_FogMode;
+#endif
+#endif // WOLF
+
 #if defined(USE_DEFORM_VERTEXES)
 uniform int    u_DeformGen;
 uniform float  u_DeformParams[5];
@@ -80,6 +94,21 @@ vec3 DeformPosition(const vec3 pos, const vec3 normal, const vec2 st)
 	float phase =     u_DeformParams[2];
 	float frequency = u_DeformParams[3];
 	float spread =    u_DeformParams[4];
+#ifdef WOLF
+	// a negative frequency: up, as fire goes; or the other way
+	float rise = 0.0;
+
+	if (frequency < 0.0)
+	{
+		frequency = -frequency;
+		rise = 1.0;
+		if (frequency > 999.0)
+		{
+			frequency -= 999.0;
+			rise = -1.0;
+		}
+	}
+#endif // WOLF
 
 	if (u_DeformGen == DGEN_BULGE)
 	{
@@ -118,6 +147,15 @@ vec3 DeformPosition(const vec3 pos, const vec3 normal, const vec2 st)
 		func = sin(value);
 	}
 
+#ifdef WOLF
+	if (rise != 0.0)
+	{
+		vec3 up = u_FireRiseDir.xyz * u_FireRiseDir.w;
+
+		return pos + up * (max(dot(up, normal) * (base + func * amplitude), 0.0) * rise);
+	}
+#endif // WOLF
+
 	return pos + normal * (base + func * amplitude);
 }
 #endif
@@ -142,6 +180,13 @@ vec2 GenTexCoords(int TCGen, vec3 position, vec3 normal, vec3 TCGenVector0, vec3
 	{
 		tex = vec2(dot(position, TCGenVector0), dot(position, TCGenVector1));
 	}
+#ifdef WOLF
+	else if (TCGen == TCGEN_FIRERISEENV_MAPPED)
+	{
+		vec2 ref = -reflect(TCGenVector0, normal).yz;
+		tex = vec2(0.5 + ref.x * 0.5, 0.5 - ref.y * 0.5);
+	}
+#endif // WOLF
 	
 	return tex;
 }
@@ -200,6 +245,24 @@ vec4 CalcColor(vec3 position, vec3 normal)
 	{
 		color.a = clamp(length(viewer) / u_PortalRange, 0.0, 1.0);
 	}
+#ifdef WOLF
+	else if (u_AlphaGen == AGEN_NORMALZFADE)
+	{
+		float up = dot(normal, u_FireRiseDir.xyz);
+
+		if (u_ZFadeLowest == -1000.0)
+		{
+			color.a = clamp(color.a * (1.5 - 0.5 * up), 0.0, 1.0);
+		}
+		else
+		{
+			// all of it in the middle of the range
+			float halfRange = (u_ZFadeHighest - u_ZFadeLowest) * 0.5;
+
+			color.a = clamp(color.a * (1.0 - abs(up - u_ZFadeLowest - halfRange) / halfRange), 0.0, 1.0);
+		}
+	}
+#endif // WOLF
 	
 	return color;
 }
@@ -275,5 +338,14 @@ void main()
 
 #if defined(USE_FOG)
 	var_Color *= vec4(1.0) - u_FogColorMask * sqrt(clamp(CalcFog(position), 0.0, 1.0));
+#ifdef WOLF
+	if (u_FogMode != 0)
+	{
+		float fog = max(dot(vec4(position, 1.0), u_GlFogDistance), 0.0);
+
+		fog = (u_FogMode == 1) ? min(fog, 1.0) : 1.0 - exp(-fog);
+		var_Color *= vec4(1.0) - u_FogColorMask * fog;
+	}
+#endif // WOLF
 #endif
 }

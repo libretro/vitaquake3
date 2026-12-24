@@ -79,17 +79,43 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 	vec3_t		bounds[2];
 	mdvFrame_t	*oldFrame, *newFrame;
 	int			i;
+#ifdef WOLF
+	qboolean cullSphere;    //----(SA)	added
+	float radScale;
+
+	cullSphere = qtrue;
+#endif
 
 	// compute frame pointers
 	newFrame = model->frames + ent->e.frame;
 	oldFrame = model->frames + ent->e.oldframe;
 
 	// cull bounding sphere ONLY if this is not an upscaled entity
+#ifdef WOLF
+	radScale = 1.0f;
+
+	if ( ent->e.nonNormalizedAxes ) {
+		cullSphere = qfalse;    // by defalut, cull bounding sphere ONLY if this is not an upscaled entity
+
+		// but allow the radius to be scaled if specified
+//		if(ent->e.reFlags & REFLAG_SCALEDSPHERECULL) {
+//			cullSphere = qtrue;
+//			radScale = ent->e.radius;
+//		}
+	}
+
+	if ( cullSphere )
+#else
 	if ( !ent->e.nonNormalizedAxes )
+#endif
 	{
 		if ( ent->e.frame == ent->e.oldframe )
 		{
+#ifdef WOLF
+			switch ( R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius * radScale ) )
+#else
 			switch ( R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius ) )
+#endif
 			{
 			case CULL_OUT:
 				tr.pc.c_sphere_cull_md3_out++;
@@ -108,11 +134,19 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 		{
 			int sphereCull, sphereCullB;
 
+#ifdef WOLF
+			sphereCull  = R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius * radScale );
+#else
 			sphereCull  = R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius );
+#endif
 			if ( newFrame == oldFrame ) {
 				sphereCullB = sphereCull;
 			} else {
+#ifdef WOLF
+				sphereCullB = R_CullLocalPointAndRadius( oldFrame->localOrigin, oldFrame->radius * radScale );
+#else
 				sphereCullB = R_CullLocalPointAndRadius( oldFrame->localOrigin, oldFrame->radius );
+#endif
 			}
 
 			if ( sphereCull == sphereCullB )
@@ -139,6 +173,10 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 	for (i = 0 ; i < 3 ; i++) {
 		bounds[0][i] = oldFrame->bounds[0][i] < newFrame->bounds[0][i] ? oldFrame->bounds[0][i] : newFrame->bounds[0][i];
 		bounds[1][i] = oldFrame->bounds[1][i] > newFrame->bounds[1][i] ? oldFrame->bounds[1][i] : newFrame->bounds[1][i];
+#ifdef WOLF
+		bounds[0][i] *= radScale;   //----(SA)	added
+		bounds[1][i] *= radScale;   //----(SA)	added
+#endif
 	}
 
 	switch ( R_CullLocalBox( bounds ) )
@@ -194,12 +232,26 @@ int R_ComputeLOD( trRefEntity_t *ent ) {
 		}
 		else
 		{
+#ifdef WOLF
+			if ( ent->e.reFlags & REFLAG_FORCE_LOD ) {
+				return ( tr.currentModel->numLods - 1 );
+			}
+#else
 			//frame = ( md3Frame_t * ) ( ( ( unsigned char * ) tr.currentModel->md3[0] ) + tr.currentModel->md3[0]->ofsFrames );
+#endif
 			frame = tr.currentModel->mdv[0]->frames;
 
 			frame += ent->e.frame;
 
 			radius = RadiusFromBounds( frame->bounds[0], frame->bounds[1] );
+#ifdef WOLF
+			if ( ent->e.reFlags & REFLAG_ORIENT_LOD ) {
+				// right now this is for trees, and pushes the lod distance way in.
+				// this is not the intended purpose, but is helpful for the new
+				// terrain level that has loads of trees
+//				radius = radius/2.0f;
+			}
+#endif
 		}
 
 		if ( ( projectedRadius = ProjectRadius( radius, ent->e.origin ) ) != 0 )
@@ -243,7 +295,11 @@ R_ComputeFogNum
 
 =================
 */
+#ifdef WOLF
+static int R_ComputeFogNum( mdvModel_t *model, trRefEntity_t *ent ) {
+#else
 int R_ComputeFogNum( mdvModel_t *model, trRefEntity_t *ent ) {
+#endif
 	int				i, j;
 	fog_t			*fog;
 	mdvFrame_t		*mdvFrame;
@@ -281,7 +337,11 @@ R_AddMD3Surfaces
 =================
 */
 void R_AddMD3Surfaces( trRefEntity_t *ent ) {
+#ifdef WOLF
+	int				i, j;
+#else
 	int				i;
+#endif
 	mdvModel_t		*model;
 	mdvSurface_t	*surface;
 	void			*drawSurf;
@@ -357,12 +417,25 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 	//
 	surface = model->surfaces;
 	for ( i = 0 ; i < model->numSurfaces ; i++ ) {
+#ifdef WOLF
+		/* eyelids over the eyes, there while it blinks */
+		if ( !Q_stricmp( surface->name, "h_blink" ) && !( ent->e.renderfx & RF_BLINK ) ) {
+			surface++;
+			continue;
+		}
+		if ( ( ent->e.reFlags & REFLAG_ONLYHAND ) && !strstr( surface->name, "hand" ) ) {
+			surface++;
+			continue;
+		}
+#endif
 
 		if ( ent->e.customShader ) {
 			shader = R_GetShaderByHandle( ent->e.customShader );
 		} else if ( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) {
 			skin_t *skin;
+#ifndef WOLF
 			int		j;
+#endif
 
 			skin = R_GetSkinByHandle( ent->e.customSkin );
 
@@ -387,7 +460,12 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 			shader = tr.shaders[ surface->shaderIndexes[ ent->e.skinNum % surface->numShaderIndexes ] ];
 		}
 
+#ifdef WOLF
+		/* a zombie's vertexes are changed for each frame: tr_zombie.c */
+		if ( model->numVaoSurfaces > 0 && !( ent->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) ) ) {
+#else
 		if ( model->numVaoSurfaces > 0 ) {
+#endif
 			drawSurf = &model->vaoSurfaces[i];
 		} else {
 			drawSurf = surface;
@@ -405,7 +483,11 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 		}
 
 		// projection shadows work fine with personal models
+#ifdef WOLF
+		if ( r_shadows->integer == 3 && tr.projectionShadowShader
+#else
 		if ( r_shadows->integer == 3
+#endif
 			&& fogNum == 0
 			&& (ent->e.renderfx & RF_SHADOW_PLANE )
 			&& shader->sort == SS_OPAQUE ) {

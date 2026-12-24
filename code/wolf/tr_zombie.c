@@ -28,7 +28,23 @@ If you have questions concerning this license or the applicable additional terms
 /* tr_zombie.c -- the flesh that Wolfenstein's zombies lose where they are hit,
  * and how they fade away in the end */
 
+#ifdef RENDERER_GL2
+#include "../renderergl2/tr_local.h"
+#else
 #include "../renderergl1/tr_local.h"
+#endif
+
+#ifdef RENDERER_GL2
+typedef uint16_t	zombieColor_t;
+#define ZOMBIE_COLORS	tess.color
+#define ZOMBIE_ONE		257		/* of 255 */
+#define ZOMBIE_NORMAL( i, out ) R_VaoUnpackNormal( out, tess.normal[i] )
+#else
+typedef byte		zombieColor_t;
+#define ZOMBIE_COLORS	tess.vertexColors
+#define ZOMBIE_ONE		1
+#define ZOMBIE_NORMAL( i, out ) VectorCopy( tess.normal[i], out )
+#endif
 
 #define ZOMBIEFX_MAX_VERTS              2048
 #define ZOMBIEFX_FADEOUT_TIME_SEC       ( 0.001 * ZOMBIEFX_FADEOUT_TIME )
@@ -90,7 +106,8 @@ void RB_ZombieFXAddNewHit( int entityNum, const vec3_t hitPos, const vec3_t hitD
 }
 
 static void RB_ZombieFXProcessNewHits( trZombieFleshHitverts_t *fleshHitVerts, int oldNumVerts, int numSurfVerts ) {
-	float *xyzTrav, *normTrav;
+	float *xyzTrav;
+	vec3_t norm;
 	vec3_t hitPos, hitDir, v, testDir;
 	float bestHitDist, thisDist;
 	qboolean foundHit;
@@ -118,16 +135,17 @@ static void RB_ZombieFXProcessNewHits( trZombieFleshHitverts_t *fleshHitVerts, i
 		foundHit = qfalse;
 
 		// for each vertex
-		for (   j = 0, bestHitDist = -1, xyzTrav = tess.xyz[oldNumVerts], normTrav = tess.normal[oldNumVerts];
+		for (   j = 0, bestHitDist = -1, xyzTrav = tess.xyz[oldNumVerts];
 				j < numSurfVerts;
-				j++, xyzTrav += 4, normTrav += 4 ) {
+				j++, xyzTrav += 4 ) {
 
 			// if this vert has been hit enough times already
 			if ( hitCounts[j] > ZOMBIEFX_MAX_HITS_PER_VERT ) {
 				continue;
 			}
 			// if this normal faces the wrong way, reject it
-			if ( DotProduct( normTrav, hitDir ) > 0 ) {
+			ZOMBIE_NORMAL( oldNumVerts + j, norm );
+			if ( DotProduct( norm, hitDir ) > 0 ) {
 				continue;
 			}
 			// get the diff vector
@@ -190,57 +208,58 @@ hitCheckDone:
 }
 
 static void RB_ZombieFXShowFleshHits( trZombieFleshHitverts_t *fleshHitVerts, int oldNumVerts, int numSurfVerts ) {
-	byte *vertColors;
+	zombieColor_t *vertColors;
 	unsigned short *vertHits;
 	int i;
 
-	vertColors = tess.vertexColors[oldNumVerts];
+	vertColors = ZOMBIE_COLORS[oldNumVerts];
 	vertHits = fleshHitVerts->vertHits;
 
 	// for each hit entry, adjust that verts alpha component
 	for ( i = 0; i < fleshHitVerts->numHits; i++, vertHits++ ) {
-		if ( vertColors[( *vertHits ) * 4 + 3] < ZOMBIEFX_PERHIT_TAKEALPHA ) {
+		if ( vertColors[( *vertHits ) * 4 + 3] < ZOMBIEFX_PERHIT_TAKEALPHA * ZOMBIE_ONE ) {
 			vertColors[( *vertHits ) * 4 + 3] = 0;
 		} else {
-			vertColors[( *vertHits ) * 4 + 3] -= ZOMBIEFX_PERHIT_TAKEALPHA;
+			vertColors[( *vertHits ) * 4 + 3] -= ZOMBIEFX_PERHIT_TAKEALPHA * ZOMBIE_ONE;
 		}
 	}
 }
 
 static void RB_ZombieFXDecompose( int oldNumVerts, int numSurfVerts, float deltaTimeScale ) {
-	byte *vertColors;
-	float   *xyz, *norm;
+	zombieColor_t *vertColors;
+	float   *xyz;
+	vec3_t norm;
 	int i;
 	float alpha;
 
-	vertColors = tess.vertexColors[oldNumVerts];
+	vertColors = ZOMBIE_COLORS[oldNumVerts];
 	xyz = tess.xyz[oldNumVerts];
-	norm = tess.normal[oldNumVerts];
 
-	for ( i = 0; i < numSurfVerts; i++, vertColors += 4, xyz += 4, norm += 4 ) {
+	for ( i = 0; i < numSurfVerts; i++, vertColors += 4, xyz += 4 ) {
 		alpha = 255.0 * ( (float)( 1 + i % 3 ) / 3.0 ) * deltaTimeScale * 2;
 		if ( alpha > 255.0 ) {
 			alpha = 255.0;
 		}
-		if ( (float)vertColors[3] - alpha < 0 ) {
+		if ( (float)vertColors[3] - alpha * ZOMBIE_ONE < 0 ) {
 			vertColors[3] = 0;
 		} else {
-			vertColors[3] -= (byte)alpha;
+			vertColors[3] -= (byte)alpha * ZOMBIE_ONE;
 		}
 
 		// skin shrinks with age
+		ZOMBIE_NORMAL( oldNumVerts + i, norm );
 		VectorMA( xyz, -2.0 * deltaTimeScale, norm, xyz );
 	}
 }
 
 static void RB_ZombieFXFullAlpha( int oldNumVerts, int numSurfVerts ) {
-	byte *vertColors;
+	zombieColor_t *vertColors;
 	int i;
 
-	vertColors = tess.vertexColors[oldNumVerts];
+	vertColors = ZOMBIE_COLORS[oldNumVerts];
 
 	for ( i = 0; i < numSurfVerts; i++, vertColors += 4 ) {
-		vertColors[3] = 255;
+		vertColors[3] = 255 * ZOMBIE_ONE;
 	}
 }
 
@@ -252,11 +271,18 @@ void RB_ZombieFX( int part, drawSurf_t *drawSurf, int oldNumVerts, int oldNumInd
 
 	// Central point for Zombie post-tess processing. Various effects can be added from this point
 
+#ifdef RENDERER_GL2
+	if ( *drawSurf->surface == SF_MDV ) {
+		surfName = ( (mdvSurface_t *)drawSurf->surface )->name;
+	} else
+#else
 	if ( *drawSurf->surface == SF_MD3 ) {
 		surfName = ( (md3Surface_t *)drawSurf->surface )->name;
 	} else if ( *drawSurf->surface == SF_MDC ) {
 		surfName = ( (mdcSurface_t *)drawSurf->surface )->name;
-	} else {
+	} else
+#endif
+	{
 		Com_Printf( "RB_ZombieFX: unknown surface type\n" );
 		return;
 	}

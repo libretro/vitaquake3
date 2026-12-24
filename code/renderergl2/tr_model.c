@@ -26,6 +26,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	LL(x) x=LittleLong(x)
 
 static qboolean R_LoadMD3(model_t *mod, int lod, void *buffer, int bufferSize, const char *modName);
+#ifdef WOLF
+static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *name );
+#endif
 static qboolean R_LoadMDR(model_t *mod, void *buffer, int filesize, const char *name );
 
 /*
@@ -67,11 +70,30 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 		else
 			Com_sprintf(namebuf, sizeof(namebuf), "%s.%s", filename, fext);
 
+#ifdef WOLF
+		/* its own compressed kind goes first */
+		buf.u = NULL;
+		if ( !Q_stricmp( fext, "md3" ) ) {
+			namebuf[strlen( namebuf ) - 1] = 'c';
+			size = ri.FS_ReadFile( namebuf, &buf.v );
+			namebuf[strlen( namebuf ) - 1] = '3';
+		}
+		if ( !buf.u )
+#endif
 		size = ri.FS_ReadFile( namebuf, &buf.v );
 		if(!buf.u)
 			continue;
 		
 		ident = LittleLong(* (unsigned *) buf.u);
+#ifdef WOLF
+		if (ident == MDC_IDENT) {
+			md3Header_t *md3 = R_MDCToMD3( buf.v, name );
+
+			loaded = md3 && R_LoadMD3(mod, lod, md3, md3->ofsEnd, name);
+			R_FreeMDCToMD3( md3 );
+		}
+		else
+#endif
 		if (ident == MD3_IDENT)
 			loaded = R_LoadMD3(mod, lod, buf.u, size, name);
 		else
@@ -109,6 +131,45 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 	return 0;
 }
 
+#ifdef WOLF
+/*
+====================
+R_RegisterMDS
+====================
+*/
+qhandle_t R_RegisterMDS(const char *name, model_t *mod)
+{
+	union {
+		unsigned *u;
+		void *v;
+	} buf;
+	int	ident;
+	qboolean loaded = qfalse;
+
+	ri.FS_ReadFile(name, (void **) &buf.v);
+	if(!buf.u)
+	{
+		mod->type = MOD_BAD;
+		return 0;
+	}
+	
+	ident = LittleLong(*(unsigned *)buf.u);
+	if(ident == MDS_IDENT)
+		loaded = R_LoadMDS(mod, buf.u, name);
+
+	ri.FS_FreeFile (buf.v);
+	
+	if(!loaded)
+	{
+		ri.Printf(PRINT_WARNING,"R_RegisterMDS: couldn't load mds file %s\n", name);
+		mod->type = MOD_BAD;
+		return 0;
+	}
+	
+	return mod->index;
+}
+
+#endif
 /*
 ====================
 R_RegisterMDR
@@ -195,7 +256,13 @@ static modelExtToLoaderMap_t modelLoaders[ ] =
 {
 	{ "iqm", R_RegisterIQM },
 	{ "mdr", R_RegisterMDR },
+#ifdef WOLF
+	{ "mds", R_RegisterMDS },
+	{ "md3", R_RegisterMD3 },
+	{ "mdc", R_RegisterMD3 }
+#else
 	{ "md3", R_RegisterMD3 }
+#endif
 };
 
 static int numModelLoaders = ARRAY_LEN(modelLoaders);
@@ -261,7 +328,9 @@ qhandle_t RE_RegisterModel( const char *name ) {
 	char		altName[ MAX_QPATH ];
 
 	if ( !name || !name[0] ) {
+#ifndef WOLF
 		ri.Printf( PRINT_ALL, "RE_RegisterModel: NULL name\n" );
+#endif
 		return 0;
 	}
 
@@ -436,6 +505,20 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 	for(i = 0; i < md3Model->numFrames; i++, frame++, md3Frame++)
 	{
 		frame->radius = LittleFloat(md3Frame->radius);
+#ifdef WOLF
+		/* some have wrong ones */
+		if ( strstr( mod->name, "sherman" ) || strstr( mod->name, "mg42" ) || ( frame->radius == 1 && !r_mdcVertexes ) )
+		{
+			frame->radius = 256;
+			for(j = 0; j < 3; j++)
+			{
+				frame->bounds[0][j] = 128;
+				frame->bounds[1][j] = -128;
+				frame->localOrigin[j] = LittleFloat(md3Frame->localOrigin[j]);
+			}
+			continue;
+		}
+#endif
 		for(j = 0; j < 3; j++)
 		{
 			frame->bounds[0][j] = LittleFloat(md3Frame->bounds[0][j]);
@@ -586,6 +669,11 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 			fNormal[2] = tr.sinTable[(lng+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK];
 
 			R_VaoPackNormal(v->normal, fNormal);
+#ifdef WOLF
+			if ( r_mdcVertexes ) {
+				*v = *r_mdcVertexes++;
+			}
+#endif
 		}
 
 		// swap all the ST
@@ -1164,6 +1252,197 @@ static qboolean R_LoadMDR( model_t *mod, void *buffer, int filesize, const char 
 
 
 
+#ifdef WOLF
+/*
+=================
+R_LoadMDS
+=================
+*/
+static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *mod_name ) {
+	int i, j, k;
+	mdsHeader_t         *pinmodel, *mds;
+	mdsFrame_t          *frame;
+	mdsSurface_t        *surf;
+	mdsTriangle_t       *tri;
+	mdsVertex_t         *v;
+	mdsBoneInfo_t       *bi;
+	mdsTag_t            *tag;
+	int version;
+	int size;
+	shader_t            *sh;
+	int frameSize;
+	int                 *collapseMap, *boneref;
+
+	pinmodel = (mdsHeader_t *)buffer;
+
+	version = LittleLong( pinmodel->version );
+	if ( version != MDS_VERSION ) {
+		ri.Printf( PRINT_WARNING, "R_LoadMDS: %s has wrong version (%i should be %i)\n",
+				   mod_name, version, MDS_VERSION );
+		return qfalse;
+	}
+
+	mod->type = MOD_MDS;
+	size = LittleLong( pinmodel->ofsEnd );
+	mod->dataSize += size;
+	mds = mod->mds = ri.Hunk_Alloc( size, h_low );
+
+	Com_Memcpy( mds, buffer, LittleLong( pinmodel->ofsEnd ) );
+
+	LL( mds->ident );
+	LL( mds->version );
+	LL( mds->numFrames );
+	LL( mds->numBones );
+	LL( mds->numTags );
+	LL( mds->numSurfaces );
+	LL( mds->ofsFrames );
+	LL( mds->ofsBones );
+	LL( mds->ofsTags );
+	LL( mds->ofsEnd );
+	LL( mds->ofsSurfaces );
+	mds->lodBias = LittleFloat( mds->lodBias );
+	mds->lodScale = LittleFloat( mds->lodScale );
+	LL( mds->torsoParent );
+
+	if ( mds->numFrames < 1 ) {
+		ri.Printf( PRINT_WARNING, "R_LoadMDS: %s has no frames\n", mod_name );
+		return qfalse;
+	}
+
+	if ( LittleLong( 1 ) != 1 ) {
+		// swap all the frames
+		//frameSize = (int)( &((mdsFrame_t *)0)->bones[ mds->numBones ] );
+		frameSize = (int) ( sizeof( mdsFrame_t ) - sizeof( mdsBoneFrameCompressed_t ) + mds->numBones * sizeof( mdsBoneFrameCompressed_t ) );
+		for ( i = 0 ; i < mds->numFrames ; i++, frame++ ) {
+			frame = ( mdsFrame_t * )( (byte *)mds + mds->ofsFrames + i * frameSize );
+			frame->radius = LittleFloat( frame->radius );
+			for ( j = 0 ; j < 3 ; j++ ) {
+				frame->bounds[0][j] = LittleFloat( frame->bounds[0][j] );
+				frame->bounds[1][j] = LittleFloat( frame->bounds[1][j] );
+				frame->localOrigin[j] = LittleFloat( frame->localOrigin[j] );
+				frame->parentOffset[j] = LittleFloat( frame->parentOffset[j] );
+			}
+			for ( j = 0 ; j < mds->numBones * sizeof( mdsBoneFrameCompressed_t ) / sizeof( short ) ; j++ ) {
+				( (short *)frame->bones )[j] = LittleShort( ( (short *)frame->bones )[j] );
+			}
+		}
+
+		// swap all the tags
+		tag = ( mdsTag_t * )( (byte *)mds + mds->ofsTags );
+		for ( i = 0 ; i < mds->numTags ; i++, tag++ ) {
+			LL( tag->boneIndex );
+			tag->torsoWeight = LittleFloat( tag->torsoWeight );
+		}
+
+		// swap all the bones
+		for ( i = 0 ; i < mds->numBones ; i++, bi++ ) {
+			bi = ( mdsBoneInfo_t * )( (byte *)mds + mds->ofsBones + i * sizeof( mdsBoneInfo_t ) );
+			LL( bi->parent );
+			bi->torsoWeight = LittleFloat( bi->torsoWeight );
+			bi->parentDist = LittleFloat( bi->parentDist );
+			LL( bi->flags );
+		}
+	}
+
+	// swap all the surfaces
+	surf = ( mdsSurface_t * )( (byte *)mds + mds->ofsSurfaces );
+	for ( i = 0 ; i < mds->numSurfaces ; i++ ) {
+		if ( LittleLong( 1 ) != 1 ) {
+			LL( surf->ident );
+			LL( surf->shaderIndex );
+			LL( surf->minLod );
+			LL( surf->ofsHeader );
+			LL( surf->ofsCollapseMap );
+			LL( surf->numTriangles );
+			LL( surf->ofsTriangles );
+			LL( surf->numVerts );
+			LL( surf->ofsVerts );
+			LL( surf->numBoneReferences );
+			LL( surf->ofsBoneReferences );
+			LL( surf->ofsEnd );
+		}
+
+		if ( surf->numVerts >= SHADER_MAX_VERTEXES ) {
+			ri.Printf(PRINT_WARNING, "R_LoadMDS: %s has more than %i verts on %s (%i).\n",
+				mod_name, SHADER_MAX_VERTEXES - 1, surf->name[0] ? surf->name : "a surface",
+				surf->numVerts );
+			return qfalse;
+		}
+		if ( surf->numTriangles*3 > SHADER_MAX_INDEXES ) {
+			ri.Printf(PRINT_WARNING, "R_LoadMDS: %s has more than %i triangles on %s (%i).\n",
+				mod_name, ( SHADER_MAX_INDEXES / 3 ) - 1, surf->name[0] ? surf->name : "a surface",
+				surf->numTriangles );
+			return qfalse;
+		}
+
+		surf->ident = SF_MDS;
+
+		// register the shaders
+		if ( surf->shader[0] ) {
+			sh = R_FindShader( surf->shader, LIGHTMAP_NONE, qtrue );
+			if ( sh->defaultShader ) {
+				surf->shaderIndex = 0;
+			} else {
+				surf->shaderIndex = sh->index;
+			}
+		} else {
+			surf->shaderIndex = 0;
+		}
+
+		if ( LittleLong( 1 ) != 1 ) {
+			// swap all the triangles
+			tri = ( mdsTriangle_t * )( (byte *)surf + surf->ofsTriangles );
+			for ( j = 0 ; j < surf->numTriangles ; j++, tri++ ) {
+				LL( tri->indexes[0] );
+				LL( tri->indexes[1] );
+				LL( tri->indexes[2] );
+			}
+
+			// swap all the vertexes
+			v = ( mdsVertex_t * )( (byte *)surf + surf->ofsVerts );
+			for ( j = 0 ; j < surf->numVerts ; j++ ) {
+				v->normal[0] = LittleFloat( v->normal[0] );
+				v->normal[1] = LittleFloat( v->normal[1] );
+				v->normal[2] = LittleFloat( v->normal[2] );
+
+				v->texCoords[0] = LittleFloat( v->texCoords[0] );
+				v->texCoords[1] = LittleFloat( v->texCoords[1] );
+
+				v->numWeights = LittleLong( v->numWeights );
+
+				for ( k = 0 ; k < v->numWeights ; k++ ) {
+					v->weights[k].boneIndex = LittleLong( v->weights[k].boneIndex );
+					v->weights[k].boneWeight = LittleFloat( v->weights[k].boneWeight );
+					v->weights[k].offset[0] = LittleFloat( v->weights[k].offset[0] );
+					v->weights[k].offset[1] = LittleFloat( v->weights[k].offset[1] );
+					v->weights[k].offset[2] = LittleFloat( v->weights[k].offset[2] );
+				}
+
+				v = (mdsVertex_t *)&v->weights[v->numWeights];
+			}
+
+			// swap the collapse map
+			collapseMap = ( int * )( (byte *)surf + surf->ofsCollapseMap );
+			for ( j = 0; j < surf->numVerts; j++, collapseMap++ ) {
+				*collapseMap = LittleLong( *collapseMap );
+			}
+
+			// swap the bone references
+			boneref = ( int * )( ( byte *)surf + surf->ofsBoneReferences );
+			for ( j = 0; j < surf->numBoneReferences; j++, boneref++ ) {
+				*boneref = LittleLong( *boneref );
+			}
+		}
+
+		// find the next surface
+		surf = ( mdsSurface_t * )( (byte *)surf + surf->ofsEnd );
+	}
+
+	return qtrue;
+}
+
+
+#endif
 //=============================================================================
 
 /*
@@ -1249,11 +1528,37 @@ void R_Modellist_f( void ) {
 R_GetTag
 ================
 */
+#ifdef WOLF
+static int R_GetTag(mdvModel_t * model, int frame, const char *_tagName, int startTagIndex, mdvTag_t ** outTag)
+{
+#else
 static mdvTag_t *R_GetTag( mdvModel_t *mod, int frame, const char *_tagName ) {
+#endif
 	int             i;
 	mdvTag_t       *tag;
 	mdvTagName_t   *tagName;
 
+#ifdef WOLF
+	if ( frame >= model->numFrames ) {
+		// it is possible to have a bad frame while changing models, so don't error
+		frame = model->numFrames - 1;
+	}
+
+	if(startTagIndex > model->numTags)
+	{
+		*outTag = NULL;
+		return -1;
+	}
+
+	tag = model->tags + frame * model->numTags;
+	tagName = model->tagNames;
+	for(i = 0; i < model->numTags; i++, tag++, tagName++)
+		{
+		if((i >= startTagIndex) && !strcmp(tagName->name, _tagName))
+		{
+			*outTag = tag;
+			return i;
+#else
 	if ( frame >= mod->numFrames ) {
 		// it is possible to have a bad frame while changing models, so don't error
 		frame = mod->numFrames - 1;
@@ -1266,18 +1571,30 @@ static mdvTag_t *R_GetTag( mdvModel_t *mod, int frame, const char *_tagName ) {
 		if(!strcmp(tagName->name, _tagName))
 		{
 			return tag;
+#endif
 		}
 	}
 
+#ifdef WOLF
+	*outTag = NULL;
+	return -1;
+}
+
+static int R_GetAnimTag( mdrHeader_t *mod, int framenum, const char *tagName, int startTagIndex, mdvTag_t **outTag)
+#else
 	return NULL;
 }
 
 mdvTag_t *R_GetAnimTag( mdrHeader_t *mod, int framenum, const char *tagName, mdvTag_t * dest)
+#endif
 {
 	int				i, j, k;
 	int				frameSize;
 	mdrFrame_t		*frame;
 	mdrTag_t		*tag;
+#ifdef WOLF
+	mdvTag_t		*dest = *outTag;
+#endif
 
 	if ( framenum >= mod->numFrames ) 
 	{
@@ -1285,10 +1602,22 @@ mdvTag_t *R_GetAnimTag( mdrHeader_t *mod, int framenum, const char *tagName, mdv
 		framenum = mod->numFrames - 1;
 	}
 
+#ifdef WOLF
+	if ( startTagIndex > mod->numTags ) 
+	{
+		*outTag = NULL;
+		return -1;
+	}
+
+#endif
 	tag = (mdrTag_t *)((byte *)mod + mod->ofsTags);
 	for ( i = 0 ; i < mod->numTags ; i++, tag++ )
 	{
+#ifdef WOLF
+		if ( ( i >= startTagIndex ) && !strcmp( tag->name, tagName ) )
+#else
 		if ( !strcmp( tag->name, tagName ) )
+#endif
 		{
 			// uncompressed model...
 			//
@@ -1305,13 +1634,32 @@ mdvTag_t *R_GetAnimTag( mdrHeader_t *mod, int framenum, const char *tagName, mdv
 			dest->origin[1]=frame->bones[tag->boneIndex].matrix[1][3];
 			dest->origin[2]=frame->bones[tag->boneIndex].matrix[2][3];				
 
+#ifdef WOLF
+			return i;
+#else
 			return dest;
+#endif
 		}
 	}
 
+#ifdef WOLF
+	*outTag = NULL;
+	return -1;
+#else
 	return NULL;
+#endif
 }
 
+#ifdef WOLF
+/*
+================
+R_LerpTag
+
+  returns the index of the tag it found, for cycling through tags with the same name
+================
+*/
+int R_LerpTag( orientation_t *tag, const refEntity_t *refent, const char *tagNameIn, int startIndex ) {
+#else
 /*
 ================
 R_LerpTag
@@ -1319,11 +1667,35 @@ R_LerpTag
 */
 int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame, 
 					 float frac, const char *tagName ) {
+#endif
 	mdvTag_t	*start, *end;
 	mdvTag_t	start_space, end_space;
 	int		i;
 	float		frontLerp, backLerp;
 	model_t		*model;
+#ifdef WOLF
+	char tagName[MAX_QPATH];
+	int retval = 0;
+	qhandle_t handle;
+	int startFrame, endFrame;
+	float frac;
+
+	handle = refent->hModel;
+	startFrame = refent->oldframe;
+	endFrame = refent->frame;
+	frac = 1.0 - refent->backlerp;
+
+	Q_strncpyz( tagName, tagNameIn, MAX_QPATH );
+
+	model = R_GetModelByHandle( handle );
+	if ( !model->mdv[0] && !model->mds ) {
+		if(model->type == MOD_MDR)
+		{
+			start = &start_space;
+			end = &end_space;
+			retval = R_GetAnimTag((mdrHeader_t *) model->modelData, startFrame, tagName, startIndex, &start);
+			R_GetAnimTag((mdrHeader_t *) model->modelData, endFrame, tagName, startIndex, &end);
+#else
 
 	model = R_GetModelByHandle( handle );
 	if ( !model->mdv[0] )
@@ -1332,25 +1704,54 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 		{
 			start = R_GetAnimTag((mdrHeader_t *) model->modelData, startFrame, tagName, &start_space);
 			end = R_GetAnimTag((mdrHeader_t *) model->modelData, endFrame, tagName, &end_space);
+#endif
 		}
 		else if( model->type == MOD_IQM ) {
 			return R_IQMLerpTag( tag, model->modelData,
 					startFrame, endFrame,
+#ifdef WOLF
+					frac, tagName, startIndex );
+#else
 					frac, tagName );
+#endif
 		} else {
 			start = end = NULL;
 		}
+#ifdef WOLF
+	} else if ( model->type == MOD_MESH ) {
+		// old MD3 style
+		retval = R_GetTag(model->mdv[0], startFrame, tagName, startIndex, &start);
+		R_GetTag(model->mdv[0], endFrame, tagName, startIndex, &end);
+	} else if ( model->type == MOD_MDS ) {    // use bone lerping
+
+		retval = R_GetBoneTag( tag, model->mds, startIndex, refent, tagNameIn );
+
+		if ( retval >= 0 ) {
+			return retval;
+	}
+
+		// failed
+		return -1;
+	} else {
+		// failed
+		return -1;
+#else
 	}
 	else
 	{
 		start = R_GetTag( model->mdv[0], startFrame, tagName );
 		end = R_GetTag( model->mdv[0], endFrame, tagName );
+#endif
 	}
 
 	if ( !start || !end ) {
 		AxisClear( tag->axis );
 		VectorClear( tag->origin );
+#ifdef WOLF
+		return -1;
+#else
 		return qfalse;
+#endif
 	}
 
 	frontLerp = frac;
@@ -1365,7 +1766,12 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 	VectorNormalize( tag->axis[0] );
 	VectorNormalize( tag->axis[1] );
 	VectorNormalize( tag->axis[2] );
+#ifdef WOLF
+
+	return retval;
+#else
 	return qtrue;
+#endif
 }
 
 
@@ -1433,6 +1839,10 @@ void R_StaticRegions( ssVisit_t visit, void *ctx ) {
 
 		if ( mod->type == MOD_MDR ) {
 			visit( ctx, mod->modelData, ( (mdrHeader_t *)mod->modelData )->ofsEnd, 0 );
+#ifdef WOLF
+		} else if ( mod->type == MOD_MDS ) {
+			visit( ctx, mod->mds, LittleLong( mod->mds->ofsEnd ), 0 );
+#endif
 		}
 	}
 }

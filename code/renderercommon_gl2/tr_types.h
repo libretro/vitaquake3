@@ -22,6 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 #ifndef __TR_TYPES_H
 #define __TR_TYPES_H
+#ifdef WOLF
+#define MAX_CORONAS     32          //----(SA)	not really a reason to limit this other than trying to keep a reasonable count
+#endif
 
 
 #define	MAX_DLIGHTS		32		// can't be increased, because bit flags are used on surfaces
@@ -53,11 +56,25 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define	RF_SHADOW_PLANE		0x0100		// use refEntity->shadowPlane
 #define	RF_WRAP_FRAMES		0x0200		// mod the model frames by the maxframes to allow continuous
+#ifdef WOLF
+#define RF_HILIGHT          ( 1 << 8 )  // more than RF_MINLIGHT.  For when an object is "Highlighted" (looked at/training identification/etc)
+#define RF_BLINK            ( 1 << 9 )  // eyes in 'blink' state
+#endif
 										// animation without needing to know the frame count
 
 // refdef flags
 #define RDF_NOWORLDMODEL	0x0001		// used for player configuration screen
 #define RDF_HYPERSPACE		0x0004		// teleportation effect
+#ifdef WOLF
+#define RDF_SKYBOXPORTAL    0x0008
+
+#define RDF_DRAWSKYBOX      0x0010      // the above marks a scene as being a 'portal sky'.  this flag says to draw it or not
+
+//----(SA)
+#define RDF_UNDERWATER      ( 1 << 4 )  // so the renderer knows to use underwater fog when the player is underwater
+#define RDF_DRAWINGSKY      ( 1 << 5 )
+#define RDF_SNOOPERVIEW     ( 1 << 6 )  //----(SA)	added
+#endif
 
 typedef struct {
 	vec3_t		xyz;
@@ -75,8 +92,15 @@ typedef enum {
 	RT_MODEL,
 	RT_POLY,
 	RT_SPRITE,
+#ifdef WOLF
+	RT_SPLASH,  // ripple effect
 	RT_BEAM,
 	RT_RAIL_CORE,
+	RT_RAIL_CORE_TAPER, // a modified core that creates a properly texture mapped core that's wider at one end
+#else
+	RT_BEAM,
+	RT_RAIL_CORE,
+#endif
 	RT_RAIL_RINGS,
 	RT_LIGHTNING,
 	RT_PORTALSURFACE,		// doesn't draw anything, just info for portals
@@ -94,6 +118,18 @@ typedef enum {
 	RT_STEF_CYLINDER,
 	RT_STEF_ELECTRICITY
 } refEntityType_t;
+#ifdef WOLF
+#define ZOMBIEFX_FADEOUT_TIME   10000
+
+#define REFLAG_ONLYHAND     1   // only draw hand surfaces
+#define REFLAG_ZOMBIEFX     2   // special post-tesselation processing for zombie skin
+#define REFLAG_ZOMBIEFX2    4   // special post-tesselation processing for zombie skin
+#define REFLAG_FORCE_LOD    8   // force a low lod
+#define REFLAG_ORIENT_LOD   16  // on LOD switch, align the model to the player's camera
+#define REFLAG_DEAD_LOD     32  // allow the LOD to go lower than recommended
+#define REFLAG_SCALEDSPHERECULL 64  // on LOD switch, align the model to the player's camera
+#define REFLAG_FULL_LOD     8   // force a FULL lod
+#endif
 
 typedef struct {
 	refEntityType_t	reType;
@@ -106,14 +142,28 @@ typedef struct {
 	float		shadowPlane;		// projection shadows go here, stencils go slightly lower
 
 	vec3_t		axis[3];			// rotation vectors
+#ifdef WOLF
+	vec3_t torsoAxis[3];            // rotation vectors for torso section of skeletal animation
+#endif
 	qboolean	nonNormalizedAxes;	// axis are not normalized, i.e. they have scale
 	float		origin[3];			// also used as MODEL_BEAM's "from"
 	int			frame;				// also used as MODEL_BEAM's diameter
+#ifdef WOLF
+	int torsoFrame;                 // skeletal torso can have frame independant of legs frame
+
+	vec3_t scale;       //----(SA)	added
+#endif
 
 	// previous data for frame interpolation
 	float		oldorigin[3];		// also used as MODEL_BEAM's "to"
 	int			oldframe;
+#ifdef WOLF
+	int oldTorsoFrame;
 	float		backlerp;			// 0.0 = current, 1.0 = old
+	float torsoBacklerp;
+#else
+	float		backlerp;			// 0.0 = current, 1.0 = old
+#endif
 
 	// texturing
 	int			skinNum;			// inline skin index
@@ -128,6 +178,18 @@ typedef struct {
 	// extra sprite information
 	float		radius;
 	float		rotation;
+#ifdef WOLF
+	vec3_t fireRiseDir;
+
+	// Ridah, entity fading (gibs, debris, etc)
+	int fadeStartTime, fadeEndTime;
+
+	float hilightIntensity;         //----(SA)	added
+
+	int reFlags;
+
+	int entityNum;                  // currentState.number, so we can attach rendering effects to specific entities (Zombie)
+#endif
 } refEntity_t;
 
 
@@ -170,6 +232,48 @@ typedef union {
 #define STEF_RF_CROSSHAIR		0x0020		// RF_CROSSHAIR
 #define STEF_RF_CAP_FRAMES		0x0400		// frames past the last are the last
 #define STEF_RF_FORCE_ENT_ALPHA	0x0800		// the entity's alpha, whatever the shader says
+#ifdef WOLF
+typedef enum {
+	FOG_NONE,       //	0
+
+	FOG_SKY,        //	1	fog values to apply to the sky when using density fog for the world (non-distance clipping fog) (only used if(glfogsettings[FOG_MAP].registered) or if(glfogsettings[FOG_MAP].registered))
+	FOG_PORTALVIEW, //	2	used by the portal sky scene
+	FOG_HUD,        //	3	used by the 3D hud scene
+
+	//		The result of these for a given frame is copied to the scene.glFog when the scene is rendered
+
+	// the following are fogs applied to the main world scene
+	FOG_MAP,        //	4	use fog parameter specified using the "fogvars" in the sky shader
+	FOG_WATER,      //	5	used when underwater
+	FOG_SERVER,     //	6	the server has set my fog (probably a target_fog) (keep synch in sv_ccmds.c !!!)
+	FOG_CURRENT,    //	7	stores the current values when a transition starts
+	FOG_LAST,       //	8	stores the current values when a transition starts
+	FOG_TARGET,     //	9	the values it's transitioning to.
+
+	FOG_CMD_SWITCHFOG,  // 10	transition to the fog specified in the second parameter of R_SetFog(...) (keep synch in sv_ccmds.c !!!)
+
+	NUM_FOGS
+} glfogType_t;
+
+
+typedef struct {
+	int mode;                   // GL_LINEAR, GL_EXP
+	int hint;                   // GL_DONT_CARE
+	int startTime;              // in ms
+	int finishTime;             // in ms
+	float color[4];
+	float start;                // near
+	float end;                  // far
+	qboolean useEndForClip;     // use the 'far' value for the far clipping plane
+	float density;              // 0.0-1.0
+	qboolean registered;        // has this fog been set up?
+	qboolean drawsky;           // draw skybox
+	qboolean clearscreen;       // clear the GL color buffer
+
+	int dirty;
+} glfog_t;
+
+#endif
 
 #define	MAX_RENDER_STRINGS			8
 #define	MAX_RENDER_STRING_LENGTH	32
@@ -190,6 +294,9 @@ typedef struct {
 
 	// text messages for deform text shaders
 	char		text[MAX_RENDER_STRINGS][MAX_RENDER_STRING_LENGTH];
+#ifdef WOLF
+	glfog_t glfog;
+#endif
 } refdef_t;
 
 
@@ -210,7 +317,12 @@ typedef enum {
 typedef enum {
 	TC_NONE,
 	TC_S3TC,  // this is for the GL_S3_s3tc extension.
+#ifdef WOLF
+	TC_S3TC_ARB,	// this is for the GL_EXT_texture_compression_s3tc extension.
+	TC_EXT_COMP_S3TC
+#else
 	TC_S3TC_ARB  // this is for the GL_EXT_texture_compression_s3tc extension.
+#endif
 } textureCompression_t;
 
 typedef enum {
@@ -237,7 +349,11 @@ typedef struct {
 	char					renderer_string[MAX_STRING_CHARS];
 	char					vendor_string[MAX_STRING_CHARS];
 	char					version_string[MAX_STRING_CHARS];
+#ifdef WOLF
+	char extensions_string[4 * MAX_STRING_CHARS];                       // this is actually too short for many current cards/drivers  // (SA) doubled from 2x to 4x MAX_STRING_CHARS
+#else
 	char					extensions_string[BIG_INFO_STRING];
+#endif
 
 	int						maxTextureSize;			// queried from GL
 	int						numTextureUnits;		// multitexture ability
@@ -250,6 +366,19 @@ typedef struct {
 	qboolean				deviceSupportsGamma;
 	textureCompression_t	textureCompression;
 	qboolean				textureEnvAddAvailable;
+#ifdef WOLF
+	qboolean anisotropicAvailable;                  //----(SA)	added
+	float maxAnisotropy;                            //----(SA)	added
+
+	// vendor-specific support
+	// NVidia
+	qboolean NVFogAvailable;                    //----(SA)	added
+	int NVFogMode;                                  //----(SA)	added
+	// ATI
+	int ATIMaxTruformTess;                          // for truform support
+	int ATINormalMode;                          // for truform support
+	int ATIPointMode;                           // for truform support
+#endif
 
 	int						vidWidth, vidHeight;
 	// aspect is the screen's physical width / height, which may be different
@@ -265,6 +394,9 @@ typedef struct {
 	qboolean				isFullscreen;
 	qboolean				stereoEnabled;
 	qboolean				smpActive;		// UNUSED, present for compatibility
+#ifdef WOLF
+	qboolean textureFilterAnisotropicAvailable;                 //DAJ
+#endif
 } glconfig_t;
 
 #endif	// __TR_TYPES_H

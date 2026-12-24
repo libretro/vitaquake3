@@ -247,7 +247,11 @@ void main()
 	float NL = clamp(dot(normalize(normal), L) / sqrt(sqrLightDist), 0.0, 1.0);
 	float attenuation = CalcLightAttenuation(u_LightOrigin.w, u_LightRadius * u_LightRadius / sqrLightDist);
 
+#ifdef WOLF
+	var_Color.rgb *= min(u_DirectedLight * (attenuation * NL) + u_AmbientLight, vec3(1.0));
+#else // WOLF
 	var_Color.rgb *= u_DirectedLight * (attenuation * NL) + u_AmbientLight;
+#endif // WOLF
   #else
 	var_ColorAmbient.rgb = u_AmbientLight * var_Color.rgb;
 	var_Color.rgb *= u_DirectedLight;

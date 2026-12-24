@@ -86,7 +86,12 @@ const char *fallbackShader_dlight_vp =
 "	vec3 dist = u_DlightInfo.xyz - position;\n"
 "\n"
 "	var_Tex1 = dist.xy * u_DlightInfo.a + vec2(0.5);\n"
+#ifdef WOLF
+"	// one in a niche of a wall is on that wall as well\n"
+"	float dlightmod = 1.0;\n"
+#else /* WOLF */
 "	float dlightmod = step(0.0, dot(dist, normal));\n"
+#endif /* WOLF */
 "	dlightmod *= clamp(2.0 * (1.0 - abs(dist.z) * u_DlightInfo.a), 0.0, 1.0);\n"
 "	\n"
 "	var_Color = u_Color * dlightmod;\n"

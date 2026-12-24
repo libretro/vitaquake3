@@ -2641,6 +2641,10 @@ void R_RenderMissingCubemaps(void)
 	int i, j;
 	imgFlags_t flags = IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE | IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_CUBEMAP;
 
+#ifdef WOLF
+	ri.Printf(PRINT_ALL, "Total cubemaps: %d\n", tr.numCubemaps );
+
+#endif
 	for (i = 0; i < tr.numCubemaps; i++)
 	{
 		if (!tr.cubemaps[i].image)
@@ -2708,6 +2712,10 @@ void RE_LoadWorldMap( const char *name ) {
 	} buffer;
 	byte		*startMarker;
 
+#ifdef WOLF
+	skyboxportal = 0;
+
+#endif
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
 	}
@@ -2721,6 +2729,23 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.sunDirection[1] = 0.3f;
 	tr.sunDirection[2] = 0.9f;
 
+#ifdef WOLF
+	tr.sunShader = 0;   // clear sunshader so it's not there if the level doesn't specify it
+
+	// invalidate fogs (likely to be re-initialized to new values by the current map)
+	// TODO:(SA)this is sort of silly.  I'm going to do a general cleanup on fog stuff
+	//			now that I can see how it's been used.  (functionality can narrow since
+	//			it's not used as much as it's designed for.)
+	R_SetFog( FOG_SKY,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_PORTALVIEW,0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_HUD,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_MAP,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_CURRENT,   0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_TARGET,    0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_WATER,     0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_SERVER,    0, 0, 0, 0, 0, 0 );
+
+#endif
 	VectorNormalize( tr.sunDirection );
 
 	// set default autoexposure settings
@@ -2760,10 +2785,19 @@ void RE_LoadWorldMap( const char *name ) {
 	fileBase = (byte *)header;
 
 	i = LittleLong (header->version);
+#ifdef WOLF
+#ifndef _SKIP_BSP_CHECK
 	if ( i != BSP_VERSION ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i)", 
 			name, i, BSP_VERSION);
 	}
+#endif
+#else
+	if ( i != BSP_VERSION ) {
+		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i)", 
+			name, i, BSP_VERSION);
+	}
+#endif
 
 	// swap all the lumps
 	for (i=0 ; i<sizeof(dheader_t)/4 ; i++) {
@@ -2771,6 +2805,31 @@ void RE_LoadWorldMap( const char *name ) {
 	}
 
 	// load into heap
+#ifdef WOLF
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadShaders( &header->lumps[LUMP_SHADERS] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS], &header->lumps[LUMP_SURFACES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadPlanes (&header->lumps[LUMP_PLANES]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadMarksurfaces (&header->lumps[LUMP_LEAFSURFACES]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadNodesAndLeafs (&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadSubmodels (&header->lumps[LUMP_MODELS]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+#else
 	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
 	R_LoadShaders( &header->lumps[LUMP_SHADERS] );
 	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS], &header->lumps[LUMP_SURFACES] );
@@ -2782,6 +2841,7 @@ void RE_LoadWorldMap( const char *name ) {
 	R_LoadSubmodels (&header->lumps[LUMP_MODELS]);
 	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
 	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
+#endif
 
 	// determine vertex light directions
 	R_CalcVertexLightDirs();
@@ -2986,8 +3046,13 @@ void RE_LoadWorldMap( const char *name ) {
 
 		if (!tr.numCubemaps)
 		{
+#ifdef WOLF
+			// use ai markers as cubemaps
+			R_LoadCubemapEntities("ai_marker");
+#else
 			// use deathmatch spawn points as cubemaps
 			R_LoadCubemapEntities("info_player_deathmatch");
+#endif
 		}
 
 		if (tr.numCubemaps)
@@ -3001,6 +3066,18 @@ void RE_LoadWorldMap( const char *name ) {
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
 
+#ifdef WOLF
+	// reset fog to world fog (if present)
+//	R_SetFog(FOG_CMD_SWITCHFOG, FOG_MAP,20,0,0,0,0);
+
+//----(SA)	set the sun shader if there is one
+	if ( tr.sunShaderName ) {
+		tr.sunShader = R_FindShader( tr.sunShaderName, LIGHTMAP_NONE, qtrue );
+	}
+
+//----(SA)	end
+
+#endif
 	// make sure the VAO glState entry is safe
 	R_BindNullVao();
 

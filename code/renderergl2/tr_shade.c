@@ -78,6 +78,14 @@ static void R_BindAnimatedImageToTMU( textureBundle_t *bundle, int tmu ) {
 		return;
 	}
 
+#ifdef WOLF
+	/* the snooper scope sees without any light */
+	if ( bundle->isLightmap && ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
+		GL_BindToTMU( tr.whiteImage, tmu );
+		return;
+	}
+
+#endif
 	if ( bundle->numImageAnimations <= 1 ) {
 		GL_BindToTMU( bundle->image[0], tmu);
 		return;
@@ -303,6 +311,10 @@ void RB_BeginSurface( shader_t *shader, int fogNum, int cubemapIndex ) {
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 	tess.useInternalVao = qtrue;
 	tess.useCacheVao = qfalse;
+#ifdef WOLF
+	RB_GlFogBegin();
+	tess.glFogged = RB_GlFogOnShader( state );
+#endif
 
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
@@ -376,6 +388,14 @@ static void ComputeTexMods( shaderStage_t *pStage, int bundleNum, vec4_t outMatr
 									matrix );
 			break;
 
+#ifdef WOLF
+		case TMOD_SWAP:
+			// s = t, t = 1 - s
+			matrix[0] = 0.0f; matrix[2] = 1.0f; matrix[4] = 0.0f;
+			matrix[1] = -1.0f; matrix[3] = 0.0f; matrix[5] = 1.0f;
+			break;
+
+#endif
 		default:
 			ri.Error( ERR_DROP, "ERROR: unknown texmod '%d' in shader '%s'", bundle->texMods[tm].type, tess.shader->name );
 			break;
@@ -489,14 +509,22 @@ static void ComputeDeformValues(int *deformGen, vec5_t deformParams)
 
 
 static void ProjectDlightTexture( void ) {
+#ifdef WOLF
+	int		l, i;
+#else
 	int		l;
+#endif
 	vec3_t	origin;
 	float	scale;
 	float	radius;
 	int deformGen;
 	vec5_t deformParams;
 
+#ifdef WOLF
+	if ( !backEnd.refdef.num_dlights || ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
+#else
 	if ( !backEnd.refdef.num_dlights ) {
+#endif
 		return;
 	}
 
@@ -549,6 +577,32 @@ static void ProjectDlightTexture( void ) {
 
 		// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
 		// where they aren't rendered
+#ifdef WOLF
+		GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
+
+		if ( dl->dlshader ) {
+			/* it is not just a light: a negative one, or of a flame */
+			for ( i = 0 ; i < dl->dlshader->numUnfoggedPasses ; i++ ) {
+				shaderStage_t *stage = dl->dlshader->stages[i];
+
+				R_BindAnimatedImageToTMU( &stage->bundle[0], TB_COLORMAP );
+				GL_State( GLS_ATEST_GT_0 | ( stage->stateBits & ~GLS_ATEST_BITS ) | GLS_DEPTHFUNC_EQUAL );
+				R_DrawElements(tess.numIndexes, tess.firstIndex);
+				backEnd.pc.c_totalIndexes += tess.numIndexes;
+				backEnd.pc.c_dlightIndexes += tess.numIndexes;
+			}
+			continue;
+		}
+		GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+
+		/* the same several times instead of several lights */
+		for ( i = 0 ; i < dl->overdraw ; i++ ) {
+			R_DrawElements(tess.numIndexes, tess.firstIndex);
+			backEnd.pc.c_totalIndexes += tess.numIndexes;
+			backEnd.pc.c_dlightIndexes += tess.numIndexes;
+		}
+
+#else
 		if ( dl->additive ) {
 			GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
 		}
@@ -558,6 +612,7 @@ static void ProjectDlightTexture( void ) {
 
 		GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
 
+#endif
 		R_DrawElements(tess.numIndexes, tess.firstIndex);
 
 		backEnd.pc.c_totalIndexes += tess.numIndexes;
@@ -682,6 +737,14 @@ static void ComputeShaderColors( shaderStage_t *pStage, vec4_t baseColor, vec4_t
 	switch ( pStage->alphaGen )
 	{
 		case AGEN_SKIP:
+#ifdef WOLF
+			// the world has no light of an entity's: renderergl1 has nothing
+			// there, not black, and some shaders look right because of that
+			if ( pStage->rgbGen == CGEN_LIGHTING_DIFFUSE && backEnd.currentEntity == &tr.worldEntity ) {
+				baseColor[3] = 0.0f;
+				vertColor[3] = 0.0f;
+			}
+#endif
 			break;
 		case AGEN_CONST:
 			baseColor[3] = pStage->constantColor[3] / 255.0f;
@@ -713,6 +776,18 @@ static void ComputeShaderColors( shaderStage_t *pStage, vec4_t baseColor, vec4_t
 			baseColor[3] = 1.0f;
 			vertColor[3] = -1.0f;
 			break;
+#ifdef WOLF
+		case AGEN_NORMALZFADE:
+			// how much of it, by the normals, in the vertex program
+			baseColor[3] = pStage->constantColor[3] / 255.0f;
+			if ( pStage->zFadeBounds[0] == -1000 || pStage->zFadeBounds[1] == -1000 ) {
+				baseColor[3] = backEnd.currentEntity->e.shaderRGBA[3] / 255.0f;
+			} else if ( backEnd.currentEntity->e.hModel ) {
+				baseColor[3] *= backEnd.currentEntity->e.shaderRGBA[3] / 255.0f;
+			}
+			vertColor[3] = 0.0f;
+			break;
+#endif
 		case AGEN_IDENTITY:
 		case AGEN_LIGHTING_SPECULAR:
 		case AGEN_PORTAL:
@@ -769,6 +844,27 @@ static void ComputeFogValues(vec4_t fogDistanceVector, vec4_t fogDepthVector, fl
 }
 
 
+#ifdef WOLF
+/* which way fire goes up, as the entity has it, and how much of that a deform
+ * goes: not so far if sideways, since it must be moving */
+static void RB_SetFireRise( shaderProgram_t *sp ) {
+	refEntity_t	*ent = &backEnd.currentEntity->e;
+	vec4_t		up;
+
+	if ( VectorCompare( ent->fireRiseDir, vec3_origin ) ) {
+		VectorSet( ent->fireRiseDir, 0, 0, 1 );
+	}
+	if ( ent->hModel ) {	// world surfaces dont have an axis
+		VectorRotate( ent->fireRiseDir, ent->axis, up );
+	} else {
+		VectorCopy( ent->fireRiseDir, up );
+	}
+	up[3] = 0.4f + 0.6f * fabs( ent->fireRiseDir[2] );
+	GLSL_SetUniformVec4(sp, UNIFORM_FIRERISEDIR, up);
+}
+
+
+#endif
 static void ComputeFogColorMask( shaderStage_t *pStage, vec4_t fogColorMask )
 {
 	switch(pStage->adjustColorsForFog)
@@ -1115,6 +1211,80 @@ static void RB_FogPass( void ) {
 	GLSL_SetUniformVec4(sp, UNIFORM_FOGDISTANCE, fogDistanceVector);
 	GLSL_SetUniformVec4(sp, UNIFORM_FOGDEPTH, fogDepthVector);
 	GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
+#ifdef WOLF
+	RB_GlFogUniforms( sp, qfalse );
+
+	if ( tess.shader->fogPass == FP_EQUAL ) {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
+	} else {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+	}
+	GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
+
+	R_DrawElements(tess.numIndexes, tess.firstIndex);
+}
+
+
+/*
+===================
+RB_GlFogPass
+
+The same for the fog that is everywhere: tr_glfog.c
+===================
+*/
+static void RB_GlFogPass( void ) {
+	vec4_t  color;
+	const vec4_t none = { 0, 0, 0, 0 };
+	shaderProgram_t *sp;
+
+	int deformGen;
+	vec5_t deformParams;
+
+	ComputeDeformValues(&deformGen, deformParams);
+
+	{
+		int index = 0;
+
+		if (deformGen != DGEN_NONE)
+			index |= FOGDEF_USE_DEFORM_VERTEXES;
+
+		if (glState.vertexAnimation)
+			index |= FOGDEF_USE_VERTEX_ANIMATION;
+		else if (glState.boneAnimation)
+			index |= FOGDEF_USE_BONE_ANIMATION;
+		
+		sp = &tr.fogShader[index];
+	}
+
+	backEnd.pc.c_fogDraws++;
+
+	GLSL_BindProgram(sp);
+
+	GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
+
+	GLSL_SetUniformFloat(sp, UNIFORM_VERTEXLERP, glState.vertexAttribsInterpolation);
+
+	if (glState.boneAnimation)
+	{
+		GLSL_SetUniformMat4BoneMatrix(sp, UNIFORM_BONEMATRIX, glState.boneMatrix, glState.boneAnimation);
+	}
+	
+	GLSL_SetUniformInt(sp, UNIFORM_DEFORMGEN, deformGen);
+	if (deformGen != DGEN_NONE)
+	{
+		GLSL_SetUniformFloat5(sp, UNIFORM_DEFORMPARAMS, deformParams);
+		GLSL_SetUniformFloat(sp, UNIFORM_TIME, tess.shaderTime);
+	}
+
+	RB_GlFogColor( color );
+	GLSL_SetUniformVec4(sp, UNIFORM_COLOR, color);
+
+	/* nothing of a volume's */
+	GLSL_SetUniformVec4(sp, UNIFORM_FOGDISTANCE, none);
+	GLSL_SetUniformVec4(sp, UNIFORM_FOGDEPTH, none);
+	GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, 1.0f);
+	RB_GlFogUniforms( sp, qtrue );
+#endif
 
 	if ( tess.shader->fogPass == FP_EQUAL ) {
 		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
@@ -1148,14 +1318,31 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 {
 	int stage;
 	
+#ifdef WOLF
+	vec4_t fogDistanceVector = {0, 0, 0, 0}, fogDepthVector = {0, 0, 0, 0};
+	float eyeT = 1.0f;
+	float fade = 1.0f;
+#else
 	vec4_t fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
 	float eyeT = 0;
+#endif
 
 	int deformGen;
 	vec5_t deformParams;
 
 	qboolean renderToCubemap = tr.renderCubeFbo && glState.currentFBO == tr.renderCubeFbo;
 
+#ifdef WOLF
+	if ( backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime
+		&& tr.refdef.time >= backEnd.currentEntity->e.fadeStartTime ) {
+		const refEntity_t *ent = &backEnd.currentEntity->e;
+
+		if ( ent->fadeEndTime <= tr.refdef.time )
+			return;		// nothing is left of it
+		fade = (float)( ent->fadeEndTime - tr.refdef.time ) / ( ent->fadeEndTime - ent->fadeStartTime );
+	}
+
+#endif
 	ComputeDeformValues(&deformGen, deformParams);
 
 	ComputeFogValues(fogDistanceVector, fogDepthVector, &eyeT);
@@ -1173,6 +1360,13 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 
 		if (backEnd.depthFill)
 		{
+#ifdef WOLF
+			/* what is fading away hides nothing */
+			if ( backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime
+				&& tr.refdef.time >= backEnd.currentEntity->e.fadeStartTime )
+				return;
+
+#endif
 			if (pStage->glslShaderGroup == tr.lightallShader)
 			{
 				int index = 0;
@@ -1279,10 +1473,21 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			GLSL_SetUniformFloat(sp, UNIFORM_TIME, tess.shaderTime);
 		}
 
+#ifdef WOLF
+		if ( input->shader->numDeforms || pStage->alphaGen == AGEN_NORMALZFADE ) {
+			RB_SetFireRise( sp );
+		}
+
+		if ( input->fogNum || input->glFogged ) {
+#else
 		if ( input->fogNum ) {
+#endif
 			GLSL_SetUniformVec4(sp, UNIFORM_FOGDISTANCE, fogDistanceVector);
 			GLSL_SetUniformVec4(sp, UNIFORM_FOGDEPTH, fogDepthVector);
 			GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
+#ifdef WOLF
+			RB_GlFogUniforms( sp, RB_GlFogOnStage( pStage ) );
+#endif
 		}
 
 		if ( backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA )
@@ -1317,6 +1522,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			vec4_t vertColor;
 
 			ComputeShaderColors(pStage, baseColor, vertColor, pStage->stateBits);
+#ifdef WOLF
+			if ( fade < 1.0f ) {
+				VectorScale4( baseColor, fade, baseColor );
+				VectorScale4( vertColor, fade, vertColor );
+				GL_State( ( pStage->stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE ) )
+					| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+				GL_Cull( CT_FRONT_SIDED );
+			}
+#endif
 
 			GLSL_SetUniformVec4(sp, UNIFORM_BASECOLOR, baseColor);
 			GLSL_SetUniformVec4(sp, UNIFORM_VERTCOLOR, vertColor);
@@ -1344,11 +1558,23 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		{
 			GLSL_SetUniformFloat(sp, UNIFORM_PORTALRANGE, tess.shader->portalRange);
 		}
+#ifdef WOLF
+		else if (pStage->alphaGen == AGEN_NORMALZFADE)
+		{
+			/* -1000: from the entity, for a zombie as it fades */
+			GLSL_SetUniformFloat(sp, UNIFORM_ZFADELOWEST, pStage->zFadeBounds[1] == -1000 ? -1000 : pStage->zFadeBounds[0]);
+			GLSL_SetUniformFloat(sp, UNIFORM_ZFADEHIGHEST, pStage->zFadeBounds[1]);
+		}
+#endif
 
 		GLSL_SetUniformInt(sp, UNIFORM_COLORGEN, pStage->rgbGen);
 		GLSL_SetUniformInt(sp, UNIFORM_ALPHAGEN, pStage->alphaGen);
 
+#ifdef WOLF
+		if ( input->fogNum || input->glFogged )
+#else
 		if ( input->fogNum )
+#endif
 		{
 			vec4_t fogColorMask;
 
@@ -1395,6 +1621,16 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 				VectorCopy(pStage->bundle[0].tcGenVectors[1], vec);
 				GLSL_SetUniformVec3(sp, UNIFORM_TCGEN0VECTOR1, vec);
 			}
+#ifdef WOLF
+			else if (pStage->bundle[0].tcGen == TCGEN_FIRERISEENV_MAPPED)
+			{
+				vec3_t vec;
+
+				VectorNegate(backEnd.currentEntity->e.fireRiseDir, vec);
+				VectorNormalize(vec);
+				GLSL_SetUniformVec3(sp, UNIFORM_TCGEN0VECTOR0, vec);
+			}
+#endif
 		}
 
 		GLSL_SetUniformMat4(sp, UNIFORM_MODELMATRIX, backEnd.or.transformMatrix);
@@ -1787,9 +2023,18 @@ void RB_StageIteratorGeneric( void )
 	//
 	// now do fog
 	//
+#ifdef WOLF
+	if ( tess.fogNum && tess.shader->fogPass && !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
+		RB_FogPass();
+	}
+	if ( tess.glFogged && tess.shader->fogPass ) {
+		RB_GlFogPass();
+	}
+#else
 	if ( tess.fogNum && tess.shader->fogPass ) {
 		RB_FogPass();
 	}
+#endif
 
 	//
 	// reset polygon offset
@@ -1824,6 +2069,19 @@ void RB_EndSurface( void ) {
 		return;
 	}
 
+#ifdef WOLF
+	/* Where the sky is another place, the world's own is not to cover it, and
+	 * of that place only its sky is drawn if it is not to be seen itself */
+	if ( skyboxportal ) {
+		const qboolean sky = tess.currentStageIteratorFunc == RB_StageIteratorSky;
+
+		if ( ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ? !drawskyboxportal && !sky : sky ) {
+			tess.numIndexes = 0;
+			return;
+		}
+	}
+
+#endif
 	// for debugging of sort order issues, stop rendering after a given sort value
 	if ( r_debugSort->integer && r_debugSort->integer < tess.shader->sort ) {
 		return;

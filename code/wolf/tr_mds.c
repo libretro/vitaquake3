@@ -28,7 +28,11 @@ If you have questions concerning this license or the applicable additional terms
 
 // the skeletal models of the characters (MDS)
 
+#ifdef RENDERER_GL2
+#include "../renderergl2/tr_local.h"
+#else
 #include "../renderergl1/tr_local.h"
+#endif
 
 static float frontlerp, backlerp;
 static float torsoFrontlerp, torsoBacklerp;
@@ -50,7 +54,12 @@ static int frameSize;
 static short           *sh, *sh2;
 static float           *pf;
 static vec3_t angles, tangles, torsoParentOffset, torsoAxis[3], tmpAxis[3];
-static float           *tempVert, *tempNormal;
+static float           *tempVert;
+#ifdef RENDERER_GL2
+static int16_t         *tempNormal;
+#else
+static float           *tempNormal;
+#endif
 static vec3_t vec, v2, dir;
 static float diff, a1, a2;
 static int render_count;
@@ -382,7 +391,11 @@ void R_AddAnimSurfaces( trRefEntity_t *ent ) {
 		// don't add third_person objects if not viewing through a portal
 		if ( !personalModel ) {
 			// GR - always tessellate these objects
+#ifdef RENDERER_GL2
+			R_AddDrawSurf( (void *)surface, shader, fogNum, qfalse, qfalse, 0 );
+#else
 			R_AddDrawSurf( (void *)surface, shader, fogNum, qfalse );
+#endif
 		}
 
 		surface = ( mdsSurface_t * )( (byte *)surface + surface->ofsEnd );
@@ -1125,9 +1138,12 @@ void RB_SurfaceAnim( mdsSurface_t *surface ) {
 	numVerts = surface->numVerts;
 	v = ( mdsVertex_t * )( (byte *)surface + surface->ofsVerts );
 	tempVert = ( float * )( tess.xyz + baseVertex );
-	tempNormal = ( float * )( tess.normal + baseVertex );
+	tempNormal = tess.normal[baseVertex];
 	for ( j = 0; j < render_count; j++, tempVert += 4, tempNormal += 4 ) {
 		mdsWeight_t *w;
+#ifdef RENDERER_GL2
+		vec3_t normal;
+#endif
 
 		VectorClear( tempVert );
 
@@ -1136,10 +1152,17 @@ void RB_SurfaceAnim( mdsSurface_t *surface ) {
 			bone = &bones[w->boneIndex];
 			LocalAddScaledMatrixTransformVectorTranslate( w->offset, w->boneWeight, bone->matrix, bone->translation, tempVert );
 		}
+#ifdef RENDERER_GL2
+		LocalMatrixTransformVector( v->normal, bones[v->weights[0].boneIndex].matrix, normal );
+		R_VaoPackNormal( tempNormal, normal );
+		tess.texCoords[baseVertex + j][0] = v->texCoords[0];
+		tess.texCoords[baseVertex + j][1] = v->texCoords[1];
+#else
 		LocalMatrixTransformVector( v->normal, bones[v->weights[0].boneIndex].matrix, tempNormal );
 
 		tess.texCoords[baseVertex + j][0][0] = v->texCoords[0];
 		tess.texCoords[baseVertex + j][0][1] = v->texCoords[1];
+#endif
 
 		v = (mdsVertex_t *)&v->weights[v->numWeights];
 	}

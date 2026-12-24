@@ -85,7 +85,12 @@ void main()
 	vec3 dist = u_DlightInfo.xyz - position;
 
 	var_Tex1 = dist.xy * u_DlightInfo.a + vec2(0.5);
+#ifdef WOLF
+	// one in a niche of a wall is on that wall as well
+	float dlightmod = 1.0;
+#else // WOLF
 	float dlightmod = step(0.0, dot(dist, normal));
+#endif // WOLF
 	dlightmod *= clamp(2.0 * (1.0 - abs(dist.z) * u_DlightInfo.a), 0.0, 1.0);
 	
 	var_Color = u_Color * dlightmod;

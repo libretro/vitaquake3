@@ -228,6 +228,9 @@ api_entry funcs[GL_FUNCS_NUM];
 
 char g_rom_dir[1024], g_pak_path[1024], g_save_dir[1024];
 
+#if defined(WOLF) && !defined(RENDERER_GL2)
+#undef hw_render	/* glsm.c's, which is in the core once */
+#endif
 extern struct retro_hw_render_callback hw_render;
 
 

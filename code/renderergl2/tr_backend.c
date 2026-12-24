@@ -314,6 +314,69 @@ static void SetViewportAndScissor( void ) {
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
+#ifdef WOLF
+/*
+=================
+RB_WolfClear
+
+What Wolfenstein's views clear, once in a frame at most, and to what: where the
+sky is of another, small place it is drawn first, and the fog may be all that
+there is behind the world
+=================
+*/
+static int RB_WolfClear( int clearBits ) {
+	const glfog_t	*fog = &glfogsettings[FOG_CURRENT];
+	const qboolean	isFog = glfogNum > FOG_NONE && fog->registered;
+	const float		grey[3] = { 0.5f, 0.5f, 0.5f };
+	const float		*color = NULL;
+
+	if ( r_uiFullScreen->integer ) {
+		clearBits = GL_DEPTH_BUFFER_BIT;	// all that menus need
+	} else if ( skyboxportal ) {
+		if ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) {
+			if ( glfogsettings[FOG_PORTALVIEW].registered )
+				color = glfogsettings[FOG_PORTALVIEW].color;
+			if ( r_fastsky->integer || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+				if ( !color )
+					color = isFog ? fog->color : grey;
+			} else if ( color && glfogsettings[FOG_PORTALVIEW].clearscreen ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+			}
+		} else if ( isFog ) {
+			color = fog->color;
+			if ( backEnd.refdef.rdflags & RDF_UNDERWATER ) {
+				if ( fog->mode == GL_LINEAR )
+					clearBits |= GL_COLOR_BUFFER_BIT;
+			} else if ( !r_portalsky->integer ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+			}
+		}
+	} else if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		if ( r_fastsky->integer ) {
+			clearBits |= GL_COLOR_BUFFER_BIT;
+			color = fog->registered ? fog->color : grey;
+		} else if ( fog->registered ) {
+			color = fog->color;
+			if ( fog->clearscreen )
+				clearBits |= GL_COLOR_BUFFER_BIT;	// (distance fog rather than a sky)
+		}
+	}
+
+	if ( !color )
+		color = vec3_origin;
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_Clear( ( clearBits & GL_COLOR_BUFFER_BIT ) != 0, qtrue, color[0], color[1], color[2], 1.0f );
+		return clearBits;
+	}
+#endif
+	qglClearColor( color[0], color[1], color[2], 1.0f );
+	qglClear( clearBits );
+	return clearBits;
+}
+
+#endif
 /*
 =================
 RB_BeginDrawingView
@@ -360,10 +423,14 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_STENCIL_BUFFER_BIT;
 	}
+#ifdef WOLF
+	clearBits = RB_WolfClear( clearBits );
+#else
 	if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
 	}
+#endif
 
 	// clear to black for cube maps
 	if (tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo)
@@ -428,6 +495,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				oldSort;
 	double			originalTime;
 	FBO_t*			fbo = NULL;
+#ifdef WOLF
+	int				firstVertex, firstIndex;
+#endif
 
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
@@ -454,7 +524,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				continue;
 
 			// fast path, same as previous sort
+#ifdef WOLF
+			firstVertex = tess.numVertexes;
+			firstIndex = tess.numIndexes;
 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+			if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
+				RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
+#else
+			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+#endif
 			continue;
 		}
 		oldSort = (int)drawSurf->sort;
@@ -575,7 +653,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 
 		// add the triangles for this surface
+#ifdef WOLF
+		firstVertex = tess.numVertexes;
+		firstIndex = tess.numIndexes;
 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+		if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
+			RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
+#else
+		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+#endif
 	}
 
 	backEnd.refdef.floatTime = originalTime;
@@ -856,6 +942,18 @@ const void *RB_StretchPic ( const void *data ) {
 
 	return (const void *)(cmd + 1);
 }
+#ifdef WOLF
+const void *RB_StretchPicGradient( const void *data ) {
+	const stretchPicCommand_t *cmd = (const stretchPicCommand_t *)data;
+	const void	*next = RB_StretchPic( data );
+	int			i;
+
+	/* the same with another colour at the bottom */
+	for ( i = 0; i < 4; i++ )
+		tess.color[tess.numVertexes - 2][i] = tess.color[tess.numVertexes - 1][i] = cmd->gradientColor[i] * 257;
+	return next;
+}
+#endif
 
 
 /*
@@ -1905,6 +2003,11 @@ void RB_ExecuteRenderCommands( const void *data ) {
 		case RC_STRETCH_PIC:
 			data = RB_StretchPic( data );
 			break;
+#ifdef WOLF
+		case RC_STRETCH_PIC_GRADIENT:
+			data = RB_StretchPicGradient( data );
+			break;
+#endif
 		case RC_DRAW_SURFS:
 			data = RB_DrawSurfs( data );
 			break;

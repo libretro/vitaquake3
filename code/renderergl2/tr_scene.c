@@ -26,6 +26,10 @@ int			r_firstSceneDrawSurf;
 
 int			r_numdlights;
 int			r_firstSceneDlight;
+#ifdef WOLF
+int r_numcoronas;
+int r_firstSceneCorona;
+#endif
 
 int			r_numentities;
 int			r_firstSceneEntity;
@@ -34,6 +38,10 @@ int			r_numpolys;
 int			r_firstScenePoly;
 
 int			r_numpolyverts;
+#ifdef WOLF
+int skyboxportal;
+int drawskyboxportal;
+#endif
 
 
 /*
@@ -49,6 +57,10 @@ void R_InitNextFrame( void ) {
 
 	r_numdlights = 0;
 	r_firstSceneDlight = 0;
+#ifdef WOLF
+	r_numcoronas = 0;
+	r_firstSceneCorona = 0;
+#endif
 
 	r_numentities = 0;
 	r_firstSceneEntity = 0;
@@ -68,6 +80,9 @@ RE_ClearScene
 */
 void RE_ClearScene( void ) {
 	r_firstSceneDlight = r_numdlights;
+#ifdef WOLF
+	r_firstSceneCorona = r_numcoronas;
+#endif
 	r_firstSceneEntity = r_numentities;
 	r_firstScenePoly = r_numpolys;
 }
@@ -109,9 +124,15 @@ RE_AddPolyToScene
 
 =====================
 */
+#ifdef WOLF
+void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts ) {
+	srfPoly_t	*poly;
+	int i;
+#else
 void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
 	srfPoly_t	*poly;
 	int			i, j;
+#endif
 	int			fogIndex;
 	fog_t		*fog;
 	vec3_t		bounds[2];
@@ -127,15 +148,96 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		//return;
 	}
 
+#ifdef WOLF
+	if ( ( ( r_numpolyverts + numVerts ) >= max_polyverts ) || ( r_numpolys >= max_polys ) ) {
+		return;
+	}
+
+	poly = &backEndData->polys[r_numpolys];
+	poly->surfaceType = SF_POLY;
+	poly->hShader = hShader;
+	poly->numVerts = numVerts;
+	poly->verts = &backEndData->polyVerts[r_numpolyverts];
+
+	Com_Memcpy( poly->verts, verts, numVerts * sizeof( *verts ) );
+	// Ridah
+	if ( glConfig.hardwareType == GLHW_RAGEPRO ) {
+		poly->verts->modulate[0] = 255;
+		poly->verts->modulate[1] = 255;
+		poly->verts->modulate[2] = 255;
+		poly->verts->modulate[3] = 255;
+	}
+	// done.
+	r_numpolys++;
+	r_numpolyverts += numVerts;
+
+	// see if it is in a fog volume
+	if ( tr.world->numfogs == 1 ) {
+		fogIndex = 0;
+	} else {
+#else
 	for ( j = 0; j < numPolys; j++ ) {
 		if ( r_numpolyverts + numVerts > max_polyverts || r_numpolys >= max_polys ) {
+#endif
       /*
       NOTE TTimo this was initially a PRINT_WARNING
       but it happens a lot with high fighting scenes and particles
       since we don't plan on changing the const and making for room for those effects
       simply cut this message to developer only
       */
+#ifdef WOLF
+		VectorCopy( poly->verts[0].xyz, bounds[0] );
+		VectorCopy( poly->verts[0].xyz, bounds[1] );
+		for ( i = 1 ; i < poly->numVerts ; i++ ) {
+			AddPointToBounds( poly->verts[i].xyz, bounds[0], bounds[1] );
+		}
+		for ( fogIndex = 1 ; fogIndex < tr.world->numfogs ; fogIndex++ ) {
+			fog = &tr.world->fogs[fogIndex];
+			if ( bounds[1][0] >= fog->bounds[0][0]
+				 && bounds[1][1] >= fog->bounds[0][1]
+				 && bounds[1][2] >= fog->bounds[0][2]
+				 && bounds[0][0] <= fog->bounds[1][0]
+				 && bounds[0][1] <= fog->bounds[1][1]
+				 && bounds[0][2] <= fog->bounds[1][2] ) {
+				break;
+			}
+		}
+		if ( fogIndex == tr.world->numfogs ) {
+			fogIndex = 0;
+		}
+	}
+	poly->fogIndex = fogIndex;
+}
+
+// Ridah
+/*
+=====================
+RE_AddPolysToScene
+
+=====================
+*/
+void RE_AddPolysToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
+	srfPoly_t   *poly;
+	int i;
+	int fogIndex;
+	fog_t       *fog;
+	vec3_t bounds[2];
+	int j;
+
+	if ( !tr.registered ) {
+		return;
+	}
+
+	if ( !hShader ) {
+		ri.Printf( PRINT_WARNING, "WARNING: RE_AddPolysToScene: NULL poly shader\n" );
+			return;
+		}
+	for ( j = 0; j < numPolys; j++ ) {
+		if ( r_numpolyverts + numVerts >= max_polyverts || r_numpolys >= max_polys ) {
+//			ri.Printf( PRINT_WARNING, "WARNING: RE_AddPolysToScene: MAX_POLYS or MAX_POLYVERTS reached\n");
+#else
 			ri.Printf( PRINT_DEVELOPER, "WARNING: RE_AddPolyToScene: r_max_polys or r_max_polyverts reached\n");
+#endif
 			return;
 		}
 
@@ -239,7 +341,11 @@ RE_AddDynamicLightToScene
 
 =====================
 */
+#ifdef WOLF
+void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b, int overdraw ) {
+#else
 void RE_AddDynamicLightToScene( const vec3_t org, float intensity, float r, float g, float b, int additive ) {
+#endif
 	dlight_t	*dl;
 
 	if ( !tr.registered ) {
@@ -255,13 +361,47 @@ void RE_AddDynamicLightToScene( const vec3_t org, float intensity, float r, floa
 	if ( glConfig.hardwareType == GLHW_RIVA128 || glConfig.hardwareType == GLHW_PERMEDIA2 ) {
 		return;
 	}
+#ifdef WOLF
+	if ( !( overdraw & REF_FORCE_DLIGHT ) ) {
+		if ( r_dynamiclight->integer == 0 ) {
+			return;
+		}
+		if ( r_dynamiclight->integer == 2 && !( backEndData->dlights[r_numdlights].forced ) ) {
+			return;
+		}
+	}
+
+	if ( r_dlightScale->value <= 0 ) { //----(SA)	added
+		return;
+	}
+
+	overdraw &= ~REF_FORCE_DLIGHT;
+	overdraw &= ~REF_JUNIOR_DLIGHT;
+	dl = &backEndData->dlights[r_numdlights++];
+	VectorCopy (org, dl->origin);
+	dl->radius = intensity * r_dlightScale->value;  //----(SA)	modified
+#else
 	dl = &backEndData->dlights[r_numdlights++];
 	VectorCopy (org, dl->origin);
 	dl->radius = intensity;
+#endif
 	dl->color[0] = r;
 	dl->color[1] = g;
 	dl->color[2] = b;
+#ifdef WOLF
+	dl->dlshader = NULL;
+	dl->overdraw = 0;
+
+	if ( overdraw == 10 ) { // sorry, hijacking 10 for a quick hack (SA)
+		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "negdlightshader" ) );
+	} else if ( overdraw == 11 ) { // 11 is flames
+		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "flamedlightshader" ) );
+	} else {
+		dl->overdraw = overdraw;
+	}
+#else
 	dl->additive = additive;
+#endif
 }
 
 /*
@@ -270,6 +410,26 @@ RE_AddLightToScene
 
 =====================
 */
+#ifdef WOLF
+void RE_AddCoronaToScene( const vec3_t org, float r, float g, float b, float scale, int id, int flags ) {
+	corona_t    *cor;
+
+	if ( !tr.registered ) {
+		return;
+	}
+	if ( r_numcoronas >= MAX_CORONAS ) {
+		return;
+	}
+
+	cor = &backEndData->coronas[r_numcoronas++];
+	VectorCopy( org, cor->origin );
+	cor->color[0] = r;
+	cor->color[1] = g;
+	cor->color[2] = b;
+	cor->scale = scale;
+	cor->id = id;
+	cor->flags = flags;
+#else
 void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
 	RE_AddDynamicLightToScene( org, intensity, r, g, b, qfalse );
 }
@@ -282,6 +442,7 @@ RE_AddAdditiveLightToScene
 */
 void RE_AddAdditiveLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
 	RE_AddDynamicLightToScene( org, intensity, r, g, b, qtrue );
+#endif
 }
 
 
@@ -303,6 +464,17 @@ void RE_BeginScene(const refdef_t *fd)
 
 	tr.refdef.time = fd->time;
 	tr.refdef.rdflags = fd->rdflags;
+#ifdef WOLF
+	if ( fd->rdflags & RDF_SKYBOXPORTAL ) {
+		skyboxportal = 1;
+	}
+
+	if ( fd->rdflags & RDF_DRAWSKYBOX ) {
+		drawskyboxportal = 1;
+	} else {
+		drawskyboxportal = 0;
+	}
+#endif
 
 	// copy the areamask data over and note if it has changed, which
 	// will force a reset of the visible leafs even if the view hasn't moved
@@ -411,6 +583,10 @@ void RE_BeginScene(const refdef_t *fd)
 
 	tr.refdef.num_dlights = r_numdlights - r_firstSceneDlight;
 	tr.refdef.dlights = &backEndData->dlights[r_firstSceneDlight];
+#ifdef WOLF
+	tr.refdef.num_coronas = r_numcoronas - r_firstSceneCorona;
+	tr.refdef.coronas = &backEndData->coronas[r_firstSceneCorona];
+#endif
 
 	tr.refdef.numPolys = r_numpolys - r_firstScenePoly;
 	tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
@@ -420,7 +596,11 @@ void RE_BeginScene(const refdef_t *fd)
 
 	// turn off dynamic lighting globally by clearing all the
 	// dlights if it needs to be disabled or if vertex lighting is enabled
+#ifdef WOLF
+	if ( /*r_dynamiclight->integer == 0 ||*/    // RF, disabled so we can force things like lightning dlights
+#else
 	if ( r_dynamiclight->integer == 0 ||
+#endif
 		 r_vertexLight->integer == 1 ||
 		 glConfig.hardwareType == GLHW_PERMEDIA2 ) {
 		tr.refdef.num_dlights = 0;

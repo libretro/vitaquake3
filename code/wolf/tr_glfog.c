@@ -32,9 +32,14 @@ If you have questions concerning this license or the applicable additional terms
  * The game has this from OpenGL's GL_FOG, which no other API has. It is drawn as
  * the fog volumes are here, a pass over what is drawn already, from a texture
  * with how much of it there is at a distance. That is right for each pixel and
- * for any number of stages below; and what is blended fades out instead. */
+ * for any number of stages below; and what is blended fades out instead. The
+ * GLSL renderer has no texture for it: its fragment shader works it out. */
 
+#ifdef RENDERER_GL2
+#include "../renderergl2/tr_local.h"
+#else
 #include "../renderergl1/tr_local.h"
+#endif
 
 glfog_t			glfogsettings[NUM_FOGS];
 glfogType_t		glfogNum = FOG_NONE;
@@ -316,6 +321,7 @@ qboolean RB_GlFogOnShader( const shader_t *shader ) {
 	return qfalse;
 }
 
+#ifndef RENDERER_GL2
 /*
 ==============
 R_GlFogImage
@@ -339,6 +345,7 @@ void R_GlFogImage( byte *data, int *width, int *height ) {
 	*width = GLFOG_IMAGE;
 	*height = 4;
 }
+#endif
 
 /* so much of the distance is in it at v */
 static void RB_GlFogVector( vec4_t vec ) {
@@ -348,6 +355,38 @@ static void RB_GlFogVector( vec4_t vec ) {
 	vec[3] = ( -backEnd.or.modelMatrix[14] - rb_glfog.start ) * rb_glfog.scale;
 }
 
+#ifdef RENDERER_GL2
+/*
+==============
+RB_GlFogOnStage
+
+Whether a stage is to fade itself: there is no pass over what is blended
+==============
+*/
+qboolean RB_GlFogOnStage( const shaderStage_t *pStage ) {
+	return tess.glFogged && !tess.shader->fogPass && ( !tess.shader->noFog || pStage->isFogged );
+}
+
+void RB_GlFogUniforms( shaderProgram_t *sp, qboolean on ) {
+	vec4_t	vec = { 0, 0, 0, 0 };
+
+	if ( on ) {
+		RB_GlFogVector( vec );
+		if ( rb_glfog.exponential ) {
+			VectorScale4( vec, GLFOG_EXP_MAX, vec );
+		}
+	}
+	GLSL_SetUniformVec4( sp, UNIFORM_GLFOGDISTANCE, vec );
+	GLSL_SetUniformInt( sp, UNIFORM_FOGMODE, !on ? 0 : rb_glfog.exponential ? 2 : 1 );
+}
+
+void RB_GlFogColor( vec4_t color ) {
+	int i;
+
+	for ( i = 0 ; i < 4 ; i++ )
+		color[i] = rb_glfog.color[i] / 255.0f;
+}
+#else
 /*
 ==============
 RB_GlFogTexCoords
@@ -403,3 +442,4 @@ void RB_GlFogModulate( byte *colors, acff_t adjust ) {
 			colors[3] *= f;
 	}
 }
+#endif

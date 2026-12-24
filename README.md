@@ -50,8 +50,7 @@ code that the core has for it (`code/wolf`), from iortcw. Load `main/pak0.pk3`:
 the retail game's paks (`pak0.pk3`, `sp_pak1.pk3` and on), or those of id's free
 single-player demo. The levels' cutscenes, saved games (in the save directory),
 savestates and run-ahead work as they do for Quake III. Its multiplayer half is
-not in the core, nor is Enemy Territory; and the OpenGL ES build (Android,
-webOS, Switch, iOS) does not have it yet.
+not in the core, nor is Enemy Territory.
 
 ## Rendering
 

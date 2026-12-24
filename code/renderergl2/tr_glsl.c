@@ -158,7 +158,17 @@ static uniformInfo_t uniformsInfo[] =
 	{ "u_AlphaTest", GLSL_INT },
 
 	{ "u_BoneMatrix", GLSL_MAT16_BONEMATRIX },
+#ifdef WOLF
+	{ "u_Greyscale", GLSL_FLOAT },
+
+	{ "u_FireRiseDir", GLSL_VEC4 },
+	{ "u_ZFadeLowest", GLSL_FLOAT },
+	{ "u_ZFadeHighest", GLSL_FLOAT },
+	{ "u_GlFogDistance", GLSL_VEC4 },
+	{ "u_FogMode", GLSL_INT }
+#else
 	{ "u_Greyscale", GLSL_FLOAT }
+#endif
 };
 
 typedef enum
@@ -359,12 +369,20 @@ static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *
 						"#define TCGEN_ENVIRONMENT_MAPPED %i\n"
 						"#define TCGEN_FOG %i\n"
 						"#define TCGEN_VECTOR %i\n"
+#ifdef WOLF
+						"#define TCGEN_FIRERISEENV_MAPPED %i\n"
+#endif
 						"#endif\n",
 						TCGEN_LIGHTMAP,
 						TCGEN_TEXTURE,
 						TCGEN_ENVIRONMENT_MAPPED,
 						TCGEN_FOG,
+#ifdef WOLF
+						TCGEN_VECTOR,
+						TCGEN_FIRERISEENV_MAPPED));
+#else
 						TCGEN_VECTOR));
+#endif
 
 	Q_strcat(dest, size,
 					 va("#ifndef colorGen_t\n"
@@ -378,9 +396,20 @@ static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *
 								"#define alphaGen_t\n"
 								"#define AGEN_LIGHTING_SPECULAR %i\n"
 								"#define AGEN_PORTAL %i\n"
+#ifdef WOLF
+								"#define AGEN_NORMALZFADE %i\n"
+								"#endif\n",
+								AGEN_LIGHTING_SPECULAR,
+								AGEN_PORTAL,
+								AGEN_NORMALZFADE));
+
+	/* for shaders that come from files: glsl_c is preprocessed */
+	Q_strcat(dest, size, "#define" " WOLF\n");
+#else
 								"#endif\n",
 								AGEN_LIGHTING_SPECULAR,
 								AGEN_PORTAL));
+#endif
 
 	fbufWidthScale = 1.0f / ((float)glConfig.vidWidth);
 	fbufHeightScale = 1.0f / ((float)glConfig.vidHeight);
@@ -1618,7 +1647,11 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(int stage)
 	shaderStage_t *pStage = tess.xstages[stage];
 	int shaderAttribs = 0;
 
+#ifdef WOLF
+	if ((tess.fogNum || RB_GlFogOnStage( pStage )) && pStage->adjustColorsForFog)
+#else
 	if (tess.fogNum && pStage->adjustColorsForFog)
+#endif
 	{
 		shaderAttribs |= GENERICDEF_USE_FOG;
 	}
@@ -1636,6 +1669,9 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(int stage)
 	{
 		case AGEN_LIGHTING_SPECULAR:
 		case AGEN_PORTAL:
+#ifdef WOLF
+		case AGEN_NORMALZFADE:
+#endif
 			shaderAttribs |= GENERICDEF_USE_RGBAGEN;
 			break;
 		default:

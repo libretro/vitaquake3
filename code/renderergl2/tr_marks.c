@@ -28,6 +28,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MARKER_OFFSET			0	// 1
 
+#ifdef WOLF
+// Ridah, just make these global to prevent having to add more paramaters, which add overhead
+static vec3_t bestnormal;
+static float bestdist;
+
+#endif
 /*
 =============
 R_ChopPolyBehindPlane
@@ -81,7 +87,11 @@ static void R_ChopPolyBehindPlane( int numInPoints, vec3_t inPoints[MAX_VERTS_ON
 	}
 	if ( !counts[1] ) {
 		*numOutPoints = numInPoints;
+#ifdef WOLF
+		memcpy( outPoints, inPoints, numInPoints * sizeof( vec3_t ) );
+#else
 		Com_Memcpy( outPoints, inPoints, numInPoints * sizeof(vec3_t) );
+#endif
 		return;
 	}
 
@@ -150,13 +160,26 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 		}
 	}
 
+#ifdef WOLF
+	// Ridah, don't mark alpha surfaces
+	if ( node->contents & CONTENTS_TRANSLUCENT ) {
+		return;
+	}
+
+#endif
 	// add the individual surfaces
 	mark = tr.world->marksurfaces + node->firstmarksurface;
 	c = node->nummarksurfaces;
 	while (c--) {
 		int *surfViewCount;
 		//
+#ifdef WOLF
+		if ( *listlength >= listsize ) {
+			break;
+		}
+#else
 		if (*listlength >= listsize) break;
+#endif
 		//
 		surfViewCount = &tr.world->surfacesViewCount[*mark];
 		surf = tr.world->surfaces + *mark;
@@ -171,7 +194,11 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 			s = BoxOnPlaneSide( mins, maxs, &surf->cullinfo.plane );
 			if (s == 1 || s == 2) {
 				*surfViewCount = tr.viewCount;
+#ifdef WOLF
+			} else if (DotProduct(surf->cullinfo.plane.normal, dir) < -0.5) {
+#else
 			} else if (DotProduct(surf->cullinfo.plane.normal, dir) > -0.5) {
+#endif
 			// don't add faces that make sharp angles with the projection direction
 				*surfViewCount = tr.viewCount;
 			}
@@ -243,7 +270,14 @@ void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS_ON_POL
 	mf = fragmentBuffer + (*returnedFragments);
 	mf->firstPoint = (*returnedPoints);
 	mf->numPoints = numClipPoints;
+#ifdef WOLF
+	//memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
+	for ( i = 0; i < numClipPoints; i++ ) {
+		VectorCopy( clipPoints[pingPong][i], (float *)pointBuffer + 5 * ( *returnedPoints + i ) );
+	}
+#else
 	Com_Memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
+#endif
 
 	(*returnedPoints) += numClipPoints;
 	(*returnedFragments)++;
@@ -255,7 +289,11 @@ R_MarkFragments
 
 =================
 */
+#ifdef WOLF
+int R_OldMarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
+#else
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
+#endif
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int				numsurfaces, numPlanes;
 	int				i, j, k, m, n;
@@ -297,7 +335,13 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 		AddPointToBounds( temp, mins, maxs );
 	}
 
+#ifdef WOLF
+	if ( numPoints > MAX_VERTS_ON_POLY ) {
+		numPoints = MAX_VERTS_ON_POLY;
+	}
+#else
 	if (numPoints > MAX_VERTS_ON_POLY) numPoints = MAX_VERTS_ON_POLY;
+#endif
 	// create the bounding planes for the to be projected polygon
 	for ( i = 0 ; i < numPoints ; i++ ) {
 		VectorSubtract(points[(i+1)%numPoints], points[i], v1);
@@ -469,6 +513,356 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	return returnedFragments;
 }
 
+#ifdef WOLF
+/*
+=================
+R_MarkFragments
+
+=================
+*/
+int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
+					 int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
+	int numsurfaces, numPlanes;
+	int i, j, k, m, n;
+	surfaceType_t   *surfaces[4096];
+	vec3_t mins, maxs;
+	int returnedFragments;
+	int returnedPoints;
+	vec3_t normals[MAX_VERTS_ON_POLY + 2];
+	float dists[MAX_VERTS_ON_POLY + 2];
+	vec3_t clipPoints[2][MAX_VERTS_ON_POLY];
+	int numClipPoints;
+	float           *v;
+	srfBspSurface_t	*cv;
+	glIndex_t		*tri;
+	srfVert_t		*dv;
+	vec3_t normal;
+	vec3_t projectionDir;
+	vec3_t v1, v2;
+	float radius;
+	vec3_t center;		// center of original mark
+	int numPoints = 4;	// Ridah, we were only ever passing in 4, so I made this local and used the parameter for the orientation
+	qboolean oldMapping = qfalse;
+
+	if (numPoints <= 0) {
+		return 0;
+	}
+
+	//increment view count for double check prevention
+	tr.viewCount++;
+
+	// RF, negative maxFragments means we want original mapping
+	if ( maxFragments < 0 ) {
+		maxFragments = -maxFragments;
+		oldMapping = qtrue;
+	}
+
+	VectorClear( center );
+	for ( i = 0 ; i < numPoints ; i++ ) {
+		VectorAdd( points[i], center, center );
+	}
+	VectorScale( center, 1.0 / numPoints, center );
+	//
+	radius = VectorNormalize2( projection, projectionDir ) / 2.0;
+	bestdist = 0;
+	VectorNegate( projectionDir, bestnormal );
+	// find all the brushes that are to be considered
+	ClearBounds( mins, maxs );
+	for ( i = 0 ; i < numPoints ; i++ ) {
+		vec3_t temp;
+
+		AddPointToBounds( points[i], mins, maxs );
+		VectorMA( points[i], 1 * ( 1 + oldMapping * radius * 4 ), projection, temp );
+		AddPointToBounds( temp, mins, maxs );
+		// make sure we get all the leafs (also the one(s) in front of the hit surface)
+		VectorMA( points[i], -20 * ( 1.0 + (float)oldMapping * ( radius / 20.0 ) * 4 ), projectionDir, temp );
+		AddPointToBounds( temp, mins, maxs );
+	}
+
+	if ( numPoints > MAX_VERTS_ON_POLY ) {
+		numPoints = MAX_VERTS_ON_POLY;
+	}
+	// create the bounding planes for the to be projected polygon
+	for ( i = 0 ; i < numPoints ; i++ ) {
+		VectorSubtract( points[( i + 1 ) % numPoints], points[i], v1 );
+		VectorAdd( points[i], projection, v2 );
+		VectorSubtract( points[i], v2, v2 );
+		CrossProduct( v1, v2, normals[i] );
+		VectorNormalize( normals[i] );
+		dists[i] = DotProduct( normals[i], points[i] );
+	}
+	// add near and far clipping planes for projection
+	VectorCopy( projectionDir, normals[numPoints] );
+	dists[numPoints] = DotProduct( normals[numPoints], points[0] ) - radius * ( 1 + oldMapping * 10 );
+	VectorCopy( projectionDir, normals[numPoints + 1] );
+	VectorInverse( normals[numPoints + 1] );
+	dists[numPoints + 1] = DotProduct( normals[numPoints + 1], points[0] ) - radius * ( 1 + oldMapping * 10 );
+	numPlanes = numPoints + 2;
+
+	numsurfaces = 0;
+	R_BoxSurfaces_r( tr.world->nodes, mins, maxs, surfaces, 4096, &numsurfaces, projectionDir );
+
+	returnedPoints = 0;
+	returnedFragments = 0;
+
+	// find the closest surface to center the decal there, and wrap around other surfaces
+	if ( !oldMapping ) {
+		VectorNegate( bestnormal, bestnormal );
+	}
+
+	for ( i = 0 ; i < numsurfaces ; i++ ) {
+
+		if ( *surfaces[i] == SF_GRID ) {
+
+			cv = (srfBspSurface_t *) surfaces[i];
+			for ( m = 0 ; m < cv->height - 1 ; m++ ) {
+				for ( n = 0 ; n < cv->width - 1 ; n++ ) {
+					// We triangulate the grid and chop all triangles within
+					// the bounding planes of the to be projected polygon.
+					// LOD is not taken into account, not such a big deal though.
+					//
+					// It's probably much nicer to chop the grid itself and deal
+					// with this grid as a normal SF_GRID surface so LOD will
+					// be applied. However the LOD of that chopped grid must
+					// be synced with the LOD of the original curve.
+					// One way to do this; the chopped grid shares vertices with
+					// the original curve. When LOD is applied to the original
+					// curve the unused vertices are flagged. Now the chopped curve
+					// should skip the flagged vertices. This still leaves the
+					// problems with the vertices at the chopped grid edges.
+					//
+					// To avoid issues when LOD applied to "hollow curves" (like
+					// the ones around many jump pads) we now just add a 2 unit
+					// offset to the triangle vertices.
+					// The offset is added in the vertex normal vector direction
+					// so all triangles will still fit together.
+					// The 2 unit offset should avoid pretty much all LOD problems.
+					vec3_t fNormal;
+
+					numClipPoints = 3;
+
+					dv = cv->verts + m * cv->width + n;
+
+					VectorCopy( dv[0].xyz, clipPoints[0][0] );
+					R_VaoUnpackNormal(fNormal, dv[0].normal);
+					VectorMA(clipPoints[0][0], MARKER_OFFSET, fNormal, clipPoints[0][0]);
+					VectorCopy( dv[cv->width].xyz, clipPoints[0][1] );
+					R_VaoUnpackNormal(fNormal, dv[cv->width].normal);
+					VectorMA(clipPoints[0][1], MARKER_OFFSET, fNormal, clipPoints[0][1]);
+					VectorCopy( dv[1].xyz, clipPoints[0][2] );
+					R_VaoUnpackNormal(fNormal, dv[1].normal);
+					VectorMA(clipPoints[0][2], MARKER_OFFSET, fNormal, clipPoints[0][2]);
+					// check the normal of this triangle
+					VectorSubtract( clipPoints[0][0], clipPoints[0][1], v1 );
+					VectorSubtract( clipPoints[0][2], clipPoints[0][1], v2 );
+					CrossProduct( v1, v2, normal );
+					VectorNormalize( normal );
+					if ( DotProduct( normal, projectionDir ) < -0.1 ) {
+						// add the fragments of this triangle
+						R_AddMarkFragments( numClipPoints, clipPoints,
+											numPlanes, normals, dists,
+											maxPoints, pointBuffer,
+											maxFragments, fragmentBuffer,
+											&returnedPoints, &returnedFragments, mins, maxs );
+
+						if ( returnedFragments == maxFragments ) {
+							return returnedFragments;   // not enough space for more fragments
+						}
+					}
+
+					VectorCopy( dv[1].xyz, clipPoints[0][0] );
+					R_VaoUnpackNormal(fNormal, dv[1].normal);
+					VectorMA(clipPoints[0][0], MARKER_OFFSET, fNormal, clipPoints[0][0]);
+					VectorCopy( dv[cv->width].xyz, clipPoints[0][1] );
+					R_VaoUnpackNormal(fNormal, dv[cv->width].normal);
+					VectorMA(clipPoints[0][1], MARKER_OFFSET, fNormal, clipPoints[0][1]);
+					VectorCopy( dv[cv->width + 1].xyz, clipPoints[0][2] );
+					R_VaoUnpackNormal(fNormal, dv[cv->width + 1].normal);
+					VectorMA(clipPoints[0][2], MARKER_OFFSET, fNormal, clipPoints[0][2]);
+					// check the normal of this triangle
+					VectorSubtract( clipPoints[0][0], clipPoints[0][1], v1 );
+					VectorSubtract( clipPoints[0][2], clipPoints[0][1], v2 );
+					CrossProduct( v1, v2, normal );
+					VectorNormalize( normal );
+					if ( DotProduct( normal, projectionDir ) < -0.05 ) {
+						// add the fragments of this triangle
+						R_AddMarkFragments( numClipPoints, clipPoints,
+											numPlanes, normals, dists,
+											maxPoints, pointBuffer,
+											maxFragments, fragmentBuffer,
+											&returnedPoints, &returnedFragments, mins, maxs );
+
+						if ( returnedFragments == maxFragments ) {
+							return returnedFragments;   // not enough space for more fragments
+						}
+					}
+				}
+			}
+		} else if ( *surfaces[i] == SF_FACE )     {
+			extern float VectorDistance( vec3_t v1, vec3_t v2 );
+			vec3_t axis[3];
+			float texCoordScale, dot;
+			vec3_t originalPoints[4];
+			vec3_t newCenter, delta;
+			int oldNumPoints;
+			float epsilon = 0.5;
+			// duplicated so we don't mess with the original clips for the curved surfaces
+			vec3_t lnormals[MAX_VERTS_ON_POLY + 2];
+			float ldists[MAX_VERTS_ON_POLY + 2];
+			vec3_t lmins, lmaxs;
+
+			srfBspSurface_t *surf = ( srfBspSurface_t * ) surfaces[i];
+
+			if ( !oldMapping ) {
+
+				// Ridah, create a new clip box such that this decal surface is mapped onto
+				// the current surface without distortion. To find the center of the new clip box,
+				// we project the center of the original impact center out along the projection vector,
+				// onto the current surface
+
+				// find the center of the new decal
+				dot = DotProduct( center, surf->cullPlane.normal );
+				dot -= surf->cullPlane.dist;
+				// check the normal of this face
+				if ( dot < -epsilon && DotProduct(surf->cullPlane.normal, projectionDir) >= 0.01 ) {
+					continue;
+				} else if ( fabs( dot ) > radius ) {
+					continue;
+				}
+				// if the impact point is behind the surface, subtract the projection, otherwise add it
+				VectorMA( center, -dot, bestnormal, newCenter );
+
+				// recalc dot from the offset position
+				dot = DotProduct( newCenter, surf->cullPlane.normal );
+				dot -= surf->cullPlane.dist;
+				VectorMA( newCenter, -dot, surf->cullPlane.normal, newCenter );
+
+				VectorMA( newCenter, MARKER_OFFSET, surf->cullPlane.normal, newCenter );
+
+				// create the texture axis
+				VectorNormalize2( surf->cullPlane.normal, axis[0] );
+				PerpendicularVector( axis[1], axis[0] );
+				RotatePointAroundVector( axis[2], axis[0], axis[1], (float)orientation );
+				CrossProduct( axis[0], axis[2], axis[1] );
+
+				texCoordScale = 0.5 * 1.0 / radius;
+
+				// create the full polygon
+				for ( j = 0 ; j < 3 ; j++ ) {
+					originalPoints[0][j] = newCenter[j] - radius * axis[1][j] - radius * axis[2][j];
+					originalPoints[1][j] = newCenter[j] + radius * axis[1][j] - radius * axis[2][j];
+					originalPoints[2][j] = newCenter[j] + radius * axis[1][j] + radius * axis[2][j];
+					originalPoints[3][j] = newCenter[j] - radius * axis[1][j] + radius * axis[2][j];
+				}
+
+				ClearBounds( lmins, lmaxs );
+
+				// create the bounding planes for the to be projected polygon
+				for ( j = 0 ; j < 4 ; j++ ) {
+					AddPointToBounds( originalPoints[j], lmins, lmaxs );
+
+					VectorSubtract( originalPoints[( j + 1 ) % numPoints], originalPoints[j], v1 );
+					VectorSubtract( originalPoints[j], surf->cullPlane.normal, v2 );
+					VectorSubtract( originalPoints[j], v2, v2 );
+					CrossProduct( v1, v2, lnormals[j] );
+					VectorNormalize( lnormals[j] );
+					ldists[j] = DotProduct( lnormals[j], originalPoints[j] );
+				}
+				numPlanes = numPoints;
+
+				// done.
+
+				for(k = 0, tri = surf->indexes; k < surf->numIndexes; k += 3, tri += 3)
+				{
+					for(j = 0; j < 3; j++)
+					{
+						v = surf->verts[tri[j]].xyz;
+						VectorMA(v, MARKER_OFFSET, surf->cullPlane.normal, clipPoints[0][j]);
+					}
+
+					oldNumPoints = returnedPoints;
+
+					// add the fragments of this face
+					R_AddMarkFragments( 3, clipPoints,
+										numPlanes, lnormals, ldists,
+										maxPoints, pointBuffer,
+										maxFragments, fragmentBuffer,
+										&returnedPoints, &returnedFragments, lmins, lmaxs );
+
+					if ( oldNumPoints != returnedPoints ) {
+						// flag this surface as already having computed ST's
+						fragmentBuffer[returnedFragments - 1].numPoints *= -1;
+
+						// Ridah, calculate ST's
+						for ( j = 0 ; j < ( returnedPoints - oldNumPoints ) ; j++ ) {
+							VectorSubtract( (float *)pointBuffer + 5 * ( oldNumPoints + j ), newCenter, delta );
+							*( (float *)pointBuffer + 5 * ( oldNumPoints + j ) + 3 ) = 0.5 + DotProduct( delta, axis[1] ) * texCoordScale;
+							*( (float *)pointBuffer + 5 * ( oldNumPoints + j ) + 4 ) = 0.5 + DotProduct( delta, axis[2] ) * texCoordScale;
+						}
+					}
+
+					if ( returnedFragments == maxFragments ) {
+						return returnedFragments;   // not enough space for more fragments
+					}
+				}
+
+			} else {    // old mapping
+
+				// check the normal of this face
+				//if (DotProduct(surf->cullPlane.normal, projectionDir) > 0.0) {
+				//	continue;
+				//}
+
+				for(k = 0, tri = surf->indexes; k < surf->numIndexes; k += 3, tri += 3)
+				{
+					for(j = 0; j < 3; j++)
+					{
+						v = surf->verts[tri[j]].xyz;
+						VectorMA(v, MARKER_OFFSET, surf->cullPlane.normal, clipPoints[0][j]);
+					}
+					// add the fragments of this face
+					R_AddMarkFragments( 3, clipPoints,
+										numPlanes, normals, dists,
+										maxPoints, pointBuffer,
+										maxFragments, fragmentBuffer,
+										&returnedPoints, &returnedFragments, mins, maxs );
+					if ( returnedFragments == maxFragments ) {
+						return returnedFragments;   // not enough space for more fragments
+					}
+				}
+
+			}
+
+		}
+		else if(*surfaces[i] == SF_TRIANGLES && r_marksOnTriangleMeshes->integer) {
+
+			srfBspSurface_t *surf = (srfBspSurface_t *) surfaces[i];
+
+			for(k = 0, tri = surf->indexes; k < surf->numIndexes; k += 3, tri += 3)
+			{
+				for(j = 0; j < 3; j++)
+				{
+					vec3_t fNormal;
+					v = surf->verts[tri[j]].xyz;
+					R_VaoUnpackNormal(fNormal, surf->verts[tri[j]].normal);
+					VectorMA(v, MARKER_OFFSET, fNormal, clipPoints[0][j]);
+				}
+
+				// add the fragments of this face
+				R_AddMarkFragments(3, clipPoints,
+								   numPlanes, normals, dists,
+								   maxPoints, pointBuffer,
+								   maxFragments, fragmentBuffer, &returnedPoints, &returnedFragments, mins, maxs);
+				if(returnedFragments == maxFragments)
+				{
+					return returnedFragments;	// not enough space for more fragments
+				}
+			}
+		}
+	}
+	return returnedFragments;
+}
+#endif
 
 
 
