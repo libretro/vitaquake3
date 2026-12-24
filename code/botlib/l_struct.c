@@ -31,12 +31,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef BOTLIB
 #include "../qcommon/q_shared.h"
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#else
 #include "botlib.h"				//for the include of be_interface.h
+#endif
 #include "l_script.h"
 #include "l_precomp.h"
 #include "l_struct.h"
 #include "l_utils.h"
+#ifdef WOLF
+#include "../wolf/botlib/be_interface.h"
+#else
 #include "be_interface.h"
+#endif
 #endif //BOTLIB
 
 #ifdef BSPC

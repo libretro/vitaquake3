@@ -22,7 +22,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_bot.c
 
 #include "server.h"
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#else
 #include "../botlib/botlib.h"
+#endif
+#ifdef WOLF
+#include "../wolf/botlib/botai.h"
+
+#endif
 
 typedef struct bot_debugpoly_s
 {
@@ -50,6 +58,11 @@ int SV_BotAllocateClient(void) {
 
 	// find a client slot
 	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+#ifdef WOLF
+		if ( i < 1 ) {
+			continue;
+		}
+#endif
 		if ( cl->state == CS_FREE ) {
 			break;
 		}
@@ -483,6 +496,13 @@ SV_BotInitCvars
 void SV_BotInitCvars(void) {
 
 	Cvar_Get("bot_enable", "1", 0);						//enable the bot
+#ifdef WOLF
+	Cvar_Get( "bot_developer", "0", 0 );            //bot developer mode
+	Cvar_Get( "bot_debug", "0", 0 );                //enable bot debugging
+	Cvar_Get("bot_groundonly", "1", 0);					//only show ground faces of areas
+	Cvar_Get("bot_reachability", "0", 0);				//show all reachabilities to other areas
+	Cvar_Get( "bot_thinktime", "100", 0 );      //msec the bots thinks
+#else
 	Cvar_Get("bot_developer", "0", CVAR_CHEAT);			//bot developer mode
 	Cvar_Get("bot_debug", "0", CVAR_CHEAT);				//enable bot debugging
 	Cvar_Get("bot_maxdebugpolys", "2", 0);				//maximum number of debug polys
@@ -495,9 +515,69 @@ void SV_BotInitCvars(void) {
 	Cvar_Get("bot_aasoptimize", "0", 0);				//no aas file optimisation
 	Cvar_Get("bot_saveroutingcache", "0", 0);			//save routing cache
 	Cvar_Get("bot_thinktime", "100", CVAR_CHEAT);		//msec the bots thinks
+#endif
 	Cvar_Get("bot_reloadcharacters", "0", 0);			//reload the bot characters each time
 	Cvar_Get("bot_testichat", "0", 0);					//test ichats
 	Cvar_Get("bot_testrchat", "0", 0);					//test rchats
+#ifdef WOLF
+
+	Cvar_Get("bot_fastchat", "0", 0);					//fast chatting bots
+	Cvar_Get("bot_nochat", "0", 0);						//disable chats
+
+	Cvar_Get("bot_grapple", "0", 0);					//enable grapple
+	Cvar_Get("bot_rocketjump", "1", 0);					//enable rocket jumping
+
+	Cvar_Get("bot_minplayers", "0", 0);					//minimum players in a team or the game
+}
+
+// Ridah, Cast AI
+/*
+===============
+BotImport_AICast_VisibleFromPos
+===============
+*/
+qboolean BotImport_AICast_VisibleFromPos(   vec3_t srcpos, int srcnum,
+											vec3_t destpos, int destnum, qboolean updateVisPos ) {
+	if ( VM_IsNative( gvm ) ) {
+		return VM_Call( gvm, 5, AICAST_VISIBLEFROMPOS, srcpos, srcnum, destpos, destnum, updateVisPos );
+	} else {
+		qboolean ret;
+		unsigned gSrcPos;
+		unsigned gDestPos;
+
+		gSrcPos = VM_GetTempMemory( gvm, sizeof(vec3_t), srcpos );
+		gDestPos = VM_GetTempMemory( gvm, sizeof(vec3_t), destpos );
+
+		ret = VM_Call( gvm, 5, AICAST_VISIBLEFROMPOS, gSrcPos, srcnum, gDestPos, destnum, updateVisPos );
+
+		VM_FreeTempMemory( gvm, gDestPos, sizeof(vec3_t), destpos );
+		VM_FreeTempMemory( gvm, gSrcPos, sizeof(vec3_t), srcpos );
+
+		return ret;
+	}
+}
+
+/*
+===============
+BotImport_AICast_CheckAttackAtPos
+===============
+*/
+qboolean BotImport_AICast_CheckAttackAtPos( int entnum, int enemy, vec3_t pos, qboolean ducking, qboolean allowHitWorld ) {
+	if ( VM_IsNative( gvm ) ) {
+		return VM_Call( gvm, 5, AICAST_CHECKATTACKATPOS, entnum, enemy, pos, ducking, allowHitWorld );
+	} else {
+		qboolean ret;
+		unsigned gPos;
+
+		gPos = VM_GetTempMemory( gvm, sizeof(vec3_t), pos );
+
+		ret = VM_Call( gvm, 5, AICAST_CHECKATTACKATPOS, entnum, enemy, gPos, ducking, allowHitWorld );
+
+		VM_FreeTempMemory( gvm, gPos, sizeof(vec3_t), pos );
+
+		return ret;
+	}
+#else
 	Cvar_Get("bot_testsolid", "0", CVAR_CHEAT);			//test for solid areas
 	Cvar_Get("bot_testclusters", "0", CVAR_CHEAT);		//test the AAS clusters
 	Cvar_Get("bot_fastchat", "0", 0);					//fast chatting bots
@@ -512,6 +592,7 @@ void SV_BotInitCvars(void) {
 	Cvar_Get("bot_interbreedbots", "10", CVAR_CHEAT);	//number of bots used for interbreeding
 	Cvar_Get("bot_interbreedcycle", "20", CVAR_CHEAT);	//bot interbreeding cycle
 	Cvar_Get("bot_interbreedwrite", "", CVAR_CHEAT);	//write interbreeded bots to this file
+#endif
 }
 
 /*
@@ -534,9 +615,13 @@ SV_BotInitBotLib
 void SV_BotInitBotLib(void) {
 	botlib_import_t	botlib_import;
 
+#ifdef WOLF
+	Com_Printf( "Bypassing CD checks\n" );
+#else
 	if (debugpolygons) Z_Free(debugpolygons);
 	bot_maxdebugpolys = Cvar_VariableIntegerValue("bot_maxdebugpolys");
 	debugpolygons = Z_Malloc(sizeof(bot_debugpoly_t) * bot_maxdebugpolys);
+#endif
 
 	botlib_import.Print = BotImport_Print;
 	botlib_import.Trace = BotImport_Trace;
@@ -568,6 +653,10 @@ void SV_BotInitBotLib(void) {
 	//debug polygons
 	botlib_import.DebugPolygonCreate = BotImport_DebugPolygonCreate;
 	botlib_import.DebugPolygonDelete = BotImport_DebugPolygonDelete;
+#ifdef WOLF
+	botlib_import.AICast_VisibleFromPos = BotImport_AICast_VisibleFromPos;
+	botlib_import.AICast_CheckAttackAtPos = BotImport_AICast_CheckAttackAtPos;
+#endif
 
 	botlib_export = (botlib_export_t *)GetBotLibAPI( BOTLIB_API_VERSION, &botlib_import );
 	assert(botlib_export); 	// somehow we end up with a zero import.
@@ -598,7 +687,11 @@ int SV_BotGetConsoleMessage( int client, char *buf, int size )
 	cl->reliableAcknowledge++;
 	index = cl->reliableAcknowledge & ( MAX_RELIABLE_COMMANDS - 1 );
 
+#ifdef WOLF
+	if ( !cl->reliableCommands || !cl->reliableCommands[index][0] ) {
+#else
 	if ( !cl->reliableCommands[index][0] ) {
+#endif
 		return qfalse;
 	}
 

@@ -337,9 +337,11 @@ void SCR_DrawDemoRecording( void ) {
 	if ( !clc.demorecording ) {
 		return;
 	}
+#ifndef WOLF
 	if ( clc.spDemoRecording ) {
 		return;
 	}
+#endif
 
 	pos = FS_FTell( clc.demofile );
 	sprintf( string, "RECORDING %s: %ik", clc.demoName, pos / 1024 );

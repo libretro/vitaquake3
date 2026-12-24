@@ -59,11 +59,24 @@ cvar_t	*sv_gametype;
 cvar_t	*sv_pure;
 cvar_t	*sv_floodProtect;
 cvar_t	*sv_lanForceRate; // dedicated 1 (LAN) server forces local client rates to 99999 (bug #491)
+#ifdef WOLF
+char	sv_reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
+
 cvar_t	*sv_strictAuth;
+cvar_t  *sv_allowAnonymous;
+#else
+cvar_t	*sv_strictAuth;
+#endif
 cvar_t	*sv_banFile;
 
 serverBan_t serverBans[SERVER_MAXBANS];
 int serverBansCount = 0;
+#ifdef WOLF
+cvar_t  *sv_gameskill;
+// done
+
+cvar_t  *sv_reloading;  //----(SA)	added
+#endif
 
 /*
 =============================================================================
@@ -142,6 +155,11 @@ not have future snapshot_t executed before it is executed
 void SV_AddServerCommand( client_t *client, const char *cmd ) {
 	int		index, i;
 
+#ifdef WOLF
+	if ( !client->reliableCommands )	// an AI character
+		return;
+
+#endif
 	// this is very ugly but it's also a waste to for instance send multiple config string updates
 	// for the same config string index in one snapshot
 //	if ( SV_ReplacePendingServerCommands( client, cmd ) ) {
@@ -619,7 +637,11 @@ void SVC_Info( netadr_t from ) {
 	char	infostring[MAX_INFO_STRING];
 
 	// ignore if we are in single player
+#ifdef WOLF
+	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER ) {
+#else
 	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || Cvar_VariableValue("ui_singlePlayerActive")) {
+#endif
 		return;
 	}
 
@@ -699,7 +721,19 @@ void SVC_Info( netadr_t from ) {
 		Info_SetValueForKey( infostring, "game", gamedir );
 	}
 
+#ifdef WOLF
+
+	Info_SetValueForKey( infostring, "sv_allowAnonymous", va( "%i", sv_allowAnonymous->integer ) );
+
+	// Rafael gameskill
+	Info_SetValueForKey( infostring, "gameskill", va( "%i", sv_gameskill->integer ) );
+	// done
+
+	NET_OutOfBandPrint( NS_SERVER, from, "infoResponse\n%s", infostring );
+
+#else
 	NET_OutOfBandPrint( NS_SERVER, from, com_stef ? "infoResponse \"%s\"" : "infoResponse\n%s", infostring );
+#endif
 }
 
 /*
@@ -1008,10 +1042,17 @@ static void SV_CheckTimeouts( void ) {
 		if (cl->state == CS_ZOMBIE
 		&& cl->lastPacketTime < zombiepoint) {
 			// using the client id cause the cl->name is empty at this point
+#ifdef WOLF
+			Com_DPrintf( "Going from CS_ZOMBIE to CS_FREE for %s\n", cl->name );
+#else
 			Com_DPrintf( "Going from CS_ZOMBIE to CS_FREE for client %d\n", i );
+#endif
 			cl->state = CS_FREE;	// can now be reused
 			continue;
 		}
+#ifdef WOLF
+		if ( cl->gentity && !( SV_R( cl->gentity )->svFlags & SVF_CASTAI ) ) {
+#endif
 		if ( cl->state >= CS_CONNECTED && cl->lastPacketTime < droppoint) {
 			// wait several frames so a debugger session doesn't
 			// cause a timeout
@@ -1024,6 +1065,9 @@ static void SV_CheckTimeouts( void ) {
 		}
 	}
 }
+#ifdef WOLF
+}
+#endif
 
 
 /*
@@ -1133,13 +1177,21 @@ void SV_Frame( int msec ) {
 	// 2giga-milliseconds = 23 days, so it won't be too often
 	if ( svs.time > 0x70000000 ) {
 		SV_Shutdown( "Restarting server due to time wrapping" );
+#ifdef WOLF
+		Cbuf_AddText( va( "spmap %s\n", Cvar_VariableString( "mapname" ) ) );
+#else
 		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
+#endif
 		return;
 	}
 	// this can happen considerably earlier when lots of clients play and the map doesn't change
 	if ( svs.nextSnapshotEntities >= 0x7FFFFFFE - svs.numSnapshotEntities ) {
 		SV_Shutdown( "Restarting server due to numSnapshotEntities wrapping" );
+#ifdef WOLF
+		Cbuf_AddText( va( "spmap %s\n", Cvar_VariableString( "mapname" ) ) );
+#else
 		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
+#endif
 		return;
 	}
 
@@ -1330,6 +1382,9 @@ int SV_SendQueuedPackets()
 SS_REGIONS( SS_SvMain ) {
 	SS_VAR( sv );
 	SS_VAR( svs );
+#ifdef WOLF
+	SS_VAR( sv_reliableCommands );
+#endif
 	SS_VAR( gvm );
 	SS_VAR( sv_operatorCommands );
 }

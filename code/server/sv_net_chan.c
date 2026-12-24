@@ -34,6 +34,7 @@ SV_Netchan_Encode
 
 ==============
 */
+#ifndef WOLF
 static void SV_Netchan_Encode(client_t *client, msg_t *msg, const char *clientCommandString)
 {
 	long i, index;
@@ -130,6 +131,7 @@ static void SV_Netchan_Decode( client_t *client, msg_t *msg ) {
 	}
 }
 #endif
+#endif
 
 
 
@@ -164,9 +166,11 @@ void SV_Netchan_TransmitNextInQueue(client_t *client)
 	Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
 	netbuf = client->netchan_start_queue;
 
+#ifndef WOLF
 #ifdef LEGACY_PROTOCOL
 	if(client->compat && !com_stef)
 		SV_Netchan_Encode(client, &netbuf->msg, netbuf->clientCommandString);
+#endif
 #endif
 
 	Netchan_Transmit(&client->netchan, netbuf->msg.cursize, netbuf->msg.data);
@@ -234,7 +238,11 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 		// store the msg, we can't store it encoded, as the encoding depends on stuff we still have to finish sending
 		MSG_Copy(&netbuf->msg, netbuf->msgBuffer, sizeof( netbuf->msgBuffer ), msg);
 #ifdef LEGACY_PROTOCOL
+#ifdef WOLF
+		if(DO_NET_ENCODE && client->compat)
+#else
 		if(client->compat && !com_stef)
+#endif
 		{
 			Q_strncpyz(netbuf->clientCommandString, client->lastClientCommandString,
 				   sizeof(netbuf->clientCommandString));
@@ -247,9 +255,11 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 	}
 	else
 	{
+#ifndef WOLF
 #ifdef LEGACY_PROTOCOL
 		if(client->compat && !com_stef)
 			SV_Netchan_Encode(client, msg, client->lastClientCommandString);
+#endif
 #endif
 		Netchan_Transmit( &client->netchan, msg->cursize, msg->data );
 	}
@@ -266,9 +276,11 @@ qboolean SV_Netchan_Process( client_t *client, msg_t *msg ) {
 	if (!ret)
 		return qfalse;
 
+#ifndef WOLF
 #ifdef LEGACY_PROTOCOL
 	if(client->compat && !com_stef)
 		SV_Netchan_Decode(client, msg);
+#endif
 #endif
 
 	return qtrue;

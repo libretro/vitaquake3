@@ -71,7 +71,11 @@ cvar_t	*cl_timeNudge;
 cvar_t	*cl_showTimeDelta;
 cvar_t	*cl_freezeDemo;
 
+#ifdef WOLF
+cvar_t  *cl_shownet = NULL;     // NERVE - SMF - This is referenced in msg.c and we need to make sure it is NULL
+#else
 cvar_t	*cl_shownet;
+#endif
 cvar_t	*cl_showSend;
 cvar_t	*cl_timedemo;
 cvar_t	*cl_timedemoLog;
@@ -112,6 +116,14 @@ cvar_t	*cl_conXOffset;
 cvar_t	*cl_inGameVideo;
 
 cvar_t	*cl_serverStatusResendTime;
+#ifdef WOLF
+cvar_t  *cl_missionStats;
+cvar_t  *cl_waitForFire;
+
+// NERVE - SMF - localization
+cvar_t  *cl_language;
+cvar_t  *cl_debugTranslation;
+#endif
 
 cvar_t	*cl_lanForcePackets;
 
@@ -150,8 +162,10 @@ typedef struct serverStatus_s
 
 serverStatus_t cl_serverStatusList[MAX_SERVERSTATUSREQUESTS];
 
+#ifndef WOLF
 #if defined __USEA3D && defined __A3D_GEOM
 	void hA3Dg_ExportRenderGeom (refexport_t *incoming_re);
+#endif
 #endif
 
 static int noGameRestart = qfalse;
@@ -161,6 +175,11 @@ void CL_CheckForResend( void );
 void CL_ShowIP_f(void);
 void CL_ServerStatus_f(void);
 void CL_ServerStatusResponse( netadr_t from, msg_t *msg );
+#ifdef WOLF
+void CL_EndgameMenu( void ) {
+	cls.endgamemenu = qtrue;    // start it next frame
+}
+#endif
 
 /*
 ===============
@@ -650,7 +669,9 @@ void CL_StopRecord_f( void ) {
 	FS_FCloseFile (clc.demofile);
 	clc.demofile = 0;
 	clc.demorecording = qfalse;
+#ifndef WOLF
 	clc.spDemoRecording = qfalse;
+#endif
 	Com_Printf ("Stopped demo.\n");
 }
 
@@ -712,7 +733,11 @@ void CL_Record_f( void ) {
 	}
 
 	if ( clc.demorecording ) {
+#ifdef WOLF
+ {
+#else
 		if (!clc.spDemoRecording) {
+#endif
 			Com_Printf ("Already recording.\n");
 		}
 		return;
@@ -764,11 +789,13 @@ void CL_Record_f( void ) {
 		return;
 	}
 	clc.demorecording = qtrue;
+#ifndef WOLF
 	if (Cvar_VariableValue("ui_recordSPDemo")) {
 	  clc.spDemoRecording = qtrue;
 	} else {
 	  clc.spDemoRecording = qfalse;
 	}
+#endif
 
 	Q_strncpyz( clc.demoName, demoName, sizeof( clc.demoName ) );
 
@@ -1345,6 +1372,9 @@ Called before parsing a gamestate
 =====================
 */
 void CL_ClearState (void) {
+#ifdef WOLF
+	S_StopAllSounds();
+#endif
 
 //	S_StopAllSounds();
 
@@ -1675,7 +1705,12 @@ CL_Disconnect_f
 */
 void CL_Disconnect_f( void ) {
 	SCR_StopCinematic();
+#ifdef WOLF
+	Cvar_Set( "savegame_loading", "0" );
+	Cvar_Set( "g_reloading", "0" );
+#else
 	Cvar_Set("ui_singlePlayerActive", "0");
+#endif
 	if ( clc.state != CA_DISCONNECTED && clc.state != CA_CINEMATIC ) {
 		if ( com_sv_running->integer ) {
 			// here, as nothing is said to the clients once an error
@@ -1716,7 +1751,9 @@ CL_Reconnect_f
 void CL_Reconnect_f( void ) {
 	if ( !strlen( cl_reconnectArgs ) )
 		return;
+#ifndef WOLF
 	Cvar_Set("ui_singlePlayerActive", "0");
+#endif
 	Cbuf_AddText( va("connect %s\n", cl_reconnectArgs ) );
 }
 
@@ -1731,7 +1768,9 @@ void CL_Connect_f( void ) {
 	const char	*serverString;
 	int argc = Cmd_Argc();
 	netadrtype_t family = NA_UNSPEC;
+#ifndef WOLF
 	netadr_t link;
+#endif
 
 	if ( argc != 2 && argc != 3 ) {
 		Com_Printf( "usage: connect [-4|-6] server\n");
@@ -1755,11 +1794,17 @@ void CL_Connect_f( void ) {
 	// save arguments for reconnect
 	Q_strncpyz( cl_reconnectArgs, Cmd_Args(), sizeof( cl_reconnectArgs ) );
 
+#ifdef WOLF
+
+	Cvar_Set( "r_uiFullScreen", "0" );
+ {
+#else
 	Cvar_Set("ui_singlePlayerActive", "0");
 
 	// fire a message off to the motd server, unless it is only to the
 	// next console
 	if ( !NETLINK_StringToAdr( server, &link ) ) {
+#endif
 		CL_RequestMotd();
 	}
 
@@ -1977,6 +2022,15 @@ doesn't know what graphics to reload
 */
 void CL_Vid_Restart_f( void ) {
 	Com_AheadHold();
+#ifdef WOLF
+	vmCvar_t musicCvar;
+
+	// RF, don't show percent bar, since the memory usage will just sit at the same level anyway
+	Cvar_Set( "com_expectedhunkusage", "-1" );
+
+	// Settings may have changed so stop recording now
+
+#endif
 
 	if(clc.demorecording)
 		CL_StopRecord_f();
@@ -2032,6 +2086,12 @@ void CL_Vid_Restart_f( void ) {
 			// send pure checksums
 			CL_SendPureChecksums();
 		}
+#ifdef WOLF
+		Cvar_Register( &musicCvar, "s_currentMusic", "", CVAR_ROM );
+		if ( strlen( musicCvar.string ) ) {
+			S_FadeInBackgroundTrack( musicCvar.string, musicCvar.string, 0 );
+		}
+#endif
 	}
 }
 
@@ -2498,9 +2558,16 @@ void CL_InitServerInfo( serverInfo_t *server, netadr_t *address ) {
 	server->game[0] = '\0';
 	server->gameType = 0;
 	server->netType = 0;
+#ifdef WOLF
+
+	server->g_humanplayers = 0;
+	server->g_needpass = 0;
+	server->allowAnonymous = 0;
+#else
 	server->punkbuster = 0;
 	server->g_humanplayers = 0;
 	server->g_needpass = 0;
+#endif
 }
 
 #define MAX_SERVERSPERPACKET	256
@@ -3040,6 +3107,11 @@ void CL_Frame ( int msec ) {
 		// bring up the cd error dialog if needed
 		cls.cddialog = qfalse;
 		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_NEED_CD );
+#ifdef WOLF
+	} else if ( cls.endgamemenu ) {
+		cls.endgamemenu = qfalse;
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_ENDGAME );
+#endif
 	} else	if ( clc.state == CA_DISCONNECTED && !( Key_GetCatcher( ) & KEYCATCH_UI )
 		&& !com_sv_running->integer && uivm ) {
 		// if disconnected, bring up the menu
@@ -3197,6 +3269,10 @@ void CL_InitRenderer( void ) {
 		: re.RegisterShader( "gfx/2d/bigchars" );
 	cls.whiteShader = re.RegisterShader( "white" );
 	cls.consoleShader = re.RegisterShader( "console" );
+#ifdef WOLF
+
+	cls.consoleShader2 = re.RegisterShader( "console2" );
+#endif
 	g_console_field_width = cls.glconfig.vidWidth / SMALLCHAR_WIDTH - 2;
 	g_consoleField.widthInChars = g_console_field_width;
 }
@@ -3312,6 +3388,9 @@ void CL_InitRef( void ) {
 	ri.Milliseconds = CL_ScaledMilliseconds;
 	ri.Malloc = CL_RefMalloc;
 	ri.Free = Z_Free;
+#ifdef WOLF
+	ri.Hunk_Clear = Hunk_ClearToMark;
+#endif
 #ifdef HUNK_DEBUG
 	ri.Hunk_AllocDebug = Hunk_AllocDebug;
 #else
@@ -3334,7 +3413,9 @@ void CL_InitRef( void ) {
 	ri.Cvar_Set = Cvar_Set;
 	ri.Cvar_SetValue = Cvar_SetValue;
 	ri.Cvar_CheckRange = Cvar_CheckRange;
+#ifndef WOLF
 	ri.Cvar_SetDescription = Cvar_SetDescription;
+#endif
 	ri.Cvar_VariableIntegerValue = Cvar_VariableIntegerValue;
 
 	// cinematic stuff
@@ -3356,17 +3437,22 @@ void CL_InitRef( void ) {
 
 	ret = GetRefAPI( REF_API_VERSION, &ri );
 
+#ifndef WOLF
 #if defined __USEA3D && defined __A3D_GEOM
 	hA3Dg_ExportRenderGeom (ret);
 #endif
 
 	Com_Printf( "-------------------------------\n");
+#endif
 
 	if ( !ret ) {
 		Com_Error (ERR_FATAL, "Couldn't initialize refresh" );
 	}
 
 	re = *ret;
+#ifdef WOLF
+	Com_Printf( "---- Renderer Initialization Complete ----\n" );
+#endif
 
 	// unpause so the cgame definitely gets a snapshot and renders a frame
 	Cvar_Set( "cl_paused", "0" );
@@ -3376,6 +3462,17 @@ void CL_InitRef( void ) {
 //===========================================================================================
 
 
+#ifdef WOLF
+void CL_ClientDamageCommand( void ) {
+	// nothing: it only keeps a "cld" command from going to the server
+}
+
+/*
+============
+CL_SetModel_f
+============
+*/
+#endif
 void CL_SetModel_f( void ) {
 	char	*arg;
 	char	name[256];
@@ -3393,6 +3490,13 @@ void CL_SetModel_f( void ) {
 
 //===========================================================================================
 
+#ifdef WOLF
+/*
+============
+CL_Sayto_f
+============
+*/
+#else
 /*
 ===============
 CL_GenerateQKey
@@ -3434,6 +3538,7 @@ static void CL_GenerateQKey(void)
 	}
 } 
 
+#endif
 void CL_Sayto_f( void ) {
 	char		*rawname;
 	char		name[MAX_NAME_LENGTH];
@@ -3484,6 +3589,67 @@ void CL_Sayto_f( void ) {
 	CL_AddReliableCommand(va("tell %i \"%s\"", clientNum, p ), qfalse);
 }
 
+#ifdef WOLF
+/*
+================
+CL_MapRestart_f
+================
+*/
+void CL_MapRestart_f( void ) {
+	Com_Printf( "This command is no longer functional.\nUse \"loadgame current\" to load the current map.\n" );
+}
+
+
+
+
+
+
+//===========================================================================================
+
+/*
+===============
+CL_GenerateQKey
+
+test to see if a valid QKEY_FILE exists.  If one does not, try to generate
+it by filling it with 2048 bytes of random data.
+===============
+*/
+static void CL_GenerateQKey(void)
+{
+	int len = 0;
+	unsigned char buff[ QKEY_SIZE ];
+	fileHandle_t f;
+
+	len = FS_SV_FOpenFileRead( QKEY_FILE, &f );
+	FS_FCloseFile( f );
+	if( len == QKEY_SIZE ) {
+		Com_Printf( "RTCWKEY found.\n" );
+		return;
+	}
+	else {
+		if( len > 0 ) {
+			Com_Printf( "RTCWKEY file size != %d, regenerating\n",
+				QKEY_SIZE );
+		}
+
+		Com_Printf( "RTCWKEY building random string\n" );
+		Com_RandomBytes( buff, sizeof(buff) );
+
+		f = FS_SV_FOpenFileWrite( QKEY_FILE );
+		if( !f ) {
+			Com_Printf( "RTCWKEY could not open %s for write\n",
+				QKEY_FILE );
+			return;
+		}
+		FS_Write( buff, sizeof(buff), f );
+		FS_FCloseFile( f );
+		Com_Printf( "RTCWKEY generated\n" );
+	}
+} 
+
+
+
+#endif
 /*
 ====================
 CL_Init
@@ -3534,7 +3700,13 @@ void CL_Init( void ) {
 	cl_pitchspeed = Cvar_Get ("cl_pitchspeed", "140", CVAR_ARCHIVE);
 	cl_anglespeedkey = Cvar_Get ("cl_anglespeedkey", "1.5", 0);
 
+#ifdef WOLF
+
+	cl_maxpackets = Cvar_Get( "cl_maxpackets", "38", CVAR_ARCHIVE );
+
+#else
 	cl_maxpackets = Cvar_Get ("cl_maxpackets", com_stef ? "43" : "30", CVAR_ARCHIVE );
+#endif
 	cl_packetdup = Cvar_Get ("cl_packetdup", "1", CVAR_ARCHIVE );
 
 	cl_run = Cvar_Get ("cl_run", "1", CVAR_ARCHIVE);
@@ -3564,22 +3736,42 @@ void CL_Init( void ) {
 #else
 	cl_inGameVideo = Cvar_Get ("r_inGameVideo", "1", CVAR_ARCHIVE);
 #endif
+#ifdef WOLF
+	Cvar_Get( "cg_autoswitch", "2", CVAR_ARCHIVE );
+
+	// Rafael - particle switch
+	Cvar_Get( "cg_wolfparticles", "1", CVAR_ARCHIVE );
+	// done
+
+	cl_conXOffset = Cvar_Get( "cl_conXOffset", "0", 0 );
+	cl_inGameVideo = Cvar_Get( "r_inGameVideo", "1", CVAR_ARCHIVE );
+#endif
 
 	cl_serverStatusResendTime = Cvar_Get ("cl_serverStatusResendTime", "750", 0);
 
 	// init autoswitch so the ui will have it correctly even
 	// if the cgame hasn't been started
+#ifdef WOLF
+	cl_recoilPitch = Cvar_Get( "cg_recoilPitch", "0", CVAR_ROM );
+#else
 	Cvar_Get ("cg_autoswitch", "1", CVAR_ARCHIVE);
+#endif
 
 	m_pitch = Cvar_Get ("m_pitch", "0.022", CVAR_ARCHIVE);
 	m_yaw = Cvar_Get ("m_yaw", "0.022", CVAR_ARCHIVE);
 	m_forward = Cvar_Get ("m_forward", "0.25", CVAR_ARCHIVE);
 	m_side = Cvar_Get ("m_side", "0.25", CVAR_ARCHIVE);
+#ifdef WOLF
+
+	m_filter = Cvar_Get ("m_filter", "0", CVAR_ARCHIVE);
+
+#else
 #ifdef __APPLE__
 	// Input is jittery on OS X w/o this
 	m_filter = Cvar_Get ("m_filter", "1", CVAR_ARCHIVE);
 #else
 	m_filter = Cvar_Get ("m_filter", "0", CVAR_ARCHIVE);
+#endif
 #endif
 
 	j_pitch =        Cvar_Get ("j_pitch",        "0.022", CVAR_ARCHIVE);
@@ -3612,6 +3804,20 @@ void CL_Init( void ) {
 	cl_consoleKeys = Cvar_Get( "cl_consoleKeys", "~ ` 0x7e 0x60", CVAR_ARCHIVE);
 
 	// userinfo
+#ifdef WOLF
+
+	Cvar_Get( "name", "WolfPlayer", CVAR_USERINFO | CVAR_ARCHIVE );
+
+	cl_rate = Cvar_Get ("rate", "25000", CVAR_USERINFO | CVAR_ARCHIVE );
+	Cvar_Get ("snaps", "20", CVAR_USERINFO | CVAR_ARCHIVE );
+
+	Cvar_Get( "model", "bj2", CVAR_USERINFO | CVAR_ARCHIVE );
+	Cvar_Get( "head", "default", CVAR_USERINFO | CVAR_ARCHIVE );
+	Cvar_Get( "color", "4", CVAR_USERINFO | CVAR_ARCHIVE );
+
+	Cvar_Get ("handicap", "100", CVAR_USERINFO | CVAR_ARCHIVE );
+
+#else
 	Cvar_Get ("name", Sys_GetCurrentUser(), CVAR_USERINFO | CVAR_ARCHIVE );
 	cl_rate = Cvar_Get ("rate", "25000", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get ("snaps", "20", CVAR_USERINFO | CVAR_ARCHIVE );
@@ -3629,6 +3835,7 @@ void CL_Init( void ) {
 	Cvar_Get ("color2", "5", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get ("handicap", "100", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get ("teamtask", "0", CVAR_USERINFO );
+#endif
 	Cvar_Get ("sex", "male", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get ("cl_anonymous", "0", CVAR_USERINFO | CVAR_ARCHIVE );
 
@@ -3654,11 +3861,25 @@ void CL_Init( void ) {
 	cl_voipProtocol = Cvar_Get ("cl_voipProtocol", cl_voip->integer ? "opus" : "", CVAR_USERINFO | CVAR_ROM);
 #endif
 
+#ifdef WOLF
+	Cvar_Get( "cg_autoactivate", "1", CVAR_USERINFO | CVAR_ARCHIVE );
+	Cvar_Get( "cg_emptyswitch", "0", CVAR_USERINFO | CVAR_ARCHIVE );
+
+
+#endif
 
 	// cgame might not be initialized before menu is used
 	Cvar_Get ("cg_viewsize", "100", CVAR_ARCHIVE );
 	// Make sure cg_stereoSeparation is zero as that variable is deprecated and should not be used anymore.
 	Cvar_Get ("cg_stereoSeparation", "0", CVAR_ROM);
+#ifdef WOLF
+	cl_missionStats = Cvar_Get( "g_missionStats", "0", CVAR_ROM );
+	cl_waitForFire = Cvar_Get( "cl_waitForFire", "0", CVAR_ROM );
+
+	// NERVE - SMF - localization
+	cl_language = Cvar_Get( "cl_language", "0", CVAR_ARCHIVE );
+	cl_debugTranslation = Cvar_Get( "cl_debugTranslation", "0", 0 );
+#endif
 
 	//
 	// register our commands
@@ -3691,6 +3912,23 @@ void CL_Init( void ) {
 		Cmd_AddCommand ("sayto", CL_Sayto_f );
 		Cmd_SetCommandCompletionFunc( "sayto", CL_CompletePlayerName );
 	}
+#ifdef WOLF
+
+
+	Cmd_AddCommand( "updatehunkusage", CL_UpdateLevelHunkUsage );
+	Cmd_AddCommand( "updatescreen", SCR_UpdateScreen );
+	// done.
+
+	// RF, add this command so clients can't bind a key to send client damage commands to the server
+	Cmd_AddCommand( "cld", CL_ClientDamageCommand );
+
+
+
+	// RF, prevent users from issuing a map_restart manually
+	Cmd_AddCommand( "map_restart", CL_MapRestart_f );
+
+
+#endif
 	CL_InitRef();
 
 	SCR_Init ();
@@ -3762,6 +4000,10 @@ void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit)
 	Cmd_RemoveCommand ("video");
 	Cmd_RemoveCommand ("stopvideo");
 
+#ifdef WOLF
+	Cmd_RemoveCommand( "updatehunkusage" );
+
+#endif
 	CL_ShutdownInput();
 	Con_Shutdown();
 
@@ -3788,9 +4030,16 @@ static void CL_SetServerInfo(serverInfo_t *server, const char *info, int ping) {
 			server->netType = atoi(Info_ValueForKey(info, "nettype"));
 			server->minPing = atoi(Info_ValueForKey(info, "minping"));
 			server->maxPing = atoi(Info_ValueForKey(info, "maxping"));
+#ifdef WOLF
+
+			server->g_humanplayers = atoi(Info_ValueForKey(info, "g_humanplayers"));
+			server->g_needpass = atoi(Info_ValueForKey(info, "g_needpass"));
+			server->allowAnonymous = atoi( Info_ValueForKey( info, "sv_allowAnonymous" ) );
+#else
 			server->punkbuster = atoi(Info_ValueForKey(info, "punkbuster"));
 			server->g_humanplayers = atoi(Info_ValueForKey(info, "g_humanplayers"));
 			server->g_needpass = atoi(Info_ValueForKey(info, "g_needpass"));
+#endif
 		}
 		server->ping = ping;
 	}
@@ -3874,7 +4123,9 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
 	  )
 	{
 		Com_DPrintf( "Different protocol info packet: %s\n", infoString );
+#ifndef WOLF
 		return;
+#endif
 	}
 
 	// iterate servers waiting for ping response
@@ -4724,7 +4975,11 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
 		}
 	}
 
+#ifdef WOLF
+	Com_sprintf( chs, sizeof( chs ), "%02x", sum );
+#else
 	sprintf(chs, "%02x", sum);
+#endif
 	
 	if (checksum && !Q_stricmp(chs, checksum)) {
 		return qtrue;
@@ -4751,3 +5006,52 @@ SS_REGIONS( SS_ClMain ) {
 	SS_FIELDS( cls, pingUpdateSource, consoleShader );
 	SS_VAR( cgvm );
 }
+#ifdef WOLF
+void CL_AddToLimboChat( const char *str ) {
+	int len = 0;
+	char *p;
+	int i;
+
+	cl.limboChatPos = LIMBOCHAT_HEIGHT - 1;
+
+	// copy old strings
+	for ( i = cl.limboChatPos; i > 0; i-- ) {
+		strcpy( cl.limboChatMsgs[i], cl.limboChatMsgs[i - 1] );
+	}
+
+	// copy new string
+	p = cl.limboChatMsgs[0];
+	*p = 0;
+
+	while ( *str ) {
+		if ( len > LIMBOCHAT_WIDTH - 1 ) {
+			break;
+		}
+
+		if ( Q_IsColorString( str ) ) {
+			*p++ = *str++;
+			*p++ = *str++;
+			continue;
+		}
+		*p++ = *str++;
+		len++;
+	}
+	*p = 0;
+}
+
+/*
+=======================
+CL_GetLimboString
+
+=======================
+*/
+qboolean CL_GetLimboString( int index, char *buf ) {
+	if ( index >= LIMBOCHAT_HEIGHT ) {
+		return qfalse;
+	}
+
+	strncpy( buf, cl.limboChatMsgs[index], 140 );
+	return qtrue;
+}
+
+#endif

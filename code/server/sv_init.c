@@ -139,6 +139,11 @@ void SV_SetConfigstring (int index, const char *val) {
 			if ( index == CS_SERVERINFO && client->gentity && (SV_R( client->gentity )->svFlags & SVF_NOSERVERINFO) ) {
 				continue;
 			}
+#ifdef WOLF
+			if ( client->gentity && ( SV_R( client->gentity )->svFlags & SVF_CASTAI ) ) {
+				continue;
+			}
+#endif
 		
 			SV_SendConfigstring(client, index);
 		}
@@ -274,7 +279,12 @@ static void SV_Startup( void ) {
 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
 	} else {
 		// we don't need nearly as many when playing locally
+#ifdef WOLF
+		// the AI's clients are sent none
+		svs.numSnapshotEntities = 4 * MAX_SNAPSHOT_ENTITIES;
+#else
 		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
+#endif
 	}
 	svs.initialized = qtrue;
 
@@ -352,10 +362,63 @@ void SV_ChangeMaxClients( void ) {
 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
 	} else {
 		// we don't need nearly as many when playing locally
+#ifdef WOLF
+		// the AI's clients are sent none
+		svs.numSnapshotEntities = 4 * MAX_SNAPSHOT_ENTITIES;
+#else
 		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
+#endif
 	}
 }
 
+#ifdef WOLF
+
+/*
+====================
+SV_SetExpectedHunkUsage
+
+  Sets com_expectedhunkusage, so the client knows how to draw the percentage bar
+====================
+*/
+void SV_SetExpectedHunkUsage( char *mapname ) {
+	int handle;
+	char *memlistfile = "hunkusage.dat";
+	char *buf;
+	char *buftrav;
+	char *token;
+	int len;
+
+	len = FS_FOpenFileByMode( memlistfile, &handle, FS_READ );
+	if ( len >= 0 ) { // the file exists, so read it in, strip out the current entry for this map, and save it out, so we can append the new value
+
+		buf = (char *)Z_Malloc( len + 1 );
+		Com_Memset( buf, 0, len + 1 );
+
+		FS_Read( (void *)buf, len, handle );
+		FS_FCloseFile( handle );
+
+		// now parse the file, filtering out the current map
+		buftrav = buf;
+		while ( ( token = COM_Parse( &buftrav ) ) && token[0] ) {
+			if ( !Q_strcasecmp( token, mapname ) ) {
+				// found a match
+				token = COM_Parse( &buftrav );  // read the size
+				if ( token && token[0] ) {
+					// this is the usage
+					Cvar_Set( "com_expectedhunkusage", token );
+					Z_Free( buf );
+					return;
+				}
+			}
+		}
+
+		Z_Free( buf );
+	}
+	// just set it to a negative number,so the cgame knows not to draw the percent bar
+	Cvar_Set( "com_expectedhunkusage", "-1" );
+}
+
+#endif
 /*
 ================
 SV_ClearServer
@@ -403,6 +466,39 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	const char	*p;
 
 	Com_AheadHold();
+#ifdef WOLF
+	{
+		static cvar_t   *g_gametype, *bot_enable;
+
+		// Rafael gameskill
+		static cvar_t   *g_gameskill;
+
+		if ( !g_gameskill ) {
+			g_gameskill = Cvar_Get( "g_gameskill", "2", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );     // (SA) new default '2' (was '1')
+		}
+		// done
+
+		if ( !g_gametype ) {
+			g_gametype = Cvar_Get( "g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );
+		}
+		if ( !bot_enable ) {
+			bot_enable = Cvar_Get( "bot_enable", "1", CVAR_LATCH );
+		}
+		if ( g_gametype->integer == 2 ) {
+			if ( sv_maxclients->latchedString ) {
+				// it's been modified, so grab the new value
+				Cvar_Get( "sv_maxclients", "8", 0 );
+			}
+			if ( sv_maxclients->integer < MAX_CLIENTS ) {
+				Cvar_SetValue( "sv_maxclients", MAX_SP_CLIENTS );
+			}
+			if ( !bot_enable->integer ) {
+				Cvar_Set( "bot_enable", "1" );
+			}
+		}
+	}
+
+#endif
 
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
@@ -458,9 +554,43 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 
 	// wipe the entire per-level structure
 	SV_ClearServer();
+#ifdef WOLF
+	if ( Cvar_VariableIntegerValue( "savegame_loading" ) ) {
+		// open the current savegame, and find out what the time is, everything else we can ignore
+		char *savemap = "save/current.svg";
+		byte *buffer;
+		int size, savegameTime;
+
+		size = FS_ReadFile( savemap, NULL );
+		if ( size < 0 ) {
+			Com_Printf( "Can't find savegame %s\n", savemap );
+			return;
+		}
+
+		//buffer = Hunk_AllocateTempMemory(size);
+		FS_ReadFile( savemap, (void **)&buffer );
+
+		// the mapname is at the very start of the savegame file
+		savegameTime = *( int * )( buffer + sizeof( int ) + MAX_QPATH );
+
+		if ( savegameTime >= 0 ) {
+			sv.time = savegameTime;
+		}
+
+		Hunk_FreeTempMemory( buffer );
+	}
+#endif
 	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
 		sv.configstrings[i] = CopyString("");
 	}
+#ifdef WOLF
+	if ( sv_gametype->integer == GT_SINGLE_PLAYER ) {
+		SV_SetExpectedHunkUsage( va( "maps/%s.bsp", server ) );
+	} else {
+		// just set it to a negative number,so the cgame knows not to draw the percent bar
+		Cvar_Set( "com_expectedhunkusage", "-1" );
+	}
+#endif
 
 	// make sure we are not paused
 	Cvar_Set("cl_paused", "0");
@@ -479,7 +609,9 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	// serverid should be different each time
 	sv.serverId = com_frameTime;
 	sv.restartedServerId = sv.serverId; // I suppose the init here is just to be safe
+#ifndef WOLF
 	sv.checksumFeedServerId = sv.serverId;
+#endif
 	Cvar_Set( "sv_serverid", va("%i", sv.serverId ) );
 
 	// clear physics interaction links
@@ -514,8 +646,13 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 			char	*denied;
 
 			if ( svs.clients[i].netchan.remoteAddress.type == NA_BOT ) {
+#ifdef WOLF
+				if ( killBots || Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER ) {
+					SV_DropClient( &svs.clients[i], " gametype is Single Player" );      //DAJ added message
+#else
 				if ( killBots ) {
 					SV_DropClient( &svs.clients[i], "" );
+#endif
 					continue;
 				}
 				isBot = qtrue;
@@ -608,12 +745,14 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 
 	Hunk_SetMark();
 
+#ifndef WOLF
 #ifndef DEDICATED
 	if ( com_dedicated->integer ) {
 		// restart renderer in order to show console for dedicated servers
 		// launched through the regular binary
 		CL_StartHunkUsers( qtrue );
 	}
+#endif
 #endif
 
 	Com_Printf ("-----------------------------------\n");
@@ -637,6 +776,9 @@ void SV_Init (void)
 	Cvar_Get ("fraglimit", "20", CVAR_SERVERINFO);
 	Cvar_Get ("timelimit", "0", CVAR_SERVERINFO);
 	sv_gametype = Cvar_Get ("g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH );
+#ifdef WOLF
+	sv_gameskill = Cvar_Get( "g_gameskill", "1", CVAR_SERVERINFO | CVAR_LATCH );
+#endif
 	Cvar_Get ("sv_keywords", "", CVAR_SERVERINFO);
 	sv_mapname = Cvar_Get ("mapname", "nomap", CVAR_SERVERINFO | CVAR_ROM);
 	sv_privateClients = Cvar_Get ("sv_privateClients", "0", CVAR_SERVERINFO);
@@ -649,11 +791,18 @@ void SV_Init (void)
 	sv_minPing = Cvar_Get ("sv_minPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_maxPing = Cvar_Get ("sv_maxPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_floodProtect = Cvar_Get ("sv_floodProtect", "1", CVAR_ARCHIVE | CVAR_SERVERINFO );
+#ifdef WOLF
+	sv_allowAnonymous = Cvar_Get( "sv_allowAnonymous", "0", CVAR_SERVERINFO );
+#endif
 
 	// systeminfo
 	Cvar_Get ("sv_cheats", "1", CVAR_SYSTEMINFO | CVAR_ROM );
 	sv_serverid = Cvar_Get ("sv_serverid", "0", CVAR_SYSTEMINFO | CVAR_ROM );
+#ifdef WOLF
+	sv_pure = Cvar_Get( "sv_pure", "0", CVAR_SYSTEMINFO );
+#else
 	sv_pure = Cvar_Get ("sv_pure", "1", CVAR_SYSTEMINFO );
+#endif
 #ifdef USE_VOIP
 	sv_voip = Cvar_Get("sv_voip", "1", CVAR_LATCH);
 	Cvar_CheckRange(sv_voip, 0, 1, qtrue);
@@ -667,12 +816,23 @@ void SV_Init (void)
 	// server vars
 	sv_rconPassword = Cvar_Get ("rconPassword", "", CVAR_TEMP );
 	sv_privatePassword = Cvar_Get ("sv_privatePassword", "", CVAR_TEMP );
+#ifdef WOLF
+
+	sv_fps = Cvar_Get( "sv_fps", "20", CVAR_TEMP );
+	sv_timeout = Cvar_Get( "sv_timeout", "120", CVAR_TEMP );
+
+#else
 	sv_fps = Cvar_Get ("sv_fps", "20", com_stef ? CVAR_SYSTEMINFO | CVAR_TEMP : CVAR_TEMP );
 	sv_timeout = Cvar_Get ("sv_timeout", "200", CVAR_TEMP );
+#endif
 	sv_zombietime = Cvar_Get ("sv_zombietime", "2", CVAR_TEMP );
 	Cvar_Get ("nextmap", "", CVAR_TEMP );
 
+#ifdef WOLF
+	sv_allowDownload = Cvar_Get( "sv_allowDownload", "1", 0 );
+#else
 	sv_allowDownload = Cvar_Get ("sv_allowDownload", "0", CVAR_SERVERINFO);
+#endif
 	Cvar_Get ("sv_dlURL", "", CVAR_SERVERINFO | CVAR_ARCHIVE);
 	
 	sv_master[0] = Cvar_Get("sv_master1", MASTER_SERVER_NAME, 0);
@@ -688,6 +848,10 @@ void SV_Init (void)
 	sv_lanForceRate = Cvar_Get ("sv_lanForceRate", "1", CVAR_ARCHIVE );
 	if (!is_standalone)
 		sv_strictAuth = Cvar_Get ("sv_strictAuth", "1", CVAR_ARCHIVE );
+#ifdef WOLF
+	sv_reloading = Cvar_Get( "g_reloading", "0", CVAR_ROM );   //----(SA)	added
+
+#endif
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);
 
 	// initialize bot cvars so they are listed and can be set before loading the botlib

@@ -20,6 +20,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cm_local.h"
+#ifdef WOLF
+#define ALWAYS_BBOX_VS_BBOX
+#endif
 
 // always use bbox vs. bbox collision and never capsule vs. bbox or vice versa
 //#define ALWAYS_BBOX_VS_BBOX
@@ -287,7 +290,9 @@ void CM_TestInLeaf( traceWork_t *tw, cLeaf_t *leaf ) {
 			if ( CM_PositionTestInPatchCollide( tw, patch->pc ) ) {
 				tw->trace.startsolid = tw->trace.allsolid = qtrue;
 				tw->trace.fraction = 0;
+#ifndef WOLF
 				tw->trace.contents = patch->contents;
+#endif
 				return;
 			}
 		}
@@ -639,7 +644,9 @@ void CM_TraceThroughBrush( traceWork_t *tw, cbrush_t *brush ) {
 		if (!getout) {
 			tw->trace.allsolid = qtrue;
 			tw->trace.fraction = 0;
+#ifndef WOLF
 			tw->trace.contents = brush->contents;
+#endif
 		}
 		return;
 	}
@@ -1145,7 +1152,12 @@ void CM_TraceThroughTree( traceWork_t *tw, int num, float p1f, float p2f, vec3_t
 CM_Trace
 ==================
 */
+#ifdef WOLF
+void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end,
+			   const vec3_t mins, const vec3_t maxs,
+#else
 void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end, vec3_t mins, vec3_t maxs,
+#endif
 						  clipHandle_t model, const vec3_t origin, int brushmask, int capsule, sphere_t *sphere ) {
 	int			i;
 	traceWork_t	tw;
@@ -1356,9 +1368,11 @@ void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end, vec3_t mi
         // If allsolid is set (was entirely inside something solid), the plane is not valid.
         // If fraction == 1.0, we never hit anything, and thus the plane is not valid.
         // Otherwise, the normal on the plane should have unit length
+#ifndef WOLF
         assert(tw.trace.allsolid ||
                tw.trace.fraction == 1.0 ||
                VectorLengthSquared(tw.trace.plane.normal) > 0.9999);
+#endif
 	*results = tw.trace;
 }
 
@@ -1368,7 +1382,11 @@ CM_BoxTrace
 ==================
 */
 void CM_BoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
+#ifdef WOLF
+				  const vec3_t mins, const vec3_t maxs,
+#else
 						  vec3_t mins, vec3_t maxs,
+#endif
 						  clipHandle_t model, int brushmask, int capsule ) {
 	CM_Trace( results, start, end, mins, maxs, model, vec3_origin, brushmask, capsule, NULL );
 }
@@ -1382,7 +1400,11 @@ rotating entities
 ==================
 */
 void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
+#ifdef WOLF
+							 const vec3_t mins, const vec3_t maxs,
+#else
 						  vec3_t mins, vec3_t maxs,
+#endif
 						  clipHandle_t model, int brushmask,
 						  const vec3_t origin, const vec3_t angles, int capsule ) {
 	trace_t		trace;

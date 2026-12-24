@@ -55,8 +55,13 @@ typedef enum {qfalse, qtrue}	qboolean;
 
 #ifdef BOTLIB
 #include "../qcommon/q_shared.h"
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#include "../wolf/botlib/be_interface.h"
+#else
 #include "botlib.h"
 #include "be_interface.h"
+#endif
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"

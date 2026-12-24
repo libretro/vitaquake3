@@ -34,6 +34,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_vfs.h"
 #include "unzip.h"
 
+#ifdef WOLF
+#define FS_CGAME_QVM	"cgame.sp.qvm"
+#define FS_UI_QVM		"ui.sp.qvm"
+
+#endif
 /*
 =============================================================================
 
@@ -868,6 +873,41 @@ void FS_SV_Rename( const char *from, const char *to, qboolean safe ) {
 
 
 
+#ifdef WOLF
+/*
+===========
+FS_Delete
+
+Of the saved games, and nothing else
+===========
+*/
+int FS_Delete( char *filename ) {
+	if ( !fs_searchpaths ) {
+		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+	if ( !filename || Q_strncmp( filename, "save/", 5 ) || strstr( filename, ".." ) ) {
+		return 0;
+	}
+	return !filestream_delete( FS_BuildOSPath( fs_homepath->string, fs_gamedir, filename ) );
+}
+
+/*
+===========
+FS_CopyFileOS
+
+===========
+*/
+void FS_CopyFileOS( char *from, char *to ) {
+	void		*data;
+	const long	len = FS_ReadFile( from, &data );
+
+	if ( len >= 0 ) {
+		FS_WriteFile( to, data, len );
+		FS_FreeFile( data );
+	}
+}
+
+#endif
 /*
 ===========
 FS_Rename
@@ -887,6 +927,12 @@ void FS_Rename( const char *from, const char *to ) {
 	if ( fs_debug->integer ) {
 		Com_Printf( "FS_Rename: %s --> %s\n", from_ospath, to_ospath );
 	}
+#ifdef WOLF
+	if ( FS_CreatePath( to_ospath ) ) {	// save/autosave
+		return;
+	}
+	filestream_delete( to_ospath );	// where that is there it fails, on Windows
+#endif
 
 	FS_CheckFilenameIsMutable( to_ospath, __func__ );
 
@@ -1304,9 +1350,15 @@ long FS_FOpenFileReadDir(const char *filename, searchpath_t *search, fileHandle_
 						}
 					}
 
+#ifdef WOLF
+					if(strstr(filename, FS_CGAME_QVM))
+						pak->referenced |= FS_CGAME_REF;
+					if(strstr(filename, FS_UI_QVM))
+#else
 					if(strstr(filename, "cgame.qvm"))
 						pak->referenced |= FS_CGAME_REF;
 					if(strstr(filename, "ui.qvm"))
+#endif
 						pak->referenced |= FS_UI_REF;
 
 					if(uniqueFILE)
@@ -1360,6 +1412,9 @@ long FS_FOpenFileReadDir(const char *filename, searchpath_t *search, fileHandle_
 		{
 			if(!FS_IsExt(filename, ".cfg", len) &&		// for config files
 			   !FS_IsExt(filename, ".menu", len) &&		// menu files
+#ifdef WOLF
+			   !FS_IsExt(filename, ".svg", len) &&		// savegames
+#endif
 			   !FS_IsExt(filename, ".game", len) &&		// menu files
 			   !FS_IsExt(filename, ".dat", len) &&		// for journal files
 			   !FS_IsDemoExt(filename, len))			// demos
@@ -1490,7 +1545,11 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, i
 
 	Com_DPrintf("Looking for the DLL: %s\n", dllName);
 	
+#ifdef WOLF
+	Com_sprintf(qvmName, sizeof(qvmName), "vm/%s.sp.qvm", name);
+#else
 	Com_sprintf(qvmName, sizeof(qvmName), "vm/%s.qvm", name);
+#endif
 
 	lastSearch = *startSearch;
 	if(*startSearch == NULL)
@@ -2401,7 +2460,11 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, char *filt
 			char	*name;
 
 			// don't scan directories for files if we are pure or restricted
+#ifdef WOLF
+			if ( fs_numServerPaks && !allowNonPureFilesOnDisk && Q_stricmp( extension, "svg" ) ) {	// savegames are always listed
+#else
 			if ( fs_numServerPaks && !allowNonPureFilesOnDisk ) {
+#endif
 				continue;
 			} else {
 				netpath = FS_BuildOSPath( search->dir->path, search->dir->gamedir, path );
@@ -2970,6 +3033,14 @@ static int QDECL paksort( const void *a, const void *b ) {
 	aa = *(char **)a;
 	bb = *(char **)b;
 
+#ifdef WOLF
+	{
+		const int sp = !Q_stricmpn( aa, "sp_", 3 ) - !Q_stricmpn( bb, "sp_", 3 );
+
+		if ( sp )
+			return sp;
+	}
+#endif
 	return FS_PathCmp( aa, bb );
 }
 
@@ -3014,6 +3085,20 @@ void FS_AddGameDirectory( const char *path, const char *dir ) {
 	// Get .pk3 files
 	pakfiles = Sys_ListFiles(curpath, ".pk3", NULL, &numfiles, qfalse);
 
+#ifdef WOLF
+	// multiplayer's are not for this, and what is in single player's comes
+	// before all other
+	for ( pakfilesi = 0, len = 0; pakfilesi < numfiles; pakfilesi++ ) {
+		if ( !Q_stricmpn( pakfiles[pakfilesi], "mp_", 3 ) )
+			Z_Free( pakfiles[pakfilesi] );
+		else
+			pakfiles[len++] = pakfiles[pakfilesi];
+	}
+	if ( numfiles ) {
+		numfiles = len;
+		pakfiles[len] = NULL;
+	}
+#endif
 	qsort( pakfiles, numfiles, sizeof(char*), paksort );
 
 	if ( fs_numServerPaks ) {

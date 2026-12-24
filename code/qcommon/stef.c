@@ -27,7 +27,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../cgame/cg_public.h"
 #include "../ui/ui_public.h"
 #include "../game/g_public.h"
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#else
 #include "../botlib/botlib.h"
+#endif
 
 int com_stef;
 

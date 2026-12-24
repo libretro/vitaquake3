@@ -21,6 +21,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "qfiles.h"
+#ifdef WOLF
+#include "../renderercommon/tr_types.h"
+#endif
 
 
 void		CM_LoadMap( const char *name, qboolean clientload, int *checksum);
@@ -39,10 +42,17 @@ int			CM_PointContents( const vec3_t p, clipHandle_t model );
 int			CM_TransformedPointContents( const vec3_t p, clipHandle_t model, const vec3_t origin, const vec3_t angles );
 
 void		CM_BoxTrace ( trace_t *results, const vec3_t start, const vec3_t end,
+#ifdef WOLF
+						 const vec3_t mins, const vec3_t maxs,
+						 clipHandle_t model, int brushmask, int capsule );
+void        CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
+									const vec3_t mins, const vec3_t maxs,
+#else
 						  vec3_t mins, vec3_t maxs,
 						  clipHandle_t model, int brushmask, int capsule );
 void		CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
 						  vec3_t mins, vec3_t maxs,
+#endif
 						  clipHandle_t model, int brushmask,
 						  const vec3_t origin, const vec3_t angles, int capsule );
 

@@ -1016,3 +1016,104 @@ float Q_acos(float c) {
 	return angle;
 }
 #endif
+#ifdef WOLF
+
+/*
+=================
+GetPerpendicularViewVector
+
+  Used to find an "up" vector for drawing a sprite so that it always faces the view as best as possible
+=================
+*/
+void GetPerpendicularViewVector( const vec3_t point, const vec3_t p1, const vec3_t p2, vec3_t up ) {
+	vec3_t v1, v2;
+
+	VectorSubtract( point, p1, v1 );
+	VectorNormalize( v1 );
+
+	VectorSubtract( point, p2, v2 );
+	VectorNormalize( v2 );
+
+	CrossProduct( v1, v2, up );
+	VectorNormalize( up );
+}
+
+/*
+================
+ProjectPointOntoVector
+================
+*/
+void ProjectPointOntoVector( vec3_t point, vec3_t vStart, vec3_t vEnd, vec3_t vProj ) {
+	vec3_t pVec, vec;
+
+	VectorSubtract( point, vStart, pVec );
+	VectorSubtract( vEnd, vStart, vec );
+	VectorNormalize( vec );
+	// project onto the directional vector for this segment
+	VectorMA( vStart, DotProduct( pVec, vec ), vec, vProj );
+}
+
+float vectoyaw( const vec3_t vec ) {
+	float yaw;
+
+	if ( vec[YAW] == 0 && vec[PITCH] == 0 ) {
+		yaw = 0;
+	} else {
+		if ( vec[PITCH] ) {
+			yaw = ( atan2( vec[YAW], vec[PITCH] ) * 180 / M_PI );
+		} else if ( vec[YAW] > 0 ) {
+			yaw = 90;
+		} else {
+			yaw = 270;
+		}
+		if ( yaw < 0 ) {
+			yaw += 360;
+		}
+	}
+
+	return yaw;
+}
+
+/*
+=================
+AxisToAngles
+
+  Used to convert the MD3 tag axis to MDC tag angles, which are much smaller
+
+  This doesn't have to be fast, since it's only used for conversion in utils, try to avoid
+  using this during gameplay
+=================
+*/
+void AxisToAngles( vec3_t axis[3], vec3_t angles ) {
+	vec3_t right, roll_angles, tvec;
+
+	// first get the pitch and yaw from the forward vector
+	vectoangles( axis[0], angles );
+
+	// now get the roll from the right vector
+	VectorCopy( axis[1], right );
+	// get the angle difference between the tmpAxis[2] and axis[2] after they have been reverse-rotated
+	RotatePointAroundVector( tvec, axisDefault[2], right, -angles[YAW] );
+	RotatePointAroundVector( right, axisDefault[1], tvec, -angles[PITCH] );
+	// now find the angles, the PITCH is effectively our ROLL
+	vectoangles( right, roll_angles );
+	roll_angles[PITCH] = AngleNormalize180( roll_angles[PITCH] );
+	// if the yaw is more than 90 degrees difference, we should adjust the pitch
+	if ( DotProduct( right, axisDefault[1] ) < 0 ) {
+		if ( roll_angles[PITCH] < 0 ) {
+			roll_angles[PITCH] = -90 + ( -90 - roll_angles[PITCH] );
+		} else {
+			roll_angles[PITCH] =  90 + ( 90 - roll_angles[PITCH] );
+		}
+	}
+
+	angles[ROLL] = -roll_angles[PITCH];
+}
+
+float VectorDistance( vec3_t v1, vec3_t v2 ) {
+	vec3_t dir;
+
+	VectorSubtract( v2, v1, dir );
+	return VectorLength( dir );
+}
+#endif

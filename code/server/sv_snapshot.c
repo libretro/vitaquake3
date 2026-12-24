@@ -324,9 +324,17 @@ SV_AddEntitiesVisibleFromPoint
 ===============
 */
 static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *frame, 
+#ifdef WOLF
+//									snapshotEntityNumbers_t *eNums, qboolean portal, clientSnapshot_t *oldframe, qboolean localClient ) {
+//									snapshotEntityNumbers_t *eNums, qboolean portal ) {
+											snapshotEntityNumbers_t *eNums, qboolean portal, qboolean localClient  ) {
+	int		e, i;
+	sharedEntity_t *ent, *playerEnt;
+#else
 									snapshotEntityNumbers_t *eNums, qboolean portal ) {
 	int		e, i;
 	sharedEntity_t *ent;
+#endif
 	svEntity_t	*svEnt;
 	int		l;
 	int		clientarea, clientcluster;
@@ -349,6 +357,9 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 	frame->areabytes = CM_WriteAreaBits( frame->areabits, clientarea );
 
 	clientpvs = CM_ClusterPVS (clientcluster);
+#ifdef WOLF
+	playerEnt = SV_GentityNum( frame->ps.clientNum );
+#endif
 
 	for ( e = 0 ; e < sv.num_entities ; e++ ) {
 		ent = SV_GentityNum(e);
@@ -381,12 +392,14 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 			}
 		}
 		// entities can be flagged to be sent to a given mask of clients
+#ifndef WOLF
 		if ( SV_R( ent )->svFlags & SVF_CLIENTMASK ) {
 			if (frame->ps.clientNum >= 32)
 				Com_Error( ERR_DROP, "SVF_CLIENTMASK: clientNum >= 32" );
 			if (~SV_R( ent )->singleClient & (1 << frame->ps.clientNum))
 				continue;
 		}
+#endif
 
 		svEnt = SV_SvEntityForGentity( ent );
 
@@ -396,7 +409,23 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		}
 
 		// broadcast entities are always sent
+#ifdef WOLF
+
+		if ( ( playerEnt->s.eFlags & EF_VIEWING_CAMERA ) && !portal ) {
+			if ( SV_R( ent )->svFlags & SVF_PORTAL ) {
+				SV_AddEntToSnapshot( svEnt, ent, eNums );
+//				SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue, oldframe, localClient );
+				SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue, localClient );
+			}
+			continue;
+		}
+
+		// broadcast entities are always sent
+		if ( SV_R( ent )->svFlags & SVF_BROADCAST )
+ {
+#else
 		if ( SV_R( ent )->svFlags & SVF_BROADCAST ) {
+#endif
 			SV_AddEntToSnapshot( svEnt, ent, eNums );
 			continue;
 		}
@@ -407,7 +436,11 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 			// doors can legally straddle two areas, so
 			// we may need to check another one
 			if ( !CM_AreasConnected( clientarea, svEnt->areanum2 ) ) {
+#ifdef WOLF
+				goto notVisible;    // blocked by a door
+#else
 				continue;		// blocked by a door
+#endif
 			}
 		}
 
@@ -415,7 +448,11 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 
 		// check individual leafs
 		if ( !svEnt->numClusters ) {
+#ifdef WOLF
+			goto notVisible;
+#else
 			continue;
+#endif
 		}
 		l = 0;
 		for ( i=0 ; i < svEnt->numClusters ; i++ ) {
@@ -435,11 +472,85 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 					}
 				}
 				if ( l == svEnt->lastCluster ) {
+#ifdef WOLF
+					goto notVisible;    // not visible
+				}
+			} else
+{
+				goto notVisible;
+			}
+		}
+
+		//----(SA) added "visibility dummies"
+		if ( SV_R( ent )->svFlags & SVF_VISDUMMY ) {
+			sharedEntity_t *ment = 0;
+
+			//find master;
+			ment = SV_GentityNum( ent->s.otherEntityNum );
+
+			if ( ment ) {
+				svEntity_t *master = 0;
+				master = SV_SvEntityForGentity( ment );
+
+				if ( master->snapshotCounter == sv.snapshotCounter || !SV_R( ment )->linked ) {
+					goto notVisible;
+					//continue;
+				}
+
+				SV_AddEntToSnapshot( master, ment, eNums );
+			}
+			goto notVisible;
+			//continue;	// master needs to be added, but not this dummy ent
+		}
+		//----(SA) end
+		else if ( SV_R( ent )->svFlags & SVF_VISDUMMY_MULTIPLE ) {
+			{
+				int h;
+				sharedEntity_t *ment = 0;
+				svEntity_t *master = 0;
+
+				for ( h = 0; h < sv.num_entities; h++ )
+				{
+					ment = SV_GentityNum( h );
+
+					if ( ment == ent ) {
+				continue;
+			}
+					if ( ment ) {
+						master = SV_SvEntityForGentity( ment );
+#else
 					continue;	// not visible
 				}
+#endif
 			} else {
 				continue;
 			}
+#ifdef WOLF
+
+					if ( !( SV_R( ment )->linked ) ) {
+						continue;
+					}
+
+					if ( ment->s.number != h ) {
+						Com_DPrintf( "FIXING vis dummy multiple ment->S.NUMBER!!!\n" );
+						ment->s.number = h;
+					}
+
+					if ( SV_R( ment )->svFlags & SVF_NOCLIENT ) {
+						continue;
+					}
+
+					if ( master->snapshotCounter == sv.snapshotCounter ) {
+						continue;
+					}
+
+					if ( ment->s.otherEntityNum == ent->s.number ) {
+						SV_AddEntToSnapshot( master, ment, eNums );
+					}
+				}
+				goto notVisible;
+			}
+#endif
 		}
 
 		// add it
@@ -447,6 +558,30 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 
 		// if it's a portal entity, add everything visible from its camera position
 		if ( SV_R( ent )->svFlags & SVF_PORTAL ) {
+#ifdef WOLF
+//			SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue, oldframe, localClient );
+			SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue, localClient );
+		}
+ {
+					continue;
+				}
+notVisible:
+
+		// Ridah, if this entity has changed events, then send it regardless of whether we can see it or not
+		// DHM - Nerve :: not in multiplayer please
+		if ( sv_gametype->integer == GT_SINGLE_PLAYER && localClient ) {
+			if ( SV_R( ent )->eventTime == svs.time ) {
+				ent->s.eFlags |= EF_NODRAW;     // don't draw, just process event
+				SV_AddEntToSnapshot( svEnt, ent, eNums );
+			} else if ( ent->s.eType == ET_PLAYER ) {
+				// keep players around if they are alive and active (so sounds dont get messed up)
+				if ( !( ent->s.eFlags & EF_DEAD ) ) {
+					ent->s.eFlags |= EF_NODRAW;     // don't draw, just process events and sounds
+					SV_AddEntToSnapshot( svEnt, ent, eNums );
+				}
+			}
+
+#else
 			if ( !com_stef && ent->s.generic1 ) {
 				vec3_t dir;
 				VectorSubtract(ent->s.origin, origin, dir);
@@ -455,6 +590,7 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 				}
 			}
 			SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue );
+#endif
 		}
 
 	}
@@ -496,7 +632,9 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	Com_Memset( frame->areabits, 0, sizeof( frame->areabits ) );
 
   // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=62
+#ifndef WOLF
 	frame->num_entities = 0;
+#endif
 	
 	clent = client->gentity;
 	if ( !clent || client->state == CS_ZOMBIE ) {
@@ -523,7 +661,22 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 
 	// add all the entities directly visible to the eye, which
 	// may include portal entities that merge other viewpoints
+#ifdef WOLF
+	if ( frame->ps.leanf != 0 ) {
+		vec3_t right, v3ViewAngles;
+		VectorCopy( ps->viewangles, v3ViewAngles );
+		v3ViewAngles[2] += frame->ps.leanf / 2.0f;
+		AngleVectors( v3ViewAngles, NULL, right, NULL );
+		VectorMA( org, frame->ps.leanf, right, org );
+	}
+//----(SA)	end
+
+	// add all the entities directly visible to the eye, which
+	// may include portal entities that merge other viewpoints
+	SV_AddEntitiesVisibleFromPoint( org, frame, &entityNumbers, qfalse, client->netchan.remoteAddress.type == NA_LOOPBACK );
+#else
 	SV_AddEntitiesVisibleFromPoint( org, frame, &entityNumbers, qfalse );
+#endif
 
 	// if there were portals visible, there may be out of order entities
 	// in the list which will need to be resorted for the delta compression
@@ -631,6 +784,11 @@ Also called by SV_FinalMessage
 void SV_SendClientSnapshot( client_t *client ) {
 	byte		msg_buf[MAX_MSGLEN];
 	msg_t		msg;
+#ifdef WOLF
+	if ( client->gentity && SV_R( client->gentity )->svFlags & SVF_CASTAI ) {
+		return;
+	}
+#endif
 
 	// build the snapshot
 	SV_BuildClientSnapshot( client );
@@ -690,8 +848,10 @@ void SV_SendClientMessages(void)
 		if(!c->state)
 			continue;		// not connected
 
+#ifndef WOLF
 		if(svs.time - c->lastSnapshotTime < c->snapshotMsec * com_timescale->value)
 			continue;		// It's not time yet
+#endif
 
 		if(*c->downloadName)
 			continue;		// Client is downloading, don't send snapshots
@@ -705,6 +865,10 @@ void SV_SendClientMessages(void)
 		if(!(c->netchan.remoteAddress.type == NA_LOOPBACK ||
 		     (sv_lanForceRate->integer && Sys_IsLANAddress(c->netchan.remoteAddress))))
 		{
+#ifdef WOLF
+			if(svs.time - c->lastSnapshotTime < c->snapshotMsec * com_timescale->value)
+				continue;		// It's not time yet
+#endif
 			// rate control for clients not on LAN 
 			if(SV_RateMsec(c) > 0)
 			{

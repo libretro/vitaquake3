@@ -56,6 +56,9 @@ typedef struct {
 void MSG_Init (msg_t *buf, byte *data, int length);
 void MSG_InitOOB( msg_t *buf, byte *data, int length );
 void MSG_Clear (msg_t *buf);
+#ifdef WOLF
+void *MSG_GetSpace( msg_t *buf, int length );
+#endif
 void MSG_WriteData (msg_t *buf, const void *data, int length);
 void MSG_Bitstream( msg_t *buf );
 
@@ -81,10 +84,17 @@ typedef struct {
 #define MAX_MSGLEN_STEF_PACKET		1400	// MAX_PACKETLEN of net_chan.c
 extern netField_t stef_entityStateFields[STEF_NUM_ENTITYSTATE_FIELDS];
 extern netField_t stef_playerStateFields[STEF_NUM_PLAYERSTATE_FIELDS];
+#ifdef WOLF
+#define STEF_WriteBits( msg, value, bits )	( (void)0 )
+#define STEF_ReadBits( msg, bits )	0
+#define STEF_AlignWrite( msg )	( (void)0 )
+#define STEF_AlignRead( msg )	( (void)0 )
+#else
 void STEF_WriteBits( msg_t *msg, int value, int bits );
 int STEF_ReadBits( msg_t *msg, int bits );
 void STEF_AlignWrite( msg_t *msg );
 void STEF_AlignRead( msg_t *msg );
+#endif
 void STEF_WriteDeltaEntity( msg_t *msg, const struct entityState_s *from,
 	const struct entityState_s *to, qboolean force );
 void STEF_ReadDeltaEntity( msg_t *msg, const struct entityState_s *from,
@@ -134,7 +144,11 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 void MSG_ReadDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct playerState_s *to );
 
 
+#ifdef WOLF
+#define DO_NET_ENCODE 0
+#else
 void MSG_ReportChangeVectors_f( void );
+#endif
 
 //============================================================================
 
@@ -164,7 +178,11 @@ NET
 
 #define	PORT_ANY			-1
 
+#ifdef WOLF
+#define	MAX_RELIABLE_COMMANDS	256			// max string commands buffered for restransmit
+#else
 #define	MAX_RELIABLE_COMMANDS	64			// max string commands buffered for restransmit
+#endif
 
 typedef enum {
 	NA_BAD = 0,					// an address lookup failed
@@ -215,8 +233,14 @@ void		NET_JoinMulticast6(void);
 void		NET_LeaveMulticast6(void);
 void		NET_Poll(void);
 
+#ifdef WOLF
+//----(SA)	increased for larger submodel entity counts
+#define MAX_MSGLEN              32768       // max length of a message, which may
+
+#else
 
 #define	MAX_MSGLEN				16384		// max length of a message, which may
+#endif
 											// be fragmented into multiple packets
 
 #define MAX_DOWNLOAD_WINDOW		48	// ACK window of 48 download chunks. Cannot set this higher, or clients
@@ -279,8 +303,15 @@ PROTOCOL
 ==============================================================
 */
 
+#ifdef WOLF
+
+#define	PROTOCOL_VERSION	50
+#define PROTOCOL_LEGACY_VERSION	49
+
+#else
 #define	PROTOCOL_VERSION	( com_stef ? STEF_PROTOCOL_VERSION : 71 )
 #define PROTOCOL_LEGACY_VERSION	( com_stef ? STEF_PROTOCOL_LEGACY_VERSION : 68 )
+#endif
 // 1.31 - 67
 
 // maintain a list of compatible protocols for demo playing
@@ -292,11 +323,19 @@ extern int demo_protocols[];
 #endif
 // override on command line, config files etc.
 #ifndef MASTER_SERVER_NAME
+#ifdef WOLF
+#define MASTER_SERVER_NAME	"master.gmistudios.com"
+#else
 #define MASTER_SERVER_NAME	( com_stef ? STEF_MASTER_SERVER_NAME : "master.quake3arena.com" )
+#endif
 #endif
 
 #ifndef AUTHORIZE_SERVER_NAME
+#ifdef WOLF
+#define	AUTHORIZE_SERVER_NAME	"wolfauthorize.idsoftware.com"
+#else
 #define	AUTHORIZE_SERVER_NAME	"authorize.quake3arena.com"
+#endif
 #endif
 #ifndef PORT_AUTHORIZE
 #define	PORT_AUTHORIZE		27952
@@ -398,6 +437,15 @@ void	VM_Debug( int level );
 
 void	*VM_ArgPtr( intptr_t intValue );
 void	*VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue );
+#ifdef WOLF
+qboolean VM_IsNative( vm_t *vm );
+
+intptr_t VM_Alloc( int size );
+
+// for making block of memory available for passing data to a qvm
+unsigned VM_GetTempMemory( vm_t *vm, int size, const void *initData );
+void VM_FreeTempMemory( vm_t *vm, unsigned qvmPointer, int size, void *outData );
+#endif
 
 #define	VMA(x) VM_ArgPtr(args[x])
 static ID_INLINE float _vmf(intptr_t x)
@@ -623,15 +671,29 @@ issues.
 #define FS_UI_REF		0x02
 #define FS_CGAME_REF	0x04
 // number of id paks that will never be autodownloaded from baseq3/missionpack
+#ifdef WOLF
+#define NUM_ID_PAKS	6
+#define NUM_SP_PAKS	4
+#define NUM_TA_PAKS	0
+#else
 #define NUM_ID_PAKS		9
 #define NUM_TA_PAKS		4
+#endif
 
 #define	MAX_FILE_HANDLES	64
 
 #ifdef DEDICATED
+#ifdef WOLF
+#	define Q3CONFIG_CFG "wolfconfig_server.cfg"
+#else
 #	define Q3CONFIG_CFG "q3config_server.cfg"
+#endif
+#else
+#ifdef WOLF
+#	define Q3CONFIG_CFG "wolfconfig.cfg"
 #else
 #	define Q3CONFIG_CFG ( com_stef ? STEF_CONFIG_CFG : "q3config.cfg" )
+#endif
 #endif
 
 qboolean FS_Initialized( void );
@@ -689,6 +751,9 @@ long		FS_FOpenFileRead( const char *qpath, fileHandle_t *file, qboolean uniqueFI
 // file IO goes through FS_ReadFile, which Does The Right Thing already.
 
 int		FS_FileIsInPAK(const char *filename, int *pChecksum );
+#ifdef WOLF
+int     FS_Delete( char *filename );    // only works inside the 'save' directory (for deleting savegames/images)
+#endif
 // returns 1 if a file is in the PAK file, otherwise -1
 
 int		FS_Write( const void *buffer, int len, fileHandle_t f );
@@ -775,6 +840,9 @@ void	FS_FilenameCompletion( const char *dir, const char *ext,
 
 const char *FS_GetCurrentGameDir(void);
 qboolean FS_Which(const char *filename, void *searchPath);
+#ifdef WOLF
+void    FS_CopyFileOS(  char *from, char *to ); //DAJ
+#endif
 
 /*
 ==============================================================
@@ -794,12 +862,17 @@ typedef struct {
 
 void Field_Clear( field_t *edit );
 void Field_AutoComplete( field_t *edit );
+#ifdef WOLF
+void Field_CompletePlayerName( const char **names, int count );
+#endif
 void Field_CompleteKeyname( void );
 void Field_CompleteFilename( const char *dir,
 		const char *ext, qboolean stripExt, qboolean allowNonPureFilesOnDisk );
 void Field_CompleteCommand( char *cmd,
 		qboolean doCommands, qboolean doCvars );
+#ifndef WOLF
 void Field_CompletePlayerName( const char **names, int count );
+#endif
 
 /*
 ==============================================================
@@ -995,6 +1068,9 @@ void Hunk_ClearTempMemory( void );
 void *Hunk_AllocateTempMemory( int size );
 void Hunk_FreeTempMemory( void *buf );
 int	Hunk_MemoryRemaining( void );
+#ifdef WOLF
+void Hunk_SmallLog( void );
+#endif
 void Hunk_Log( void);
 
 /* savestates (savestate.c); the zone half lives with the zone in common.c */
@@ -1090,6 +1166,9 @@ void	CL_ForwardCommandToServer( const char *string );
 // so when they are typed in at the console, they will need to be forwarded.
 
 void CL_CDDialog( void );
+#ifdef WOLF
+void CL_EndgameMenu( void );
+#endif
 // bring up the "need a cd to play" dialog
 
 void CL_FlushMemory( void );
@@ -1191,7 +1270,11 @@ Q_FILE	*Sys_FOpen( const char *ospath, const char *mode );
 qboolean Sys_Mkdir( const char *path );
 Q_FILE	*Sys_Mkfifo( const char *ospath );
 char	*Sys_Cwd( void );
+#ifdef WOLF
+char    *Sys_DefaultBasePath( void );
+#else
 void	Sys_SetDefaultInstallPath(const char *path);
+#endif
 char	*Sys_DefaultInstallPath(void);
 char	*Sys_SteamPath(void);
 char	*Sys_GogPath(void);

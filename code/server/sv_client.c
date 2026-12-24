@@ -388,8 +388,14 @@ void SV_DirectConnect( netadr_t from ) {
 		}
 	}
 
+#ifdef WOLF
+
+	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
+	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
+#else
 	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
 	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
+#endif
 
 	// quick reject
 	for (i=0,cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
@@ -461,7 +467,9 @@ void SV_DirectConnect( netadr_t from ) {
 			if ( sv_maxPing->value && ping > sv_maxPing->value ) {
 				NET_OutOfBandPrint( NS_SERVER, from, "print\nServer is for low pings only\n" );
 				Com_DPrintf ("Client %i rejected on a too high ping\n", i);
+#ifndef WOLF
 				challengeptr->wasrefused = qtrue;
+#endif
 				return;
 			}
 		}
@@ -481,6 +489,9 @@ void SV_DirectConnect( netadr_t from ) {
 		if ( SV_SameClient( cl, from, qport ) ) {
 			Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
 			newcl = cl;
+#ifdef WOLF
+			VM_Call( gvm, 1, GAME_CLIENT_DISCONNECT, newcl - svs.clients );
+#endif
 
 			// this doesn't work because it nukes the players userinfo
 
@@ -570,7 +581,9 @@ gotnewcl:
 	Netchan_Setup(NS_SERVER, &newcl->netchan, from, qport, challenge, qfalse);
 #endif
 	// init the netchan queue
+#ifndef WOLF
 	newcl->netchan_end_queue = &newcl->netchan_start_queue;
+#endif
 
 	// save the userinfo
 	Q_strncpyz( newcl->userinfo, userinfo, sizeof(newcl->userinfo) );
@@ -585,6 +598,9 @@ gotnewcl:
 		Com_DPrintf ("Game rejected a connection: %s.\n", str);
 		return;
 	}
+#ifdef WOLF
+	newcl->reliableCommands = newcl == svs.clients ? sv_reliableCommands : NULL;
+#endif
 
 	SV_UserinfoChanged( newcl );
 
@@ -653,13 +669,16 @@ or crashing -- SV_FinalMessage() will handle that
 */
 void SV_DropClient( client_t *drop, const char *reason ) {
 	int		i;
+#ifndef WOLF
 	challenge_t	*challenge;
+#endif
 	const qboolean isBot = drop->netchan.remoteAddress.type == NA_BOT;
 
 	if ( drop->state == CS_ZOMBIE ) {
 		return;		// already dropped
 	}
 
+#ifndef WOLF
 	if ( !isBot ) {
 		// see if we already have a challenge for this ip
 		challenge = &svs.challenges[0];
@@ -673,22 +692,37 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 			}
 		}
 	}
+#endif
 
 	// Free all allocated data on the client structure
 	SV_FreeClient(drop);
 
+#ifdef WOLF
+	// tell everyone why they got dropped, not of the AI characters
+	if ( !( drop->gentity && SV_R( drop->gentity )->svFlags & SVF_CASTAI ) )
+#else
 	// tell everyone why they got dropped
+#endif
 	SV_SendServerCommand( NULL, "print \"%s" S_COLOR_WHITE " %s\n\"", drop->name, reason );
 
 	// call the prog function for removing a client
 	// this will remove the body, among other things
 	VM_Call( gvm, 1, GAME_CLIENT_DISCONNECT, drop - svs.clients );
 
+#ifdef WOLF
+	// Ridah, no need to tell the player if an AI drops
+	if ( !( drop->gentity && SV_R( drop->gentity )->svFlags & SVF_CASTAI ) ) {
+		// add the disconnect command
+		SV_SendServerCommand( drop, "disconnect" );
+	}
+
+#else
 	// add the disconnect command
 	if ( com_stef && drop->compat )
 		SV_SendServerCommand( drop, "disconnect %s", reason);
 	else
 		SV_SendServerCommand( drop, "disconnect \"%s\"", reason);
+#endif
 
 	if ( isBot ) {
 		SV_BotFreeClient( drop - svs.clients );
@@ -738,7 +772,9 @@ static void SV_SendClientGameState( client_t *client ) {
 	Com_DPrintf( "Going from CS_CONNECTED to CS_PRIMED for %s\n", client->name );
 	client->state = CS_PRIMED;
 	client->pureAuthentic = 0;
+#ifndef WOLF
 	client->gotCP = qfalse;
+#endif
 
 	// when we receive the first packet from the client, we will
 	// notice that it is from a different serverid and that the
@@ -829,7 +865,11 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 	client->lastSnapshotTime = 0;	// generate a snapshot immediately
 
 	if(cmd)
+#ifdef WOLF
+		Com_Memcpy(&client->lastUsercmd, cmd, sizeof(client->lastUsercmd));
+#else
 		memcpy(&client->lastUsercmd, cmd, sizeof(client->lastUsercmd));
+#endif
 	else
 		memset(&client->lastUsercmd, '\0', sizeof(client->lastUsercmd));
 
@@ -1269,15 +1309,23 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 
 		nChkSum1 = nChkSum2 = 0;
 		// we run the game, so determine which cgame and ui the client "should" be running
+#ifdef WOLF
+		bGood = ( FS_FileIsInPAK( "vm/cgame.sp.qvm", &nChkSum1 ) == 1 );
+		if ( bGood ) {
+			bGood = ( FS_FileIsInPAK( "vm/ui.sp.qvm", &nChkSum2 ) == 1 );
+		}
+#else
 		bGood = (FS_FileIsInPAK("vm/cgame.qvm", &nChkSum1) == 1);
 		if (bGood)
 			bGood = (FS_FileIsInPAK("vm/ui.qvm", &nChkSum2) == 1);
+#endif
 
 		nClientPaks = Cmd_Argc();
 
 		// start at arg 2 ( skip serverId cl_paks )
 		nCurArg = 1;
 
+#ifndef WOLF
 		pArg = com_stef && cl->compat ? "" : Cmd_Argv(nCurArg++);
 		if(!pArg) {
 			bGood = qfalse;
@@ -1294,6 +1342,7 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			}
 		}
 	
+#endif
 		// we basically use this while loop to avoid using 'goto' :)
 		while (bGood) {
 
@@ -1311,16 +1360,20 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			}
 			// verify the second to be the ui checksum
 			pArg = Cmd_Argv(nCurArg++);
+#ifndef WOLF
 			// (another console on the link has none when its menus are the
 			// core's own, embedded_ui_qvm.h, and not from a pk3)
 			if (cl->netchan.remoteAddress.type != NA_LINK || *pArg != '@') {
+#endif
 				if (!pArg || *pArg == '@' || atoi(pArg) != nChkSum2 ) {
 					bGood = qfalse;
 					break;
 				}
 				// should be sitting at the delimeter now
 				pArg = Cmd_Argv(nCurArg++);
+#ifndef WOLF
 			}
+#endif
 			if (*pArg != '@') {
 				bGood = qfalse;
 				break;
@@ -1337,25 +1390,47 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			// so the client can't send 5 the same checksums
 			for (i = 0; i < nClientPaks; i++) {
 				for (j = 0; j < nClientPaks; j++) {
+#ifdef WOLF
+					if ( i == j ) {
+						continue;
+					}
+#else
 					if (i == j)
 						continue;
+#endif
 					if (nClientChkSum[i] == nClientChkSum[j]) {
 						bGood = qfalse;
 						break;
 					}
 				}
+#ifdef WOLF
+				if ( bGood == qfalse ) {
+					break;
+				}
+			}
+			if ( bGood == qfalse ) {
+				break;
+			}
+#else
 				if (bGood == qfalse)
 					break;
 			}
 			if (bGood == qfalse)
 				break;
+#endif
 
 			// get the pure checksums of the pk3 files loaded by the server
 			pPaks = FS_LoadedPakPureChecksums();
 			Cmd_TokenizeString( pPaks );
 			nServerPaks = Cmd_Argc();
+#ifdef WOLF
+			if ( nServerPaks > 1024 ) {
+				nServerPaks = 1024;
+			}
+#else
 			if (nServerPaks > 1024)
 				nServerPaks = 1024;
+#endif
 
 			for (i = 0; i < nServerPaks; i++) {
 				nServerChkSum[i] = atoi(Cmd_Argv(i));
@@ -1392,8 +1467,10 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			break;
 		}
 
+#ifndef WOLF
 		cl->gotCP = qtrue;
 
+#endif
 		if (bGood) {
 			cl->pureAuthentic = 1;
 		} 
@@ -1414,7 +1491,9 @@ SV_ResetPureClient_f
 */
 static void SV_ResetPureClient_f( client_t *cl ) {
 	cl->pureAuthentic = 0;
+#ifndef WOLF
 	cl->gotCP = qfalse;
+#endif
 }
 
 /*
@@ -1597,7 +1676,9 @@ Also called by bot code
 */
 void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	ucmd_t	*u;
+#ifndef WOLF
 	qboolean bProcessed = qfalse;
+#endif
 	
 	Cmd_TokenizeString( s );
 
@@ -1605,7 +1686,9 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	for (u=ucmds ; u->name ; u++) {
 		if (!strcmp (Cmd_Argv(0), u->name) ) {
 			u->func( cl );
+#ifndef WOLF
 			bProcessed = qtrue;
+#endif
 			break;
 		}
 	}
@@ -1617,8 +1700,10 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 			VM_Call( gvm, 1, GAME_CLIENT_COMMAND, cl - svs.clients );
 		}
 	}
+#ifndef WOLF
 	else if (!bProcessed)
 		Com_DPrintf( "client text ignored for %s: %s\n", cl->name, Cmd_Argv(0) );
+#endif
 }
 
 /*
@@ -1659,11 +1744,21 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	if ( !com_cl_running->integer && 
 		cl->state >= CS_ACTIVE &&
 		sv_floodProtect->integer && 
+#ifdef WOLF
+		svs.time < cl->nextReliableTime )
+{ {
+#else
 		svs.time < cl->nextReliableTime ) {
+#endif
 		// ignore any other text messages from this client but let them keep playing
 		// TTimo - moved the ignored verbose to the actual processing in SV_ExecuteClientCommand, only printing if the core doesn't intercept
 		clientOk = qfalse;
 	} 
+#ifdef WOLF
+		Com_DPrintf( "client text ignored for %s\n", cl->name );
+		//return qfalse;	// stop processing
+	}
+#endif
 
 	// don't allow another command for one second
 	cl->nextReliableTime = svs.time + 1000;
@@ -1760,6 +1855,7 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	// catch the no-cp-yet situation before SV_ClientEnterWorld
 	// if CS_ACTIVE, then it's time to trigger a new gamestate emission
 	// if not, then we are getting remaining parasite usermove commands, which we should ignore
+#ifndef WOLF
 	if (sv_pure->integer != 0 && cl->pureAuthentic == 0 && !cl->gotCP) {
 		if (cl->state == CS_ACTIVE)
 		{
@@ -1769,6 +1865,7 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		}
 		return;
 	}			
+#endif
 	
 	// if this is the first usercmd we have received
 	// this gamestate, put the client into the world
@@ -1796,6 +1893,9 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		if ( cmds[i].serverTime > cmds[cmdCount-1].serverTime ) {
 			continue;
 		}
+#ifdef WOLF
+		if ( sv_gametype->integer != GT_SINGLE_PLAYER ) { // RF, we need to allow this in single player, where loadgame's can cause the player to freeze after reloading if we do this check
+#endif
 		// extremely lagged or cmd from before a map_restart
 		//if ( cmds[i].serverTime > svs.time + 3000 ) {
 		//	continue;
@@ -1805,6 +1905,9 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		if ( cmds[i].serverTime <= cl->lastUsercmd.serverTime ) {
 			continue;
 		}
+#ifdef WOLF
+		}
+#endif
 		SV_ClientThink (cl, &cmds[ i ]);
 	}
 }
@@ -1911,7 +2014,11 @@ void SV_UserVoip(client_t *cl, msg_t *msg, qboolean ignoreData)
 		packet->generation = generation;
 		packet->sequence = sequence;
 		packet->flags = flags;
+#ifdef WOLF
+		Com_Memcpy(packet->data, encoded, packetsize);
+#else
 		memcpy(packet->data, encoded, packetsize);
+#endif
 
 		client->voipPacket[(client->queuedVoipIndex + client->queuedVoipPackets) % ARRAY_LEN(client->voipPacket)] = packet;
 		client->queuedVoipPackets++;
@@ -1945,6 +2052,11 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	serverId = MSG_ReadLong( msg );
 	cl->messageAcknowledge = MSG_ReadLong( msg );
 
+#ifdef WOLF
+	if (cl->messageAcknowledge < 0) 
+		return;
+
+#else
 	if (cl->messageAcknowledge < 0) {
 		// usually only hackers create messages like this
 		// it is more annoying for them to let them hanging
@@ -1953,6 +2065,7 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 #endif
 		return;
 	}
+#endif
 
 	cl->reliableAcknowledge = MSG_ReadLong( msg );
 
@@ -1962,8 +2075,10 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	if (cl->reliableAcknowledge < cl->reliableSequence - MAX_RELIABLE_COMMANDS) {
 		// usually only hackers create messages like this
 		// it is more annoying for them to let them hanging
+#ifndef WOLF
 #ifndef NDEBUG
 		SV_DropClient( cl, "DEBUG: illegible client message" );
+#endif
 #endif
 		cl->reliableAcknowledge = cl->reliableSequence;
 		return;
@@ -1982,10 +2097,18 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	// I don't like this hack though, it must have been working fine at some point, suspecting the fix is somewhere else
 	if ( serverId != sv.serverId && !*cl->downloadName && !strstr(cl->lastClientCommandString, "nextdl") ) {
 		if ( serverId >= sv.restartedServerId && serverId < sv.serverId ) { // TTimo - use a comparison here to catch multiple map_restart
+#ifdef WOLF
+			if ( strstr( cl->lastClientCommandString, "donedl" ) ) {
+				SV_DoneDownload_f( cl );
+			} else {	
+#endif
 			// they just haven't caught the map_restart yet
 			Com_DPrintf("%s : ignoring pre map_restart / outdated client message\n", cl->name);
 			return;
 		}
+#ifdef WOLF
+		}
+#endif
 		// if we can tell that the client has dropped the last
 		// gamestate we sent them, resend it
 		if ( cl->state != CS_ACTIVE && cl->messageAcknowledge > cl->gamestateMessageNum ) {

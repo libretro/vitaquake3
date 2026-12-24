@@ -23,8 +23,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
+#ifdef WOLF
+#include "../wolf/g_public.h"
+#include "../wolf/bg_public.h"
+#else
 #include "../game/g_public.h"
 #include "../game/bg_public.h"
+#endif
 
 //=============================================================================
 
@@ -74,7 +79,9 @@ typedef struct {
 	int				checksumFeed;		// the feed key that we use to compute the pure checksum strings
 	// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=475
 	// the serverId associated with the current checksumFeed (always <= serverId)
+#ifndef WOLF
 	int       checksumFeedServerId;	
+#endif
 	int				snapshotCounter;	// incremented for each snapshot built
 	int				timeResidual;		// <= 1000 / sv_frame->value
 	int				nextFrameTime;		// when time > nextFrameTime, process world
@@ -120,6 +127,10 @@ typedef enum {
 	CS_PRIMED,		// gamestate has been sent, but client hasn't sent a usercmd
 	CS_ACTIVE		// client is fully in game
 } clientState_t;
+#ifdef WOLF
+// Only the player is sent any commands, the AI characters are not: theirs is NULL.
+extern char sv_reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
+#endif
 
 typedef struct netchan_buffer_s {
 	msg_t           msg;
@@ -134,7 +145,11 @@ typedef struct client_s {
 	clientState_t	state;
 	char			userinfo[MAX_INFO_STRING];		// name, etc
 
+#ifdef WOLF
+	char			(*reliableCommands)[MAX_STRING_CHARS];
+#else
 	char			reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
+#endif
 	int				reliableSequence;		// last added reliable message, not necessarily sent or acknowledged yet
 	int				reliableAcknowledge;	// last acknowledged reliable message
 	int				reliableSent;			// last sent reliable message, not necessarily acknowledged yet
@@ -175,7 +190,9 @@ typedef struct client_s {
 	int				rate;				// bytes / second
 	int				snapshotMsec;		// requests a snapshot every snapshotMsec unless rate choked
 	int				pureAuthentic;
+#ifndef WOLF
 	qboolean  gotCP; // TTimo - additional flag to distinguish between a bad pure checksum, and no cp command at all
+#endif
 	netchan_t		netchan;
 	// TTimo
 	// queuing outgoing fragmented messages to send them properly, without udp packet bursts
@@ -291,6 +308,9 @@ extern	cvar_t	*sv_pure;
 extern	cvar_t	*sv_floodProtect;
 extern	cvar_t	*sv_lanForceRate;
 extern	cvar_t	*sv_strictAuth;
+#ifdef WOLF
+extern cvar_t  *sv_allowAnonymous;
+#endif
 extern	cvar_t	*sv_banFile;
 
 extern	serverBan_t serverBans[SERVER_MAXBANS];
@@ -299,6 +319,12 @@ extern	int serverBansCount;
 #ifdef USE_VOIP
 extern	cvar_t	*sv_voip;
 extern	cvar_t	*sv_voipProtocol;
+#endif
+#ifdef WOLF
+extern cvar_t  *sv_gameskill;
+// done
+
+extern cvar_t  *sv_reloading;   //----(SA)	added
 #endif
 
 
@@ -411,6 +437,9 @@ void		SV_InitGameProgs ( void );
 void		SV_ShutdownGameProgs ( void );
 void		SV_RestartGameProgs( void );
 qboolean	SV_inPVS (const vec3_t p1, const vec3_t p2);
+#ifdef WOLF
+qboolean SV_GetTag( int clientNum, char *tagname, orientation_t * or );
+#endif
 
 //
 // sv_bot.c
@@ -469,7 +498,11 @@ int SV_PointContents( const vec3_t p, int passEntityNum );
 // returns the CONTENTS_* value from the world and all entities at the given point.
 
 
+#ifdef WOLF
+void SV_Trace( trace_t *results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule );
+#else
 void SV_Trace( trace_t *results, const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule );
+#endif
 // mins and maxs are relative
 
 // if the entire move stays in a solid volume, trace.allsolid will be set,

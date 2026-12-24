@@ -64,6 +64,11 @@ static qboolean			s_musicLooping;	/* s_musicStream is of s_musicLoop */
 static int				s_musicStart;	/* when it was asked for */
 static int				s_musicPadding;	/* silence behind its end so far */
 static qboolean			s_rawPlaying;
+#ifdef WOLF
+static sndFade_t		s_musicFade;
+static char				s_musicNext[MAX_QPATH];	/* for when this one is over */
+static int				s_musicNextType;		/* -1: once, -2: as the one that loops */
+#endif
 
 /*
 =============================================================================
@@ -297,6 +302,53 @@ void S_StartBackgroundTrack( const char *intro, const char *loop )
 	S_StreamReset( &s_music, s_musicStream->rate );
 }
 
+#ifdef WOLF
+void S_FadeInBackgroundTrack( const char *intro, const char *loop, int fadeTime )
+{
+	char	same[MAX_QPATH];
+
+	if ( fadeTime < 0 ) {
+		Q_strncpyz( s_musicNext, intro ? intro : "", sizeof( s_musicNext ) );
+		s_musicNextType = s_musicNext[0] ? fadeTime : 0;
+		if ( !s_musicNext[0] )
+			s_musicLoop[0] = 0;		/* it stops when it is done */
+		else if ( fadeTime == -2 )
+			Cvar_Set( "s_currentMusic", intro );	/* for the saved games */
+		return;
+	}
+
+	if ( loop && !Q_stricmp( loop, "onetimeonly" ) ) {
+		/* what looped goes on after this */
+		Q_strncpyz( same, s_musicLoop, sizeof( same ) );
+		loop = same;
+	}
+	S_StartBackgroundTrack( intro, loop );
+	s_musicFade.now = fadeTime ? 0.0f : 1.0f;
+	s_musicFade.to = -1.0f;
+	S_FadeStart( &s_musicFade, 1.0f, fadeTime );
+	Cvar_Set( "s_currentMusic", s_musicStream ? s_musicLoop : "" );
+}
+
+void S_FadeBackgroundTrack( float volume, int time )
+{
+	S_FadeStart( &s_musicFade, volume > 0.0f ? volume : 0.0f, time );
+}
+
+/* The current track is over: the next one, if one waits */
+static void S_MusicNext( void )
+{
+	char		name[MAX_QPATH];
+	const int	type = s_musicNextType;
+
+	S_StopBackgroundTrack();
+	Q_strncpyz( name, s_musicNext, sizeof( name ) );
+	s_musicNext[0] = 0;
+	s_musicNextType = 0;
+	if ( name[0] )
+		S_FadeInBackgroundTrack( name, type == -1 ? "onetimeonly" : name, 0 );
+}
+
+#endif
 /* Decodes until there are so many frames; qfalse when the track is over. */
 static qboolean S_MusicFill( int need )
 {
@@ -316,7 +368,11 @@ static qboolean S_MusicFill( int need )
 			continue;
 		}
 
+#ifdef WOLF
+		if ( !s_musicPadding && !s_musicNext[0] && s_musicLoop[0] && !restarted ) {
+#else
 		if ( !s_musicPadding && s_musicLoop[0] && !restarted ) {
+#endif
 			restarted = qtrue;	/* nothing right after this: it has no sound */
 			if ( s_musicLooping ) {
 				/* the file is not opened again in the middle of the game */
@@ -414,12 +470,23 @@ void S_StreamMix( float *out, int frames, float musicGain, float rawGain )
 {
 	int need;
 
+#ifdef WOLF
+	if ( s_musicStream ) {
+		musicGain *= S_FadeRun( &s_musicFade, frames );
+		if ( s_musicFade.to <= 0.0f && !s_musicFade.left && s_music.gain <= 0.0f )
+			S_MusicNext();
+	}
+#endif
 	/* a track that is turned off waits */
 	if ( s_musicStream && ( musicGain > 0.0f || s_music.gain > 0.0f ) ) {
 		if ( S_MusicFill( S_StreamNeed( &s_music, frames ) ) )
 			S_StreamPull( &s_music, out, frames, musicGain );
 		else
+#ifdef WOLF
+			S_MusicNext();
+#else
 			S_StopBackgroundTrack();
+#endif
 	}
 
 	if ( s_rawPlaying ) {

@@ -31,15 +31,25 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <winsock.h>
 #endif
 
+#ifdef WOLF
+int demo_protocols[] = { 50, 49, 0 };
+#else
 int demo_protocols[] =
 { 67, 66, 0 };
+#endif
 
 #define MAX_NUM_ARGVS	50
 
 #define MIN_DEDICATED_COMHUNKMEGS 1
+#ifdef WOLF
+#define MIN_COMHUNKMEGS		128
+#define DEF_COMHUNKMEGS 	256
+#define DEF_COMZONEMEGS		48
+#else
 #define MIN_COMHUNKMEGS		56
 #define DEF_COMHUNKMEGS 	128
 #define DEF_COMZONEMEGS		( com_stef ? 32 : 24 )
+#endif
 #define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
 
 int		com_argc;
@@ -71,6 +81,10 @@ cvar_t	*com_showtrace;
 cvar_t	*com_version;
 cvar_t	*com_blood;
 cvar_t	*com_buildScript;	// for automated data building scripts
+#ifdef WOLF
+cvar_t	*cl_notebook;
+cvar_t	*com_hunkused;		// for the bar that shows how far a map has loaded
+#endif
 #ifdef CINEMATICS_INTRO
 cvar_t	*com_introPlayed;
 #endif
@@ -275,7 +289,11 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 
 	// when we are running automated scripts, make sure we
 	// know if anything failed
+#ifdef WOLF
+	if ( com_buildScript && com_buildScript->integer && code != ERR_ENDGAME ) {
+#else
 	if ( com_buildScript && com_buildScript->integer ) {
+#endif
 		code = ERR_FATAL;
 	}
 
@@ -294,7 +312,11 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	Q_vsnprintf (com_errorMessage, sizeof(com_errorMessage),fmt,argptr);
 	va_end (argptr);
 
+#ifdef WOLF
+	if (code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME)
+#else
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD)
+#endif
 		Cvar_Set("com_errorMessage", com_errorMessage);
 
 	restartClient = com_gameClientRestarting && !( com_cl_running && com_cl_running->integer );
@@ -328,6 +350,23 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 		FS_PureServerSetLoadedPaks("", "");
 		com_errorEntered = qfalse;
 		longjmp (abortframe, -1);
+#ifdef WOLF
+	} else if ( code == ERR_ENDGAME ) {
+		VM_Forced_Unload_Start();
+		SV_Shutdown( "endgame" );
+		if ( restartClient ) {
+			CL_Init();
+		}
+		if ( com_cl_running && com_cl_running->integer ) {
+			CL_Disconnect( qtrue );
+			CL_FlushMemory();
+			VM_Forced_Unload_Done();
+			CL_EndgameMenu();
+		}
+		FS_PureServerSetLoadedPaks( "", "" );
+		com_errorEntered = qfalse;
+		longjmp( abortframe, -1 );
+#endif
 	} else if ( code == ERR_NEED_CD ) {
 		VM_Forced_Unload_Start();
 		SV_Shutdown( "Server didn't have CD" );
@@ -1917,6 +1956,10 @@ void Hunk_Clear( void ) {
 	hunk_high.tempHighwater = 0;
 
 	hunk_permanent = &hunk_low;
+#ifdef WOLF
+	if ( com_hunkused )
+		Cvar_Set( "com_hunkused", "0" );
+#endif
 	hunk_temp = &hunk_high;
 
 	Com_Printf( "Hunk_Clear: reset the hunk ok\n" );
@@ -2002,6 +2045,13 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
 
 	hunk_permanent->temp = hunk_permanent->permanent;
 
+#ifdef WOLF
+	// not for each: it takes long
+	if ( com_hunkused && hunk_low.permanent + hunk_high.permanent > com_hunkused->integer + 10000 ) {
+		Cvar_Set( "com_hunkused", va( "%i", hunk_low.permanent + hunk_high.permanent ) );
+	}
+
+#endif
 	Com_Memset( buf, 0, size );
 
 #ifdef HUNK_DEBUG
@@ -2590,6 +2640,10 @@ void Com_ExecuteCfg(void)
 		// skip the q3config.cfg and autoexec.cfg if "safe" is on the command line
 		Cbuf_ExecuteText(EXEC_NOW, va("exec %s\n", Q3CONFIG_CFG));
 		Cbuf_Execute();
+#ifdef WOLF
+		if ( FS_ReadFile( "language.cfg", NULL ) > 0 )
+			Cbuf_ExecuteText( EXEC_NOW, "exec language.cfg\n" );
+#endif
 		Cbuf_ExecuteText(EXEC_NOW, "exec autoexec.cfg\n");
 		Cbuf_Execute();
 	}
@@ -2946,7 +3000,9 @@ void Com_Init( char *commandLine ) {
 		Cmd_AddCommand ("crash", Com_Crash_f);
 	}
 	Cmd_AddCommand ("quit", Com_Quit_f);
+#ifndef WOLF
 	Cmd_AddCommand ("changeVectors", MSG_ReportChangeVectors_f );
+#endif
 	Cmd_AddCommand ("writeconfig", Com_WriteConfig_f );
 	Cmd_SetCommandCompletionFunc( "writeconfig", Cmd_CompleteCfgName );
 	Cmd_AddCommand("game_restart", Com_GameRestart_f);
@@ -2975,6 +3031,11 @@ void Com_Init( char *commandLine ) {
 	// init commands and vars
 	//
 	com_altivec = Cvar_Get ("com_altivec", "1", CVAR_ARCHIVE);
+#ifdef WOLF
+	cl_notebook = Cvar_Get( "cl_notebook", "", CVAR_ROM );
+	Cvar_Get( "savegame_loading", "0", CVAR_ROM );
+	com_hunkused = Cvar_Get( "com_hunkused", "0", 0 );
+#endif
 	com_maxfps = Cvar_Get ("com_maxfps", "240", CVAR_ARCHIVE);
 	com_blood = Cvar_Get ("com_blood", "1", CVAR_ARCHIVE);
 
@@ -3053,11 +3114,17 @@ void Com_Init( char *commandLine ) {
 	if ( !Com_AddStartupCommands() ) {
 		// if the user didn't give any commands, run default action
 		if ( !com_dedicated->integer ) {
+#ifdef WOLF
+			if ( !com_introPlayed->integer ) {
+				Cvar_Set( com_introPlayed->name, "1" );
+				Cbuf_AddText( "cinematic " CINEMATICS_INTRO " 3\n" );
+#else
 			if (!is_oa && !com_stef)
 				Cbuf_AddText ("cinematic " CINEMATICS_LOGO "\n");
 			if(!is_oa && !com_stef && !com_introPlayed->integer ) {
 				Cvar_Set( com_introPlayed->name, "1" );
 				Cvar_Set( "nextmap", "cinematic " CINEMATICS_INTRO );
+#endif
 			}
 		}
 	}

@@ -39,6 +39,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define DEFAULT_CIN_WIDTH	512
 #define DEFAULT_CIN_HEIGHT	512
+#ifdef WOLF
+#define LETTERBOX_OFFSET 105
+#endif
 
 #define ROQ_QUAD			0x1000
 #define ROQ_QUAD_INFO		0x1001
@@ -52,6 +55,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MAX_VIDEO_HANDLES	16
 
+#ifdef WOLF
+#define CIN_STREAM 0    //DAJ const for the sound stream used for cinematics
+
+#endif
 
 static void RoQ_init( void );
 
@@ -91,7 +98,11 @@ typedef struct {
 	char				fileName[MAX_OSPATH];
 	int					CIN_WIDTH, CIN_HEIGHT;
 	int					xpos, ypos, width, height;
+#ifdef WOLF
+	qboolean			looping, holdAtEnd, dirty, alterGameState, silent, shader, letterBox, sound;
+#else
 	qboolean			looping, holdAtEnd, dirty, alterGameState, silent, shader;
+#endif
 	fileHandle_t		iFile;
 	e_status			status;
 	int					startTime;
@@ -197,7 +208,11 @@ static void RllSetupTable( void )
 long RllDecodeMonoToMono(unsigned char *from,short *to,unsigned int size,char signedOutput ,unsigned short flag)
 {
 	unsigned int z;
+#ifdef WOLF
+	short prev; //DAJ was int
+#else
 	int prev;
+#endif
 	
 	if (signedOutput)	
 		prev =  flag - 0x8000;
@@ -228,7 +243,11 @@ long RllDecodeMonoToMono(unsigned char *from,short *to,unsigned int size,char si
 long RllDecodeMonoToStereo(unsigned char *from,short *to,unsigned int size,char signedOutput,unsigned short flag)
 {
 	unsigned int z;
+#ifdef WOLF
+	short prev; //DAJ was int
+#else
 	int prev;
+#endif
 	
 	if (signedOutput)	
 		prev =  flag - 0x8000;
@@ -261,7 +280,11 @@ long RllDecodeStereoToStereo(unsigned char *from,short *to,unsigned int size,cha
 {
 	unsigned int z;
 	unsigned char *zz = from;
+#ifdef WOLF
+	short prevL, prevR;
+#else
 	int	prevL, prevR;
+#endif
 
 	if (signedOutput) {
 		prevL = (flag & 0xff00) - 0x8000;
@@ -298,7 +321,11 @@ long RllDecodeStereoToStereo(unsigned char *from,short *to,unsigned int size,cha
 long RllDecodeStereoToMono(unsigned char *from,short *to,unsigned int size,char signedOutput, unsigned short flag)
 {
 	unsigned int z;
+#ifdef WOLF
+	short prevL,prevR;
+#else
 	int prevL,prevR;
+#endif
 	
 	if (signedOutput) {
 		prevL = (flag & 0xff00) - 0x8000;
@@ -331,7 +358,11 @@ static void move8_32( byte *src, byte *dst, int spl )
 
 	for(i = 0; i < 8; ++i)
 	{
+#ifdef WOLF
+		Com_Memcpy(dst, src, 32);
+#else
 		memcpy(dst, src, 32);
+#endif
 		src += spl;
 		dst += spl;
 	}
@@ -351,7 +382,11 @@ static void move4_32( byte *src, byte *dst, int spl  )
 
 	for(i = 0; i < 4; ++i)
 	{
+#ifdef WOLF
+		Com_Memcpy(dst, src, 16);
+#else
 		memcpy(dst, src, 16);
+#endif
 		src += spl;
 		dst += spl;
 	}
@@ -371,7 +406,11 @@ static void blit8_32( byte *src, byte *dst, int spl  )
 
 	for(i = 0; i < 8; ++i)
 	{
+#ifdef WOLF
+		Com_Memcpy(dst, src, 32);
+#else
 		memcpy(dst, src, 32);
+#endif
 		src += 32;
 		dst += spl;
 	}
@@ -406,8 +445,13 @@ static void blit4_32( byte *src, byte *dst, int spl  )
 
 static void blit2_32( byte *src, byte *dst, int spl  )
 {
+#ifdef WOLF
+	Com_Memcpy(dst, src, 8);
+	Com_Memcpy(dst+spl, src+8, 8);
+#else
 	memcpy(dst, src, 8);
 	memcpy(dst+spl, src+8, 8);
+#endif
 }
 
 /******************************************************************************
@@ -1080,6 +1124,9 @@ static void RoQReset( void ) {
 	if (currentHandle < 0) return;
 
 	FS_FCloseFile( cinTable[currentHandle].iFile );
+#ifdef WOLF
+	cinTable[currentHandle].iFile = 0;
+#endif
 	FS_FOpenFileRead (cinTable[currentHandle].fileName, &cinTable[currentHandle].iFile, qtrue);
 	// let the background thread start reading ahead
 	FS_Read (cin.file, 16, cinTable[currentHandle].iFile);
@@ -1364,10 +1411,17 @@ e_status CIN_RunCinematic (int handle)
 	}
 
 	thisTime = CL_ScaledMilliseconds();
+#ifdef WOLF
+	if ( cinTable[currentHandle].shader && ( thisTime - cinTable[currentHandle].lastTime ) > 100 ) {
+		cinTable[currentHandle].startTime += thisTime - cinTable[currentHandle].lastTime;
+	}
+	cinTable[currentHandle].tfps = ( ( ( CL_ScaledMilliseconds() - cinTable[currentHandle].startTime ) * cinTable[currentHandle].roqFPS ) / 1000 );
+#else
 	if (cinTable[currentHandle].shader && (abs(thisTime - cinTable[currentHandle].lastTime))>100) {
 		cinTable[currentHandle].startTime += thisTime - cinTable[currentHandle].lastTime;
 	}
 	cinTable[currentHandle].tfps = (((CL_ScaledMilliseconds() - cinTable[currentHandle].startTime)*3)/100);
+#endif
 
 	start = cinTable[currentHandle].startTime;
 	while(  (cinTable[currentHandle].tfps != cinTable[currentHandle].numQuads)
@@ -1375,7 +1429,11 @@ e_status CIN_RunCinematic (int handle)
 	{
 		RoQInterrupt();
 		if (start != cinTable[currentHandle].startTime) {
+#ifdef WOLF
+			cinTable[currentHandle].tfps = ( ( ( CL_ScaledMilliseconds() - cinTable[currentHandle].startTime ) * cinTable[currentHandle].roqFPS ) / 1000 );
+#else
 			cinTable[currentHandle].tfps = (((CL_ScaledMilliseconds() - cinTable[currentHandle].startTime)*3)/100);
+#endif
 			start = cinTable[currentHandle].startTime;
 		}
 	}
@@ -1416,7 +1474,11 @@ int CIN_PlayCinematic( const char *arg, int x, int y, int w, int h, int systemBi
 
 	if (!(systemBits & CIN_system)) {
 		for ( i = 0 ; i < MAX_VIDEO_HANDLES ; i++ ) {
+#ifdef WOLF
+			if ( !Q_stricmp( cinTable[i].fileName, name ) ) {
+#else
 			if (!strcmp(cinTable[i].fileName, name) ) {
+#endif
 				return i;
 			}
 		}
@@ -1450,6 +1512,10 @@ int CIN_PlayCinematic( const char *arg, int x, int y, int w, int h, int systemBi
 	cinTable[currentHandle].playonwalls = 1;
 	cinTable[currentHandle].silent = (systemBits & CIN_silent) != 0;
 	cinTable[currentHandle].shader = (systemBits & CIN_shader) != 0;
+#ifdef WOLF
+	cinTable[currentHandle].letterBox = ( systemBits & CIN_letterBox ) != 0;
+	cinTable[currentHandle].sound = 0;
+#endif
 
 	if (cinTable[currentHandle].alterGameState) {
 		// close the menu
@@ -1586,6 +1652,22 @@ void CIN_DrawCinematic (int handle) {
 	h = cinTable[handle].height;
 	buf = cinTable[handle].buf;
 	SCR_AdjustFrom640( &x, &y, &w, &h );
+#ifdef WOLF
+	if ( cinTable[handle].letterBox ) {
+		float barheight;
+		float vh;
+		vh = (float)cls.glconfig.vidHeight;
+
+		barheight = ( (float)LETTERBOX_OFFSET / 480.0f ) * vh;  //----(SA)	added
+
+		re.SetColor( &colorBlack[0] );
+//		re.DrawStretchPic( 0, 0, SCREEN_WIDTH, LETTERBOX_OFFSET, 0, 0, 0, 0, cls.whiteShader );
+//		re.DrawStretchPic( 0, SCREEN_HEIGHT-LETTERBOX_OFFSET, SCREEN_WIDTH, LETTERBOX_OFFSET, 0, 0, 0, 0, cls.whiteShader );
+		//----(SA)	adjust for 640x480
+		re.DrawStretchPic( 0, 0, w, barheight, 0, 0, 0, 0, cls.whiteShader );
+		re.DrawStretchPic( 0, vh - barheight - 1, w, barheight + 1, 0, 0, 0, 0, cls.whiteShader );
+	}
+#endif
 
 	if (cinTable[handle].dirty && (cinTable[handle].CIN_WIDTH != cinTable[handle].drawX || cinTable[handle].CIN_HEIGHT != cinTable[handle].drawY)) {
 		int *buf2;
@@ -1622,8 +1704,19 @@ void CL_PlayCinematic_f(void) {
 	if (s && s[0] == '2') {
 		bits |= CIN_loop;
 	}
+#ifdef WOLF
+	if ( s && s[0] == '3' ) {
+		bits |= CIN_letterBox;
+	}
 
 	S_StopAllSounds ();
+	if ( bits & CIN_letterBox ) {
+		CL_handle = CIN_PlayCinematic( arg, 0, LETTERBOX_OFFSET, SCREEN_WIDTH, SCREEN_HEIGHT - ( LETTERBOX_OFFSET * 2 ), bits );
+	} else
+#else
+
+	S_StopAllSounds ();
+#endif
 
 	CL_handle = CIN_PlayCinematic( arg, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, bits );
 	/* No wait for the first frame: the clock only advances per retro_run,

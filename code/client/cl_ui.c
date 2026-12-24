@@ -22,11 +22,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "client.h"
 
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#else
 #include "../botlib/botlib.h"
+#endif
 
 extern	botlib_export_t	*botlib_export;
 
 vm_t *uivm;
+#ifdef WOLF
+extern char cl_cdkey[34];
+#endif
 
 /*
 ====================
@@ -297,9 +304,16 @@ static void LAN_GetServerInfo( int source, int n, char *buf, int buflen ) {
 		Info_SetValueForKey( info, "gametype", va("%i",server->gameType));
 		Info_SetValueForKey( info, "nettype", va("%i",server->netType));
 		Info_SetValueForKey( info, "addr", NET_AdrToStringwPort(server->adr));
+#ifdef WOLF
+
+		Info_SetValueForKey( info, "g_needpass", va("%i", server->g_needpass));
+		Info_SetValueForKey( info, "g_humanplayers", va("%i", server->g_humanplayers));
+		Info_SetValueForKey( info, "sv_allowAnonymous", va( "%i", server->allowAnonymous ) );
+#else
 		Info_SetValueForKey( info, "punkbuster", va("%i", server->punkbuster));
 		Info_SetValueForKey( info, "g_needpass", va("%i", server->g_needpass));
 		Info_SetValueForKey( info, "g_humanplayers", va("%i", server->g_humanplayers));
+#endif
 		Q_strncpyz(buf, info, buflen);
 	} else {
 		if (buf) {
@@ -612,7 +626,11 @@ Key_KeynumToStringBuf
 ====================
 */
 static void Key_KeynumToStringBuf( int keynum, char *buf, int buflen ) {
+#ifdef WOLF
+	Q_strncpyz( buf, Key_KeynumToString( keynum, qtrue ), buflen );
+#else
 	Q_strncpyz( buf, Key_KeynumToString( keynum ), buflen );
+#endif
 }
 
 /*
@@ -791,6 +809,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_FS_READ:
 		FS_Read( VMA(1), args[2], args[3] );
 		return 0;
+#ifdef WOLF
+	case UI_FS_SEEK:
+		FS_Seek( args[1], args[2], args[3] );
+		return 0;
+#endif
 
 	case UI_FS_WRITE:
 		FS_Write( VMA(1), args[2], args[3] );
@@ -799,12 +822,18 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_FS_FCLOSEFILE:
 		FS_FCloseFile( args[1] );
 		return 0;
+#ifdef WOLF
+	case UI_FS_DELETEFILE:
+		return FS_Delete( VMA( 1 ) );
+#endif
 
 	case UI_FS_GETFILELIST:
 		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
 
+#ifndef WOLF
 	case UI_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
+#endif
 	
 	case UI_R_REGISTERMODEL:
 		return re.RegisterModel( VMA(1) );
@@ -828,11 +857,28 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_R_ADDPOLYTOSCENE:
+#ifdef WOLF
+		re.AddPolyToScene( args[1], args[2], VMA( 3 ) );
+		return 0;
+
+		// Ridah
+	case UI_R_ADDPOLYSTOSCENE:
+		re.AddPolysToScene( args[1], args[2], VMA( 3 ), args[4] );
+#else
 		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
+#endif
 		return 0;
 
 	case UI_R_ADDLIGHTTOSCENE:
+#ifdef WOLF
+		re.AddLightToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6] );
+		return 0;
+
+	case UI_R_ADDCORONATOSCENE:
+		re.AddCoronaToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
+#else
 		re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
+#endif
 		return 0;
 
 	case UI_R_RENDERSCENE:
@@ -860,8 +906,12 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_CM_LERPTAG:
+#ifdef WOLF
+		return re.LerpTag( VMA( 1 ), VMA( 2 ), VMA( 3 ), args[4] );
+#else
 		re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
 		return 0;
+#endif
 
 	case UI_S_REGISTERSOUND:
 		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
@@ -869,6 +919,15 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_S_STARTLOCALSOUND:
 		S_StartLocalSound( args[1], args[2] );
 		return 0;
+#ifdef WOLF
+	case UI_S_FADESTREAMINGSOUND:
+		S_FadeBackgroundTrack( VMF( 1 ), args[2] );
+		return 0;
+
+	case UI_S_FADEALLSOUNDS:
+		S_FadeAllSounds( VMF( 1 ), args[2] );
+		return 0;
+#endif
 
 	case UI_KEY_KEYNUMTOSTRINGBUF:
 		Key_KeynumToStringBuf( args[1], VMA(2), args[3] );
@@ -997,10 +1056,15 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_SET_CDKEY:
 		if (!is_standalone)
 			CLUI_SetCDKey( VMA(1) );
+#ifdef WOLF
+
+		return com_stef;	// (Elite Force asks whether it is a good one)
+#else
 		return com_stef;	// (Elite Force asks whether it is a good one)
 	
 	case UI_SET_PBCLSTATUS:
 		return 0;	
+#endif
 
 	case UI_R_REGISTERFONT:
 		re.RegisterFont( VMA(1), args[2], VMA(3));
@@ -1008,11 +1072,19 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	case UI_MEMSET:
 		Com_Memset( VMA(1), args[2], args[3] );
+#ifdef WOLF
+		return args[1];
+#else
 		return 0;
+#endif
 
 	case UI_MEMCPY:
 		Com_Memcpy( VMA(1), VMA(2), args[3] );
+#ifdef WOLF
+		return args[1];
+#else
 		return 0;
+#endif
 
 	case UI_STRNCPY:
 		strncpy( VMA(1), VMA(2), args[3] );
@@ -1051,7 +1123,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		S_StopBackgroundTrack();
 		return 0;
 	case UI_S_STARTBACKGROUNDTRACK:
+#ifdef WOLF
+		S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
+#else
 		S_StartBackgroundTrack( VMA(1), VMA(2));
+#endif
 		return 0;
 
 	case UI_REAL_TIME:
@@ -1083,6 +1159,17 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return CL_CDKeyValidate(VMA(1), VMA(2));
 		
 	// Elite Force
+#ifdef WOLF
+
+	case UI_CL_GETLIMBOSTRING:
+		return CL_GetLimboString( args[1], VMA( 2 ) );
+		// -NERVE - SMF
+
+	// New in IORTCW
+	case UI_ALLOC:
+		return VM_Alloc( args[1] );
+
+#else
 	case STEF_UI_LAN_GETLOCALSERVERCOUNT:
 		return LAN_GetServerCount( AS_LOCAL );
 	case STEF_UI_LAN_GETLOCALSERVERADDRESSSTRING:
@@ -1093,6 +1180,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case STEF_UI_LAN_GETGLOBALSERVERADDRESSSTRING:
 		LAN_GetServerAddressString( AS_GLOBAL, args[1], VMA(2), args[3] );
 		return 0;
+#endif
 
 	default:
 		Com_Error( ERR_DROP, "Bad UI system trap: %ld", (long int) args[0] );
@@ -1123,10 +1211,15 @@ void CL_ShutdownUI( void ) {
 CL_InitUI
 ====================
 */
+#ifndef WOLF
 #define UI_OLD_API_VERSION	4
+#endif
 
 void CL_InitUI( void ) {
 	int		v;
+#ifdef WOLF
+	uivm = VM_Create( "ui", CL_UISystemCalls, Cvar_VariableValue("vm_ui") );
+#else
 	vmInterpret_t		interpret;
 
 	// load the dll or bytecode
@@ -1139,6 +1232,7 @@ void CL_InitUI( void ) {
 	}
 
 	uivm = VM_Create( "ui", CL_UISystemCalls, interpret );
+#endif
 	if ( !uivm ) {
 		Com_Error( ERR_FATAL, "VM_Create on UI failed" );
 	}
@@ -1150,17 +1244,25 @@ void CL_InitUI( void ) {
 
 	// sanity check
 	v = VM_Call( uivm, 0, UI_GETAPIVERSION );
+#ifdef WOLF
+	if (0) {
+#else
 	if (v == UI_OLD_API_VERSION) {
+#endif
 //		Com_Printf(S_COLOR_YELLOW "WARNING: loading old Quake III Arena User Interface version %d\n", v );
 		// init for this gamestate
 		VM_Call( uivm, 1, UI_INIT, (clc.state >= CA_AUTHORIZING && clc.state < CA_ACTIVE));
 	}
 	else if (v != UI_API_VERSION) {
 		// Free uivm now, so UI_SHUTDOWN doesn't get called later.
+#ifdef WOLF
+		Com_Error( ERR_FATAL, "User Interface is version %d, expected %d", v, UI_API_VERSION );
+#else
 		VM_Free( uivm );
 		uivm = NULL;
 
 		Com_Error( ERR_DROP, "User Interface is version %d, expected %d", v, UI_API_VERSION );
+#endif
 		cls.uiStarted = qfalse;
 	}
 	else {

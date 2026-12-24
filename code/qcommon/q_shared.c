@@ -149,6 +149,72 @@ void COM_DefaultExtension( char *path, int maxSize, const char *extension )
 	else
 		Q_strcat(path, maxSize, extension);
 }
+#ifdef WOLF
+void COM_StripFilename( char *in, char *out ) {
+	char *end;
+	Q_strncpyz( out, in, strlen( in ) );
+	end = COM_SkipPath( out );
+	*end = 0;
+}
+
+//============================================================================
+/*
+==================
+COM_BitCheck
+
+  Allows bit-wise checks on arrays with more than one item (> 32 bits)
+==================
+*/
+qboolean COM_BitCheck( const int array[], int bitNum ) {
+	int i;
+
+	i = 0;
+	while ( bitNum > 31 ) {
+		i++;
+		bitNum -= 32;
+	}
+
+	return ( ( array[i] & ( 1 << bitNum ) ) != 0 );  // (SA) heh, whoops. :)
+}
+
+/*
+==================
+COM_BitSet
+
+  Allows bit-wise SETS on arrays with more than one item (> 32 bits)
+==================
+*/
+void COM_BitSet( int array[], int bitNum ) {
+	int i;
+
+	i = 0;
+	while ( bitNum > 31 ) {
+		i++;
+		bitNum -= 32;
+	}
+
+	array[i] |= ( 1 << bitNum );
+}
+
+/*
+==================
+COM_BitClear
+
+  Allows bit-wise CLEAR on arrays with more than one item (> 32 bits)
+==================
+*/
+void COM_BitClear( int array[], int bitNum ) {
+	int i;
+
+	i = 0;
+	while ( bitNum > 31 ) {
+		i++;
+		bitNum -= 32;
+	}
+
+	array[i] &= ~( 1 << bitNum );
+}
+#endif
 
 /*
 ============================================================================
@@ -313,6 +379,10 @@ static	char	com_token[MAX_TOKEN_CHARS];
 static	char	com_parsename[MAX_TOKEN_CHARS];
 static	int		com_lines;
 static	int		com_tokenline;
+#ifdef WOLF
+static int backup_lines;
+static char    *backup_text;
+#endif
 
 void COM_BeginParseSession( const char *name )
 {
@@ -320,6 +390,21 @@ void COM_BeginParseSession( const char *name )
 	com_tokenline = 0;
 	Com_sprintf(com_parsename, sizeof(com_parsename), "%s", name);
 }
+#ifdef WOLF
+void COM_RestoreParseSession( char **data_p ) {
+	com_lines = backup_lines;
+	*data_p = backup_text;
+}
+
+/*
+================
+COM_SetCurrentParseLine
+================
+*/
+void COM_SetCurrentParseLine( int line ) {
+	com_lines = line;
+}
+#endif
 
 int COM_GetCurrentParseLine( void )
 {
@@ -372,17 +457,28 @@ string will be returned if the next token is
 a newline.
 ==============
 */
+#ifdef WOLF
+char *SkipWhitespace( char *data, qboolean *hasNewLines ) {
+#else
 static char *SkipWhitespace( char *data, qboolean *hasNewLines ) {
+#endif
 	int c;
 
 	while( (c = *data) <= ' ') {
+#ifndef WOLF
 		if( !c ) {
 			return NULL;
 		}
+#endif
 		if( c == '\n' ) {
 			com_lines++;
 			*hasNewLines = qtrue;
 		}
+#ifdef WOLF
+else if ( !c )   {
+			return NULL;
+		}
+#endif
 		data++;
 	}
 
@@ -475,6 +571,10 @@ char *COM_ParseExt( char **data_p, qboolean allowLineBreaks )
 		*data_p = NULL;
 		return com_token;
 	}
+#ifdef WOLF
+	backup_lines = com_lines;
+	backup_text = *data_p;
+#endif
 
 	while ( 1 )
 	{
@@ -749,6 +849,29 @@ int Q_isalpha( int c )
 		return ( 1 );
 	return ( 0 );
 }
+#ifdef WOLF
+int Q_isnumeric( int c ) {
+	if ( c >= '0' && c <= '9' ) {
+		return ( 1 );
+	}
+	return ( 0 );
+}
+
+int Q_isalphanumeric( int c ) {
+	if ( Q_isalpha( c ) ||
+		 Q_isnumeric( c ) ) {
+		return( 1 );
+	}
+	return ( 0 );
+}
+
+int Q_isforfilename( int c ) {
+	if ( ( Q_isalphanumeric( c ) || c == '_' ) && c != ' ' ) { // space not allowed in filename
+		return( 1 );
+	}
+	return ( 0 );
+}
+#endif
 
 qboolean Q_isanumber( const char *s )
 {
@@ -1019,10 +1142,47 @@ int QDECL Com_sprintf(char *dest, int size, const char *fmt, ...)
 	va_end (argptr);
 
 	if(len >= size)
+#ifdef WOLF
+		Com_Printf("Com_sprintf: Output length %d too short, requires %d bytes.\n", size, len + 1);
+#else
 		Com_Printf("Com_sprintf: Output length %d too short, require %d bytes.\n", size, len + 1);
+#endif
 	
 	return len;
 }
+#ifdef WOLF
+int Q_strncasecmp( char *s1, char *s2, int n ) {
+	int c1, c2;
+
+	do
+	{
+		c1 = *s1++;
+		c2 = *s2++;
+
+		if ( !n-- ) {
+			return 0;       // strings are equal until end point
+
+		}
+		if ( c1 != c2 ) {
+			if ( Q_islower( c1 ) ) {
+				c1 -= ( 'a' - 'A' );
+			}
+			if ( Q_islower( c2 ) ) {
+				c2 -= ( 'a' - 'A' );
+			}
+			if ( c1 != c2 ) {
+				return -1;      // strings not equal
+			}
+		}
+	} while ( c1 );
+
+	return 0;       // strings are equal
+}
+
+int Q_strcasecmp( char *s1, char *s2 ) {
+	return Q_strncasecmp( s1, s2, 99999 );
+}
+#endif
 
 /*
 ============
@@ -1034,16 +1194,42 @@ varargs versions of all text functions.
 */
 char	* QDECL va( char *format, ... ) {
 	va_list		argptr;
+#ifdef WOLF
+	#define MAX_VA_STRING   32000
+	static char temp_buffer[MAX_VA_STRING];
+	static char string[MAX_VA_STRING];      // in case va is called by nested functions
+#else
 	static char string[2][32000]; // in case va is called by nested functions
+#endif
 	static int	index = 0;
 	char		*buf;
 
+#ifdef WOLF
+	int len;
+
+	va_start (argptr, format);
+	Q_vsnprintf (temp_buffer, sizeof(temp_buffer), format, argptr);
+	va_end (argptr);
+	if ( ( len = strlen( temp_buffer ) ) >= MAX_VA_STRING ) {
+		Com_Error( ERR_DROP, "Attempted to overrun string in call to va()\n" );
+	}
+
+	if ( len + index >= MAX_VA_STRING - 1 ) {
+		index = 0;
+	}
+
+	buf = &string[index];
+	Com_Memcpy( buf, temp_buffer, len + 1 );
+
+	index += len + 1;
+#else
 	buf = string[index & 1];
 	index++;
 
 	va_start (argptr, format);
 	Q_vsnprintf (buf, sizeof(*string), format, argptr);
 	va_end (argptr);
+#endif
 
 	return buf;
 }
@@ -1068,6 +1254,24 @@ void Com_TruncateLongString( char *buffer, const char *s )
 		Q_strcat( buffer, TRUNCATE_LENGTH, s + length - ( TRUNCATE_LENGTH / 2 ) + 3 );
 	}
 }
+#ifdef WOLF
+float   *tv( float x, float y, float z ) {
+	static int index;
+	static vec3_t vecs[8];
+	float   *v;
+
+	// use an array so that multiple tempvectors won't collide
+	// for a while
+	v = vecs[index];
+	index = ( index + 1 ) & 7;
+
+	v[0] = x;
+	v[1] = y;
+	v[2] = z;
+
+	return v;
+}
+#endif
 
 /*
 =====================================================================
@@ -1345,8 +1549,12 @@ void Info_SetValueForKey( char *s, const char *key, const char *value ) {
 		return;
 	}
 
+#ifdef WOLF
+	strcat( s, newi );
+#else
 	strcat (newi, s);
 	strcpy (s, newi);
+#endif
 }
 
 /*

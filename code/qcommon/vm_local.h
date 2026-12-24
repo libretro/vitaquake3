@@ -193,6 +193,11 @@ struct vm_s {
 	byte		*dataBase;
 	int			dataMask;
 	int			dataAlloc;			// actually allocated
+#ifdef WOLF
+	int			heapLength;			// length of QVMs data
+	int			heapAlloc;			// QVM's current allocate point
+	int			heapAllocTop;		// QVM's current temporary memory allocate point
+#endif
 
 	int			stackBottom;		// if programStack < stackBottom, error
 

@@ -40,7 +40,11 @@ char *svc_strings[256] = {
 
 void SHOWNET( msg_t *msg, char *s) {
 	if ( cl_shownet->integer >= 2) {
+#ifdef WOLF
+		Com_Printf( "%3i %3i:%s\n", msg->readcount - 1, msg->cursize, s );
+#else
 		Com_Printf ("%3i:%s\n", msg->readcount-1, s);
+#endif
 	}
 }
 
@@ -287,9 +291,15 @@ void CL_ParseSnapshot( msg_t *msg ) {
 		} else if ( old->messageNum != newSnap.deltaNum ) {
 			// The frame that the server did the delta from
 			// is too old, so we can't reconstruct it properly.
+#ifdef WOLF
+			Com_DPrintf( "Delta frame too old.\n" );
+		} else if ( cl.parseEntitiesNum - old->parseEntitiesNum > MAX_PARSE_ENTITIES - MAX_SNAPSHOT_ENTITIES ) {
+			Com_DPrintf( "Delta parseEntitiesNum too old.\n" );
+#else
 			Com_Printf ("Delta frame too old.\n");
 		} else if ( cl.parseEntitiesNum - old->parseEntitiesNum > MAX_PARSE_ENTITIES - MAX_SNAPSHOT_ENTITIES ) {
 			Com_Printf ("Delta parseEntitiesNum too old.\n");
+#endif
 		} else {
 			newSnap.valid = qtrue;	// valid delta parse
 		}
@@ -300,7 +310,11 @@ void CL_ParseSnapshot( msg_t *msg ) {
 	
 	if(len > sizeof(newSnap.areamask))
 	{
+#ifdef WOLF
+		Com_Error( ERR_DROP,"CL_ParseSnapshot: Invalid size %d for areamask.", len );
+#else
 		Com_Error (ERR_DROP,"CL_ParseSnapshot: Invalid size %d for areamask", len);
+#endif
 		return;
 	}
 	
@@ -454,7 +468,11 @@ void CL_SystemInfoChanged( void ) {
 				if(is_standalone || (Q_stricmp(key, "g_synchronousClients") && Q_stricmp(key, "pmove_fixed") &&
 				   Q_stricmp(key, "pmove_msec")))
 				{
+#ifdef WOLF
+					Com_DPrintf(S_COLOR_YELLOW "WARNING: server is not allowed to set %s=%s\n", key, value);
+#else
 					Com_Printf(S_COLOR_YELLOW "WARNING: server is not allowed to set %s=%s\n", key, value);
+#endif
 					continue;
 				}
 			}

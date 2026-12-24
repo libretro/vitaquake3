@@ -36,9 +36,18 @@ and one exported function: Perform
 #include "vm_local.h"
 #include <encodings/crc32.h>
 #include <encodings/deflate.h>
+#ifdef WOLF
+#include "../wolf/embedded_wolf_qvm.h"
+#define VM_FILE	"vm/%s.sp.qvm"
+#else
 #include "embedded_ui_qvm.h"
 #include "embedded_ui_oa_qvm.h"
+#endif
 #include "../libretro/net_link.h"
+#ifdef WOLF
+cvar_t	*vm_minQvmHunkMegs;
+
+#endif
 
 
 vm_t	*currentVM = NULL;
@@ -52,11 +61,13 @@ int		vm_debugLevel;
 static const unsigned char *vm_embeddedImage    = NULL;
 static int                  vm_embeddedImageLen  = 0;
 
+#ifndef WOLF
 /* The game directory of OpenArena; the other embedded menus are baseq3's */
 static qboolean VM_IsOpenArena( void )
 {
 	return !Q_stricmp( FS_GetCurrentGameDir(), "baseoa" ) ? qtrue : qfalse;
 }
+#endif
 
 /*
 ==============
@@ -67,12 +78,22 @@ loader at it. Returns qtrue on success. The buffer is released by
 VM_DisarmEmbeddedUI after the VM has been loaded.
 ==============
 */
+#ifdef WOLF
+static qboolean VM_ArmEmbeddedUI( const char *module )
+{
+	const qboolean isUi     = !Q_stricmp( module, "ui" );
+	const qboolean isCgame  = !Q_stricmp( module, "cgame" );
+	const unsigned char *z  = isUi ? embedded_wolf_ui_z : isCgame ? embedded_wolf_cgame_z : embedded_wolf_qagame_z;
+	unsigned int   zlen     = isUi ? sizeof( embedded_wolf_ui_z ) : isCgame ? sizeof( embedded_wolf_cgame_z ) : sizeof( embedded_wolf_qagame_z );
+	unsigned int   len      = isUi ? embedded_wolf_ui_len : isCgame ? embedded_wolf_cgame_len : embedded_wolf_qagame_len;
+#else
 static qboolean VM_ArmEmbeddedUI( void )
 {
 	qboolean       oa       = VM_IsOpenArena();
 	const unsigned char *z  = oa ? embedded_ui_oa_qvm_z : embedded_ui_qvm_z;
 	unsigned int   zlen     = oa ? embedded_ui_oa_qvm_z_len : embedded_ui_qvm_z_len;
 	unsigned int   len      = oa ? embedded_ui_oa_qvm_len : embedded_ui_qvm_len;
+#endif
 	unsigned char *buf      = (unsigned char *)Z_Malloc( len );
 	void          *inflater = rinflate_new( 15 ); /* zlib-wrapped */
 	size_t         wrote    = 0;
@@ -80,7 +101,11 @@ static qboolean VM_ArmEmbeddedUI( void )
 
 	if ( !inflater )
 	{
+#ifdef WOLF
+		Com_Printf( S_COLOR_YELLOW "Warning: no memory to inflate embedded %s.qvm\n", module );
+#else
 		Com_Printf( S_COLOR_YELLOW "Warning: no memory to inflate embedded ui.qvm\n" );
+#endif
 		Z_Free( buf );
 		return qfalse;
 	}
@@ -92,7 +117,11 @@ static qboolean VM_ArmEmbeddedUI( void )
 
 	if ( ret != RDEFLATE_PROCESS_END || wrote != len )
 	{
+#ifdef WOLF
+		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded %s.qvm\n", module );
+#else
 		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded ui.qvm\n" );
+#endif
 		Z_Free( buf );
 		return qfalse;
 	}
@@ -140,9 +169,20 @@ VM_Init
 ==============
 */
 void VM_Init( void ) {
+#ifdef WOLF
+
+	Cvar_Get( "vm_cgame", "1", CVAR_ARCHIVE );
+	Cvar_Get( "vm_game", "1", CVAR_ARCHIVE );
+	Cvar_Get( "vm_ui", "1", CVAR_ARCHIVE );
+
+	vm_minQvmHunkMegs = Cvar_Get( "vm_minQvmHunkMegs", "0", CVAR_ARCHIVE );
+	Cvar_CheckRange( vm_minQvmHunkMegs, 0, 1024, qtrue );
+
+#else
 	Cvar_Get( "vm_cgame", "1", CVAR_ARCHIVE );	// !@# SHIP WITH SET TO 2
 	Cvar_Get( "vm_game", "1", CVAR_ARCHIVE );	// !@# SHIP WITH SET TO 2
 	Cvar_Get( "vm_ui", "1", CVAR_ARCHIVE );		// !@# SHIP WITH SET TO 2
+#endif
 
 	Cmd_AddCommand ("vmprofile", VM_VmProfile_f );
 	Cmd_AddCommand ("vminfo", VM_VmInfo_f );
@@ -444,7 +484,12 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 	} header;
 
 	// load the image
+#ifdef WOLF
+
+	Com_sprintf( filename, sizeof(filename), VM_FILE, vm->name );
+#else
 	Com_sprintf( filename, sizeof(filename), "vm/%s.qvm", vm->name );
+#endif
 
 	if ( vm_embeddedImage ) {
 		Com_Printf( "Loading vm file %s (embedded)...\n", filename );
@@ -520,6 +565,11 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 	// be mask protected
 	dataLength = header.h->dataLength + header.h->litLength +
 		header.h->bssLength;
+#ifdef WOLF
+	vm->heapAlloc = vm->heapLength = dataLength - PROGRAM_STACK_SIZE;
+
+	dataLength += vm_minQvmHunkMegs->integer * 1024 * 1024;
+#endif
 	for ( i = 0 ; dataLength > ( 1 << i ) ; i++ ) {
 	}
 	dataLength = 1 << i;
@@ -612,6 +662,7 @@ text in them, which is the same whatever compiler they came out of.
 #define OA088_UI_BSS	601088
 #define OA088_UI_CRC	0x8880bca9u		/* of the lit segment */
 
+#ifndef WOLF
 static qboolean VM_IsOpenArena088UI( void )
 {
 	void		*buffer = NULL;
@@ -640,6 +691,7 @@ static qboolean VM_IsOpenArena088UI( void )
 	FS_FreeFile( buffer );
 	return is;
 }
+#endif
 
 /*
 =================
@@ -653,6 +705,11 @@ drops a player without. (One on the link bus is another copy of this core.)
 */
 static qboolean VM_UseEmbeddedUI( const char *module )
 {
+#ifdef WOLF
+	/* All of its code is the core's own. The game itself came with none that
+	 * is not for one system; what is in the folder goes first. */
+	return FS_ReadFile( va( VM_FILE, module ), NULL ) <= 0;
+#else
 	if ( Q_stricmp( module, "ui" ) || FS_LooseFileExists( "vm/ui.qvm" ) )
 		return qfalse;
 	if ( FS_ServerIsPure() && !com_sv_running->integer && !NETLINK_OnLink() )
@@ -660,6 +717,7 @@ static qboolean VM_UseEmbeddedUI( const char *module )
 	if ( VM_IsOpenArena() )
 		return VM_IsOpenArena088UI();
 	return !Q_stricmp( FS_GetCurrentGameDir(), "baseq3" ) ? qtrue : qfalse;
+#endif
 }
 
 /*
@@ -698,7 +756,11 @@ vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 	 * that same image; never fall through to an unscoped filesystem search. */
 	if ( vm->searchPath == NULL )
 	{
+#ifdef WOLF
+		if ( !VM_ArmEmbeddedUI( vm->name ) )
+#else
 		if ( !VM_ArmEmbeddedUI() )
+#endif
 		{
 			Com_Error(ERR_DROP, "VM_Restart failed");
 			return NULL;
@@ -779,7 +841,11 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	 * native dll request still goes through the normal search. */
 	if ( interpret != VMI_NATIVE
 			&& VM_UseEmbeddedUI( module )
+#ifdef WOLF
+			&& VM_ArmEmbeddedUI( module ) )
+#else
 			&& VM_ArmEmbeddedUI() )
+#endif
 	{
 		vm->searchPath = NULL;
 
@@ -804,7 +870,11 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		
 		if(retval == VMI_NATIVE)
 		{
+#ifdef WOLF
+			Com_DPrintf("Try loading dll file %s\n", filename);
+#else
 			Com_Printf("Try loading dll file %s\n", filename);
+#endif
 
 			vm->dllHandle = Sys_LoadGameDll(filename, &vm->entryPoint, VM_DllSyscall);
 			
@@ -814,7 +884,11 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 				return vm;
 			}
 			
+#ifdef WOLF
+			Com_DPrintf("Failed loading dll, trying next\n");
+#else
 			Com_Printf("Failed loading dll, trying next\n");
+#endif
 		}
 		else if(retval == VMI_COMPILED)
 		{
@@ -869,6 +943,9 @@ vm_loaded:
 	// the stack is implicitly at the end of the image
 	vm->programStack = vm->dataMask + 1;
 	vm->stackBottom = vm->programStack - PROGRAM_STACK_SIZE;
+#ifdef WOLF
+	vm->heapAllocTop = vm->stackBottom;
+#endif
 
 	Com_Printf("%s loaded in %d bytes on the hunk\n", module, remaining - Hunk_MemoryRemaining());
 
@@ -995,6 +1072,13 @@ locals from sp
 ==============
 */
 
+#ifdef WOLF
+
+qboolean VM_IsNative( vm_t *vm ) {
+	return ( vm && vm->dllHandle );
+}
+
+#endif
 intptr_t QDECL VM_Call( vm_t *vm, int nargs, int callnum, ... )
 {
 	vm_t	*oldVM;
@@ -1147,6 +1231,12 @@ void VM_VmInfo_f( void ) {
 		Com_Printf( "    code length : %7i\n", vm->codeLength );
 		Com_Printf( "    table length: %7i\n", vm->instructionCount*4 );
 		Com_Printf( "    data length : %7i\n", vm->dataMask + 1 );
+#ifdef WOLF
+		Com_Printf( "    total memory: %7i\n", vm->stackBottom - vm->heapLength );
+		Com_Printf( "    free memory : %7i\n", vm->heapAllocTop - vm->heapAlloc );
+		Com_Printf( "    used permanent memory: %7i\n", vm->heapAlloc - vm->heapLength );
+		Com_Printf( "    used temporary memory: %7i\n", vm->stackBottom - vm->heapAllocTop );
+#endif
 	}
 }
 
@@ -1225,3 +1315,114 @@ void VM_StaticRegions( ssVisit_t visit, void *ctx ) {
 		visit( ctx, vm->jumpTableTargets, (size_t)vm->numJumpTableTargets * 4, 0 );
 	}
 }
+#ifdef WOLF
+unsigned VM_GetTempMemory( vm_t *vm, int size, const void *initData ) {
+	int allocSize;
+
+	if ( vm->dllHandle ) {
+		return 0;
+	}
+
+	// align addresses
+	allocSize = ( size + 31 ) & ~31;
+
+	if ( vm->heapAllocTop - allocSize <= vm->heapAlloc ) {
+		return 0;
+	}
+
+	vm->heapAllocTop -= allocSize;
+
+	if ( initData ) {
+		Com_Memcpy( vm->dataBase + vm->heapAllocTop, initData, size );
+	} else {
+		Com_Memset( vm->dataBase + vm->heapAllocTop, 0, size );
+	}
+
+	return vm->heapAllocTop;
+}
+
+/*
+=================
+VM_FreeTempMemory
+
+Must free temporary memory in reverse order of allocating.
+=================
+*/
+void VM_FreeTempMemory( vm_t *vm, unsigned qvmPointer, int size, void *outData ) {
+	int allocSize;
+
+	if ( vm->dllHandle ) {
+		return;
+	}
+
+	// align addresses
+	allocSize = ( size + 31 ) & ~31;
+
+	if ( vm->heapAllocTop + allocSize > vm->stackBottom ) {
+		Com_Error( ERR_DROP, "Tried to free too much QVM temporary memory!");
+	}
+
+	if ( outData ) {
+		Com_Memcpy( outData, vm->dataBase + vm->heapAllocTop, size );
+	}
+
+	Com_Memset( vm->dataBase + vm->heapAllocTop, 0, size );
+
+	vm->heapAllocTop += allocSize;
+}
+
+/*
+=================
+QVM_Alloc
+=================
+*/
+unsigned int QVM_Alloc( vm_t *vm, int size ) {
+	unsigned int pointer;
+	int allocSize;
+
+	// align addresses
+	allocSize = ( size + 31 ) & ~31;
+
+	if ( vm->heapAlloc + allocSize > vm->heapAllocTop ) {
+		Com_Error( ERR_DROP, "QVM_Alloc: %s failed on allocation of %i bytes", vm->name, size );
+		return 0;
+	}
+
+	pointer = vm->heapAlloc;
+	vm->heapAlloc += allocSize;
+
+	Com_Memset( vm->dataBase + pointer, 0, size );
+
+	return pointer;
+}
+
+/*
+=================
+VM_ExplicitAlloc
+=================
+*/
+intptr_t VM_ExplicitAlloc( vm_t *vm, int size ) {
+	intptr_t	ptr;
+
+	if (size < 1)
+		Com_Error( ERR_DROP, "VM %s tried to allocate %d bytes of memory", vm->name, size );
+
+	if ( vm->dllHandle ) {
+		ptr = (intptr_t)Hunk_Alloc( size, h_high );
+	} else {
+		ptr = QVM_Alloc( vm, size );
+	}
+
+	return ptr;
+}
+
+/*
+=================
+VM_Alloc
+=================
+*/
+intptr_t VM_Alloc( int size ) {
+	return VM_ExplicitAlloc( currentVM, size );
+}
+
+#endif
