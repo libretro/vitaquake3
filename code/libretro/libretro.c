@@ -1518,14 +1518,14 @@ void retro_init(void)
 
    if (environ_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
       libretro_supports_bitmasks = true;
-#if defined(HAVE_WOLF) && !defined(WOLF)
+#ifndef WOLF
    wolf_retro_init();
 #endif
 }
 
 void retro_deinit(void)
 {
-#if defined(HAVE_WOLF) && !defined(WOLF)
+#ifndef WOLF
    wolf_retro_deinit();
    wolf_on = false;
 #endif
@@ -1870,7 +1870,7 @@ static void update_variables(bool startup)
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
-#if defined(HAVE_WOLF) && !defined(WOLF)
+#ifndef WOLF
    /* before the content is known as well */
    wolf_retro_set_controller_port_device(port, device);
    if (wolf_on)
@@ -1954,9 +1954,7 @@ void retro_set_environment(retro_environment_t cb)
 #ifdef WOLF
    (void)ports;
 #else
-#ifdef HAVE_WOLF
    wolf_retro_set_environment(cb);
-#endif
 
    {
       bool categories_supported = false;
@@ -2074,7 +2072,7 @@ static void core_teardown(void)
 
 void retro_unload_game(void)
 {
-#if defined(HAVE_WOLF) && !defined(WOLF)
+#ifndef WOLF
    if (wolf_on)
    {
       wolf_retro_unload_game();
@@ -2230,7 +2228,7 @@ char is_rally = false;
 bool retro_load_game(const struct retro_game_info *info)
 {
 	enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
-#if defined(HAVE_WOLF) && !defined(WOLF)
+#ifndef WOLF
 	wolf_on = info && info->path && wolf_content(info->path);
 	if (wolf_on)
 	{

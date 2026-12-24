@@ -46,9 +46,10 @@ game (protocol 24) and of ioEF and Lilium Voyager (26). This replaces the
 separate vitaVoyager core.
 
 Return to Castle Wolfenstein's single player runs with the engine and the game
-code that the core has for it (`code/wolf`), from iortcw. Load `main/pak0.pk3`:
-the retail game's paks (`pak0.pk3`, `sp_pak1.pk3` and on), or those of id's free
-single-player demo. The levels' cutscenes, saved games (in the save directory),
+code that every build of the core has for it (`code/wolf`), from iortcw. Load
+`main/pak0.pk3`: the retail game's paks (`pak0.pk3`, `sp_pak1.pk3` and on), or
+those of id's free single-player demo. There is nothing to set: the core sees
+which game it is, by the folder or, where that has another name, by the pak. The levels' cutscenes, saved games (in the save directory),
 savestates and run-ahead work as they do for Quake III. Its multiplayer half is
 not in the core, nor is Enemy Territory.
 
@@ -229,7 +230,7 @@ vitaQuakeIII is by Rinnegatamante, built on ioquake3, which derives from id
 Software's Quake III: Arena GPL source release. The core and all bundled engine
 sources are distributed under the **GPL-2.0** license (or later); see
 `COPYING.txt`. The parts for Return to Castle Wolfenstein are under the
-**GPL-3.0** (or later) with id Software's additional terms, and so is a core
-built with them (`HAVE_WOLF=0` leaves them out): `code/wolf/README.md`. Retail
+**GPL-3.0** (or later) with id Software's additional terms, and so is the core
+as a whole, which has them in: `code/wolf/README.md`. Retail
 Quake III game data is not included and must be supplied by the user. OpenArena
 and Q3 Rally provide their own freely distributable data.

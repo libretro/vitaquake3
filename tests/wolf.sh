@@ -49,4 +49,13 @@ pad="150:a 155:- 260:a 265:- 400:lup 460:-"
 run saved "${start}wait 980\nsavegame test\nwait 400\nloadgame test\n" 1100 "480 1099"
 [ -s "$out/saved/main/save/test.svg" ] || { echo "FAIL saved: no savegame"; exit 1; }
 [ "$(grep -c "vm file vm/qagame" "$out/saved.log")" = 2 ] || { echo "FAIL saved: not loaded"; exit 1; }
+# in a folder of another name it is known by its pak
+pad=
+run named 'wait 5\n' 60 59
+mkdir -p "$out/other/rtcw"
+for p in "$data"/pak0.pk3; do ln -sf "$p" "$out/other/rtcw/"; done
+printf 'wait 5\n' > "$out/other/rtcw/autoexec.cfg"
+env ${sanitize:+"$sanitize"} HEADLESS_VERBOSE=1 $harness "$core" "$out/other/rtcw/pak0.pk3" 60 \
+	"$out/other_" 59 > "$out/other.log" 2>&1 || { tail -40 "$out/other.log"; echo "FAIL other"; exit 1; }
+cmp "$out/named_59.ppm" "$out/other_59.ppm" || { echo "FAIL other: not this game's menu"; exit 1; }
 echo "ok   $(basename "$core") runs Return to Castle Wolfenstein"

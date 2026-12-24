@@ -24,13 +24,11 @@ COREFLAGS := -D__LIBRETRO__ -DANDROID -DARCH_STRING=\"$(COMPILE_ARCH)\" -DBOTLIB
 
 # Return to Castle Wolfenstein: the engine's files once more (Makefile.common),
 # which ndk-build does not do within one module
-ifneq ($(SOURCES_WOLF),)
 include $(CLEAR_VARS)
 LOCAL_MODULE    := retro_wolf
 LOCAL_SRC_FILES := $(SOURCES_WOLF)
 LOCAL_CFLAGS    := $(COREFLAGS) $(WOLFDEFINES) -std=gnu99 -fno-strict-aliasing
 include $(BUILD_STATIC_LIBRARY)
-endif
 
 include $(CLEAR_VARS)
 LOCAL_MODULE    := retro
@@ -38,7 +36,5 @@ LOCAL_SRC_FILES := $(SOURCES_C)
 LOCAL_CFLAGS    := $(COREFLAGS) -std=gnu99 -fno-strict-aliasing
 LOCAL_LDFLAGS   := -Wl,-version-script=$(CORE_DIR)/link.T
 LOCAL_LDLIBS    := -llog -lm
-ifneq ($(SOURCES_WOLF),)
 LOCAL_STATIC_LIBRARIES := retro_wolf
-endif
 include $(BUILD_SHARED_LIBRARY)

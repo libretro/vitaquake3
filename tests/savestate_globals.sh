@@ -15,8 +15,6 @@ trap 'rm -rf "$tmp"' EXIT
 for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.o \
 	"$core"/code/client/cl_*.o "$core"/code/client/snd_*.o "$core"/code/libretro/libretro*.o "$core"/code/libretro/net_link*.o \
 	"$core"/code/wolf/cl_*.o "$core"/code/wolf/botlib/*.o; do
-	# (there is no code/wolf/*.o with HAVE_WOLF=0)
-	case $o in *'*'*) continue ;; esac
 	# the same file compiled for Return to Castle Wolfenstein counts as one
 	# with it; its globals are the same but for the wolf_ (code/wolf/names.h)
 	stem=$(basename "$o" .o); stem=${stem%.wolf}
@@ -35,8 +33,7 @@ for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.
 done | sort -u > "$tmp/globals"
 touch "$tmp/saved" "$tmp/constant"
 sort -u "$tmp/constant" -o "$tmp/constant"
-lists=$list
-[ ! -f "$core/code/server/sv_main.wolf.o" ] || lists="$list $here/savestate_globals_wolf.txt"
+lists="$list $here/savestate_globals_wolf.txt"
 awk '!/^#/ && NF > 2 { for (i = 3; i <= NF; i++) print $1, $i }' $lists | sort -u > "$tmp/listed"
 sort -u "$tmp/saved" "$tmp/listed" "$tmp/constant" > "$tmp/known"
 
