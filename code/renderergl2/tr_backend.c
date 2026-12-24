@@ -1293,15 +1293,21 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 	qglDrawBuffer( cmd->buffer );
 
-	// clear screen for debugging
-	if ( r_clear->integer ) {
-		if (glRefConfig.framebufferObject && tr.renderFbo) {
-			FBO_Bind(tr.renderFbo);
-		}
-
-		qglClearColor( 1, 0, 0.5, 1 );
-		qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+	// what nothing is drawn on would have the last frame, and be brighter in
+	// each; and a tiled GPU would have to load that frame
+	if (glRefConfig.framebufferObject && tr.renderFbo) {
+		FBO_Bind(tr.renderFbo);
 	}
+	qglScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+
+	// (a colour that is seen, for debugging)
+	if ( r_clear->integer ) {
+		qglClearColor( 1, 0, 0.5, 1 );
+	} else {
+		qglClearColor( 0, 0, 0, 1 );
+	}
+	GL_State( GLS_DEFAULT );	// or the depth is not written
+	qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 
 	return (const void *)(cmd + 1);
 }

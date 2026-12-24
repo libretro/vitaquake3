@@ -1254,6 +1254,18 @@ const void	*RB_DrawBuffer( const void *data ) {
 		qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 		}
 	}
+#ifdef HAVE_HWR
+	else if ( !hwr_active )	/* the others open their frame with it */
+#else
+	else
+#endif
+	{
+		// what nothing is drawn on would have the last frame, and be twice as
+		// bright in each (RB_BrightScreen)
+		qglScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+		qglClearColor( 0, 0, 0, 1 );
+		qglClear( GL_COLOR_BUFFER_BIT );
+	}
 
 	return (const void *)(cmd + 1);
 }
