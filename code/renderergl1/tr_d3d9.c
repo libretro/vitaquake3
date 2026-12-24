@@ -122,6 +122,8 @@ static struct
 	UINT                       boundOffsets[3];
 	UINT                       boundStrides[3];
 	IDirect3DVertexDeclaration9 *boundDecl;
+	IDirect3DVertexShader9     *boundVs;
+	IDirect3DVertexShader9     *vsLight;
 	qboolean                   boundFrame;     /* targets, shaders, indexes */
 	float                      boundColor[4];
 } d9;
@@ -143,6 +145,7 @@ static void D3D9R_ForgetBindings( void )
 	d9.boundSampler = -1;
 	memset( d9.boundBuffers, 0, sizeof( d9.boundBuffers ) );
 	d9.boundDecl    = NULL;
+	d9.boundVs      = NULL;
 	d9.boundFrame   = qfalse;
 	d9.boundColor[0] = -1.0f;
 	hwr.dirty |= HWR_DIRTY_ALL;
@@ -952,6 +955,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 {
 	IDirect3DVertexBuffer9 *buffers[3];
 	IDirect3DVertexDeclaration9 *decl;
+	IDirect3DVertexShader9 *vs;
 	UINT offsets[3], strides[3], sizes[3], vertexes;
 	d3d9r_image_t *img;
 	qboolean constColor;
@@ -1014,8 +1018,13 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	if ( decl != d9.boundDecl )
 	{
 		IDirect3DDevice9_SetVertexDeclaration( d9.device, decl );
-		IDirect3DDevice9_SetVertexShader( d9.device, constColor ? d9.vsConst : d9.vs );
 		d9.boundDecl = decl;
+	}
+	vs = constColor ? d9.vsConst : HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD_LIGHT ? d9.vsLight : d9.vs;
+	if ( vs != d9.boundVs )
+	{
+		IDirect3DDevice9_SetVertexShader( d9.device, vs );
+		d9.boundVs = vs;
 	}
 
 	for ( i = 0; i < 3; i++ )
@@ -1209,6 +1218,8 @@ static qboolean D3D9R_MakeObjects( void )
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_const, &d9.vsConst );
 	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_light, &d9.vsLight );
+	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreatePixelShader( d9.device, (const DWORD *)d3d9_sm2_ps, &d9.ps );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, elements, &d9.decl );
@@ -1260,6 +1271,7 @@ static void D3D9R_Destroy( void )
 	D3D9R_RELEASE( d9.worldVbo );
 	D3D9R_FreeRings();
 	D3D9R_RELEASE( d9.vs );
+	D3D9R_RELEASE( d9.vsLight );
 	D3D9R_RELEASE( d9.vsConst );
 	D3D9R_RELEASE( d9.ps );
 	D3D9R_RELEASE( d9.decl );

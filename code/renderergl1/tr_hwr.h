@@ -38,6 +38,8 @@ extern qboolean hwr_active;
 #define HWR_LAYOUT_STREAM      0    /* xyz 16, colour 4, st 8, from the ring */
 #define HWR_LAYOUT_WORLD       1    /* all from worldVert_t */
 #define HWR_LAYOUT_WORLD_CONST 2    /* worldVert_t, one colour from the ring */
+#define HWR_LAYOUT_WORLD_LIGHT 3    /* worldVert_t's position alone, with the
+                                     * light's vertex shader */
 /* Or'ed into a world layout: texture coordinates from the lightmap's. The
  * texture coordinate stream stays bound at worldVert_t.st; a backend whose
  * vertex layout is part of its pipelines (HWR_KEY_TC_LIGHTMAP) reads
@@ -136,6 +138,9 @@ typedef struct
 	int             texnum;
 	float           tcScale[4];       /* xy the scale, w added to t */
 	float           tcPlane[4];       /* s is as much more as this gives for the position */
+	/* those two are HWR_SetTexCoordPlane's; or HWR_SetLight's, for
+	 * HWR_LAYOUT_WORLD_LIGHT: origin and 1 / radius, and colour */
+	qboolean        tcOther;
 	int             textureMode;
 	unsigned        dirty;
 	qboolean        clamp[HWR_MAX_IMAGES];
@@ -362,6 +367,9 @@ void     HWR_SetTexCoordScale( float s, float t );
 /* Texture coordinates from the position alone, until the next
  * HWR_SetTexCoordScale: s from the plane, and one t */
 void     HWR_SetTexCoordPlane( const float *plane, float t );
+/* The world VBO's surfaces lit by a dynamic light, until the next
+ * HWR_SetTexCoordScale and HWR_ArrayWorld */
+void     HWR_ArrayWorldLight( const float *origin, float radius, const float *color );
 void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
 
 /* ---- vertex arrays ---- */

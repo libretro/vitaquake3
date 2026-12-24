@@ -47,6 +47,17 @@ d9_vs_out vs_const(float3 position : POSITION, float2 texcoord : TEXCOORD0)
 	return d9_place(position, texcoord);
 }
 
+/* a dynamic light over the world VBO, as generic.hlsl's vs_light */
+d9_vs_out vs_light(float3 position : POSITION)
+{
+	d9_vs_out o = d9_place(position, float2(0.0, 0.0));
+	float3 dist = d9_tc_scale.xyz - position;
+
+	o.color    = float4(floor(d9_tc_plane.rgb * saturate(2.0 - 2.0 * abs(dist.z) * d9_tc_scale.w)) / 255.0, 1.0);
+	o.texcoord = dist.xy * d9_tc_scale.w + 0.5;
+	return o;
+}
+
 float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0
 {
 	return tex2D(d9_texture, texcoord) * color;

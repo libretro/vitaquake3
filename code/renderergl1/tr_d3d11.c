@@ -79,6 +79,7 @@ typedef struct
 	ID3D11DepthStencilState  *depth;
 	ID3D11RasterizerState    *raster;
 	ID3D11PixelShader        *ps;
+	ID3D11VertexShader       *vs;
 } d3d11r_state_t;
 
 typedef struct
@@ -131,6 +132,7 @@ static struct
 
 	ID3D11VertexShader       *vs;
 	ID3D11PixelShader        *ps[4];
+	ID3D11VertexShader       *vsLight;
 	ID3D11InputLayout        *layout;
 	ID3D11Buffer             *constants;
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
@@ -486,6 +488,7 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 			s->depth  = D3D11R_DepthState( key );
 			s->raster = D3D11R_RasterState( key );
 			s->ps     = d3d.ps[HWR_KEY_ATEST( key )];
+			s->vs     = HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? d3d.vsLight : d3d.vs;
 			if ( !s->blend || !s->depth || !s->raster || !s->ps )
 				return NULL;
 			s->key  = key;
@@ -947,6 +950,8 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 			ID3D11DeviceContext_RSSetState( d3d.ctx, state->raster );
 		if ( !d3d.boundState || state->ps != d3d.boundState->ps )
 			ID3D11DeviceContext_PSSetShader( d3d.ctx, state->ps, NULL, 0 );
+		if ( !d3d.boundState || state->vs != d3d.boundState->vs )
+			ID3D11DeviceContext_VSSetShader( d3d.ctx, state->vs, NULL, 0 );
 		d3d.boundState = state;
 	}
 	if ( d->topology != d3d.boundTopology )
@@ -1004,7 +1009,6 @@ static void D3D11R_Submit( void )
 		ID3D11DeviceContext_IASetInputLayout( d3d.ctx, d3d.layout );
 		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
 			(UINT)d3d.rings.indexBase );
-		ID3D11DeviceContext_VSSetShader( d3d.ctx, d3d.vs, NULL, 0 );
 		/* the stages this renderer has no shader for: a frontend that
 		 * draws with a geometry shader (RetroArch's, for its text and
 		 * menu) leaves it bound, and every draw would go through it */
@@ -1108,6 +1112,7 @@ static const d3d11r_state_t *D3D11R_ClearState( qboolean color, qboolean depth )
 	}
 	s->raster = D3D11R_RasterState( HWR_Key( 0, HWR_CULL_NONE, qfalse, HWR_LAYOUT_STREAM, qfalse ) );
 	s->ps     = d3d.ps[0];
+	s->vs     = d3d.vs;
 	s->used   = qtrue;
 	return s;
 }
@@ -1253,6 +1258,9 @@ static qboolean D3D11R_MakeShaders( void )
 	int i;
 
 	hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs, sizeof( d3d_dxbc_vs ), NULL, &d3d.vs );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_light, sizeof( d3d_dxbc_vs_light ), NULL,
+			&d3d.vsLight );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateVertexShader", hr );
@@ -1356,6 +1364,7 @@ static void D3D11R_Destroy( void )
 	for ( i = 0; i < 4; i++ )
 		D3D11R_RELEASE( d3d.ps[i] );
 	D3D11R_RELEASE( d3d.vs );
+	D3D11R_RELEASE( d3d.vsLight );
 	D3D11R_RELEASE( d3d.layout );
 	D3D11R_RELEASE( d3d.constants );
 	D3D11R_RELEASE( d3d.dsv );

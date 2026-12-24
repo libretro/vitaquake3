@@ -188,6 +188,11 @@ void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
 void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
+void ( APIENTRY * qglGenProgramsARB )(GLsizei n, GLuint *programs);
+void ( APIENTRY * qglDeleteProgramsARB )(GLsizei n, const GLuint *programs);
+void ( APIENTRY * qglBindProgramARB )(GLenum target, GLuint program);
+void ( APIENTRY * qglProgramStringARB )(GLenum target, GLenum format, GLsizei len, const GLvoid *string);
+void ( APIENTRY * qglProgramEnvParameter4fvARB )(GLenum target, GLuint index, const GLfloat *params);
 void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void ( APIENTRY * qglCullFace )(GLenum mode);
 void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
@@ -516,6 +521,13 @@ static bool initialize_gl()
 			if (!funcs[i].ptr) log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: cannot get GL function #%d symbol.\n", i);
 		}
 	}
+
+	/* ARB_vertex_program, which can be missing (R_MakeDlightProgram) */
+	qglGenProgramsARB            = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenProgramsARB");
+	qglDeleteProgramsARB         = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteProgramsARB");
+	qglBindProgramARB            = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindProgramARB");
+	qglProgramStringARB          = (void (*)(GLenum, GLenum, GLsizei, const GLvoid *))hw_render.get_proc_address ("glProgramStringARB");
+	qglProgramEnvParameter4fvARB = (void (*)(GLenum, GLuint, const GLfloat *))hw_render.get_proc_address ("glProgramEnvParameter4fvARB");
 	
 	return true;
 }

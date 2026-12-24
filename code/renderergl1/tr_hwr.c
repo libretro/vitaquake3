@@ -291,12 +291,12 @@ void HWR_BindImage( int texnum )
 
 void HWR_SetTexCoordScale( float s, float t )
 {
-	/* a scale of 0 is HWR_SetTexCoordPlane's */
-	if ( s != hwr.tcScale[0] || t != hwr.tcScale[1] )
+	if ( hwr.tcOther || s != hwr.tcScale[0] || t != hwr.tcScale[1] )
 	{
+		hwr.tcOther = qfalse;
 		hwr.tcScale[0] = s;
 		hwr.tcScale[1] = t;
-		hwr.tcScale[3] = 0.0f;
+		hwr.tcScale[2] = hwr.tcScale[3] = 0.0f;
 		memset( hwr.tcPlane, 0, sizeof( hwr.tcPlane ) );
 		hwr.dirty |= HWR_DIRTY_TCSCALE;
 	}
@@ -304,7 +304,8 @@ void HWR_SetTexCoordScale( float s, float t )
 
 void HWR_SetTexCoordPlane( const float *plane, float t )
 {
-	hwr.tcScale[0] = hwr.tcScale[1] = 0.0f;
+	hwr.tcOther = qtrue;
+	hwr.tcScale[0] = hwr.tcScale[1] = hwr.tcScale[2] = 0.0f;
 	hwr.tcScale[3] = t;
 	memcpy( hwr.tcPlane, plane, sizeof( hwr.tcPlane ) );
 	hwr.dirty |= HWR_DIRTY_TCSCALE;
@@ -455,6 +456,13 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
 		HWR_PrecreateBits( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
+		if ( shader->staticVbo )
+		{
+			HWR_PrecreateBits( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
+				shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_LIGHT );
+			HWR_PrecreateBits( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
+				shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_LIGHT );
+		}
 	}
 	if ( shader->fogPass )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
@@ -863,6 +871,30 @@ void HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor )
 	}
 	if ( lightmapTc )
 		hwr.layout |= HWR_LAYOUT_TC_LIGHTMAP;
+}
+
+void HWR_ArrayWorldLight( const float *origin, float radius, const float *color )
+{
+	int i;
+
+	if ( !HWR_Ready() || !hwr_backend->HaveWorldVbo() )
+		return;
+	for ( i = 0; i < 3; i++ )
+		hwr.src[i] = HWR_SRC_WORLD;
+	hwr.offset[0] = offsetof( worldVert_t, xyz );
+	hwr.offset[1] = offsetof( worldVert_t, color );
+	hwr.offset[2] = offsetof( worldVert_t, st );
+	hwr.layout = HWR_LAYOUT_WORLD_LIGHT;
+
+	hwr.tcOther = qtrue;
+	for ( i = 0; i < 3; i++ )
+	{
+		hwr.tcScale[i] = origin[i];
+		hwr.tcPlane[i] = color[i] * 255.0f;
+	}
+	hwr.tcScale[3] = 1.0f / radius;
+	hwr.tcPlane[3] = 0.0f;
+	hwr.dirty |= HWR_DIRTY_TCSCALE;
 }
 
 /*

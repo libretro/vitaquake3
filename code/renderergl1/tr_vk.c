@@ -170,6 +170,7 @@ static struct
 	unsigned                  oldBiasFrame;
 	const VkDescriptorSet    *activeSamplerSets;   /* this frame's */
 	VkShaderModule            vertShader;
+	VkShaderModule            lightShader;
 	VkShaderModule            fragShader;
 	VkPipelineCache           pipelineCache;
 	qboolean                  pipelineCacheDirty;
@@ -423,7 +424,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	spec.pData           = &alphaTest;
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = vkr.vertShader;
+	stages[0].module = layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
 	stages[0].pName  = "main";
 	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -2551,6 +2552,10 @@ static qboolean VKR_MakeLayouts( void )
 	shader.pCode    = vkr_spirv_generic_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.vertShader ) != VK_SUCCESS )
 		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_light_vert );
+	shader.pCode    = vkr_spirv_light_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.lightShader ) != VK_SUCCESS )
+		return qfalse;
 	shader.codeSize = sizeof( vkr_spirv_generic_frag );
 	shader.pCode    = vkr_spirv_generic_frag;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.fragShader ) != VK_SUCCESS )
@@ -2639,6 +2644,8 @@ static void VKR_Destroy( void )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.texLayout, NULL );
 	if ( vkr.samplerLayout )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.samplerLayout, NULL );
+	if ( vkr.lightShader )
+		vkDestroyShaderModule( vkr.device, vkr.lightShader, NULL );
 	if ( vkr.vertShader )
 		vkDestroyShaderModule( vkr.device, vkr.vertShader, NULL );
 	if ( vkr.fragShader )

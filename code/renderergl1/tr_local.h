@@ -1017,6 +1017,10 @@ typedef struct {
 	image_t					*scratchImage[32];
 
 	GLuint					worldVbo;		/* static world vertices, or 0 */
+	/* where they are, for the triangles a dynamic light reaches; only where
+	 * the GPU does the rest for such a light (RB_VboDlights) */
+	const vec3_t			*worldVboXyz;
+	GLuint					dlightProgram;	/* OpenGL's vertex program for it */
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
@@ -1470,6 +1474,7 @@ typedef struct shaderCommands_s
 	qboolean	glFogged;		/* tr_glfog.c has something on it */
 #endif
 	qboolean	vboMode;		/* indexes point into tr.worldVbo; no vertexes */
+	qboolean	vboDlights;		/* and with dynamic lights on it as well */
 	shaderStage_t	**xstages;
 } shaderCommands_t;
 

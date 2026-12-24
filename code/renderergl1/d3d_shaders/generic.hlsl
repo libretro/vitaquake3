@@ -41,6 +41,22 @@ hwr_vs_out vs_main(hwr_vs_in v)
 	return o;
 }
 
+/* A dynamic light over surfaces of the world VBO, what ProjectDlightTexture
+ * works out for each vertex: where in the light's picture it is, and how
+ * bright, less the further above or below; the colour is in whole bytes, as it
+ * is there. Its constants are in the texture coordinates' place: the origin,
+ * with 1 / radius, and the colour, 0..255. */
+hwr_vs_out vs_light(hwr_vs_in v)
+{
+	hwr_vs_out o;
+	float3 dist = hwr_tc_scale.xyz - v.position;
+
+	o.position = mul(hwr_mvp, float4(v.position, 1.0));
+	o.color    = float4(floor(hwr_tc_plane.rgb * saturate(2.0 - 2.0 * abs(dist.z) * hwr_tc_scale.w)) / 255.0, 1.0);
+	o.texcoord = dist.xy * hwr_tc_scale.w + 0.5;
+	return o;
+}
+
 float4 ps_main(hwr_vs_out v) : SV_Target
 {
 	float4 c = hwr_texture.Sample(hwr_sampler, v.texcoord) * v.color;

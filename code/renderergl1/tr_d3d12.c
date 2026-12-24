@@ -41,6 +41,7 @@ Public License, version 2 or later.
  * vkd3d). Every other build draws with the DXIL. */
 #include "tr_d3d_dxbc.h"
 #define d3d_dxil_vs        d3d_dxbc_vs
+#define d3d_dxil_vs_light  d3d_dxbc_vs_light
 #define d3d_dxil_ps_atest0 d3d_dxbc_ps_atest0
 #define d3d_dxil_ps_atest1 d3d_dxbc_ps_atest1
 #define d3d_dxil_ps_atest2 d3d_dxbc_ps_atest2
@@ -520,6 +521,11 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 	desc.pRootSignature        = d3d.rootSignature;
 	desc.VS.pShaderBytecode    = d3d_dxil_vs;
 	desc.VS.BytecodeLength     = sizeof( d3d_dxil_vs );
+	if ( HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_vs_light;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_light );
+	}
 	desc.PS.pShaderBytecode    = ps[HWR_KEY_ATEST( key )].code;
 	desc.PS.BytecodeLength     = ps[HWR_KEY_ATEST( key )].size;
 	desc.SampleMask            = 0xffffffffu;

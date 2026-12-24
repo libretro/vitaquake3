@@ -1163,6 +1163,7 @@
 #define HWR_ArrayTexCoordConst wolf_HWR_ArrayTexCoordConst
 #define HWR_ArrayTexCoords wolf_HWR_ArrayTexCoords
 #define HWR_ArrayWorld wolf_HWR_ArrayWorld
+#define HWR_ArrayWorldLight wolf_HWR_ArrayWorldLight
 #define HWR_ArrayXyz wolf_HWR_ArrayXyz
 #define HWR_BindImage wolf_HWR_BindImage
 #define HWR_BlendFactor wolf_HWR_BlendFactor
@@ -3108,6 +3109,7 @@
 #define qglBindBuffer wolf_qglBindBuffer
 #define qglBindFramebuffer wolf_qglBindFramebuffer
 #define qglBindMultiTextureEXT wolf_qglBindMultiTextureEXT
+#define qglBindProgramARB wolf_qglBindProgramARB
 #define qglBindRenderbuffer wolf_qglBindRenderbuffer
 #define qglBindTexture wolf_qglBindTexture
 #define qglBindVertexArray wolf_qglBindVertexArray
@@ -3143,6 +3145,7 @@
 #define qglDeleteBuffers wolf_qglDeleteBuffers
 #define qglDeleteFramebuffers wolf_qglDeleteFramebuffers
 #define qglDeleteProgram wolf_qglDeleteProgram
+#define qglDeleteProgramsARB wolf_qglDeleteProgramsARB
 #define qglDeleteQueries wolf_qglDeleteQueries
 #define qglDeleteRenderbuffers wolf_qglDeleteRenderbuffers
 #define qglDeleteShader wolf_qglDeleteShader
@@ -3172,6 +3175,7 @@
 #define qglFrustumf wolf_qglFrustumf
 #define qglGenBuffers wolf_qglGenBuffers
 #define qglGenFramebuffers wolf_qglGenFramebuffers
+#define qglGenProgramsARB wolf_qglGenProgramsARB
 #define qglGenQueries wolf_qglGenQueries
 #define qglGenRenderbuffers wolf_qglGenRenderbuffers
 #define qglGenTextures wolf_qglGenTextures
@@ -3212,6 +3216,8 @@
 #define qglPolygonMode wolf_qglPolygonMode
 #define qglPolygonOffset wolf_qglPolygonOffset
 #define qglPopMatrix wolf_qglPopMatrix
+#define qglProgramEnvParameter4fvARB wolf_qglProgramEnvParameter4fvARB
+#define qglProgramStringARB wolf_qglProgramStringARB
 #define qglProgramUniform1fEXT wolf_qglProgramUniform1fEXT
 #define qglProgramUniform1fvEXT wolf_qglProgramUniform1fvEXT
 #define qglProgramUniform1iEXT wolf_qglProgramUniform1iEXT

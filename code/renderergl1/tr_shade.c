@@ -367,6 +367,8 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.vboAllowed = tr.worldVbo && state->staticVbo && !fogNum && state != tr.shadowShader &&
 #endif
 		!r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value;
+	/* a light that is only on what faces it needs the normals */
+	tess.vboDlights = tr.worldVboXyz && r_dlightBacks->integer;
 
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
@@ -1699,6 +1701,109 @@ static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColo
 	R_BindAnimatedImage( (textureBundle_t *)bundle );
 }
 
+/*
+===================
+RB_VboDlights
+
+ProjectDlightTexture for a batch from the world VBO: here only which of its
+triangles a light is on, as there; the GPU does the rest, from the vertexes it
+has.
+===================
+*/
+static void RB_VboDlights( void ) {
+	glIndex_t	hitStorage[SHADER_MAX_INDEXES];
+	int			i, j, l;
+
+#ifdef WOLF
+	if ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		return;
+#endif
+	for ( l = 0 ; l < backEnd.refdef.num_dlights ; l++ ) {
+		const dlight_t	*dl = &backEnd.refdef.dlights[l];
+		const float		*origin = dl->transformed;
+		const float		half = dl->radius * 0.5f;
+		glIndex_t		*hitIndexes = hitStorage;
+		int				numIndexes = 0;
+
+		if ( !( tess.dlightBits & ( 1 << l ) ) )
+			continue;
+#ifdef HAVE_HWR
+		/* straight into the memory the GPU reads it from */
+		if ( hwr_active ) {
+			glIndex_t *room = HWR_ScratchIndexes( tess.numIndexes );
+
+			if ( room )
+				hitIndexes = room;
+		}
+#endif
+		for ( i = 0 ; i < tess.numIndexes ; i += 3 ) {
+			int clip = 63;
+
+			for ( j = 0 ; clip && j < 3 ; j++ ) {
+				const float	*v = tr.worldVboXyz[tess.indexes[i + j]];
+				const float	x = origin[0] - v[0], y = origin[1] - v[1], z = origin[2] - v[2];
+
+				clip &= ( x < -half ? 1 : x > half ? 2 : 0 ) | ( y < -half ? 4 : y > half ? 8 : 0 ) |
+					( z > dl->radius ? 16 : z < -dl->radius ? 32 : 0 );
+			}
+			if ( clip )
+				continue;	// not lighted
+			hitIndexes[numIndexes] = tess.indexes[i];
+			hitIndexes[numIndexes + 1] = tess.indexes[i + 1];
+			hitIndexes[numIndexes + 2] = tess.indexes[i + 2];
+			numIndexes += 3;
+		}
+		if ( !numIndexes )
+			continue;
+
+#ifdef HAVE_HWR
+		if ( hwr_active )
+			HWR_ArrayWorldLight( origin, dl->radius, dl->color );
+		else
+#endif
+		{
+			vec4_t	env[2];
+
+			VectorCopy( origin, env[0] );
+			env[0][3] = 1.0f / dl->radius;
+			VectorScale( dl->color, 255.0f, env[1] );
+			env[1][3] = 0;
+			qglEnable( GL_VERTEX_PROGRAM_ARB );
+			qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, tr.dlightProgram );
+			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, 0, env[0] );
+			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, 1, env[1] );
+		}
+
+		GL_Bind( tr.dlightImage );
+#ifdef WOLF
+		if ( dl->dlshader ) {
+			/* it is not just a light: a negative one, or of a flame */
+			for ( i = 0 ; i < dl->dlshader->numUnfoggedPasses ; i++ ) {
+				shaderStage_t *stage = dl->dlshader->stages[i];
+
+				R_BindAnimatedImage( &stage->bundle[0] );
+				GL_State( stage->stateBits | GLS_DEPTHFUNC_EQUAL );
+				R_DrawElements( numIndexes, hitIndexes );
+			}
+		} else {
+			GL_State( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+			/* the same several times instead of several lights */
+			for ( i = 0 ; i <= dl->overdraw ; i++ )
+				R_DrawElements( numIndexes, hitIndexes );
+		}
+#else
+		GL_State( ( dl->additive ? GLS_SRCBLEND_ONE : GLS_SRCBLEND_DST_COLOR ) | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+		R_DrawElements( numIndexes, hitIndexes );
+#endif
+		backEnd.pc.c_totalIndexes += numIndexes;
+		backEnd.pc.c_dlightIndexes += numIndexes;
+#ifdef HAVE_HWR
+		if ( !hwr_active )
+#endif
+			qglDisable( GL_VERTEX_PROGRAM_ARB );
+	}
+}
+
 #ifdef WOLF
 /* RB_GlFogPass over world VBO batches */
 static void RB_VkVboGlFogPass( void ) {
@@ -1731,6 +1836,8 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 		if ( tess.glFogged )
 			RB_VkVboGlFogPass();
 #endif
+		if ( tess.dlightBits && shader->sort <= SS_OPAQUE )
+			RB_VboDlights();
 	} else {
 		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
 
@@ -1756,6 +1863,8 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 		if ( tess.glFogged )
 			RB_VkVboGlFogPass();
 #endif
+		if ( tess.dlightBits && shader->sort <= SS_OPAQUE && !( shader->surfaceFlags & ( SURF_NODLIGHT | SURF_SKY ) ) )
+			RB_VboDlights();
 		HWR_SetPolygonOffset( qfalse, 0, 0 );
 	}
 	HWR_SetTexCoordScale( 1, 1 );
@@ -1826,6 +1935,8 @@ void RB_StageIteratorStaticVbo( void ) {
 		if ( tess.glFogged )
 			RB_VboGlFogPass();
 #endif
+		if ( tess.dlightBits && shader->sort <= SS_OPAQUE )
+			RB_VboDlights();
 	} else {
 		if ( shader->polygonOffset ) {
 			qglEnable( GL_POLYGON_OFFSET_FILL );
@@ -1876,6 +1987,8 @@ void RB_StageIteratorStaticVbo( void ) {
 		if ( tess.glFogged )
 			RB_VboGlFogPass();
 #endif
+		if ( tess.dlightBits && shader->sort <= SS_OPAQUE && !( shader->surfaceFlags & ( SURF_NODLIGHT | SURF_SKY ) ) )
+			RB_VboDlights();
 		if ( shader->polygonOffset ) {
 			qglDisable( GL_POLYGON_OFFSET_FILL );
 		}

@@ -169,6 +169,22 @@ extern  void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 extern  void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
 extern  void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 extern  void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
+/* ARB_vertex_program, NULL without it */
+extern  void ( APIENTRY * qglGenProgramsARB )(GLsizei n, GLuint *programs);
+extern  void ( APIENTRY * qglDeleteProgramsARB )(GLsizei n, const GLuint *programs);
+extern  void ( APIENTRY * qglBindProgramARB )(GLenum target, GLuint program);
+extern  void ( APIENTRY * qglProgramStringARB )(GLenum target, GLenum format, GLsizei len, const GLvoid *string);
+extern  void ( APIENTRY * qglProgramEnvParameter4fvARB )(GLenum target, GLuint index, const GLfloat *params);
+
+#ifndef GL_VERTEX_PROGRAM_ARB
+#define GL_VERTEX_PROGRAM_ARB 0x8620
+#endif
+#ifndef GL_PROGRAM_FORMAT_ASCII_ARB
+#define GL_PROGRAM_FORMAT_ASCII_ARB 0x8875
+#endif
+#ifndef GL_PROGRAM_ERROR_POSITION_ARB
+#define GL_PROGRAM_ERROR_POSITION_ARB 0x864B
+#endif
 
 #ifndef GL_ARRAY_BUFFER
 #define GL_ARRAY_BUFFER 0x8892

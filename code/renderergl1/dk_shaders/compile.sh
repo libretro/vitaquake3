@@ -9,6 +9,7 @@ uam=${UAM:-${DEVKITPRO:-/opt/devkitpro}/tools/bin/uam}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 "$uam" -s vert -o "$tmp/vsh.dksh" generic_vsh.glsl
+"$uam" -s vert -o "$tmp/light.dksh" light_vsh.glsl
 "$uam" -s frag -o "$tmp/fsh.dksh" generic_fsh.glsl
 emit() {
 	echo "static const unsigned char $1[] = {"
@@ -23,6 +24,7 @@ out=../tr_dk_dksh.h
 	echo "#define TR_DK_DKSH_H"
 	echo
 	emit dkr_dksh_vsh "$tmp/vsh.dksh"
+	emit dkr_dksh_light "$tmp/light.dksh"
 	emit dkr_dksh_fsh "$tmp/fsh.dksh"
 	echo "#endif"
 } > "$out"

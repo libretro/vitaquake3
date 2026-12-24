@@ -2323,6 +2323,72 @@ void RE_LoadWorldMap( const char *name ) {
 
 /*
 =================
+R_MakeDlightProgram
+
+Whether the GPU works out for the world VBO's vertexes what a dynamic light is
+on them (as ProjectDlightTexture does for those of other batches). In OpenGL
+that is a vertex program, with the position from the fixed function: the light
+goes where the depth is the same.
+=================
+*/
+static qboolean R_MakeDlightProgram( void ) {
+	/* env 0: the light's origin, and 1 / radius; 1: its colour, 0..255 */
+	static const char program[] =
+		"!!ARBvp1.0\n"
+		"OPTION ARB_position_invariant;\n"
+		"PARAM light = program.env[0];\n"
+		"PARAM color = program.env[1];\n"
+		"PARAM c = { 0.5, 2.0, 0.0, 1.0 };\n"
+		"PARAM byte = { 0.0039215686, 0.0039215686, 0.0039215686, 1.0 };\n"
+		"TEMP dist, m;\n"
+		"SUB dist, light, vertex.position;\n"
+		"MAD result.texcoord[0].xy, dist, light.w, c.x;\n"
+		"MOV result.texcoord[0].zw, c;\n"
+		"ABS m.x, dist.z;\n"
+		"MUL m.x, m.x, light.w;\n"
+		"MAD m.x, -m.x, c.y, c.y;\n"
+		"MAX m.x, m.x, c.z;\n"
+		"MIN m.x, m.x, c.w;\n"
+		"MUL m, color, m.x;\n"
+		"FLR m, m;\n"
+		"MOV m.w, c.w;\n"
+		"MUL result.color, m, byte;\n"
+		"END\n";
+	GLfloat	errorPos = 0, enabled = 0;
+
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		return qtrue;
+	}
+#endif
+	if ( !qglGenProgramsARB || !qglDeleteProgramsARB || !qglBindProgramARB || !qglProgramStringARB || !qglProgramEnvParameter4fvARB ) {
+		return qfalse;
+	}
+	if ( tr.dlightProgram ) {
+		return qtrue;
+	}
+	qglGenProgramsARB( 1, &tr.dlightProgram );
+	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, tr.dlightProgram );
+	qglProgramStringARB( GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_ASCII_ARB, sizeof( program ) - 1, program );
+	/* (a driver without it leaves these as they are) */
+	qglGetFloatv( GL_PROGRAM_ERROR_POSITION_ARB, &errorPos );
+	qglEnable( GL_VERTEX_PROGRAM_ARB );
+	qglGetFloatv( GL_VERTEX_PROGRAM_ARB, &enabled );
+	qglDisable( GL_VERTEX_PROGRAM_ARB );
+	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, 0 );
+	if ( errorPos != -1 || !enabled ) {
+		ri.Printf( PRINT_DEVELOPER, "No vertex program for dynamic lights\n" );
+		if ( tr.dlightProgram ) {
+			qglDeleteProgramsARB( 1, &tr.dlightProgram );
+		}
+		tr.dlightProgram = 0;
+		return qfalse;
+	}
+	return qtrue;
+}
+
+/*
+=================
 R_BuildWorldVbo
 
 Uploads the vertexes of every world face, grid and triangle soup once, so
@@ -2332,6 +2398,7 @@ every frame. Surfaces that are not in it keep vboFirstVertex -1.
 */
 void R_BuildWorldVbo( void ) {
 	worldVert_t	*verts, *out;
+	vec3_t		*xyz = NULL;
 	int			i, j, numVerts = 0;
 
 	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
@@ -2365,6 +2432,9 @@ void R_BuildWorldVbo( void ) {
 		return;
 	}
 
+	if ( R_MakeDlightProgram() ) {
+		xyz = ri.Hunk_Alloc( numVerts * sizeof( *xyz ), h_low );
+	}
 	verts = out = ri.Hunk_AllocateTempMemory( numVerts * sizeof( *verts ) );
 
 	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
@@ -2417,6 +2487,13 @@ void R_BuildWorldVbo( void ) {
 		}
 	}
 
+	if ( xyz ) {
+		for ( i = 0; i < numVerts; i++ ) {
+			VectorCopy( verts[i].xyz, xyz[i] );
+		}
+	}
+	tr.worldVboXyz = (const vec3_t *)xyz;
+
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
 		if ( HWR_CreateWorldVbo( verts, numVerts * (int)sizeof( *verts ) ) )
@@ -2447,5 +2524,10 @@ void R_FreeWorldVbo( void ) {
 #endif
 		qglDeleteBuffers( 1, &tr.worldVbo );
 		tr.worldVbo = 0;
+	}
+	tr.worldVboXyz = NULL;
+	if ( tr.dlightProgram ) {
+		qglDeleteProgramsARB( 1, &tr.dlightProgram );
+		tr.dlightProgram = 0;
 	}
 }

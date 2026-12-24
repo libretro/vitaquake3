@@ -72,7 +72,7 @@ a CPU batch first, or a VBO batch whose indexes would overflow.
 ==============
 */
 static qboolean RB_TakeVbo( int firstVertex, int dlightBits, int numIndexes ) {
-	if ( !tess.vboAllowed || firstVertex < 0 || dlightBits ) {
+	if ( !tess.vboAllowed || firstVertex < 0 || ( dlightBits && !tess.vboDlights ) ) {
 		return qfalse;
 	}
 	if ( ( !tess.vboMode && tess.numIndexes ) || tess.numIndexes + numIndexes >= SHADER_MAX_INDEXES ) {
@@ -80,6 +80,7 @@ static qboolean RB_TakeVbo( int firstVertex, int dlightBits, int numIndexes ) {
 		RB_BeginSurface( tess.shader, tess.fogNum );
 	}
 	tess.vboMode = qtrue;
+	tess.dlightBits |= dlightBits;
 	return qtrue;
 }
 
@@ -1358,6 +1359,7 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 				RB_EndSurface();
 				RB_BeginSurface( tess.shader, tess.fogNum );
 				tess.vboMode = qtrue;
+				tess.dlightBits |= dlightBits;
 			}
 			out = tess.indexes + tess.numIndexes;
 			for ( j = 0 ; j < w ; j++ ) {
