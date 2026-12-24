@@ -216,6 +216,9 @@ static void RB_SurfaceSprite( void ) {
 	}
 
 	RB_AddQuadStamp( backEnd.currentEntity->e.origin, left, up, backEnd.currentEntity->e.shaderRGBA );
+	if ( RB_SpritesMergable( tess.shader, backEnd.currentEntity, backEnd.currentEntity ) ) {
+		RB_BakeSprite();
+	}
 }
 
 

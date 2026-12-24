@@ -1969,6 +1969,7 @@
 #define RB_AddFlare wolf_RB_AddFlare
 #define RB_AddQuadStamp wolf_RB_AddQuadStamp
 #define RB_AddQuadStampExt wolf_RB_AddQuadStampExt
+#define RB_BakeSprite wolf_RB_BakeSprite
 #define RB_BeginDrawingView wolf_RB_BeginDrawingView
 #define RB_BeginSurface wolf_RB_BeginSurface
 #define RB_BokehBlur wolf_RB_BokehBlur
@@ -1998,6 +1999,7 @@
 #define RB_CalcScrollTexCoords wolf_RB_CalcScrollTexCoords
 #define RB_CalcScrollTexMatrix wolf_RB_CalcScrollTexMatrix
 #define RB_CalcSpecularAlpha wolf_RB_CalcSpecularAlpha
+#define RB_CalcStageColor wolf_RB_CalcStageColor
 #define RB_CalcStretchTexCoords wolf_RB_CalcStretchTexCoords
 #define RB_CalcStretchTexMatrix wolf_RB_CalcStretchTexMatrix
 #define RB_CalcSwapTexCoords wolf_RB_CalcSwapTexCoords
@@ -2053,6 +2055,7 @@
 #define RB_ShadowFinish wolf_RB_ShadowFinish
 #define RB_ShadowTessEnd wolf_RB_ShadowTessEnd
 #define RB_ShowImages wolf_RB_ShowImages
+#define RB_SpritesMergable wolf_RB_SpritesMergable
 #define RB_StageIteratorGeneric wolf_RB_StageIteratorGeneric
 #define RB_StageIteratorLightmappedMultitexture wolf_RB_StageIteratorLightmappedMultitexture
 #define RB_StageIteratorSky wolf_RB_StageIteratorSky

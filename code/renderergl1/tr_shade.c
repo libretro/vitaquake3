@@ -356,6 +356,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	/* Debug views and greyscale need the CPU vertexes, and so does fog where
 	 * it fades what is blended. */
 	tess.vboMode = qfalse;
+	tess.spritesBaked = qfalse;
 #ifdef WOLF
 	RB_GlFogBegin();
 	tess.glFogged = RB_GlFogOnShader( state );
@@ -1002,6 +1003,71 @@ static void ComputeColors( shaderStage_t *pStage )
 
 /*
 ===============
+RB_AlterTexCoords
+
+A bundle's tcMods, for the tess.numVertexes coordinates at st
+===============
+*/
+static void RB_AlterTexCoords( const textureBundle_t *bundle, float *st ) {
+	int tm;
+
+	for ( tm = 0; tm < bundle->numTexMods ; tm++ ) {
+		switch ( bundle->texMods[tm].type )
+		{
+		case TMOD_NONE:
+			tm = TR_MAX_TEXMODS;		// break out of for loop
+			break;
+
+#ifdef WOLF
+		case TMOD_SWAP:
+			RB_CalcSwapTexCoords( st );
+			break;
+
+#endif
+		case TMOD_TURBULENT:
+			RB_CalcTurbulentTexCoords( &bundle->texMods[tm].wave, 
+					                 st );
+			break;
+
+		case TMOD_ENTITY_TRANSLATE:
+			RB_CalcScrollTexCoords( backEnd.currentEntity->e.shaderTexCoord,
+								 st );
+			break;
+
+		case TMOD_SCROLL:
+			RB_CalcScrollTexCoords( bundle->texMods[tm].scroll,
+									 st );
+			break;
+
+		case TMOD_SCALE:
+			RB_CalcScaleTexCoords( bundle->texMods[tm].scale,
+								 st );
+			break;
+		
+		case TMOD_STRETCH:
+			RB_CalcStretchTexCoords( &bundle->texMods[tm].wave, 
+					               st );
+			break;
+
+		case TMOD_TRANSFORM:
+			RB_CalcTransformTexCoords( &bundle->texMods[tm],
+					                 st );
+			break;
+
+		case TMOD_ROTATE:
+			RB_CalcRotateTexCoords( bundle->texMods[tm].rotateSpeed,
+									st );
+			break;
+
+		default:
+			ri.Error( ERR_DROP, "ERROR: unknown texmod '%d' in shader '%s'", bundle->texMods[tm].type, tess.shader->name );
+			break;
+		}
+	}
+}
+
+/*
+===============
 ComputeTexCoords
 ===============
 */
@@ -1010,8 +1076,6 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 	int		b;
 
 	for ( b = 0; b < NUM_TEXTURE_BUNDLES; b++ ) {
-		int tm;
-
 		//
 		// generate the texture coordinates
 		//
@@ -1053,62 +1117,7 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 			return;
 		}
 
-		//
-		// alter texture coordinates
-		//
-		for ( tm = 0; tm < pStage->bundle[b].numTexMods ; tm++ ) {
-			switch ( pStage->bundle[b].texMods[tm].type )
-			{
-			case TMOD_NONE:
-				tm = TR_MAX_TEXMODS;		// break out of for loop
-				break;
-
-#ifdef WOLF
-			case TMOD_SWAP:
-				RB_CalcSwapTexCoords( ( float * ) tess.svars.texcoords[b] );
-				break;
-
-#endif
-			case TMOD_TURBULENT:
-				RB_CalcTurbulentTexCoords( &pStage->bundle[b].texMods[tm].wave, 
-						                 ( float * ) tess.svars.texcoords[b] );
-				break;
-
-			case TMOD_ENTITY_TRANSLATE:
-				RB_CalcScrollTexCoords( backEnd.currentEntity->e.shaderTexCoord,
-									 ( float * ) tess.svars.texcoords[b] );
-				break;
-
-			case TMOD_SCROLL:
-				RB_CalcScrollTexCoords( pStage->bundle[b].texMods[tm].scroll,
-										 ( float * ) tess.svars.texcoords[b] );
-				break;
-
-			case TMOD_SCALE:
-				RB_CalcScaleTexCoords( pStage->bundle[b].texMods[tm].scale,
-									 ( float * ) tess.svars.texcoords[b] );
-				break;
-			
-			case TMOD_STRETCH:
-				RB_CalcStretchTexCoords( &pStage->bundle[b].texMods[tm].wave, 
-						               ( float * ) tess.svars.texcoords[b] );
-				break;
-
-			case TMOD_TRANSFORM:
-				RB_CalcTransformTexCoords( &pStage->bundle[b].texMods[tm],
-						                 ( float * ) tess.svars.texcoords[b] );
-				break;
-
-			case TMOD_ROTATE:
-				RB_CalcRotateTexCoords( pStage->bundle[b].texMods[tm].rotateSpeed,
-										( float * ) tess.svars.texcoords[b] );
-				break;
-
-			default:
-				ri.Error( ERR_DROP, "ERROR: unknown texmod '%d' in shader '%s'", pStage->bundle[b].texMods[tm].type, tess.shader->name );
-				break;
-			}
-		}
+		RB_AlterTexCoords( &pStage->bundle[b], ( float * ) tess.svars.texcoords[b] );
 	}
 }
 
@@ -1132,11 +1141,91 @@ static shaderStage_t *RB_StefForceEntAlpha( const shaderStage_t *pStage, shaderS
 #endif
 
 /*
+===============
+RB_SpritesMergable
+
+Whether a's sprite and b's can be in one batch of this shader
+===============
+*/
+qboolean RB_SpritesMergable( const shader_t *shader, const trRefEntity_t *a, const trRefEntity_t *b ) {
+	if ( !shader->spriteBake || a->e.reType != RT_SPRITE || b->e.reType != RT_SPRITE ||
+		( ( a->e.renderfx ^ b->e.renderfx ) & ( RF_DEPTHHACK | RF_CROSSHAIR ) ) ) {
+		return qfalse;
+	}
+#ifdef WOLF
+	return !a->e.fadeStartTime && !b->e.fadeStartTime;
+#else
+	return !( ( a->stefFlags | b->stefFlags ) & STEF_RF_FORCE_ENT_ALPHA );
+#endif
+}
+
+/*
+===============
+RB_BakeSprite
+
+Gives the four vertexes added last the colours and texture coordinates that the
+shader's stage (R_ShaderSpriteBake) has for them by the current entity and its
+time. What is left for the batch is to draw it as it is.
+===============
+*/
+void RB_BakeSprite( void ) {
+	const shaderStage_t	*pStage = tess.xstages[0];
+	const int			numVertexes = tess.numVertexes;
+	const int			first = numVertexes - 4;
+	float				st[4][2];
+	byte				one[4];
+	int					i;
+
+	for ( i = 0 ; i < 4 ; i++ ) {
+		st[i][0] = tess.texCoords[first + i][0][0];
+		st[i][1] = tess.texCoords[first + i][0][1];
+	}
+	tess.numVertexes = 4;
+	RB_AlterTexCoords( &pStage->bundle[0], st[0] );
+	tess.numVertexes = numVertexes;
+
+	RB_CalcStageColor( pStage, one );
+	for ( i = 0 ; i < 4 ; i++ ) {
+		byte	*color = tess.vertexColors[first + i];
+		const byte	alpha = color[3];
+
+		tess.texCoords[first + i][0][0] = st[i][0];
+		tess.texCoords[first + i][0][1] = st[i][1];
+		if ( pStage->rgbGen == CGEN_VERTEX ) {
+			if ( tr.identityLight != 1 ) {
+				color[0] = color[0] * tr.identityLight;
+				color[1] = color[1] * tr.identityLight;
+				color[2] = color[2] * tr.identityLight;
+			}
+		} else if ( pStage->rgbGen != CGEN_EXACT_VERTEX ) {
+			Com_Memcpy( color, one, 4 );
+		}
+		switch ( pStage->alphaGen ) {
+		case AGEN_SKIP:
+			break;
+		case AGEN_IDENTITY:
+			/* (as ComputeColors, which leaves that of CGEN_VERTEX) */
+			if ( pStage->rgbGen != CGEN_VERTEX || tr.identityLight != 1 )
+				color[3] = 255;
+			break;
+		case AGEN_VERTEX:
+			color[3] = alpha;
+			break;
+		default:
+			color[3] = one[3];
+			break;
+		}
+	}
+	tess.spritesBaked = qtrue;
+}
+
+/*
 ** RB_IterateStagesGeneric
 */
 static void RB_IterateStagesGeneric( shaderCommands_t *input )
 {
 	int stage;
+	shaderStage_t bakedStage;
 #ifdef WOLF
 	float fade = 1.0f;
 
@@ -1159,6 +1248,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		if ( !pStage )
 		{
 			break;
+		}
+		if ( tess.spritesBaked )
+		{
+			/* the vertexes have it all, but what fog does to it */
+			bakedStage = *pStage;
+			bakedStage.rgbGen = CGEN_EXACT_VERTEX;
+			bakedStage.alphaGen = AGEN_SKIP;
+			bakedStage.bundle[0].numTexMods = 0;
+			pStage = &bakedStage;
 		}
 
 #ifndef WOLF

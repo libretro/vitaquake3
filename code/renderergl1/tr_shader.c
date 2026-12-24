@@ -2615,6 +2615,60 @@ static qboolean StageVboColor( shaderStage_t *pStage ) {
 
 /*
 ===============
+R_ShaderSpriteBake
+
+Whether what a shader does with a sprite is known when that is added, by its
+entity, and is one stage: then many sprites are one draw, in the same order
+===============
+*/
+static qboolean R_ShaderSpriteBake( void ) {
+	const shaderStage_t *pStage = &stages[0];
+	int m;
+
+	if ( shader.isSky || shader.numDeforms || shader.entityMergable || shader.numUnfoggedPasses != 1 ||
+		shader.optimalStageIteratorFunc != RB_StageIteratorGeneric ) {
+		return qfalse;
+	}
+	/* (one that writes depth has motion vectors by its entity: UPS_RecordDraw) */
+	if ( ( pStage->stateBits & GLS_DEPTHMASK_TRUE ) || pStage->bundle[1].image[0] ||
+		pStage->bundle[0].numImageAnimations > 1 || pStage->bundle[0].isVideoMap ||
+		pStage->bundle[0].tcGen != TCGEN_TEXTURE ) {
+		return qfalse;
+	}
+	for ( m = 0; m < pStage->bundle[0].numTexMods; m++ ) {
+		if ( pStage->bundle[0].texMods[m].type == TMOD_TURBULENT ) {
+			return qfalse;
+		}
+	}
+	switch ( pStage->rgbGen ) {
+	case CGEN_IDENTITY:
+	case CGEN_IDENTITY_LIGHTING:
+	case CGEN_CONST:
+	case CGEN_EXACT_VERTEX:
+	case CGEN_VERTEX:
+	case CGEN_WAVEFORM:
+	case CGEN_ENTITY:
+	case CGEN_ONE_MINUS_ENTITY:
+		break;
+	default:
+		return qfalse;
+	}
+	switch ( pStage->alphaGen ) {
+	case AGEN_IDENTITY:
+	case AGEN_SKIP:
+	case AGEN_CONST:
+	case AGEN_VERTEX:
+	case AGEN_WAVEFORM:
+	case AGEN_ENTITY:
+	case AGEN_ONE_MINUS_ENTITY:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+/*
+===============
 TexModStaticVbo
 
 Whether a tcMod does the same to all coordinates, s and t apart: what
@@ -2876,6 +2930,7 @@ static shader_t *FinishShader( void ) {
 	// determine which stage iterator function is appropriate
 	ComputeStageIteratorFunc();
 
+	shader.spriteBake = R_ShaderSpriteBake();
 	shader.staticVbo = R_ShaderStaticVbo();
 	/* what is blended fades in a fog volume, vertex by vertex, and has no
 	 * pass for it */

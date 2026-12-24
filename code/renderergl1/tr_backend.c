@@ -708,9 +708,13 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		//
 		// change the tess parameters if needed
 		// a "entityMergable" shader is a shader that can have surfaces from separate
-		// entities merged into a single batch, like smoke and blood puff sprites
+		// entities merged into a single batch, like smoke and blood puff sprites;
+		// and so can sprites that are baked, whatever they look like
 		if ( shader != NULL && ( shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted 
-			|| ( entityNum != oldEntityNum && !shader->entityMergable ) ) ) {
+			|| ( entityNum != oldEntityNum && !shader->entityMergable
+				&& !( entityNum != REFENTITYNUM_WORLD && oldEntityNum != REFENTITYNUM_WORLD && tess.spritesBaked
+					&& RB_SpritesMergable( tess.shader, &backEnd.refdef.entities[oldEntityNum],
+						&backEnd.refdef.entities[entityNum] ) ) ) ) ) {
 			if (oldShader != NULL) {
 				RB_EndSurface();
 			}

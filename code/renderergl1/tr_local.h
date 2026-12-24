@@ -390,6 +390,8 @@ typedef struct shader_s {
 	cullType_t	cullType;				// CT_FRONT_SIDED, CT_BACK_SIDED, or CT_TWO_SIDED
 	qboolean	staticVbo;				/* can draw world surfaces from tr.worldVbo */
 	qboolean	staticVboFog;			/* and those in a fog volume */
+	qboolean	spriteBake;				/* sprites of it go into one batch, each with
+										 * its own colour and coordinates (RB_BakeSprite) */
 	qboolean	polygonOffset;			// set for decals and other items that must be offset 
 	qboolean	noMipMaps;				// for console fonts, 2D elements, etc.
 	qboolean	noPicMip;				// for images that must always be full resolution
@@ -1480,6 +1482,7 @@ typedef struct shaderCommands_s
 #endif
 	qboolean	vboMode;		/* indexes point into tr.worldVbo; no vertexes */
 	qboolean	vboDlights;		/* and with dynamic lights on it as well */
+	qboolean	spritesBaked;	/* RB_BakeSprite has been over the vertexes */
 	shaderStage_t	**xstages;
 } shaderCommands_t;
 
@@ -1505,6 +1508,8 @@ void RB_StageIteratorStaticVbo( void );
 #define RB_CHECKOVERFLOW(v,i) if (tess.vboMode || tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
 void RB_StageIteratorGeneric( void );
+void RB_BakeSprite( void );
+qboolean RB_SpritesMergable( const shader_t *shader, const trRefEntity_t *a, const trRefEntity_t *b );
 void RB_StageIteratorSky( void );
 void RB_StageIteratorVertexLitTexture( void );
 void RB_StageIteratorLightmappedMultitexture( void );
@@ -1712,6 +1717,7 @@ void    RB_CalcFireRiseEnvTexCoords( float *st );
 #endif
 void	RB_CalcFogTexCoords( float *dstTexCoords );
 void	RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] );
+void	RB_CalcStageColor( const shaderStage_t *pStage, byte color[4] );
 void	RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float offset[2] );
 float	RB_CalcFogVectors( const fog_t *fog, vec4_t fogDistanceVector, vec4_t fogDepthVector );
 void	RB_CalcScrollTexCoords( const float scroll[2], float *dstTexCoords );

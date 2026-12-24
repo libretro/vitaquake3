@@ -1513,15 +1513,31 @@ void RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float o
 */
 void RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] )
 {
+	if ( pStage->vboColorChanges )
+		RB_CalcStageColor( pStage, color );
+	else
+		Com_Memcpy( color, pStage->vboColor, 4 );
+}
+
+/*
+** RB_CalcStageColor
+**
+** The same for any stage, but for what it has from the vertexes: that is white
+*/
+void RB_CalcStageColor( const shaderStage_t *pStage, byte color[4] )
+{
 	const int numVertexes = tess.numVertexes;
 
-	Com_Memcpy( color, pStage->vboColor, 4 );
-	if ( !pStage->vboColorChanges )
-		return;
-
+	Com_Memset( color, 255, 4 );
 	tess.numVertexes = 1;
 	switch ( pStage->rgbGen )
 	{
+	case CGEN_IDENTITY_LIGHTING:
+		Com_Memset( color, tr.identityLightByte, 4 );
+		break;
+	case CGEN_CONST:
+		Com_Memcpy( color, pStage->constantColor, 4 );
+		break;
 	case CGEN_WAVEFORM:
 		RB_CalcWaveColor( &pStage->rgbWave, color );
 		break;
@@ -1540,8 +1556,7 @@ void RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] )
 		color[3] = 255;
 		break;
 	case AGEN_CONST:
-		if ( pStage->rgbGen != CGEN_CONST )
-			color[3] = pStage->constantColor[3];
+		color[3] = pStage->constantColor[3];
 		break;
 	case AGEN_WAVEFORM:
 		RB_CalcWaveAlpha( &pStage->alphaWave, color );
