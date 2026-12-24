@@ -296,6 +296,46 @@ static shader_t *ShaderForShaderNum( int shaderNum, int lightmapNum ) {
 
 	return shader;
 }
+#ifdef WOLF
+static byte *surfHunkPtr;
+static int surfHunkSize;
+#define SURF_HUNK_MAXSIZE 0x40000
+#define LL( x ) LittleLong( x )
+
+/*
+==============
+R_InitSurfMemory
+==============
+*/
+void R_InitSurfMemory( void ) {
+	// allocate a new chunk
+	surfHunkPtr = ri.Hunk_Alloc( SURF_HUNK_MAXSIZE, h_low );
+	surfHunkSize = 0;
+}
+
+/*
+==============
+R_GetSurfMemory
+==============
+*/
+void *R_GetSurfMemory( int size ) {
+	byte *retval;
+
+	// round to cacheline
+	size = ( size + 31 ) & ~31;
+
+	surfHunkSize += size;
+	if ( surfHunkSize >= SURF_HUNK_MAXSIZE ) {
+		// allocate a new chunk
+		R_InitSurfMemory();
+		surfHunkSize += size;   // since it just got reset
+	}
+	retval = surfHunkPtr;
+	surfHunkPtr += size;
+
+	return (void *)retval;
+}
+#endif
 
 /*
 ===============
@@ -334,7 +374,11 @@ static void ParseFace( dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int 
 	ofsIndexes = sfaceSize;
 	sfaceSize += sizeof( int ) * numIndexes;
 
+#ifdef WOLF
+	cv = R_GetSurfMemory( sfaceSize );
+#else
 	cv = ri.Hunk_Alloc( sfaceSize, h_low );
+#endif
 	cv->surfaceType = SF_FACE;
 	cv->numPoints = numPoints;
 	cv->numIndices = numIndexes;
@@ -458,8 +502,13 @@ static void ParseTriSurf( dsurface_t *ds, drawVert_t *verts, msurface_t *surf, i
 	numVerts = LittleLong( ds->numVerts );
 	numIndexes = LittleLong( ds->numIndexes );
 
+#ifdef WOLF
+	tri = R_GetSurfMemory( sizeof( *tri ) + numVerts * sizeof( tri->verts[0] )
+						   + numIndexes * sizeof( tri->indexes[0] ) );
+#else
 	tri = ri.Hunk_Alloc( sizeof( *tri ) + numVerts * sizeof( tri->verts[0] ) 
 		+ numIndexes * sizeof( tri->indexes[0] ), h_low );
+#endif
 	tri->surfaceType = SF_TRIANGLES;
 	tri->numVerts = numVerts;
 	tri->numIndexes = numIndexes;
@@ -538,9 +587,15 @@ int R_MergedWidthPoints(srfGridMesh_t *grid, int offset) {
 
 	for (i = 1; i < grid->width-1; i++) {
 		for (j = i + 1; j < grid->width-1; j++) {
+#ifdef WOLF
+			if ( Q_fabs( grid->verts[i + offset].xyz[0] - grid->verts[j + offset].xyz[0] ) > .1 ) continue;
+			if ( Q_fabs( grid->verts[i + offset].xyz[1] - grid->verts[j + offset].xyz[1] ) > .1 ) continue;
+			if ( Q_fabs( grid->verts[i + offset].xyz[2] - grid->verts[j + offset].xyz[2] ) > .1 ) continue;
+#else
 			if ( fabs(grid->verts[i + offset].xyz[0] - grid->verts[j + offset].xyz[0]) > .1) continue;
 			if ( fabs(grid->verts[i + offset].xyz[1] - grid->verts[j + offset].xyz[1]) > .1) continue;
 			if ( fabs(grid->verts[i + offset].xyz[2] - grid->verts[j + offset].xyz[2]) > .1) continue;
+#endif
 			return qtrue;
 		}
 	}
@@ -559,9 +614,15 @@ int R_MergedHeightPoints(srfGridMesh_t *grid, int offset) {
 
 	for (i = 1; i < grid->height-1; i++) {
 		for (j = i + 1; j < grid->height-1; j++) {
+#ifdef WOLF
+			if ( Q_fabs( grid->verts[grid->width * i + offset].xyz[0] - grid->verts[grid->width * j + offset].xyz[0] ) > .1 ) continue;
+			if ( Q_fabs( grid->verts[grid->width * i + offset].xyz[1] - grid->verts[grid->width * j + offset].xyz[1] ) > .1 ) continue;
+			if ( Q_fabs( grid->verts[grid->width * i + offset].xyz[2] - grid->verts[grid->width * j + offset].xyz[2] ) > .1 ) continue;
+#else
 			if ( fabs(grid->verts[grid->width * i + offset].xyz[0] - grid->verts[grid->width * j + offset].xyz[0]) > .1) continue;
 			if ( fabs(grid->verts[grid->width * i + offset].xyz[1] - grid->verts[grid->width * j + offset].xyz[1]) > .1) continue;
 			if ( fabs(grid->verts[grid->width * i + offset].xyz[2] - grid->verts[grid->width * j + offset].xyz[2]) > .1) continue;
+#endif
 			return qtrue;
 		}
 	}
@@ -609,9 +670,15 @@ void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
 					if (R_MergedWidthPoints(grid2, offset2)) continue;
 					for ( l = 1; l < grid2->width-1; l++) {
 					//
+#ifdef WOLF
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[0] - grid2->verts[l + offset2].xyz[0] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[1] - grid2->verts[l + offset2].xyz[1] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[2] - grid2->verts[l + offset2].xyz[2] ) > .1 ) continue;
+#else
 						if ( fabs(grid1->verts[k + offset1].xyz[0] - grid2->verts[l + offset2].xyz[0]) > .1) continue;
 						if ( fabs(grid1->verts[k + offset1].xyz[1] - grid2->verts[l + offset2].xyz[1]) > .1) continue;
 						if ( fabs(grid1->verts[k + offset1].xyz[2] - grid2->verts[l + offset2].xyz[2]) > .1) continue;
+#endif
 						// ok the points are equal and should have the same lod error
 						grid2->widthLodError[l] = grid1->widthLodError[k];
 						touch = qtrue;
@@ -624,9 +691,15 @@ void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
 					if (R_MergedHeightPoints(grid2, offset2)) continue;
 					for ( l = 1; l < grid2->height-1; l++) {
 					//
+#ifdef WOLF
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[0] - grid2->verts[grid2->width * l + offset2].xyz[0] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[1] - grid2->verts[grid2->width * l + offset2].xyz[1] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[k + offset1].xyz[2] - grid2->verts[grid2->width * l + offset2].xyz[2] ) > .1 ) continue;
+#else
 						if ( fabs(grid1->verts[k + offset1].xyz[0] - grid2->verts[grid2->width * l + offset2].xyz[0]) > .1) continue;
 						if ( fabs(grid1->verts[k + offset1].xyz[1] - grid2->verts[grid2->width * l + offset2].xyz[1]) > .1) continue;
 						if ( fabs(grid1->verts[k + offset1].xyz[2] - grid2->verts[grid2->width * l + offset2].xyz[2]) > .1) continue;
+#endif
 						// ok the points are equal and should have the same lod error
 						grid2->heightLodError[l] = grid1->widthLodError[k];
 						touch = qtrue;
@@ -647,9 +720,15 @@ void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
 					if (R_MergedWidthPoints(grid2, offset2)) continue;
 					for ( l = 1; l < grid2->width-1; l++) {
 					//
+#ifdef WOLF
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[0] - grid2->verts[l + offset2].xyz[0] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[1] - grid2->verts[l + offset2].xyz[1] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[2] - grid2->verts[l + offset2].xyz[2] ) > .1 ) continue;
+#else
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[0] - grid2->verts[l + offset2].xyz[0]) > .1) continue;
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[1] - grid2->verts[l + offset2].xyz[1]) > .1) continue;
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[2] - grid2->verts[l + offset2].xyz[2]) > .1) continue;
+#endif
 						// ok the points are equal and should have the same lod error
 						grid2->widthLodError[l] = grid1->heightLodError[k];
 						touch = qtrue;
@@ -662,9 +741,15 @@ void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
 					if (R_MergedHeightPoints(grid2, offset2)) continue;
 					for ( l = 1; l < grid2->height-1; l++) {
 					//
+#ifdef WOLF
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[0] - grid2->verts[grid2->width * l + offset2].xyz[0] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[1] - grid2->verts[grid2->width * l + offset2].xyz[1] ) > .1 ) continue;
+						if ( Q_fabs( grid1->verts[grid1->width * k + offset1].xyz[2] - grid2->verts[grid2->width * l + offset2].xyz[2] ) > .1 ) continue;
+#else
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[0] - grid2->verts[grid2->width * l + offset2].xyz[0]) > .1) continue;
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[1] - grid2->verts[grid2->width * l + offset2].xyz[1]) > .1) continue;
 						if ( fabs(grid1->verts[grid1->width * k + offset1].xyz[2] - grid2->verts[grid2->width * l + offset2].xyz[2]) > .1) continue;
+#endif
 						// ok the points are equal and should have the same lod error
 						grid2->heightLodError[l] = grid1->heightLodError[k];
 						touch = qtrue;
@@ -716,9 +801,16 @@ R_StitchPatches
 ===============
 */
 int R_StitchPatches( int grid1num, int grid2num ) {
+#ifdef WOLF
+
+	int k, l, m, n, offset1, offset2, row, column;
+	srfGridMesh_t *grid1, *grid2;
+	float *v1, *v2;
+#else
 	float *v1, *v2;
 	srfGridMesh_t *grid1, *grid2;
 	int k, l, m, n, offset1, offset2, row, column;
+#endif
 
 	grid1 = (srfGridMesh_t *) s_worldData.surfaces[grid1num].data;
 	grid2 = (srfGridMesh_t *) s_worldData.surfaces[grid2num].data;
@@ -740,27 +832,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[k + offset1].xyz;
 					v2 = grid2->verts[l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[k + 2 + offset1].xyz;
 					v2 = grid2->verts[l + 1 + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[l + offset2].xyz;
 					v2 = grid2->verts[l + 1 + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -784,27 +898,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					//
 					v1 = grid1->verts[k + offset1].xyz;
 					v2 = grid2->verts[grid2->width * l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[k + 2 + offset1].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[grid2->width * l + offset2].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -837,27 +973,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[grid1->width * k + offset1].xyz;
 					v2 = grid2->verts[l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[grid1->width * (k + 2) + offset1].xyz;
 					v2 = grid2->verts[l + 1 + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[l + offset2].xyz;
 					v2 = grid2->verts[(l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -881,27 +1039,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[grid1->width * k + offset1].xyz;
 					v2 = grid2->verts[grid2->width * l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[grid1->width * (k + 2) + offset1].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[grid2->width * l + offset2].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -935,27 +1115,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[k + offset1].xyz;
 					v2 = grid2->verts[l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[k - 2 + offset1].xyz;
 					v2 = grid2->verts[l + 1 + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[l + offset2].xyz;
 					v2 = grid2->verts[(l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -979,27 +1181,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[k + offset1].xyz;
 					v2 = grid2->verts[grid2->width * l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[k - 2 + offset1].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[grid2->width * l + offset2].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -1034,27 +1258,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[grid1->width * k + offset1].xyz;
 					v2 = grid2->verts[l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[grid1->width * (k - 2) + offset1].xyz;
 					v2 = grid2->verts[l + 1 + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[l + offset2].xyz;
 					v2 = grid2->verts[(l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -1078,27 +1324,49 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 				//
 					v1 = grid1->verts[grid1->width * k + offset1].xyz;
 					v2 = grid2->verts[grid2->width * l + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 
 					v1 = grid1->verts[grid1->width * (k - 2) + offset1].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[1] - v2[1] ) > .1 )
+						continue;
+					if ( Q_fabs( v1[2] - v2[2] ) > .1 )
+#else
 					if ( fabs(v1[0] - v2[0]) > .1)
 						continue;
 					if ( fabs(v1[1] - v2[1]) > .1)
 						continue;
 					if ( fabs(v1[2] - v2[2]) > .1)
+#endif
 						continue;
 					//
 					v1 = grid2->verts[grid2->width * l + offset2].xyz;
 					v2 = grid2->verts[grid2->width * (l + 1) + offset2].xyz;
+#ifdef WOLF
+					if ( Q_fabs( v1[0] - v2[0] ) < .01 &&
+						 Q_fabs( v1[1] - v2[1] ) < .01 &&
+						 Q_fabs( v1[2] - v2[2] ) < .01 )
+#else
 					if ( fabs(v1[0] - v2[0]) < .01 &&
 							fabs(v1[1] - v2[1]) < .01 &&
 							fabs(v1[2] - v2[2]) < .01)
+#endif
 						continue;
 					//
 					//ri.Printf( PRINT_ALL, "found highest LoD crack between two patches\n" );
@@ -1257,6 +1525,9 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
 
 	s_worldData.surfaces = out;
 	s_worldData.numsurfaces = count;
+#ifdef WOLF
+	R_InitSurfMemory();
+#endif
 
 	for ( i = 0 ; i < count ; i++, in++, out++ ) {
 		switch ( LittleLong( in->surfaceType ) ) {
@@ -1638,6 +1909,105 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
 	}
 
 }
+#ifdef WOLF
+void R_FindLightGridBounds( vec3_t mins, vec3_t maxs ) {
+	world_t *w;
+	msurface_t  *surf;
+	srfSurfaceFace_t *surfFace;
+//	cplane_t	*plane;
+	struct shader_s     *shd;
+
+	qboolean foundGridBrushes = qfalse;
+	int i,j;
+
+	w = &s_worldData;
+
+//----(SA)	temp - disable this whole thing for now
+	VectorCopy( w->bmodels[0].bounds[0], mins );
+	VectorCopy( w->bmodels[0].bounds[1], maxs );
+	return;
+//----(SA)	temp
+
+
+
+
+	ClearBounds( mins, maxs );
+
+// wrong!
+	for ( i = 0; i < w->bmodels[0].numSurfaces; i++ ) {
+		surf = w->bmodels[0].firstSurface + i;
+		shd = surf->shader;
+
+		if ( !( *surf->data == SF_FACE ) ) {
+			continue;
+		}
+
+		if ( !( shd->contentFlags & CONTENTS_LIGHTGRID ) ) {
+			continue;
+		}
+
+		foundGridBrushes = qtrue;
+	}
+
+
+// wrong!
+	for ( i = 0; i < w->numsurfaces; i++ ) {
+		surf = &w->surfaces[i];
+		shd = surf->shader;
+		if ( !( *surf->data == SF_FACE ) ) {
+			continue;
+		}
+
+		if ( !( shd->contentFlags & CONTENTS_LIGHTGRID ) ) {
+			continue;
+		}
+
+		foundGridBrushes = qtrue;
+
+		surfFace = ( srfSurfaceFace_t * )surf->data;
+
+		for ( j = 0; j < surfFace->numPoints; j++ ) {
+			AddPointToBounds( surfFace->points[j], mins, maxs );
+		}
+
+	}
+
+	// go through brushes looking for lightgrid
+//	for ( i = 0 ; i < numbrushes ; i++ ) {
+//		db = &dbrushes[i];
+//
+//		if (!(dshaders[db->shaderNum].contentFlags & CONTENTS_LIGHTGRID)) {
+//			continue;
+//		}
+//
+//		foundGridBrushes = qtrue;
+//
+//		// go through light grid surfaces for bounds
+//		for ( j = 0 ; j < db->numSides ; j++ ) {
+//			s = &dbrushsides[ db->firstSide + j ];
+//
+//			surfmin[0] = -dplanes[ dbrushsides[ db->firstSide + 0 ].planeNum ].dist - 1;
+//			surfmin[1] = -dplanes[ dbrushsides[ db->firstSide + 2 ].planeNum ].dist - 1;
+//			surfmin[2] = -dplanes[ dbrushsides[ db->firstSide + 4 ].planeNum ].dist - 1;
+//			surfmax[0] = dplanes[ dbrushsides[ db->firstSide + 1 ].planeNum ].dist + 1;
+//			surfmax[1] = dplanes[ dbrushsides[ db->firstSide + 3 ].planeNum ].dist + 1;
+//			surfmax[2] = dplanes[ dbrushsides[ db->firstSide + 5 ].planeNum ].dist + 1;
+//			AddPointToBounds (surfmin, mins, maxs);
+//			AddPointToBounds (surfmax, mins, maxs);
+//		}
+//	}
+
+
+//----(SA)	temp
+	foundGridBrushes = qfalse;  // disable this whole thing for now
+//----(SA)	temp
+
+	if ( !foundGridBrushes ) {
+		VectorCopy( w->bmodels[0].bounds[0], mins );
+		VectorCopy( w->bmodels[0].bounds[1], maxs );
+	}
+}
+#endif
 
 
 /*
@@ -1651,16 +2021,29 @@ void R_LoadLightGrid( lump_t *l ) {
 	vec3_t	maxs;
 	int		numGridPoints;
 	world_t	*w;
+#ifdef WOLF
+	vec3_t wMins, wMaxs;
+#else
 	float	*wMins, *wMaxs;
+#endif
 
 	w = &s_worldData;
 
+#ifdef WOLF
+	w->lightGridInverseSize[0] = 1.0 / w->lightGridSize[0];
+	w->lightGridInverseSize[1] = 1.0 / w->lightGridSize[1];
+	w->lightGridInverseSize[2] = 1.0 / w->lightGridSize[2];
+
+//----(SA)	modified
+	R_FindLightGridBounds( wMins, wMaxs );
+#else
 	w->lightGridInverseSize[0] = 1.0f / w->lightGridSize[0];
 	w->lightGridInverseSize[1] = 1.0f / w->lightGridSize[1];
 	w->lightGridInverseSize[2] = 1.0f / w->lightGridSize[2];
 
 	wMins = w->bmodels[0].bounds[0];
 	wMaxs = w->bmodels[0].bounds[1];
+#endif
 
 	for ( i = 0 ; i < 3 ; i++ ) {
 		w->lightGridOrigin[i] = w->lightGridSize[i] * ceil( wMins[i] / w->lightGridSize[i] );
@@ -1799,6 +2182,9 @@ void RE_LoadWorldMap( const char *name ) {
 		void *v;
 	} buffer;
 	byte		*startMarker;
+#ifdef WOLF
+	skyboxportal = 0;
+#endif
 
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
@@ -1806,9 +2192,30 @@ void RE_LoadWorldMap( const char *name ) {
 
 	// set default sun direction to be used if it isn't
 	// overridden by a shader
+#ifdef WOLF
+	tr.sunDirection[0] = 0.45;
+	tr.sunDirection[1] = 0.3;
+	tr.sunDirection[2] = 0.9;
+
+	tr.sunShader = 0;   // clear sunshader so it's not there if the level doesn't specify it
+
+	// invalidate fogs (likely to be re-initialized to new values by the current map)
+	// TODO:(SA)this is sort of silly.  I'm going to do a general cleanup on fog stuff
+	//			now that I can see how it's been used.  (functionality can narrow since
+	//			it's not used as much as it's designed for.)
+	R_SetFog( FOG_SKY,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_PORTALVIEW,0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_HUD,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_MAP,       0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_CURRENT,   0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_TARGET,    0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_WATER,     0, 0, 0, 0, 0, 0 );
+	R_SetFog( FOG_SERVER,    0, 0, 0, 0, 0, 0 );
+#else
 	tr.sunDirection[0] = 0.45f;
 	tr.sunDirection[1] = 0.3f;
 	tr.sunDirection[2] = 0.9f;
+#endif
 
 	VectorNormalize( tr.sunDirection );
 
@@ -1837,18 +2244,53 @@ void RE_LoadWorldMap( const char *name ) {
 	fileBase = (byte *)header;
 
 	i = LittleLong (header->version);
+#ifdef WOLF
+#ifndef _SKIP_BSP_CHECK
 	if ( i != BSP_VERSION ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i)", 
 			name, i, BSP_VERSION);
 	}
+#endif
+#else
+	if ( i != BSP_VERSION ) {
+		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i)", 
+			name, i, BSP_VERSION);
+	}
+#endif
 
 	// swap all the lumps
 	for (i=0 ; i<sizeof(dheader_t)/4 ; i++) {
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
 	}
+#ifdef WOLF
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+#endif
 
 	// load into heap
 	R_LoadShaders( &header->lumps[LUMP_SHADERS] );
+#ifdef WOLF
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadPlanes (&header->lumps[LUMP_PLANES]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadMarksurfaces (&header->lumps[LUMP_LEAFSURFACES]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadNodesAndLeafs (&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadSubmodels (&header->lumps[LUMP_MODELS]);
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
+	ri.Cmd_ExecuteText( EXEC_NOW, "updatescreen\n" );
+#else
 	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS] );
 	R_LoadPlanes (&header->lumps[LUMP_PLANES]);
 	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
@@ -1859,6 +2301,7 @@ void RE_LoadWorldMap( const char *name ) {
 	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
 	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
 	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
+#endif
 
 	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 
@@ -1866,6 +2309,12 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.world = &s_worldData;
 
 	R_BuildWorldVbo();
+#ifdef WOLF
+	if ( tr.sunShaderName ) {
+		tr.sunShader = R_FindShader( tr.sunShaderName, LIGHTMAP_NONE, qtrue );
+	}
+
+#endif
 
     ri.FS_FreeFile( buffer.v );
 }

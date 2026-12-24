@@ -468,6 +468,69 @@ static void SetViewportAndScissor( void ) {
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
+#ifdef WOLF
+/*
+=================
+RB_WolfClear
+
+What Wolfenstein's views clear, once in a frame at most, and to what: where the
+sky is of another, small place it is drawn first, and the fog may be all that
+there is behind the world
+=================
+*/
+static int RB_WolfClear( int clearBits ) {
+	const glfog_t	*fog = &glfogsettings[FOG_CURRENT];
+	const qboolean	isFog = glfogNum > FOG_NONE && fog->registered;
+	const float		grey[3] = { 0.5f, 0.5f, 0.5f };
+	const float		*color = NULL;
+
+	if ( r_uiFullScreen->integer ) {
+		clearBits = GL_DEPTH_BUFFER_BIT;	// all that menus need
+	} else if ( skyboxportal ) {
+		if ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) {
+			if ( glfogsettings[FOG_PORTALVIEW].registered )
+				color = glfogsettings[FOG_PORTALVIEW].color;
+			if ( r_fastsky->integer || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+				if ( !color )
+					color = isFog ? fog->color : grey;
+			} else if ( color && glfogsettings[FOG_PORTALVIEW].clearscreen ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+			}
+		} else if ( isFog ) {
+			color = fog->color;
+			if ( backEnd.refdef.rdflags & RDF_UNDERWATER ) {
+				if ( fog->mode == GL_LINEAR )
+					clearBits |= GL_COLOR_BUFFER_BIT;
+			} else if ( !r_portalsky->integer ) {
+				clearBits |= GL_COLOR_BUFFER_BIT;
+			}
+		}
+	} else if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		if ( r_fastsky->integer ) {
+			clearBits |= GL_COLOR_BUFFER_BIT;
+			color = fog->registered ? fog->color : grey;
+		} else if ( fog->registered ) {
+			color = fog->color;
+			if ( fog->clearscreen )
+				clearBits |= GL_COLOR_BUFFER_BIT;	// (distance fog rather than a sky)
+		}
+	}
+
+	if ( !color )
+		color = vec3_origin;
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_Clear( ( clearBits & GL_COLOR_BUFFER_BIT ) != 0, qtrue, color[0], color[1], color[2], 1.0f );
+		return clearBits;
+	}
+#endif
+	qglClearColor( color[0], color[1], color[2], 1.0f );
+	qglClear( clearBits );
+	return clearBits;
+}
+
+#endif
 /*
 =================
 RB_BeginDrawingView
@@ -498,6 +561,9 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_STENCIL_BUFFER_BIT;
 	}
+#ifdef WOLF
+	clearBits = RB_WolfClear( clearBits );
+#else
 	if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
@@ -523,6 +589,7 @@ void RB_BeginDrawingView (void) {
 	} else
 #endif
 	qglClear( clearBits );
+#endif
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -591,6 +658,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	drawSurf_t		*drawSurf;
 	int				oldSort;
 	double			originalTime;
+#ifdef WOLF
+	int				firstVertex, firstIndex;
+#endif
 
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
@@ -621,7 +691,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
 		if ( drawSurf->sort == oldSort ) {
 			// fast path, same as previous sort
+#ifdef WOLF
+			firstVertex = tess.numVertexes;
+			firstIndex = tess.numIndexes;
 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+			if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
+				RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
+#else
+			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+#endif
 			continue;
 		}
 		oldSort = drawSurf->sort;
@@ -735,7 +813,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 
 		// add the triangles for this surface
+#ifdef WOLF
+		firstVertex = tess.numVertexes;
+		firstIndex = tess.numIndexes;
 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+		if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
+			RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
+#else
+		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+#endif
 	}
 
 	backEnd.refdef.floatTime = originalTime;
@@ -758,7 +844,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 #endif
 
 	if (r_drawSun->integer) {
+#ifdef WOLF
+		RB_DrawSun(0.2, tr.sunShader);
+#else
 		RB_DrawSun(0.1, tr.sunShader);
+#endif
 	}
 
 	// darken down any stencil shadows
@@ -1037,6 +1127,83 @@ const void *RB_StretchPic ( const void *data ) {
 
 	return (const void *)(cmd + 1);
 }
+#ifdef WOLF
+const void *RB_StretchPicGradient( const void *data ) {
+	const stretchPicCommand_t   *cmd;
+	shader_t *shader;
+	int numVerts, numIndexes;
+
+	cmd = (const stretchPicCommand_t *)data;
+
+	if ( !backEnd.projection2D ) {
+		RB_SetGL2D();
+	}
+
+	shader = cmd->shader;
+	if ( shader != tess.shader ) {
+		if ( tess.numIndexes ) {
+			RB_EndSurface();
+		}
+		backEnd.currentEntity = &backEnd.entity2D;
+		RB_BeginSurface( shader, 0 );
+	}
+
+	RB_CHECKOVERFLOW( 4, 6 );
+	numVerts = tess.numVertexes;
+	numIndexes = tess.numIndexes;
+
+	tess.numVertexes += 4;
+	tess.numIndexes += 6;
+
+	tess.indexes[ numIndexes ] = numVerts + 3;
+	tess.indexes[ numIndexes + 1 ] = numVerts + 0;
+	tess.indexes[ numIndexes + 2 ] = numVerts + 2;
+	tess.indexes[ numIndexes + 3 ] = numVerts + 2;
+	tess.indexes[ numIndexes + 4 ] = numVerts + 0;
+	tess.indexes[ numIndexes + 5 ] = numVerts + 1;
+
+//	*(int *)tess.vertexColors[ numVerts ] =
+//		*(int *)tess.vertexColors[ numVerts + 1 ] =
+//		*(int *)tess.vertexColors[ numVerts + 2 ] =
+//		*(int *)tess.vertexColors[ numVerts + 3 ] = *(int *)backEnd.color2D;
+
+	*(int *)tess.vertexColors[ numVerts ] =
+		*(int *)tess.vertexColors[ numVerts + 1 ] = *(int *)backEnd.color2D;
+
+	*(int *)tess.vertexColors[ numVerts + 2 ] =
+		*(int *)tess.vertexColors[ numVerts + 3 ] = *(int *)cmd->gradientColor;
+
+	tess.xyz[ numVerts ][0] = cmd->x;
+	tess.xyz[ numVerts ][1] = cmd->y;
+	tess.xyz[ numVerts ][2] = 0;
+
+	tess.texCoords[ numVerts ][0][0] = cmd->s1;
+	tess.texCoords[ numVerts ][0][1] = cmd->t1;
+
+	tess.xyz[ numVerts + 1 ][0] = cmd->x + cmd->w;
+	tess.xyz[ numVerts + 1 ][1] = cmd->y;
+	tess.xyz[ numVerts + 1 ][2] = 0;
+
+	tess.texCoords[ numVerts + 1 ][0][0] = cmd->s2;
+	tess.texCoords[ numVerts + 1 ][0][1] = cmd->t1;
+
+	tess.xyz[ numVerts + 2 ][0] = cmd->x + cmd->w;
+	tess.xyz[ numVerts + 2 ][1] = cmd->y + cmd->h;
+	tess.xyz[ numVerts + 2 ][2] = 0;
+
+	tess.texCoords[ numVerts + 2 ][0][0] = cmd->s2;
+	tess.texCoords[ numVerts + 2 ][0][1] = cmd->t2;
+
+	tess.xyz[ numVerts + 3 ][0] = cmd->x;
+	tess.xyz[ numVerts + 3 ][1] = cmd->y + cmd->h;
+	tess.xyz[ numVerts + 3 ][2] = 0;
+
+	tess.texCoords[ numVerts + 3 ][0][0] = cmd->s1;
+	tess.texCoords[ numVerts + 3 ][0][1] = cmd->t2;
+
+	return (const void *)( cmd + 1 );
+}
+#endif
 
 
 /*
@@ -1127,10 +1294,18 @@ void RB_ShowImages( void ) {
 	for ( i=0 ; i<tr.numImages ; i++ ) {
 		image = tr.images[i];
 
+#ifdef WOLF
+		w = glConfig.vidWidth / 40;
+		h = glConfig.vidHeight / 30;
+
+		x = i % 40 * w;
+		y = i / 30 * h;
+#else
 		w = glConfig.vidWidth / 20;
 		h = glConfig.vidHeight / 15;
 		x = i % 20 * w;
 		y = i / 20 * h;
+#endif
 
 		// show in proportional size in mode 2
 		if ( r_showImages->integer == 2 ) {
@@ -1358,6 +1533,11 @@ void RB_ExecuteRenderCommands( const void *data ) {
 		case RC_STRETCH_PIC:
 			data = RB_StretchPic( data );
 			break;
+#ifdef WOLF
+		case RC_STRETCH_PIC_GRADIENT:
+			data = RB_StretchPicGradient( data );
+			break;
+#endif
 		case RC_DRAW_SURFS:
 			data = RB_DrawSurfs( data );
 			break;

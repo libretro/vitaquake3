@@ -59,6 +59,9 @@ typedef struct image_s {
 
 	imgType_t   type;
 	imgFlags_t  flags;
+#ifdef WOLF
+	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
+#endif
 
 	struct image_s*	next;
 } image_t;

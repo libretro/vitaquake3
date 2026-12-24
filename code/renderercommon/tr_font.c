@@ -68,11 +68,23 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // uncheck the exclude from build check box in the FreeType2 area of the Renderer project. 
 
 
+#ifdef WOLF
+#include "tr_local.h"
+#else
 #include "tr_common.h"
+#endif
 #include "../qcommon/qcommon.h"
 
 #ifdef BUILD_FREETYPE
+#ifdef WOLF
+#ifdef USE_LOCAL_HEADERS
+  #include "../freetype-2.9/include/ft2build.h"
+#else
 #include <ft2build.h>
+#endif
+#else
+#include <ft2build.h>
+#endif
 #include FT_FREETYPE_H
 #include FT_ERRORS_H
 #include FT_SYSTEM_H
@@ -112,14 +124,22 @@ FT_Bitmap *R_RenderGlyph(FT_GlyphSlot glyph, glyphInfo_t* glyphOut) {
 	if ( glyph->format == ft_glyph_format_outline ) {
 		size   = pitch*height; 
 
+#ifdef WOLF
+		bit2 = ri.Z_Malloc( sizeof( FT_Bitmap ) );
+#else
 		bit2 = ri.Malloc(sizeof(FT_Bitmap));
+#endif
 
 		bit2->width      = width;
 		bit2->rows       = height;
 		bit2->pitch      = pitch;
 		bit2->pixel_mode = ft_pixel_mode_grays;
 		//bit2->pixel_mode = ft_pixel_mode_mono;
+#ifdef WOLF
+		bit2->buffer     = ri.Z_Malloc( pitch * height );
+#else
 		bit2->buffer     = ri.Malloc(pitch*height);
+#endif
 		bit2->num_grays = 256;
 
 		Com_Memset( bit2->buffer, 0, size );
@@ -147,7 +167,11 @@ void WriteTGA (char *filename, byte *data, int width, int height) {
 	unsigned char  *flip;
 	unsigned char  *src, *dst;
 
+#ifdef WOLF
+	buffer = ri.Z_Malloc(width*height*4 + 18);
+#else
 	buffer = ri.Malloc(width*height*4 + 18);
+#endif
 	Com_Memset (buffer, 0, 18);
 	buffer[2] = 2;		// uncompressed type
 	buffer[12] = width&255;
@@ -167,7 +191,11 @@ void WriteTGA (char *filename, byte *data, int width, int height) {
 	}
 
 	// flip upside down
+#ifdef WOLF
+	flip = (unsigned char *)ri.Z_Malloc(width*4);
+#else
 	flip = (unsigned char *)ri.Malloc(width*4);
+#endif
 	for(row = 0; row < height/2; row++)
 	{
 		src = buffer + 18 + row * 4 * width;
@@ -436,9 +464,15 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 	// make a 256x256 image buffer, once it is full, register it, clean it and keep going 
 	// until all glyphs are rendered
 
+#ifdef WOLF
+	out = ri.Z_Malloc( 256 * 256 );
+	if (out == NULL) {
+		ri.Printf(PRINT_WARNING, "RE_RegisterFont: ri.Z_Malloc failure during output image creation.\n");
+#else
 	out = ri.Malloc(256*256);
 	if (out == NULL) {
 		ri.Printf(PRINT_WARNING, "RE_RegisterFont: ri.Malloc failure during output image creation.\n");
+#endif
 		return;
 	}
 	Com_Memset(out, 0, 256*256);
@@ -471,7 +505,11 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 
 			scaledSize = 256*256;
 			newSize = scaledSize * 4;
+#ifdef WOLF
+			imageBuff = ri.Z_Malloc( newSize );
+#else
 			imageBuff = ri.Malloc(newSize);
+#endif
 			left = 0;
 			max = 0;
 			for ( k = 0; k < (scaledSize) ; k++ ) {

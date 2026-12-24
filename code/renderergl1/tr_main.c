@@ -392,6 +392,19 @@ static void R_SetFarClip( void )
 		tr.viewParms.zFar = 2048;
 		return;
 	}
+#ifdef WOLF
+	if ( r_zfar->value ) {
+
+		tr.viewParms.zFar = r_zfar->integer;
+		R_SetFrameFog();
+
+		if ( r_speeds->integer == 5 ) {
+			ri.Printf( PRINT_ALL, "r_zfar value forcing farclip at: %f\n", tr.viewParms.zFar );
+		}
+
+		return;
+	}
+#endif
 
 	//
 	// set far clipping planes dynamically
@@ -440,6 +453,9 @@ static void R_SetFarClip( void )
 		}
 	}
 	tr.viewParms.zFar = sqrt( farthestCornerDistance );
+#ifdef WOLF
+	R_SetFrameFog();
+#endif
 }
 
 /*
@@ -958,7 +974,11 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 		return qfalse;
 	}
 
+#ifdef WOLF
+	if ( r_noportals->integer || r_fastsky->integer ) {
+#else
 	if ( r_noportals->integer || (r_fastsky->integer == 1) ) {
+#endif
 		return qfalse;
 	}
 
@@ -1213,9 +1233,15 @@ void R_AddEntitySurfaces (void) {
 		case RT_PORTALSURFACE:
 			break;		// don't draw anything
 		case RT_SPRITE:
+#ifdef WOLF
+		case RT_SPLASH:
+#endif
 		case RT_BEAM:
 		case RT_LIGHTNING:
 		case RT_RAIL_CORE:
+#ifdef WOLF
+		case RT_RAIL_CORE_TAPER:
+#endif
 		case RT_RAIL_RINGS:
 		case RT_STEF_ORIENTEDSPRITE:
 		case RT_STEF_ALPHAVERTPOLY:
@@ -1247,6 +1273,15 @@ void R_AddEntitySurfaces (void) {
 				case MOD_MESH:
 					R_AddMD3Surfaces( ent );
 					break;
+#ifdef WOLF
+				case MOD_MDC:
+					R_AddMDCSurfaces( ent );
+					break;
+					// done.
+				case MOD_MDS:
+					R_AddAnimSurfaces( ent );
+					break;
+#endif
 				case MOD_MDR:
 					R_MDRAddAnimSurfaces( ent );
 					break;

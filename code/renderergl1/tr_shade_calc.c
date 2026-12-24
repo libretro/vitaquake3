@@ -126,6 +126,61 @@ void RB_CalcDeformVertexes( deformStage_t *ds )
 	float	*xyz = ( float * ) tess.xyz;
 	float	*normal = ( float * ) tess.normal;
 	float	*table;
+#ifdef WOLF
+	if ( ds->deformationWave.frequency < 0 ) {
+		qboolean inverse = qfalse;
+		vec3_t worldUp;
+		//static vec3_t up = {0,0,1};
+
+		if ( VectorCompare( backEnd.currentEntity->e.fireRiseDir, vec3_origin ) ) {
+			VectorSet( backEnd.currentEntity->e.fireRiseDir, 0, 0, 1 );
+		}
+
+		// get the world up vector in local coordinates
+		if ( backEnd.currentEntity->e.hModel ) {  // world surfaces dont have an axis
+			VectorRotate( backEnd.currentEntity->e.fireRiseDir, backEnd.currentEntity->e.axis, worldUp );
+		} else {
+			VectorCopy( backEnd.currentEntity->e.fireRiseDir, worldUp );
+		}
+		// don't go so far if sideways, since they must be moving
+		VectorScale( worldUp, 0.4 + 0.6 * fabs( backEnd.currentEntity->e.fireRiseDir[2] ), worldUp );
+
+		ds->deformationWave.frequency *= -1;
+		if ( ds->deformationWave.frequency > 999 ) {  // hack for negative Z deformation (ack)
+			inverse = qtrue;
+			ds->deformationWave.frequency -= 999;
+		}
+
+		table = TableForFunc( ds->deformationWave.func );
+
+		for ( i = 0; i < tess.numVertexes; i++, xyz += 4, normal += 4 )
+		{
+			float off = ( xyz[0] + xyz[1] + xyz[2] ) * ds->deformationSpread;
+			float dot;
+
+			scale = WAVEVALUE( table, ds->deformationWave.base,
+							   ds->deformationWave.amplitude,
+							   ds->deformationWave.phase + off,
+							   ds->deformationWave.frequency );
+
+			dot = DotProduct( worldUp, normal );
+
+			if ( dot * scale > 0 ) {
+				if ( inverse ) {
+					scale *= -1;
+				}
+				VectorMA( xyz, dot * scale, worldUp, xyz );
+			}
+		}
+
+		if ( inverse ) {
+			ds->deformationWave.frequency += 999;
+		}
+		ds->deformationWave.frequency *= -1;
+	}
+	// done.
+	else
+#endif
 
 	if ( ds->deformationWave.frequency == 0 )
 	{
@@ -335,7 +390,11 @@ void DeformText( const char *text ) {
 GlobalVectorToLocal
 ==================
 */
+#ifdef WOLF
+void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
+#else
 static void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
+#endif
 	out[0] = DotProduct( in, backEnd.or.axis[0] );
 	out[1] = DotProduct( in, backEnd.or.axis[1] );
 	out[2] = DotProduct( in, backEnd.or.axis[2] );
@@ -436,10 +495,17 @@ static void Autosprite2Deform( void ) {
 	vec3_t	forward;
 
 	if ( tess.numVertexes & 3 ) {
+#ifdef WOLF
+		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd vertex count\n", tess.shader->name );
+	}
+	if ( tess.numIndexes != ( tess.numVertexes >> 2 ) * 6 ) {
+		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd index count\n", tess.shader->name );
+#else
 		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd vertex count", tess.shader->name );
 	}
 	if ( tess.numIndexes != ( tess.numVertexes >> 2 ) * 6 ) {
 		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd index count", tess.shader->name );
+#endif
 	}
 
 	if ( backEnd.currentEntity != &tr.worldEntity ) {
@@ -509,7 +575,11 @@ static void Autosprite2Deform( void ) {
 			v1 = xyz + 4 * edgeVerts[nums[j]][0];
 			v2 = xyz + 4 * edgeVerts[nums[j]][1];
 
+#ifdef WOLF
+			l = 0.5f * sqrt( lengths[j] );
+#else
 			l = 0.5 * sqrt( lengths[j] );
+#endif
 			
 			// we need to see which direction this edge
 			// is used to determine direction of projection
@@ -934,6 +1004,49 @@ void RB_CalcEnvironmentTexCoords( float *st )
 		st[1] = 0.5 - reflected[2] * 0.5;
 	}
 }
+#ifdef WOLF
+void RB_CalcFireRiseEnvTexCoords( float *st ) {
+	int i;
+	float       *v, *normal;
+	vec3_t viewer, reflected;
+	float d;
+
+	v = tess.xyz[0];
+	normal = tess.normal[0];
+	VectorNegate( backEnd.currentEntity->e.fireRiseDir, viewer );
+
+	for ( i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 )
+	{
+		VectorNormalizeFast( viewer );
+
+		d = DotProduct( normal, viewer );
+
+		reflected[0] = normal[0] * 2 * d - viewer[0];
+		reflected[1] = normal[1] * 2 * d - viewer[1];
+		reflected[2] = normal[2] * 2 * d - viewer[2];
+
+		st[0] = 0.5 + reflected[1] * 0.5;
+		st[1] = 0.5 - reflected[2] * 0.5;
+	}
+}
+
+
+/*
+** RB_CalcSwapTexCoords
+*/
+void RB_CalcSwapTexCoords( float *st ) {
+	int i;
+
+	for ( i = 0; i < tess.numVertexes; i++, st += 2 )
+	{
+		float s = st[0];
+		float t = st[1];
+
+		st[0] = t;
+		st[1] = 1.0 - s;    // err, flaming effect needs this
+	}
+}
+#endif
 
 /*
 ** RB_CalcTurbulentTexCoords
@@ -1239,3 +1352,81 @@ void RB_CalcDiffuseColor( unsigned char *colors )
 #endif
 	RB_CalcDiffuseColor_scalar( colors );
 }
+#ifdef WOLF
+
+/*
+** RB_CalcNormalZFade
+**
+** Alpha by how much the normals point to where fire goes up
+*/
+void RB_CalcNormalZFade( const shaderStage_t *pStage, unsigned char *colors ) {
+	int i;
+	float alpha, range, lowest, highest, dot;
+	vec3_t worldUp;
+	qboolean zombieEffect = qfalse;
+
+	if ( VectorCompare( backEnd.currentEntity->e.fireRiseDir, vec3_origin ) ) {
+		VectorSet( backEnd.currentEntity->e.fireRiseDir, 0, 0, 1 );
+	}
+
+	if ( backEnd.currentEntity->e.hModel ) {    // world surfaces dont have an axis
+		VectorRotate( backEnd.currentEntity->e.fireRiseDir, backEnd.currentEntity->e.axis, worldUp );
+	} else {
+		VectorCopy( backEnd.currentEntity->e.fireRiseDir, worldUp );
+	}
+
+	lowest = pStage->zFadeBounds[0];
+	if ( lowest == -1000 ) {    // use entity alpha
+		lowest = backEnd.currentEntity->e.shaderTime;
+		zombieEffect = qtrue;
+	}
+	highest = pStage->zFadeBounds[1];
+	if ( highest == -1000 ) {   // use entity alpha
+		highest = backEnd.currentEntity->e.shaderTime;
+		zombieEffect = qtrue;
+	}
+	range = highest - lowest;
+	for ( i = 0; i < tess.numVertexes; i++ ) {
+		dot = DotProduct( tess.normal[i], worldUp );
+
+		// special handling for Zombie fade effect
+		if ( zombieEffect ) {
+			alpha = (float)backEnd.currentEntity->e.shaderRGBA[3] * ( dot + 1.0 ) / 2.0;
+			alpha += ( 2.0 * (float)backEnd.currentEntity->e.shaderRGBA[3] ) * ( 1.0 - ( dot + 1.0 ) / 2.0 );
+			if ( alpha > 255.0 ) {
+				alpha = 255.0;
+			} else if ( alpha < 0.0 ) {
+				alpha = 0.0;
+			}
+			colors[i * 4 + 3] = (byte)( alpha );
+			continue;
+		}
+
+		if ( dot < highest ) {
+			if ( dot > lowest ) {
+				if ( dot < lowest + range / 2 ) {
+					alpha = ( (float)pStage->constantColor[3] * ( ( dot - lowest ) / ( range / 2 ) ) );
+				} else {
+					alpha = ( (float)pStage->constantColor[3] * ( 1.0 - ( ( dot - lowest - range / 2 ) / ( range / 2 ) ) ) );
+				}
+				if ( alpha > 255.0 ) {
+					alpha = 255.0;
+				} else if ( alpha < 0.0 ) {
+					alpha = 0.0;
+				}
+
+				// finally, scale according to the entity's alpha
+				if ( backEnd.currentEntity->e.hModel ) {
+					alpha *= (float)backEnd.currentEntity->e.shaderRGBA[3] / 255.0;
+				}
+
+				colors[i * 4 + 3] = (byte)( alpha );
+			} else {
+				colors[i * 4 + 3] = 0;
+			}
+		} else {
+			colors[i * 4 + 3] = 0;
+		}
+	}
+}
+#endif

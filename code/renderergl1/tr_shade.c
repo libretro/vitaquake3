@@ -173,6 +173,13 @@ R_BindAnimatedImage
 =================
 */
 static void R_BindAnimatedImage( textureBundle_t *bundle ) {
+#ifdef WOLF
+	/* the snooper scope sees without any light */
+	if ( bundle->isLightmap && ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
+		GL_Bind( tr.whiteImage );
+		return;
+	}
+#endif
 	int64_t index;
 
 	if ( bundle->isVideoMap ) {
@@ -348,7 +355,16 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 	/* Fog, debug views and greyscale need the CPU vertexes. */
 	tess.vboMode = qfalse;
+#ifdef WOLF
+	RB_GlFogBegin();
+	tess.glFogged = RB_GlFogOnShader( state );
+	tess.vboAllowed = !tess.glFogged && tr.worldVbo &&
+		!( backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime ) &&
+		!( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) && !backEnd.projection2D &&
+	 state->staticVbo && !fogNum && state != tr.shadowShader &&
+#else
 	tess.vboAllowed = tr.worldVbo && state->staticVbo && !fogNum && state != tr.shadowShader &&
+#endif
 		!r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value;
 
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
@@ -610,11 +626,33 @@ static void ProjectDlightTexture_scalar( void ) {
 		GL_Bind( tr.dlightImage );
 		// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
 		// where they aren't rendered
+#ifdef WOLF
+		if ( dl->dlshader ) {
+			/* it is not just a light: a negative one, or of a flame */
+			for ( i = 0 ; i < dl->dlshader->numUnfoggedPasses ; i++ ) {
+				shaderStage_t *stage = dl->dlshader->stages[i];
+
+				R_BindAnimatedImage( &stage->bundle[0] );
+				GL_State( stage->stateBits | GLS_DEPTHFUNC_EQUAL );
+				R_DrawElements( numIndexes, hitIndexes );
+				backEnd.pc.c_totalIndexes += numIndexes;
+				backEnd.pc.c_dlightIndexes += numIndexes;
+			}
+			continue;
+		}
+		GL_State( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+		/* the same several times instead of several lights */
+		for ( i = 0 ; i < dl->overdraw ; i++ ) {
+			R_DrawElements( numIndexes, hitIndexes );
+			backEnd.pc.c_totalIndexes += numIndexes;
+			backEnd.pc.c_dlightIndexes += numIndexes;
+#else
 		if ( dl->additive ) {
 			GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
 		}
 		else {
 			GL_State( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+#endif
 		}
 		R_DrawElements( numIndexes, hitIndexes );
 		backEnd.pc.c_totalIndexes += numIndexes;
@@ -623,6 +661,10 @@ static void ProjectDlightTexture_scalar( void ) {
 }
 
 static void ProjectDlightTexture( void ) {
+#ifdef WOLF
+	if ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		return;
+#endif
 	ProjectDlightTexture_scalar();
 }
 
@@ -637,6 +679,10 @@ static void RB_FogPass( void ) {
 	fog_t		*fog;
 	int			i;
 
+#ifdef WOLF
+	if ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		return;
+#endif
 #ifdef HAVE_HWR
 	if ( !hwr_active )
 #endif
@@ -678,6 +724,51 @@ static void RB_FogPass( void ) {
 	R_DrawElements( tess.numIndexes, tess.indexes );
 }
 
+#ifdef WOLF
+/*
+===================
+RB_GlFogPass
+
+The same for the fog that is everywhere: tr_glfog.c
+===================
+*/
+static void RB_GlFogPass( void ) {
+#ifdef HAVE_HWR
+	if ( !hwr_active )
+#endif
+	{
+	qglEnableClientState( GL_COLOR_ARRAY );
+	qglEnableClientState( GL_TEXTURE_COORD_ARRAY);
+	}
+
+	RB_StreamStageVars( qtrue, qtrue );
+	RB_GlFogTexCoords( ( float * ) tess.svars.texcoords[0], ( byte * ) tess.svars.colors );
+
+	GL_Bind( tr.glfogImage );
+
+	if ( tess.shader->fogPass == FP_EQUAL ) {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
+	} else {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+	}
+
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayXyz( tess.xyz[0], 16, tess.numVertexes );
+		HWR_ArrayColors( tess.svars.colors[0], tess.numVertexes );
+		HWR_ArrayTexCoords( tess.svars.texcoords[0][0], 8, tess.numVertexes );
+	} else
+#endif
+	{
+	qglVertexPointer(3, GL_FLOAT, 16, tess.xyz);
+	qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svars.colors);
+	qglTexCoordPointer(2, GL_FLOAT, 0, tess.svars.texcoords[0]);
+	}
+
+	R_DrawElements( tess.numIndexes, tess.indexes );
+}
+
+#endif
 /*
 ===============
 ComputeColors
@@ -848,8 +939,19 @@ static void ComputeColors( shaderStage_t *pStage )
 			}
 		}
 		break;
+#ifdef WOLF
+	case AGEN_NORMALZFADE:
+		RB_CalcNormalZFade( pStage, ( unsigned char * ) tess.svars.colors );
+		break;
 	}
 
+	if ( tess.glFogged && !tess.shader->fogPass && ( !tess.shader->noFog || pStage->isFogged ) )
+		RB_GlFogModulate( ( byte * ) tess.svars.colors, pStage->adjustColorsForFog );
+
+#else
+	}
+
+#endif
 	//
 	// fog adjustment for colors to fade out as fog increases
 	//
@@ -939,6 +1041,11 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 		case TCGEN_ENVIRONMENT_MAPPED:
 			RB_CalcEnvironmentTexCoords( ( float * ) tess.svars.texcoords[b] );
 			break;
+#ifdef WOLF
+		case TCGEN_FIRERISEENV_MAPPED:
+			RB_CalcFireRiseEnvTexCoords( ( float * ) tess.svars.texcoords[b] );
+			break;
+#endif
 		case TCGEN_BAD:
 			return;
 		}
@@ -953,6 +1060,12 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 				tm = TR_MAX_TEXMODS;		// break out of for loop
 				break;
 
+#ifdef WOLF
+			case TMOD_SWAP:
+				RB_CalcSwapTexCoords( ( float * ) tess.svars.texcoords[b] );
+				break;
+
+#endif
 			case TMOD_TURBULENT:
 				RB_CalcTurbulentTexCoords( &pStage->bundle[b].texMods[tm].wave, 
 						                 ( float * ) tess.svars.texcoords[b] );
@@ -996,6 +1109,7 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 	}
 }
 
+#ifndef WOLF
 /*
 ** RB_StefForceEntAlpha
 **
@@ -1012,6 +1126,7 @@ static shaderStage_t *RB_StefForceEntAlpha( const shaderStage_t *pStage, shaderS
 	}
 	return copy;
 }
+#endif
 
 /*
 ** RB_IterateStagesGeneric
@@ -1019,7 +1134,20 @@ static shaderStage_t *RB_StefForceEntAlpha( const shaderStage_t *pStage, shaderS
 static void RB_IterateStagesGeneric( shaderCommands_t *input )
 {
 	int stage;
+#ifdef WOLF
+	float fade = 1.0f;
+
+	if ( backEnd.currentEntity->e.fadeStartTime && tr.refdef.time >= backEnd.currentEntity->e.fadeStartTime )
+	{
+		const refEntity_t *ent = &backEnd.currentEntity->e;
+
+		if ( ent->fadeEndTime <= tr.refdef.time )
+			return;		// nothing is left of it
+		fade = (float)( ent->fadeEndTime - tr.refdef.time ) / ( ent->fadeEndTime - ent->fadeStartTime );
+	}
+#else
 	shaderStage_t stefStage;
+#endif
 
 	for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ )
 	{
@@ -1030,13 +1158,25 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			break;
 		}
 
+#ifndef WOLF
 		if ( backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) )
 		{
 			pStage = RB_StefForceEntAlpha( pStage, &stefStage );
 		}
+#endif
 
 		RB_StreamStageVars( qtrue, qtrue );
 		ComputeColors( pStage );
+#ifdef WOLF
+		if ( fade < 1.0f )
+		{
+			byte *c = ( byte * ) tess.svars.colors;
+			int i;
+
+			for ( i = 0; i < tess.numVertexes * 4; i++ )
+				c[i] *= fade;
+		}
+#endif
 		ComputeTexCoords( pStage );
 
 #ifdef HAVE_HWR
@@ -1070,6 +1210,15 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			//
 			R_BindAnimatedImage( &pStage->bundle[0] );
 
+#ifdef WOLF
+			if ( fade < 1.0f )
+			{
+				GL_State( ( pStage->stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE ) )
+					| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+				GL_Cull( CT_FRONT_SIDED );
+			}
+			else
+#endif
 			GL_State( pStage->stateBits );
 
 			//
@@ -1143,6 +1292,11 @@ void RB_StageIteratorGeneric( void )
 	//
 	RB_IterateStagesGeneric( input );
 
+#ifdef WOLF
+	if ( tess.glFogged && shader->fogPass )
+		RB_GlFogPass();
+
+#endif
 	// 
 	// now do any dynamic lighting needed
 	//
@@ -1246,6 +1400,11 @@ void RB_StageIteratorVertexLitTexture( void )
 	GL_State( tess.xstages[0]->stateBits );
 	R_DrawElements( input->numIndexes, input->indexes );
 
+#ifdef WOLF
+	if ( tess.glFogged && shader->fogPass )
+		RB_GlFogPass();
+
+#endif
 	// 
 	// now do any dynamic lighting needed
 	//
@@ -1307,6 +1466,10 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 		HWR_ArrayTexCoords( tess.texCoords[0][1], 16, input->numVertexes );
 		R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
 		R_DrawElements( input->numIndexes, input->indexes );
+#ifdef WOLF
+		if ( tess.glFogged && shader->fogPass )
+			RB_GlFogPass();
+#endif
 		if ( tess.dlightBits && tess.shader->sort <= SS_OPAQUE ) {
 			ProjectDlightTexture();
 		}
@@ -1366,6 +1529,11 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	qglShadeModel( GL_SMOOTH );
 #endif
 
+#ifdef WOLF
+	if ( tess.glFogged && shader->fogPass )
+		RB_GlFogPass();
+
+#endif
 	// 
 	// now do any dynamic lighting needed
 	//
@@ -1413,6 +1581,19 @@ void RB_EndSurface( void ) {
 		return;
 	}
 
+#ifdef WOLF
+	/* Where the sky is another place, the world's own is not to cover it, and
+	 * of that place only its sky is drawn if it is not to be seen itself */
+	if ( skyboxportal ) {
+		const qboolean sky = tess.currentStageIteratorFunc == RB_StageIteratorSky;
+
+		if ( ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ? !drawskyboxportal && !sky : sky ) {
+			tess.numIndexes = 0;
+			return;
+		}
+	}
+
+#endif
 	// for debugging of sort order issues, stop rendering after a given sort value
 	if ( r_debugSort->integer && r_debugSort->integer < tess.shader->sort ) {
 		return;
@@ -1432,7 +1613,11 @@ void RB_EndSurface( void ) {
 	if ( tess.vboMode ) {
 		RB_StageIteratorStaticVbo();
 	} else if ( tess.currentStageIteratorFunc == RB_StageIteratorVertexLitTexture
+#ifdef WOLF
+		&& backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime ) {
+#else
 		&& backEnd.currentEntity && ( backEnd.currentEntity->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) ) {
+#endif
 		RB_StageIteratorGeneric();
 	} else {
 		tess.currentStageIteratorFunc();
