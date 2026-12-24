@@ -259,6 +259,17 @@ extern void (APIENTRYP qglUnlockArraysEXT) (void);
 	GLE(void, DeleteVertexArrays, GLsizei n, const GLuint *arrays) \
 	GLE(void, GenVertexArrays, GLsizei n, GLuint *arrays) \
 
+// GL_ARB_map_buffer_range, built-in to OpenGL 3.0 and OpenGL ES 3.0
+#define QGL_ARB_map_buffer_range_PROCS \
+	GLE(void *, MapBufferRange, GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) \
+	GLE(GLboolean, UnmapBuffer, GLenum target) \
+
+#ifndef GL_MAP_UNSYNCHRONIZED_BIT
+#define GL_MAP_WRITE_BIT                           0x0002
+#define GL_MAP_INVALIDATE_RANGE_BIT                0x0004
+#define GL_MAP_UNSYNCHRONIZED_BIT                  0x0020
+#endif
+
 #ifndef GL_ARB_texture_compression_rgtc
 #define GL_ARB_texture_compression_rgtc
 #define GL_COMPRESSED_RED_RGTC1                       0x8DBB
@@ -323,6 +334,7 @@ QGL_3_0_PROCS;
 QGL_ARB_occlusion_query_PROCS;
 QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
+QGL_ARB_map_buffer_range_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 

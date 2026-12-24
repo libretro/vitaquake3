@@ -36,18 +36,19 @@ void GLimp_InitExtraExtensions(void)
 
 	// Check if we need Intel graphics specific fixes.
 	glRefConfig.intelGraphics = qfalse;
+	glRefConfig.mapBufferRange = qfalse;
 	if (strstr((char *)qglGetString(GL_RENDERER), "Intel"))
 		glRefConfig.intelGraphics = qtrue;
 
 	if (qglesMajorVersion)
 	{
-		glRefConfig.vaoCacheGlIndexType = GL_UNSIGNED_SHORT;
-		glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned short);
+		glRefConfig.worldIndexType = GL_UNSIGNED_SHORT;
+		glRefConfig.worldIndexSize = sizeof(unsigned short);
 	}
 	else
 	{
-		glRefConfig.vaoCacheGlIndexType = GL_UNSIGNED_INT;
-		glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned int);
+		glRefConfig.worldIndexType = GL_UNSIGNED_INT;
+		glRefConfig.worldIndexSize = sizeof(unsigned int);
 	}
 
 	// set DSA fallbacks
@@ -144,9 +145,29 @@ void GLimp_InitExtraExtensions(void)
 		extension = "GL_OES_element_index_uint";
 		if (qglesMajorVersion >= 3 || GLimp_ExtensionSupported(extension))
 		{
-			glRefConfig.vaoCacheGlIndexType = GL_UNSIGNED_INT;
-			glRefConfig.vaoCacheGlIndexSize = sizeof(unsigned int);
+			glRefConfig.worldIndexType = GL_UNSIGNED_INT;
+			glRefConfig.worldIndexSize = sizeof(unsigned int);
 			ri.Printf(PRINT_ALL, result[1], extension);
+		}
+		else
+		{
+			ri.Printf(PRINT_ALL, result[2], extension);
+		}
+
+		// GL_EXT_map_buffer_range
+		extension = "GL_EXT_map_buffer_range";
+		if (qglesMajorVersion >= 3)
+		{
+			QGL_ARB_map_buffer_range_PROCS;
+			glRefConfig.mapBufferRange = qglMapBufferRange && qglUnmapBuffer;
+			ri.Printf(PRINT_ALL, result[glRefConfig.mapBufferRange], extension);
+		}
+		else if (GLimp_ExtensionSupported(extension) && GLimp_ExtensionSupported("GL_OES_mapbuffer"))
+		{
+			qglMapBufferRange = (MapBufferRangeproc *) GLimp_GetProcAddress("glMapBufferRangeEXT");
+			qglUnmapBuffer = (UnmapBufferproc *) GLimp_GetProcAddress("glUnmapBufferOES");
+			glRefConfig.mapBufferRange = qglMapBufferRange && qglUnmapBuffer;
+			ri.Printf(PRINT_ALL, result[glRefConfig.mapBufferRange], extension);
 		}
 		else
 		{
@@ -178,6 +199,19 @@ void GLimp_InitExtraExtensions(void)
 		QGL_ARB_framebuffer_object_PROCS;
 
 		ri.Printf(PRINT_ALL, result[glRefConfig.framebufferObject], extension);
+	}
+	else
+	{
+		ri.Printf(PRINT_ALL, result[2], extension);
+	}
+
+	// OpenGL 3.0 - GL_ARB_map_buffer_range
+	extension = "GL_ARB_map_buffer_range";
+	if (q_gl_version_at_least_3_0 || GLimp_ExtensionSupported(extension))
+	{
+		QGL_ARB_map_buffer_range_PROCS;
+		glRefConfig.mapBufferRange = qglMapBufferRange && qglUnmapBuffer;
+		ri.Printf(PRINT_ALL, result[glRefConfig.mapBufferRange], extension);
 	}
 	else
 	{

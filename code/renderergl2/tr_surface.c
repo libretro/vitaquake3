@@ -432,50 +432,49 @@ static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIn
 	tess.numVertexes += numVerts;
 }
 
-static qboolean RB_SurfaceVaoCached(int numVerts, srfVert_t *verts, int numIndexes, glIndex_t *indexes, int dlightBits, int pshadowBits)
+/*
+=============
+RB_TakeWorldVao
+
+Whether a world surface is drawn out of tr.worldVao; then room for numIndexes
+more is in tess.worldIndexes
+=============
+*/
+static qboolean RB_TakeWorldVao( const srfBspSurface_t *srf, int numIndexes )
 {
-	qboolean recycleVertexBuffer = qfalse;
-	qboolean recycleIndexBuffer = qfalse;
-	qboolean endSurface = qfalse;
-
-	if (!r_vaoCache->integer)
+	if ( !tess.worldVaoAllowed || numIndexes >= SHADER_MAX_INDEXES )
 		return qfalse;
 
-	if (!(!ShaderRequiresCPUDeforms(tess.shader) && !tess.shader->isSky && !tess.shader->isPortal))
-		return qfalse;
-
-	if (!numIndexes || !numVerts)
-		return qfalse;
-
-	VaoCache_BindVao();
-
-	tess.dlightBits |= dlightBits;
-	tess.pshadowBits |= pshadowBits;
-
-	VaoCache_CheckAdd(&endSurface, &recycleVertexBuffer, &recycleIndexBuffer, numVerts, numIndexes);
-
-	if (endSurface)
+	if ( !tess.useWorldVao || tess.numIndexes + numIndexes >= SHADER_MAX_INDEXES )
 	{
-		RB_EndSurface();
-		RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
+		if ( tess.numIndexes )
+		{
+			RB_EndSurface();
+			RB_BeginSurface( tess.shader, tess.fogNum, tess.cubemapIndex );
+		}
+		R_BindVao( tr.worldVao );
+		tess.useInternalVao = qfalse;
+		tess.useWorldVao = qtrue;
 	}
+	tess.dlightBits |= srf->dlightBits;
+	tess.pshadowBits |= srf->pshadowBits;
+	return qtrue;
+}
 
-	if (recycleVertexBuffer)
-		VaoCache_RecycleVertexBuffer();
+static qboolean RB_SurfaceWorldVao( const srfBspSurface_t *srf )
+{
+	const unsigned int first = srf->worldFirstVert;
+	unsigned int *out;
+	int i;
 
-	if (recycleIndexBuffer)
-		VaoCache_RecycleIndexBuffer();
+	if ( !RB_TakeWorldVao( srf, srf->numIndexes ) )
+		return qfalse;
 
-	if (!tess.numVertexes)
-		VaoCache_InitQueue();
-
-	VaoCache_AddSurface(verts, numVerts, indexes, numIndexes);
-
-	tess.numIndexes += numIndexes;
-	tess.numVertexes += numVerts;
-	tess.useInternalVao = qfalse;
-	tess.useCacheVao = qtrue;
-
+	out = tess.worldIndexes + tess.numIndexes;
+	for ( i = 0 ; i < srf->numIndexes ; i++ )
+		out[i] = first + srf->indexes[i];
+	tess.numIndexes += srf->numIndexes;
+	tess.numVertexes += srf->numVerts;
 	return qtrue;
 }
 
@@ -486,8 +485,7 @@ RB_SurfaceTriangles
 =============
 */
 static void RB_SurfaceTriangles( srfBspSurface_t *srf ) {
-	if (RB_SurfaceVaoCached(srf->numVerts, srf->verts, srf->numIndexes,
-		srf->indexes, srf->dlightBits, srf->pshadowBits))
+	if ( RB_SurfaceWorldVao( srf ) )
 	{
 		return;
 	}
@@ -936,8 +934,7 @@ RB_SurfaceFace
 ==============
 */
 static void RB_SurfaceFace( srfBspSurface_t *srf ) {
-	if (RB_SurfaceVaoCached(srf->numVerts, srf->verts, srf->numIndexes,
-		srf->indexes, srf->dlightBits, srf->pshadowBits))
+	if ( RB_SurfaceWorldVao( srf ) )
 	{
 		return;
 	}
@@ -1004,20 +1001,6 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	int     pshadowBits;
 	//int		*vDlightBits;
 
-	if (RB_SurfaceVaoCached(srf->numVerts, srf->verts, srf->numIndexes,
-		srf->indexes, srf->dlightBits, srf->pshadowBits))
-	{
-		return;
-	}
-
-	RB_CheckVao(tess.vao);
-
-	dlightBits = srf->dlightBits;
-	tess.dlightBits |= dlightBits;
-
-	pshadowBits = srf->pshadowBits;
-	tess.pshadowBits |= pshadowBits;
-
 	// determine the allowable discrepance
 	lodError = LodErrorForVolume( srf->lodOrigin, srf->lodRadius );
 
@@ -1045,6 +1028,38 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	heightTable[lodHeight] = srf->height-1;
 	lodHeight++;
 
+	if ( RB_TakeWorldVao( srf, ( lodWidth - 1 ) * 6 ) ) {
+		/* the same triangles in the same order as below */
+		const int	w = lodWidth - 1;
+
+		for ( i = 0 ; i < lodHeight - 1 ; i++ ) {
+			const unsigned int	top = srf->worldFirstVert + heightTable[i] * srf->width;
+			const unsigned int	bottom = srf->worldFirstVert + heightTable[i + 1] * srf->width;
+			unsigned int		*out;
+
+			RB_TakeWorldVao( srf, w * 6 );
+			out = tess.worldIndexes + tess.numIndexes;
+			for ( j = 0 ; j < w ; j++, out += 6 ) {
+				out[0] = top + widthTable[j];
+				out[1] = bottom + widthTable[j];
+				out[2] = top + widthTable[j + 1];
+				out[3] = top + widthTable[j + 1];
+				out[4] = bottom + widthTable[j];
+				out[5] = bottom + widthTable[j + 1];
+			}
+			tess.numIndexes += w * 6;
+			tess.numVertexes += lodWidth;
+		}
+		return;
+	}
+
+	RB_CheckVao(tess.vao);
+
+	dlightBits = srf->dlightBits;
+	tess.dlightBits |= dlightBits;
+
+	pshadowBits = srf->pshadowBits;
+	tess.pshadowBits |= pshadowBits;
 
 	// very large grids may have more points or indexes than can be fit
 	// in the tess structure, so we may have to issue it in multiple passes

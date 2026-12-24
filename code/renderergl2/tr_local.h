@@ -46,13 +46,12 @@ QGL_3_0_PROCS;
 QGL_ARB_occlusion_query_PROCS;
 QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
+QGL_ARB_map_buffer_range_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 
 #define GL_INDEX_TYPE		GL_UNSIGNED_SHORT
 typedef unsigned short glIndex_t;
-
-typedef unsigned int vaoCacheGlIndex_t;
 
 #define BUFFER_OFFSET(i) ((char *)NULL + (i))
 
@@ -156,6 +155,12 @@ typedef struct vao_s
 	uint32_t        frameSize;      // bytes to skip per frame when doing vertex animation
 
 	uint32_t        indexesIBO;
+
+	/* what is appended to its buffers each frame: how far they are used, and
+	 * the first index of the batch written last (R_DrawElements) */
+	int             vertexesUsed;
+	int             indexesUsed;
+	int             streamFirstIndex;
 	int             indexesSize;	// amount of memory data allocated for all triangles in bytes
 } vao_t;
 
@@ -1057,6 +1062,7 @@ typedef struct srfBspSurface_s
 	// vertexes
 	int             numVerts;
 	srfVert_t      *verts;
+	int             worldFirstVert;	/* where they are in tr.worldVao, if there is one */
 	
 	// SF_GRID specific variables after here
 
@@ -1561,8 +1567,9 @@ typedef struct {
 	int maxVertexAttribs;
 	qboolean gpuVertexAnimation;
 
-	GLenum vaoCacheGlIndexType; // GL_UNSIGNED_INT or GL_UNSIGNED_SHORT
-	size_t vaoCacheGlIndexSize; // must be <= sizeof( vaoCacheGlIndex_t )
+	GLenum worldIndexType; // GL_UNSIGNED_INT or GL_UNSIGNED_SHORT
+	size_t worldIndexSize;
+	qboolean mapBufferRange;
 
 	// OpenGL ES extensions
 	qboolean readDepth;
@@ -1790,6 +1797,7 @@ typedef struct {
 	FBO_t					*fbos[MAX_FBOS];
 
 	int						numVaos;
+	vao_t					*worldVao;	/* the vertexes of the map's surfaces, or NULL */
 	vao_t					*vaos[MAX_VAOS];
 
 	// shader indexes from other modules will be looked up in tr.shaders[]
@@ -2017,7 +2025,6 @@ extern cvar_t   *r_wolffog;
 
 #endif
 
-extern cvar_t *r_vaoCache;
 extern cvar_t *r_widescreen;
 
 //====================================================================
@@ -2242,11 +2249,13 @@ typedef struct shaderCommands_s
 	int16_t		lightdir[SHADER_MAX_VERTEXES][4] Q_ALIGN(16);
 	//int			vertexDlightBits[SHADER_MAX_VERTEXES] Q_ALIGN(16);
 
-	void *attribPointers[ATTR_INDEX_COUNT];
 	vao_t       *vao;
 	qboolean    useInternalVao;
-	qboolean    useCacheVao;
+	qboolean    useWorldVao;	/* worldIndexes, into tr.worldVao; nothing in the vertex arrays */
+	qboolean    worldVaoAllowed;	/* the shader can be drawn that way */
 	qboolean    spritesBaked;	/* RB_BakeSprite has been over the vertexes */
+
+	unsigned int	worldIndexes[SHADER_MAX_INDEXES];
 
 	stageVars_t	svars Q_ALIGN(16);
 
@@ -2431,15 +2440,8 @@ void            R_VaoList_f(void);
 
 void            RB_UpdateTessVao(unsigned int attribBits);
 
-void VaoCache_Commit(void);
-void VaoCache_DrawElements(int numIndexes, int firstIndex);
-void VaoCache_Init(void);
-void VaoCache_BindVao(void);
-void VaoCache_CheckAdd(qboolean *endSurface, qboolean *recycleVertexBuffer, qboolean *recycleIndexBuffer, int numVerts, int numIndexes);
-void VaoCache_RecycleVertexBuffer(void);
-void VaoCache_RecycleIndexBuffer(void);
-void VaoCache_InitQueue(void);
-void VaoCache_AddSurface(srfVert_t *verts, int numVerts, glIndex_t *indexes, int numIndexes);
+void            R_CreateWorldVao(srfVert_t *verts, int numVerts);
+void            RB_UpdateWorldVao(void);
 
 /*
 ============================================================

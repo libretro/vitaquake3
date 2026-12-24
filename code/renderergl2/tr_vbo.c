@@ -410,6 +410,54 @@ void R_BindNullVao(void)
 }
 
 
+/* Within reach of 16 bit indexes, and several batches of the largest size */
+#define TESS_VAO_VERTEXES   16384
+/* A few frames' worth of a map's */
+#define WORLD_VAO_INDEXES   (SHADER_MAX_INDEXES * 6)
+
+static void R_SetSrfVertAttrib(vao_t *vao, int index, int count, GLenum type, GLboolean normalized, size_t offset)
+{
+	vaoAttrib_t *vAtb = &vao->attribs[index];
+
+	vAtb->enabled    = 1;
+	vAtb->count      = count;
+	vAtb->type       = type;
+	vAtb->normalized = normalized;
+	vAtb->stride     = sizeof(srfVert_t);
+	vAtb->offset     = offset;
+}
+
+/* vertexes of srfVert_t */
+static void R_SetSrfVertAttribs(vao_t *vao)
+{
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_POSITION,       3, GL_FLOAT,          GL_FALSE, offsetof(srfVert_t, xyz));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_TEXCOORD,       2, GL_FLOAT,          GL_FALSE, offsetof(srfVert_t, st));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_LIGHTCOORD,     2, GL_FLOAT,          GL_FALSE, offsetof(srfVert_t, lightmap));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_NORMAL,         4, GL_SHORT,          GL_TRUE,  offsetof(srfVert_t, normal));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_TANGENT,        4, GL_SHORT,          GL_TRUE,  offsetof(srfVert_t, tangent));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_LIGHTDIRECTION, 4, GL_SHORT,          GL_TRUE,  offsetof(srfVert_t, lightdir));
+	R_SetSrfVertAttrib(vao, ATTR_INDEX_COLOR,          4, GL_UNSIGNED_SHORT, GL_TRUE,  offsetof(srfVert_t, color));
+}
+
+/*
+============
+R_CreateWorldVao
+============
+*/
+void R_CreateWorldVao(srfVert_t *verts, int numVerts)
+{
+	vao_t *vao = R_CreateVao("worldVertexArray_VAO", (byte *)verts, numVerts * sizeof(*verts), NULL,
+		WORLD_VAO_INDEXES * glRefConfig.worldIndexSize, VAO_USAGE_STATIC);
+
+	R_SetSrfVertAttribs(vao);
+	Vao_SetVertexPointers(vao);
+	/* the indexes have a buffer of the other kind when the first are written */
+	vao->indexesUsed = vao->indexesSize;
+	R_BindNullVao();
+	tr.worldVao = vao;
+	GL_CheckErrors();
+}
+
 /*
 ============
 R_InitVaos
@@ -418,88 +466,23 @@ R_InitVaos
 void R_InitVaos(void)
 {
 	int             vertexesSize, indexesSize;
-	int             offset;
 
 	ri.Printf(PRINT_ALL, "------- R_InitVaos -------\n");
 
 	tr.numVaos = 0;
 
-	vertexesSize  = sizeof(tess.xyz[0]);
-	vertexesSize += sizeof(tess.normal[0]);
-	vertexesSize += sizeof(tess.tangent[0]);
-	vertexesSize += sizeof(tess.color[0]);
-	vertexesSize += sizeof(tess.texCoords[0]);
-	vertexesSize += sizeof(tess.lightCoords[0]);
-	vertexesSize += sizeof(tess.lightdir[0]);
-	vertexesSize *= SHADER_MAX_VERTEXES;
-
-	indexesSize = sizeof(tess.indexes[0]) * SHADER_MAX_INDEXES;
+	/* what the frame makes is appended, where the buffers can be written while
+	 * they are drawn from; otherwise a batch at a time fits */
+	vertexesSize = sizeof(srfVert_t) * (glRefConfig.mapBufferRange ? TESS_VAO_VERTEXES : SHADER_MAX_VERTEXES);
+	indexesSize = sizeof(tess.indexes[0]) * SHADER_MAX_INDEXES * (glRefConfig.mapBufferRange ? 4 : 1);
 
 	tess.vao = R_CreateVao("tessVertexArray_VAO", NULL, vertexesSize, NULL, indexesSize, VAO_USAGE_DYNAMIC);
 
-	offset = 0;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].enabled = 1;
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].enabled = 1;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].count = 3;
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].count = 4;
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].count = 4;
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].count = 2;
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].count = 2;
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].count = 4;
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].count = 4;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].type = GL_FLOAT;
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].type = GL_SHORT;
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].type = GL_SHORT;
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].type = GL_FLOAT;
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].type = GL_FLOAT;
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].type = GL_UNSIGNED_SHORT;
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].type = GL_SHORT;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].normalized = GL_FALSE;
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].normalized = GL_TRUE;
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].normalized = GL_TRUE;
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].normalized = GL_FALSE;
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].normalized = GL_FALSE;
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].normalized = GL_TRUE;
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].normalized = GL_TRUE;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].offset = offset; offset += sizeof(tess.xyz[0])         * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].offset = offset; offset += sizeof(tess.normal[0])      * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].offset = offset; offset += sizeof(tess.tangent[0])     * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].offset = offset; offset += sizeof(tess.texCoords[0])   * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].offset = offset; offset += sizeof(tess.lightCoords[0]) * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].offset = offset; offset += sizeof(tess.color[0])       * SHADER_MAX_VERTEXES;
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].offset = offset;
-
-	tess.vao->attribs[ATTR_INDEX_POSITION      ].stride = sizeof(tess.xyz[0]);
-	tess.vao->attribs[ATTR_INDEX_NORMAL        ].stride = sizeof(tess.normal[0]);
-	tess.vao->attribs[ATTR_INDEX_TANGENT       ].stride = sizeof(tess.tangent[0]);
-	tess.vao->attribs[ATTR_INDEX_TEXCOORD      ].stride = sizeof(tess.texCoords[0]);
-	tess.vao->attribs[ATTR_INDEX_LIGHTCOORD    ].stride = sizeof(tess.lightCoords[0]);
-	tess.vao->attribs[ATTR_INDEX_COLOR         ].stride = sizeof(tess.color[0]);
-	tess.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].stride = sizeof(tess.lightdir[0]);
-
-	tess.attribPointers[ATTR_INDEX_POSITION]       = tess.xyz;
-	tess.attribPointers[ATTR_INDEX_NORMAL]         = tess.normal;
-	tess.attribPointers[ATTR_INDEX_TANGENT]        = tess.tangent;
-	tess.attribPointers[ATTR_INDEX_TEXCOORD]       = tess.texCoords;
-	tess.attribPointers[ATTR_INDEX_LIGHTCOORD]     = tess.lightCoords;
-	tess.attribPointers[ATTR_INDEX_COLOR]          = tess.color;
-	tess.attribPointers[ATTR_INDEX_LIGHTDIRECTION] = tess.lightdir;
+	R_SetSrfVertAttribs(tess.vao);
 
 	Vao_SetVertexPointers(tess.vao);
 
 	R_BindNullVao();
-
-	VaoCache_Init();
 
 	GL_CheckErrors();
 }
@@ -537,6 +520,7 @@ void R_ShutdownVaos(void)
 	}
 
 	tr.numVaos = 0;
+	tr.worldVao = NULL;
 }
 
 /*
@@ -582,6 +566,80 @@ void R_VaoList_f(void)
 }
 
 
+/* Where a mapped buffer cannot be had */
+static union
+{
+	srfVert_t    vertexes[SHADER_MAX_VERTEXES];
+	unsigned int indexes[SHADER_MAX_INDEXES];
+}
+vaoStaging;
+
+/* Room for size bytes more in the bound buffer. Nothing that the GPU may still
+ * read is written over: when the buffer is full it gets a new store, and
+ * without mapping each batch does, of its own size (R_StreamEnd). */
+static void *R_StreamBegin(GLenum target, int bufferSize, int *used, int size, qboolean *mapped)
+{
+	void *out = NULL;
+
+	if (glRefConfig.mapBufferRange)
+	{
+		if (*used + size > bufferSize)
+		{
+			qglBufferData(target, bufferSize, NULL, GL_DYNAMIC_DRAW);
+			*used = 0;
+		}
+		out = qglMapBufferRange(target, *used, size,
+			GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+		if (!out)
+			glRefConfig.mapBufferRange = qfalse;
+	}
+	*mapped = out != NULL;
+	if (out)
+		return out;
+	*used = 0;
+	return &vaoStaging;
+}
+
+static void R_StreamEnd(GLenum target, int *used, int size, qboolean mapped)
+{
+	if (mapped)
+		qglUnmapBuffer(target);
+	else
+		qglBufferData(target, size, &vaoStaging, GL_DYNAMIC_DRAW);
+	*used += size;
+}
+
+/*
+==============
+RB_UpdateWorldVao
+
+Sends tess.worldIndexes
+==============
+*/
+void RB_UpdateWorldVao(void)
+{
+	vao_t *vao = tr.worldVao;
+	const int size = tess.numIndexes * glRefConfig.worldIndexSize;
+	qboolean mapped;
+	void *out;
+	int i;
+
+	R_BindVao(vao);
+	/* (binding it is not binding its index buffer on all drivers: R_BindVao) */
+	out = R_StreamBegin(GL_ELEMENT_ARRAY_BUFFER, vao->indexesSize, &vao->indexesUsed, size, &mapped);
+	if (glRefConfig.worldIndexType == GL_UNSIGNED_SHORT)
+	{
+		unsigned short *outShort = out;
+
+		for (i = 0; i < tess.numIndexes; i++)
+			outShort[i] = tess.worldIndexes[i];
+	}
+	else
+		Com_Memcpy(out, tess.worldIndexes, size);
+	vao->streamFirstIndex = vao->indexesUsed / glRefConfig.worldIndexSize;
+	R_StreamEnd(GL_ELEMENT_ARRAY_BUFFER, &vao->indexesUsed, size, mapped);
+}
+
 /*
 ==============
 RB_UpdateTessVao
@@ -600,30 +658,45 @@ void RB_UpdateTessVao(unsigned int attribBits)
 	// update the default VAO
 	if(tess.numVertexes > 0 && tess.numVertexes <= SHADER_MAX_VERTEXES && tess.numIndexes > 0 && tess.numIndexes <= SHADER_MAX_INDEXES)
 	{
-		int attribIndex;
-		int attribUpload;
+		vao_t *vao = tess.vao;
+		int attribIndex, firstVertex, size, i;
+		qboolean mapped;
+		srfVert_t *out;
+		glIndex_t *outIndex;
 
-		R_BindVao(tess.vao);
-
-		// orphan old vertex buffer so we don't stall on it
-		qglBufferData(GL_ARRAY_BUFFER, tess.vao->vertexesSize, NULL, GL_DYNAMIC_DRAW);
+		R_BindVao(vao);
 
 		// if nothing to set, set everything
 		if(!(attribBits & ATTR_BITS))
 			attribBits = ATTR_BITS;
 
-		attribUpload = attribBits;
+		/* the vertexes, but for what is not asked for */
+		size = tess.numVertexes * sizeof(srfVert_t);
+		out = R_StreamBegin(GL_ARRAY_BUFFER, vao->vertexesSize, &vao->vertexesUsed, size, &mapped);
+		firstVertex = vao->vertexesUsed / sizeof(srfVert_t);
+		for (i = 0; i < tess.numVertexes; i++, out++)
+		{
+			if (attribBits & ATTR_POSITION)
+				VectorCopy(tess.xyz[i], out->xyz);
+			if (attribBits & ATTR_TEXCOORD)
+				VectorCopy2(tess.texCoords[i], out->st);
+			if (attribBits & ATTR_LIGHTCOORD)
+				VectorCopy2(tess.lightCoords[i], out->lightmap);
+			if (attribBits & ATTR_NORMAL)
+				VectorCopy4(tess.normal[i], out->normal);
+			if (attribBits & ATTR_TANGENT)
+				VectorCopy4(tess.tangent[i], out->tangent);
+			if (attribBits & ATTR_LIGHTDIRECTION)
+				VectorCopy4(tess.lightdir[i], out->lightdir);
+			if (attribBits & ATTR_COLOR)
+				VectorCopy4(tess.color[i], out->color);
+		}
+		R_StreamEnd(GL_ARRAY_BUFFER, &vao->vertexesUsed, size, mapped);
 
 		for (attribIndex = 0; attribIndex < ATTR_INDEX_COUNT; attribIndex++)
 		{
 			uint32_t attribBit = 1 << attribIndex;
-			vaoAttrib_t *vAtb = &tess.vao->attribs[attribIndex];
-
-			if (attribUpload & attribBit)
-			{
-				// note: tess has a VBO where stride == size
-				qglBufferSubData(GL_ARRAY_BUFFER, vAtb->offset, tess.numVertexes * vAtb->stride, tess.attribPointers[attribIndex]);
-			}
+			vaoAttrib_t *vAtb = &vao->attribs[attribIndex];
 
 			if (attribBits & attribBit)
 			{
@@ -646,348 +719,12 @@ void RB_UpdateTessVao(unsigned int attribBits)
 			}
 		}
 
-		// orphan old index buffer so we don't stall on it
-		qglBufferData(GL_ELEMENT_ARRAY_BUFFER, tess.vao->indexesSize, NULL, GL_DYNAMIC_DRAW);
-
-		qglBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, tess.numIndexes * sizeof(tess.indexes[0]), tess.indexes);
+		/* and the indexes, which count from the first of them */
+		size = tess.numIndexes * sizeof(tess.indexes[0]);
+		outIndex = R_StreamBegin(GL_ELEMENT_ARRAY_BUFFER, vao->indexesSize, &vao->indexesUsed, size, &mapped);
+		for (i = 0; i < tess.numIndexes; i++)
+			outIndex[i] = firstVertex + tess.indexes[i];
+		vao->streamFirstIndex = vao->indexesUsed / sizeof(tess.indexes[0]);
+		R_StreamEnd(GL_ELEMENT_ARRAY_BUFFER, &vao->indexesUsed, size, mapped);
 	}
-}
-
-// FIXME: This sets a limit of 65536 verts/262144 indexes per static surface
-// This is higher than the old vq3 limits but is worth noting
-#define VAOCACHE_QUEUE_MAX_SURFACES (1 << 10)
-#define VAOCACHE_QUEUE_MAX_VERTEXES (1 << 16)
-#define VAOCACHE_QUEUE_MAX_INDEXES (VAOCACHE_QUEUE_MAX_VERTEXES * 4)
-
-typedef struct queuedSurface_s
-{
-	srfVert_t *vertexes;
-	int numVerts;
-	glIndex_t *indexes;
-	int numIndexes;
-}
-queuedSurface_t;
-
-static struct
-{
-	queuedSurface_t surfaces[VAOCACHE_QUEUE_MAX_SURFACES];
-	int numSurfaces;
-
-	srfVert_t vertexes[VAOCACHE_QUEUE_MAX_VERTEXES];
-	int vertexCommitSize;
-
-	vaoCacheGlIndex_t indexes[VAOCACHE_QUEUE_MAX_INDEXES];
-	int indexCommitSize;
-}
-vcq;
-
-#define VAOCACHE_MAX_SURFACES (1 << 16)
-#define VAOCACHE_MAX_BATCHES (1 << 10)
-
-// srfVert_t is 60 bytes
-// assuming each vert is referenced 4 times, need 16 bytes (4 glIndex_t) per vert
-// -> need about 4/15ths the space for indexes as vertexes
-#define VAOCACHE_VERTEX_BUFFER_SIZE (16 * 1024 * 1024)
-#define VAOCACHE_INDEX_BUFFER_SIZE (5 * 1024 * 1024)
-
-typedef struct buffered_s
-{
-	glIndex_t *indexes;
-	int numIndexes;
-	int bufferOffset;
-}
-buffered_t;
-
-static struct
-{
-	vao_t *vao;
-	buffered_t surfaceIndexSets[VAOCACHE_MAX_SURFACES];
-	int numSurfaces;
-
-	int batchLengths[VAOCACHE_MAX_BATCHES];
-	int numBatches;
-
-	int vertexOffset;
-	int indexOffset;
-}
-vc;
-
-void VaoCache_Commit(void)
-{
-	buffered_t *indexSet;
-	int *batchLength;
-	queuedSurface_t *surf, *end = vcq.surfaces + vcq.numSurfaces;
-
-	R_BindVao(vc.vao);
-
-	// Search for a matching batch
-	// FIXME: Use faster search
-	indexSet = vc.surfaceIndexSets;
-	batchLength = vc.batchLengths;
-	for (; batchLength < vc.batchLengths + vc.numBatches; batchLength++)
-	{
-		if (*batchLength == vcq.numSurfaces)
-		{
-			buffered_t *indexSet2 = indexSet;
-			for (surf = vcq.surfaces; surf < end; surf++, indexSet2++)
-			{
-				if (surf->indexes != indexSet2->indexes || surf->numIndexes != indexSet2->numIndexes)
-					break;
-			}
-
-			if (surf == end)
-				break;
-		}
-
-		indexSet += *batchLength;
-	}
-
-	// If found, use it
-	if (indexSet < vc.surfaceIndexSets + vc.numSurfaces)
-	{
-		tess.firstIndex = indexSet->bufferOffset / glRefConfig.vaoCacheGlIndexSize;
-		//ri.Printf(PRINT_ALL, "firstIndex %d numIndexes %d as %d\n", tess.firstIndex, tess.numIndexes, (int)(batchLength - vc.batchLengths));
-		//ri.Printf(PRINT_ALL, "vc.numSurfaces %d vc.numBatches %d\n", vc.numSurfaces, vc.numBatches);
-	}
-	// If not, rebuffer the batch
-	// FIXME: keep track of the vertexes so we don't have to reupload them every time
-	else
-	{
-		srfVert_t *dstVertex = vcq.vertexes;
-		vaoCacheGlIndex_t *dstIndex = vcq.indexes;
-		unsigned short *dstIndexUshort = (unsigned short *)vcq.indexes;
-
-		batchLength = vc.batchLengths + vc.numBatches;
-		*batchLength = vcq.numSurfaces;
-		vc.numBatches++;
-
-		tess.firstIndex = vc.indexOffset / glRefConfig.vaoCacheGlIndexSize;
-		vcq.vertexCommitSize = 0;
-		vcq.indexCommitSize = 0;
-		for (surf = vcq.surfaces; surf < end; surf++)
-		{
-			glIndex_t *srcIndex = surf->indexes;
-			int vertexesSize = surf->numVerts * sizeof(srfVert_t);
-			int indexesSize = surf->numIndexes * glRefConfig.vaoCacheGlIndexSize;
-			int i, indexOffset = (vc.vertexOffset + vcq.vertexCommitSize) / sizeof(srfVert_t);
-
-			Com_Memcpy(dstVertex, surf->vertexes, vertexesSize);
-			dstVertex += surf->numVerts;
-
-			vcq.vertexCommitSize += vertexesSize;
-
-			indexSet = vc.surfaceIndexSets + vc.numSurfaces;
-			indexSet->indexes = surf->indexes;
-			indexSet->numIndexes = surf->numIndexes;
-			indexSet->bufferOffset = vc.indexOffset + vcq.indexCommitSize;
-			vc.numSurfaces++;
-
-			if (glRefConfig.vaoCacheGlIndexType == GL_UNSIGNED_SHORT)
-			{
-				for (i = 0; i < surf->numIndexes; i++)
-					*dstIndexUshort++ = *srcIndex++ + indexOffset;
-			}
-			else
-			{
-				for (i = 0; i < surf->numIndexes; i++)
-					*dstIndex++ = *srcIndex++ + indexOffset;
-			}
-
-			vcq.indexCommitSize += indexesSize;
-		}
-
-		//ri.Printf(PRINT_ALL, "committing %d to %d, %d to %d as %d\n", vcq.vertexCommitSize, vc.vertexOffset, vcq.indexCommitSize, vc.indexOffset, (int)(batchLength - vc.batchLengths));
-
-		if (vcq.vertexCommitSize)
-		{
-			qglBindBuffer(GL_ARRAY_BUFFER, vc.vao->vertexesVBO);
-			qglBufferSubData(GL_ARRAY_BUFFER, vc.vertexOffset, vcq.vertexCommitSize, vcq.vertexes);
-			vc.vertexOffset += vcq.vertexCommitSize;
-		}
-
-		if (vcq.indexCommitSize)
-		{
-			qglBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vc.vao->indexesIBO);
-			qglBufferSubData(GL_ELEMENT_ARRAY_BUFFER, vc.indexOffset, vcq.indexCommitSize, vcq.indexes);
-			vc.indexOffset += vcq.indexCommitSize;
-		}
-	}
-}
-
-void VaoCache_DrawElements(int numIndexes, int firstIndex)
-{
-	assert( glState.currentVao == vc.vao );
-
-	qglDrawElements(GL_TRIANGLES, numIndexes, glRefConfig.vaoCacheGlIndexType, BUFFER_OFFSET(firstIndex * glRefConfig.vaoCacheGlIndexSize));
-}
-
-void VaoCache_Init(void)
-{
-	int vertexBufferSize;
-	int indexBufferSize;
-
-	if (glRefConfig.vaoCacheGlIndexType == GL_UNSIGNED_SHORT)
-	{
-		vertexBufferSize = sizeof(srfVert_t) * USHRT_MAX;
-		indexBufferSize = sizeof(unsigned short) * USHRT_MAX * 4;
-	}
-	else
-	{
-		vertexBufferSize = VAOCACHE_VERTEX_BUFFER_SIZE;
-		indexBufferSize = VAOCACHE_INDEX_BUFFER_SIZE;
-	}
-
-	vc.vao = R_CreateVao("VaoCache", NULL, vertexBufferSize, NULL, indexBufferSize, VAO_USAGE_DYNAMIC);
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].enabled       = 1;
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].enabled       = 1;
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].enabled     = 1;
-	vc.vao->attribs[ATTR_INDEX_NORMAL].enabled         = 1;
-	vc.vao->attribs[ATTR_INDEX_TANGENT].enabled        = 1;
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].enabled = 1;
-	vc.vao->attribs[ATTR_INDEX_COLOR].enabled          = 1;
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].count       = 3;
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].count       = 2;
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].count     = 2;
-	vc.vao->attribs[ATTR_INDEX_NORMAL].count         = 4;
-	vc.vao->attribs[ATTR_INDEX_TANGENT].count        = 4;
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].count = 4;
-	vc.vao->attribs[ATTR_INDEX_COLOR].count          = 4;
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].type             = GL_FLOAT;
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].type             = GL_FLOAT;
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].type           = GL_FLOAT;
-	vc.vao->attribs[ATTR_INDEX_NORMAL].type               = GL_SHORT;
-	vc.vao->attribs[ATTR_INDEX_TANGENT].type              = GL_SHORT;
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].type       = GL_SHORT;
-	vc.vao->attribs[ATTR_INDEX_COLOR].type                = GL_UNSIGNED_SHORT;
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].normalized       = GL_FALSE;
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].normalized       = GL_FALSE;
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].normalized     = GL_FALSE;
-	vc.vao->attribs[ATTR_INDEX_NORMAL].normalized         = GL_TRUE;
-	vc.vao->attribs[ATTR_INDEX_TANGENT].normalized        = GL_TRUE;
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].normalized = GL_TRUE;
-	vc.vao->attribs[ATTR_INDEX_COLOR].normalized          = GL_TRUE;
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].offset       = offsetof(srfVert_t, xyz);
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].offset       = offsetof(srfVert_t, st);
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].offset     = offsetof(srfVert_t, lightmap);
-	vc.vao->attribs[ATTR_INDEX_NORMAL].offset         = offsetof(srfVert_t, normal);
-	vc.vao->attribs[ATTR_INDEX_TANGENT].offset        = offsetof(srfVert_t, tangent);
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].offset = offsetof(srfVert_t, lightdir);
-	vc.vao->attribs[ATTR_INDEX_COLOR].offset          = offsetof(srfVert_t, color);
-
-	vc.vao->attribs[ATTR_INDEX_POSITION].stride       = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_TEXCOORD].stride       = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_LIGHTCOORD].stride     = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_NORMAL].stride         = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_TANGENT].stride        = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_LIGHTDIRECTION].stride = sizeof(srfVert_t);
-	vc.vao->attribs[ATTR_INDEX_COLOR].stride          = sizeof(srfVert_t);
-
-	Vao_SetVertexPointers(vc.vao);
-
-	vc.numSurfaces = 0;
-	vc.numBatches = 0;
-	vc.vertexOffset = 0;
-	vc.indexOffset = 0;
-	vcq.vertexCommitSize = 0;
-	vcq.indexCommitSize = 0;
-	vcq.numSurfaces = 0;
-}
-
-void VaoCache_BindVao(void)
-{
-	R_BindVao(vc.vao);
-}
-
-void VaoCache_CheckAdd(qboolean *endSurface, qboolean *recycleVertexBuffer, qboolean *recycleIndexBuffer, int numVerts, int numIndexes)
-{
-	int vertexesSize = sizeof(srfVert_t) * numVerts;
-	int indexesSize = glRefConfig.vaoCacheGlIndexSize * numIndexes;
-
-	if (vc.vao->vertexesSize < vc.vertexOffset + vcq.vertexCommitSize + vertexesSize)
-	{
-		//ri.Printf(PRINT_ALL, "out of space in vertex cache: %d < %d + %d + %d\n", vc.vao->vertexesSize, vc.vertexOffset, vcq.vertexCommitSize, vertexesSize);
-		*recycleVertexBuffer = qtrue;
-		*recycleIndexBuffer = qtrue;
-		*endSurface = qtrue;
-	}
-
-	if (vc.vao->indexesSize < vc.indexOffset + vcq.indexCommitSize + indexesSize)
-	{
-		//ri.Printf(PRINT_ALL, "out of space in index cache\n");
-		*recycleIndexBuffer = qtrue;
-		*endSurface = qtrue;
-	}
-
-	if (vc.numSurfaces + vcq.numSurfaces >= VAOCACHE_MAX_SURFACES)
-	{
-		//ri.Printf(PRINT_ALL, "out of surfaces in index cache\n");
-		*recycleIndexBuffer = qtrue;
-		*endSurface = qtrue;
-	}
-
-	if (vc.numBatches >= VAOCACHE_MAX_BATCHES)
-	{
-		//ri.Printf(PRINT_ALL, "out of batches in index cache\n");
-		*recycleIndexBuffer = qtrue;
-		*endSurface = qtrue;
-	}
-
-	if (vcq.numSurfaces >= VAOCACHE_QUEUE_MAX_SURFACES)
-	{
-		//ri.Printf(PRINT_ALL, "out of queued surfaces\n");
-		*endSurface = qtrue;
-	}
-
-	if (VAOCACHE_QUEUE_MAX_VERTEXES * sizeof(srfVert_t) < vcq.vertexCommitSize + vertexesSize)
-	{
-		//ri.Printf(PRINT_ALL, "out of queued vertexes\n");
-		*endSurface = qtrue;
-	}
-
-	if (VAOCACHE_QUEUE_MAX_INDEXES * glRefConfig.vaoCacheGlIndexSize < vcq.indexCommitSize + indexesSize)
-	{
-		//ri.Printf(PRINT_ALL, "out of queued indexes\n");
-		*endSurface = qtrue;
-	}
-}
-
-void VaoCache_RecycleVertexBuffer(void)
-{
-	qglBindBuffer(GL_ARRAY_BUFFER, vc.vao->vertexesVBO);
-	qglBufferData(GL_ARRAY_BUFFER, vc.vao->vertexesSize, NULL, GL_DYNAMIC_DRAW);
-	vc.vertexOffset = 0;
-}
-
-void VaoCache_RecycleIndexBuffer(void)
-{
-	qglBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vc.vao->indexesIBO);
-	qglBufferData(GL_ELEMENT_ARRAY_BUFFER, vc.vao->indexesSize, NULL, GL_DYNAMIC_DRAW);
-	vc.indexOffset = 0;
-	vc.numSurfaces = 0;
-	vc.numBatches = 0;
-}
-
-void VaoCache_InitQueue(void)
-{
-	vcq.vertexCommitSize = 0;
-	vcq.indexCommitSize = 0;
-	vcq.numSurfaces = 0;
-}
-
-void VaoCache_AddSurface(srfVert_t *verts, int numVerts, glIndex_t *indexes, int numIndexes)
-{
-	queuedSurface_t *queueEntry = vcq.surfaces + vcq.numSurfaces;
-	queueEntry->vertexes = verts;
-	queueEntry->numVerts = numVerts;
-	queueEntry->indexes = indexes;
-	queueEntry->numIndexes = numIndexes;
-	vcq.numSurfaces++;
-
-	vcq.vertexCommitSize += sizeof(srfVert_t) * numVerts;
-	vcq.indexCommitSize += glRefConfig.vaoCacheGlIndexSize * numIndexes;
 }

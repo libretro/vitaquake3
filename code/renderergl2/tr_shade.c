@@ -40,14 +40,12 @@ R_DrawElements
 
 void R_DrawElements( int numIndexes, int firstIndex )
 {
-	if (tess.useCacheVao)
-	{
-		VaoCache_DrawElements(numIndexes, firstIndex);
-	}
-	else
-	{
-		qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
-	}
+	const vao_t *vao = glState.currentVao;
+	const qboolean world = vao == tr.worldVao;
+
+	firstIndex += vao->streamFirstIndex;
+	qglDrawElements(GL_TRIANGLES, numIndexes, world ? glRefConfig.worldIndexType : GL_INDEX_TYPE,
+		BUFFER_OFFSET(firstIndex * (world ? glRefConfig.worldIndexSize : sizeof(glIndex_t))));
 }
 
 
@@ -310,7 +308,11 @@ void RB_BeginSurface( shader_t *shader, int fogNum, int cubemapIndex ) {
 	tess.numPasses = state->numUnfoggedPasses;
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 	tess.useInternalVao = qtrue;
-	tess.useCacheVao = qfalse;
+	tess.useWorldVao = qfalse;
+	/* (portals are looked at by the front end, with the vertexes; so are those
+	 * that the CPU deforms, and the debug view of the normals) */
+	tess.worldVaoAllowed = tr.worldVao && state->sort > SS_PORTAL && !state->isPortal && !state->isSky &&
+		!ShaderRequiresCPUDeforms( state ) && !r_shownormals->integer;
 	tess.spritesBaked = qfalse;
 #ifdef WOLF
 	RB_GlFogBegin();
@@ -2177,10 +2179,9 @@ void RB_EndSurface( void ) {
 		return;
 	}
 
-	if (tess.useCacheVao)
+	if (tess.useWorldVao)
 	{
-		// upload indexes now
-		VaoCache_Commit();
+		RB_UpdateWorldVao();
 	}
 
 	//
@@ -2209,7 +2210,7 @@ void RB_EndSurface( void ) {
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 	tess.firstIndex = 0;
-	tess.useCacheVao = qfalse;
+	tess.useWorldVao = qfalse;
 	tess.useInternalVao = qfalse;
 
 	GLimp_LogComment( "----------\n" );

@@ -2084,6 +2084,7 @@
 #define RB_TestFlare wolf_RB_TestFlare
 #define RB_ToneMap wolf_RB_ToneMap
 #define RB_UpdateTessVao wolf_RB_UpdateTessVao
+#define RB_UpdateWorldVao wolf_RB_UpdateWorldVao
 #define RB_ZombieFX wolf_RB_ZombieFX
 #define RB_ZombieFXAddNewHit wolf_RB_ZombieFXAddNewHit
 #define RB_ZombieFXInit wolf_RB_ZombieFXInit
@@ -2161,6 +2162,7 @@
 #define R_CreateSurfaceGridMesh wolf_R_CreateSurfaceGridMesh
 #define R_CreateVao wolf_R_CreateVao
 #define R_CreateVao2 wolf_R_CreateVao2
+#define R_CreateWorldVao wolf_R_CreateWorldVao
 #define R_CubemapForPoint wolf_R_CubemapForPoint
 #define R_CullBox wolf_R_CullBox
 #define R_CullLocalBox wolf_R_CullLocalBox
@@ -3220,6 +3222,7 @@
 #define qglLoadMatrixf wolf_qglLoadMatrixf
 #define qglLockArraysEXT wolf_qglLockArraysEXT
 #define qglMajorVersion wolf_qglMajorVersion
+#define qglMapBufferRange wolf_qglMapBufferRange
 #define qglMatrixMode wolf_qglMatrixMode
 #define qglMinorVersion wolf_qglMinorVersion
 #define qglMultiTexCoord2fARB wolf_qglMultiTexCoord2fARB
@@ -3276,6 +3279,7 @@
 #define qglUniform4f wolf_qglUniform4f
 #define qglUniformMatrix4fv wolf_qglUniformMatrix4fv
 #define qglUnlockArraysEXT wolf_qglUnlockArraysEXT
+#define qglUnmapBuffer wolf_qglUnmapBuffer
 #define qglUseProgram wolf_qglUseProgram
 #define qglValidateProgram wolf_qglValidateProgram
 #define qglVertex2f wolf_qglVertex2f

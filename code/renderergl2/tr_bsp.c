@@ -2696,6 +2696,37 @@ void R_CalcVertexLightDirs( void )
 }
 
 
+/* Every surface's vertexes in one buffer that stays: the backend then has only
+ * indexes to send (RB_TakeWorldVao). */
+static void R_LoadWorldVao( void ) {
+	msurface_t	*surf;
+	srfVert_t	*verts;
+	int			i, numVerts = 0;
+
+	for ( i = 0, surf = s_worldData.surfaces ; i < s_worldData.numsurfaces ; i++, surf++ ) {
+		if ( *surf->data == SF_FACE || *surf->data == SF_GRID || *surf->data == SF_TRIANGLES ) {
+			numVerts += ( (srfBspSurface_t *)surf->data )->numVerts;
+		}
+	}
+	if ( !numVerts || ( glRefConfig.worldIndexType == GL_UNSIGNED_SHORT && numVerts > 65536 ) ) {
+		return;
+	}
+
+	verts = ri.Malloc( numVerts * sizeof( *verts ) );
+	numVerts = 0;
+	for ( i = 0, surf = s_worldData.surfaces ; i < s_worldData.numsurfaces ; i++, surf++ ) {
+		if ( *surf->data == SF_FACE || *surf->data == SF_GRID || *surf->data == SF_TRIANGLES ) {
+			srfBspSurface_t *srf = (srfBspSurface_t *)surf->data;
+
+			srf->worldFirstVert = numVerts;
+			Com_Memcpy( verts + numVerts, srf->verts, srf->numVerts * sizeof( *verts ) );
+			numVerts += srf->numVerts;
+		}
+	}
+	R_CreateWorldVao( verts, numVerts );
+	ri.Free( verts );
+}
+
 /*
 =================
 RE_LoadWorldMap
@@ -2845,6 +2876,8 @@ void RE_LoadWorldMap( const char *name ) {
 
 	// determine vertex light directions
 	R_CalcVertexLightDirs();
+
+	R_LoadWorldVao();
 
 	// determine which parts of the map are in sunlight
 	if (0)
