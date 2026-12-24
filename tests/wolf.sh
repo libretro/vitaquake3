@@ -52,6 +52,7 @@ run saved "${start}wait 980\nsavegame test\nwait 400\nloadgame test\n" 1100 "480
 # in a folder of another name it is known by its pak
 pad=
 run named 'wait 5\n' 60 59
+rm -rf "$out/other"
 mkdir -p "$out/other/rtcw"
 for p in "$data"/pak0.pk3; do ln -sf "$p" "$out/other/rtcw/"; done
 printf 'wait 5\n' > "$out/other/rtcw/autoexec.cfg"
