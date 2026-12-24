@@ -69,6 +69,7 @@ static bool device_live;
 struct tag_DkMemBlock
 {
    unsigned char *cpu;
+   unsigned char *soon;  /* once all that was submitted has run, where it writes */
    unsigned char *seen;  /* by the GPU, of memory the CPU caches: as it was flushed */
    bool owned;
    uint32_t size, flags;
@@ -154,7 +155,7 @@ typedef struct op_t
       DkBlendState blend;
       DkDepthStencilState ds;
       struct { uint8_t mask, ref, func; } stencil;
-      struct { DkGpuAddr addr; uint32_t size; unsigned char data[256]; } push;
+      struct { DkGpuAddr addr; uint32_t size; unsigned char data[256]; bool constants; } push;
       struct { DkGpuAddr from; image_t to; uint32_t level, x, y, w, h; uint32_t sum; } copy;
       struct { DkBarrier mode; uint32_t flags; } barrier;
       struct { uint32_t count, first, sum; bool lines; } draw;
@@ -280,6 +281,8 @@ static void *gpu_read(DkGpuAddr addr, uint64_t size, uint64_t serial, const char
    }
    if (serial > b->last_use)
       b->last_use = serial;
+   if (serial && b->soon)
+      return b->soon + (addr - b->gpu);
    return (b->seen ? b->seen : b->cpu) + (addr - b->gpu);
 }
 
@@ -349,6 +352,7 @@ void dkMemBlockDestroy(DkMemBlock obj)
    if (obj->owned)
       free(obj->cpu);
    free(obj->seen);
+   free(obj->soon);
    free(obj);
    model_blocks_live--;
 }
@@ -468,8 +472,8 @@ static void descriptor_write(void *obj, const void *data, size_t size, size_t wh
    for (b = blocks; b; b = b->next)
       if ((unsigned char *)obj >= b->cpu && (unsigned char *)obj + whole <= b->cpu + b->size)
          break;
-   CHECK(b, "a descriptor in no memory of the GPU's");
-   CHECK(!((uintptr_t)obj % DK_IMAGE_DESCRIPTOR_ALIGNMENT), "a descriptor at %p", obj);
+   /* (or elsewhere, to be pushed to where the GPU has it) */
+   CHECK(!b || !((uintptr_t)obj % DK_IMAGE_DESCRIPTOR_ALIGNMENT), "a descriptor at %p", obj);
    memset(obj, 0, whole);
    memcpy(obj, data, size);
 }
@@ -826,7 +830,17 @@ void dkCmdBufPushConstants(DkCmdBuf obj, DkGpuAddr addr, uint32_t whole, uint32_
    CHECK(!(addr % DK_UNIFORM_BUF_ALIGNMENT) && !(whole % DK_UNIFORM_BUF_ALIGNMENT) && whole <= DK_UNIFORM_BUF_MAX_SIZE,
          "constants for %u bytes at %lx", whole, (unsigned long)addr);
    CHECK(!(offset % 4) && !(size % 4) && offset + size <= whole && size <= sizeof(op->u.push.data), "%u bytes of constants at %u", size, offset);
+   op->u.push.constants = true;
    op->u.push.addr = addr + offset;
+   op->u.push.size = size;
+   memcpy(op->u.push.data, data, size);
+}
+void dkCmdBufPushData(DkCmdBuf obj, DkGpuAddr addr, const void *data, uint32_t size)
+{
+   op_t *op = record(obj, OP_PUSH, 7 + size / 4);
+   CHECK(!(size % 4) && size <= sizeof(op->u.push.data), "%u bytes of data pushed", size);
+   op->u.push.constants = false;
+   op->u.push.addr = addr;
    op->u.push.size = size;
    memcpy(op->u.push.data, data, size);
 }
@@ -1092,7 +1106,18 @@ void dkQueueSubmitCommands(DkQueue obj, DkCmdList cmds)
             images[id].last_use = serial;
       }
       else if (op->type == OP_PUSH)
-         gpu_read(op->u.push.addr, op->u.push.size, serial, "constants");
+      {
+         DkMemBlock block = block_at(op->u.push.addr, op->u.push.size);
+         if (block && !block->soon && !op->u.push.constants)
+         {
+            block->soon = (unsigned char *)malloc(block->size);
+            memcpy(block->soon, block->cpu, block->size);
+         }
+         if (block && block->soon)
+            memcpy(gpu_read(op->u.push.addr, op->u.push.size, serial, "what is pushed"), op->u.push.data, op->u.push.size);
+         else
+            gpu_read(op->u.push.addr, op->u.push.size, serial, "what is pushed");
+      }
       else if (op->type == OP_DRAW)
       {
          if (!bound_all(&submitted))
@@ -1414,6 +1439,13 @@ void model_run(unsigned behind)
    }
    if (to > serial_run)
       serial_run = to;
+}
+
+void model_run_to(const DkFence *fence)
+{
+   const fence_t *f = (const fence_t *)fence;
+   if (f->magic == MAGIC_FENCE && f->serial > serial_run && f->serial <= serial_flushed)
+      model_run((unsigned)(serial_flushed - f->serial));
 }
 
 /* --- the frontend's part --- */

@@ -1,6 +1,7 @@
 /* A frontend's side of libretro's deko3d interface over a stand-in for
- * deko3d: see frontend.h. The GPU is always behind: the frame before has
- * not run when the next begins, unless it is waited for. */
+ * deko3d: see frontend.h. The GPU is always as far behind as the sync
+ * indexes let it: a frame has run by the time its index comes round again, and
+ * not before, unless it is waited for. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,8 @@
 static DkDevice device;
 static unsigned sync_count, sync_index, image_width, image_height, frames;
 static DkImage last_image, shown[MAX_SYNC];
+static DkFence last_fence, shown_fence[MAX_SYNC];
+static unsigned waits_before, waits_run;
 static bool have_image, have_shown[MAX_SYNC];
 static int wrongs;
 static struct retro_hw_render_interface_deko3d iface;
@@ -48,6 +51,8 @@ static void set_image(void *handle, const struct retro_deko3d_image *image, cons
 	if (image->x || image->y)
 		wrong("a picture that does not begin where its image does");
 	last_image = *image->image;
+	if (acquire)
+		last_fence = *acquire;
 	image_width = image->width;
 	image_height = image->height;
 	have_image = true;
@@ -130,13 +135,22 @@ void dk_frame(unsigned w, unsigned h)
 		wrong("a picture of another size than video_refresh was told");
 	/* the frontend's queue reads the picture until its index comes round */
 	shown[sync_index] = last_image;
+	shown_fence[sync_index] = last_fence;
 	have_shown[sync_index] = true;
 	model_reads(&last_image, true);
 	sync_index = (sync_index + 1) % sync_count;
-	if (have_shown[sync_index])
+	/* (as late as may be: all but the index that begins is still to be drawn) */
+	if (have_shown[sync_index]) {
+		model_run_to(&shown_fence[sync_index]);
 		model_reads(&shown[sync_index], false);
+	}
 	have_shown[sync_index] = false;
-	model_run(1);
+	/* a load may wait for the GPU; a frame after frame of it is a core in step
+	 * with it */
+	waits_run = model_waits != waits_before ? waits_run + 1 : 0;
+	waits_before = model_waits;
+	if (waits_run == 4)
+		wrong("the core waits for the GPU in every frame");
 }
 
 void dk_read(unsigned w, unsigned h, unsigned char *rgba)

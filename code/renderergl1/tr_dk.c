@@ -52,7 +52,7 @@ Public License, version 2 or later.
 	F(dkCmdBufBindVtxBufferState) F(dkCmdBufBindVtxBuffers) F(dkCmdBufBlitImage) F(dkCmdBufClear) \
 	F(dkCmdBufClearColor) F(dkCmdBufClearDepthStencil) F(dkCmdBufCopyBufferToImage) F(dkCmdBufCreate) \
 	F(dkCmdBufDestroy) F(dkCmdBufDrawIndexed) F(dkCmdBufFinishList) F(dkCmdBufPushConstants) \
-	F(dkCmdBufSetAlphaRef) F(dkCmdBufSetDepthBias) F(dkCmdBufSetScissors) F(dkCmdBufSetViewports) \
+	F(dkCmdBufPushData) F(dkCmdBufSetAlphaRef) F(dkCmdBufSetDepthBias) F(dkCmdBufSetScissors) F(dkCmdBufSetViewports) \
 	F(dkFenceWait) F(dkImageDescriptorInitialize) F(dkImageInitialize) F(dkImageLayoutGetAlignment) \
 	F(dkImageLayoutGetSize) F(dkImageLayoutInitialize) F(dkMemBlockCreate) F(dkMemBlockDestroy) \
 	F(dkMemBlockFlushCpuCache) F(dkMemBlockGetCpuAddr) F(dkMemBlockGetGpuAddr) F(dkQueueCreate) \
@@ -87,6 +87,7 @@ Public License, version 2 or later.
 #pragma weak dkCmdBufDrawIndexed
 #pragma weak dkCmdBufFinishList
 #pragma weak dkCmdBufPushConstants
+#pragma weak dkCmdBufPushData
 #pragma weak dkCmdBufSetAlphaRef
 #pragma weak dkCmdBufSetDepthBias
 #pragma weak dkCmdBufSetScissors
@@ -118,6 +119,8 @@ Public License, version 2 or later.
 #define DKR_CMD_SIZE           ( 1u << 20 )
 #define DKR_CMD_CHUNKS         16
 #define DKR_STAGING_SIZE       ( 16u << 20 )
+/* (one more than a frontend has frames on their way, which is three at most) */
+#define DKR_UPLOADS            4
 #define DKR_IMAGE_BLOCK_SIZE   ( 32u << 20 )
 #define DKR_MAX_IMAGE_BLOCKS   32
 #define DKR_MAX_DEFERRED       64
@@ -172,6 +175,16 @@ typedef struct
 	uint32_t        used;
 } dkr_image_block_t;
 
+/* What is uploaded between two frames: commands, and the part of the staging
+ * ring that they copy from */
+typedef struct
+{
+	dkr_commands_t  commands;
+	uint64_t        from;
+	DkFence         fence;
+	qboolean        fenceValid;     /* the GPU may not be done with it */
+} dkr_upload_t;
+
 typedef struct
 {
 	unsigned        frame;
@@ -208,11 +221,9 @@ static struct
 	DkShader                  shaders[6];
 	DkMemBlock                dataMemory;      /* constants, descriptors */
 	DkGpuAddr                 uboAddress;
-	DkImageDescriptor        *imageDescriptors;
 	DkGpuAddr                 imageDescriptorAddress;
 	DkSamplerDescriptor      *samplerDescriptors;
 	DkGpuAddr                 samplerDescriptorAddress;
-	qboolean                  descriptorsChanged;
 
 	dkr_image_t               images[HWR_MAX_IMAGES];
 	dkr_image_block_t         imageBlocks[DKR_MAX_IMAGE_BLOCKS];
@@ -223,16 +234,16 @@ static struct
 	/* uploads: staging memory, copied from by the frame that follows */
 	DkMemBlock                stagingMemory;
 	byte                     *staging;
-	uint32_t                  stagingUsed;
-	dkr_commands_t            uploadCommands;
-	DkCmdBuf                  uploadCmd;       /* its */
+	uint64_t                  stagingHead;     /* bytes given out, ever */
+	dkr_upload_t              uploads[DKR_UPLOADS];
+	unsigned                  uploadIndex;     /* the open one, or the next */
+	DkCmdBuf                  uploadCmd;       /* the open one's */
 	qboolean                  uploadOpen;
 	/* copied into by the open upload commands: a barrier is still to come, and
 	 * the levels below the first */
 	dkr_image_t              *filled[DKR_MAX_FILLED];
 	unsigned                  numFilled;
-	DkFence                   uploadFence;
-	qboolean                  uploadFenceValid;
+	qboolean                  descriptorsChanged;   /* by the open one */
 
 	DkMemBlock                worldVbo;
 	uint32_t                  worldVboSize;
@@ -387,23 +398,32 @@ uploads
 ===============================================================================
 */
 
+/* The GPU is done with a batch's staging memory and commands. Only a level's
+ * load comes to wait: in play there are more batches than frames on their way. */
+static void DKR_WaitUploads( dkr_upload_t *u )
+{
+	if ( u->fenceValid && dkFenceWait( &u->fence, 0 ) != DkResult_Success )
+	{
+		/* (one the queue was not flushed of never comes) */
+		dkQueueFlush( dk.queue );
+		dkFenceWait( &u->fence, -1 );
+	}
+	u->fenceValid = qfalse;
+}
+
 static void DKR_UploadBegin( void )
 {
+	dkr_upload_t *u = &dk.uploads[dk.uploadIndex];
+
 	if ( dk.uploadOpen )
 		return;
-	/* the last upload commands have run: their memory is free. (Not when
-	 * they are with the queue still, which goes to the GPU with a flush.) */
-	if ( dk.uploadFenceValid )
-	{
-		dkQueueFlush( dk.queue );
-		dkFenceWait( &dk.uploadFence, -1 );
-	}
-	dk.uploadFenceValid = qfalse;
-	DKR_RestartCommands( &dk.uploadCommands );
+	DKR_WaitUploads( u );
+	DKR_RestartCommands( &u->commands );
+	dk.uploadCmd = u->commands.cmd;
 	/* after what the frames before it read */
 	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, 0 );
-	dk.stagingUsed = 0;
-	dk.uploadOpen  = qtrue;
+	u->from       = dk.stagingHead;
+	dk.uploadOpen = qtrue;
 }
 
 static uint32_t DKR_LevelSize( int size, int level )
@@ -421,7 +441,7 @@ static void DKR_FinishImages( void )
 	unsigned i;
 	int level, levels = 1;
 
-	if ( !dk.numFilled )
+	if ( !dk.numFilled && !dk.descriptorsChanged )
 		return;
 	for ( i = 0; i < dk.numFilled; i++ )
 		if ( dk.filled[i]->levels > levels )
@@ -454,7 +474,9 @@ static void DKR_FinishImages( void )
 			dkCmdBufBlitImage( dk.uploadCmd, &from, &fromRect, &to, &toRect, DkBlitFlag_FilterLinear, 0 );
 		}
 	}
-	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image
+		| ( dk.descriptorsChanged ? DkInvalidateFlags_Descriptors : 0 ) );
+	dk.descriptorsChanged = qfalse;
 	for ( i = 0; i < dk.numFilled; i++ )
 		dk.filled[i]->filled = qfalse;
 	dk.numFilled = 0;
@@ -467,27 +489,56 @@ static void DKR_FlushUploads( void )
 		return;
 	DKR_FinishImages();
 	dkQueueSubmitCommands( dk.queue, dkCmdBufFinishList( dk.uploadCmd ) );
-	dkQueueSignalFence( dk.queue, &dk.uploadFence, true );
-	dk.uploadFenceValid = qtrue;
-	dk.uploadOpen = qfalse;
+	dkQueueSignalFence( dk.queue, &dk.uploads[dk.uploadIndex].fence, true );
+	dk.uploads[dk.uploadIndex].fenceValid = qtrue;
+	dk.uploadIndex = ( dk.uploadIndex + 1 ) % DKR_UPLOADS;
+	dk.uploadOpen  = qfalse;
 }
 
+/* Where the staging memory still in use begins: that of the oldest batch the
+ * GPU may be reading */
+static dkr_upload_t *DKR_OldestUpload( void )
+{
+	unsigned i;
+
+	for ( i = dk.uploadOpen ? 1 : 0; i < DKR_UPLOADS; i++ )
+	{
+		dkr_upload_t *u = &dk.uploads[( dk.uploadIndex + i ) % DKR_UPLOADS];
+
+		if ( u->fenceValid )
+			return u;
+	}
+	return NULL;
+}
+
+/* Out of a ring: what the frames before this one upload stays where it is, and
+ * nobody waits for it until the ring has gone round */
 static byte *DKR_StagingAlloc( uint32_t size, DkGpuAddr *address )
 {
-	uint32_t at;
+	uint64_t at;
 
 	if ( size > DKR_STAGING_SIZE )
 		return NULL;
-	DKR_UploadBegin();
-	at = DKR_ALIGN( dk.stagingUsed, 256 );
-	if ( at + size > DKR_STAGING_SIZE )
+	for ( ;; )
 	{
-		/* full: what was recorded runs first (loading only) */
-		DKR_FlushUploads();
-		DKR_UploadBegin();
-		at = 0;
+		dkr_upload_t *oldest = DKR_OldestUpload();
+		uint64_t tail = oldest ? oldest->from : dk.uploadOpen ? dk.uploads[dk.uploadIndex].from : dk.stagingHead;
+
+		at = ( dk.stagingHead + 255 ) & ~(uint64_t)255;
+		if ( at % DKR_STAGING_SIZE + size > DKR_STAGING_SIZE )
+			at += DKR_STAGING_SIZE - at % DKR_STAGING_SIZE;
+		if ( at + size - tail <= DKR_STAGING_SIZE )
+			break;
+		if ( oldest )
+			DKR_WaitUploads( oldest );
+		else if ( dk.uploadOpen )
+			DKR_FlushUploads();
+		else
+			dk.stagingHead = 0;     /* nobody has any of it */
 	}
-	dk.stagingUsed = at + size;
+	DKR_UploadBegin();
+	dk.stagingHead = at + size;
+	at %= DKR_STAGING_SIZE;
 	*address = dkMemBlockGetGpuAddr( dk.stagingMemory ) + at;
 	return dk.staging + at;
 }
@@ -533,10 +584,13 @@ static void DKR_RunDeferred( void )
 	}
 }
 
+/* Written by the GPU, in its turn: a frame on its way may still draw with the
+ * one that is there */
 static void DKR_WriteDescriptor( int texnum )
 {
 	dkr_image_t *img = &dk.images[texnum];
 	DkImageView view;
+	DkImageDescriptor descriptor;
 
 	dkImageViewDefaults( &view, &img->image );
 	/* GL_RGB reads alpha as 1, GL_LUMINANCE also spreads red */
@@ -544,12 +598,11 @@ static void DKR_WriteDescriptor( int texnum )
 		view.swizzle[1] = view.swizzle[2] = DkImageSwizzle_Red;
 	if ( img->components != 4 )
 		view.swizzle[3] = DkImageSwizzle_One;
-	dkImageDescriptorInitialize( &dk.imageDescriptors[texnum], &view, false, false );
-	/* the GPU's descriptor cache forgets it before the next draw */
-	if ( dk.recording )
-		dkCmdBufBarrier( dk.slot->cmd, DkBarrier_None, DkInvalidateFlags_Descriptors );
-	else
-		dk.descriptorsChanged = qtrue;
+	dkImageDescriptorInitialize( &descriptor, &view, false, false );
+	DKR_UploadBegin();
+	dkCmdBufPushData( dk.uploadCmd, dk.imageDescriptorAddress + (uint32_t)texnum * sizeof( descriptor ),
+		&descriptor, sizeof( descriptor ) );
+	dk.descriptorsChanged = qtrue;
 }
 
 static void DKR_FillImage( dkr_image_t *img, const byte *rgba )
@@ -880,11 +933,6 @@ static void DKR_BeginFrame( void )
 		return;
 
 	DKR_RestartCommands( &s->commands );
-	if ( dk.descriptorsChanged )
-	{
-		dkCmdBufBarrier( s->cmd, DkBarrier_None, DkInvalidateFlags_Descriptors );
-		dk.descriptorsChanged = qfalse;
-	}
 	dkImageViewDefaults( &colorView, &s->color );
 	dkImageViewDefaults( &depthView, &dk.depth );
 	dkCmdBufBindRenderTarget( s->cmd, &colorView, &depthView );
@@ -1330,7 +1378,6 @@ static qboolean DKR_MakeData( void )
 	cpu = (byte *)dkMemBlockGetCpuAddr( dk.dataMemory );
 	gpu = dkMemBlockGetGpuAddr( dk.dataMemory );
 	dk.uboAddress               = gpu;
-	dk.imageDescriptors         = (DkImageDescriptor *)( cpu + images );
 	dk.imageDescriptorAddress   = gpu + images;
 	dk.samplerDescriptors       = (DkSamplerDescriptor *)( cpu + samplers );
 	dk.samplerDescriptorAddress = gpu + samplers;
@@ -1373,8 +1420,13 @@ static qboolean DKR_MakeDepth( void )
 
 static qboolean DKR_MakeUploads( void )
 {
+	unsigned i;
+
+	for ( i = 0; i < DKR_UPLOADS; i++ )
+		if ( !DKR_MakeCommands( &dk.uploads[i].commands ) )
+			return qfalse;
 	dk.stagingMemory = DKR_MakeBlock( DKR_STAGING_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
-	if ( !dk.stagingMemory || !( dk.uploadCmd = DKR_MakeCommands( &dk.uploadCommands ) ) )
+	if ( !dk.stagingMemory )
 		return qfalse;
 	dk.staging = (byte *)dkMemBlockGetCpuAddr( dk.stagingMemory );
 	return qtrue;
@@ -1382,6 +1434,8 @@ static qboolean DKR_MakeUploads( void )
 
 static void DKR_Destroy( void )
 {
+	unsigned i;
+
 	if ( !dk.device )
 		return;
 	if ( dk.queue )
@@ -1393,7 +1447,8 @@ static void DKR_Destroy( void )
 	DKR_FreeImages();
 	if ( dk.worldVbo )
 		dkMemBlockDestroy( dk.worldVbo );
-	DKR_FreeCommands( &dk.uploadCommands );
+	for ( i = 0; i < DKR_UPLOADS; i++ )
+		DKR_FreeCommands( &dk.uploads[i].commands );
 	if ( dk.stagingMemory )
 		dkMemBlockDestroy( dk.stagingMemory );
 	if ( dk.dataMemory )

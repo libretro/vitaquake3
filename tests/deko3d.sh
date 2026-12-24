@@ -11,7 +11,8 @@
 set -e
 core=$1; vm=$2; out=$3; ref=$4
 here=$(cd "$(dirname "$0")" && pwd)
-export HEADLESS_DEKO3D=2
+# (three frames on their way at once: RetroArch has two)
+export HEADLESS_DEKO3D=${HEADLESS_DEKO3D:-3}
 mkdir -p "$out"
 sh "$here/render_smoke.sh" "$core" "$vm" "$out" > "$out/log" 2>&1 || { tail -40 "$out/log"; echo "FAIL $(basename "$core"): deko3d"; exit 1; }
 python3 - "$ref" "$out" <<'P'

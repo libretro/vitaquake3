@@ -13,6 +13,8 @@ void model_shader(const void *dksh, size_t size, const char *path);
 /* The GPU does nothing by itself: this runs what has been flushed, but
  * for the last @behind submissions. A fence waited for runs it as well. */
 void model_run(unsigned behind);
+/* And this what @fence was signalled after, that not being a wait */
+void model_run_to(const DkFence *fence);
 
 /* The frontend's queue reads @image: rendering into it is a fault, and
  * so is its memory going */
