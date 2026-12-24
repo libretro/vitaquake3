@@ -1444,3 +1444,116 @@ void RB_CalcNormalZFade( const shaderStage_t *pStage, unsigned char *colors ) {
 	}
 }
 #endif
+
+/*
+** RB_CalcVboTexCoords
+**
+** What a bundle's tcMods do to the coordinates in the world VBO, for those that
+** do the same to all of them (TexModStaticVbo)
+*/
+void RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float offset[2] )
+{
+	double	by[2] = { 1, 1 }, add[2] = { 0, 0 };
+	int		i, j;
+
+	for ( i = 0; i < bundle->numTexMods; i++ )
+	{
+		const texModInfo_t	*tmi = &bundle->texMods[i];
+		double				modBy[2] = { 1, 1 }, modAdd[2] = { 0, 0 };
+
+		if ( tmi->type == TMOD_NONE )
+			break;
+		switch ( tmi->type )
+		{
+		case TMOD_SCALE:
+			modBy[0] = tmi->scale[0];
+			modBy[1] = tmi->scale[1];
+			break;
+		case TMOD_SCROLL:
+		case TMOD_ENTITY_TRANSLATE:
+			for ( j = 0; j < 2; j++ )
+			{
+				const float *speed = tmi->type == TMOD_SCROLL ? tmi->scroll : backEnd.currentEntity->e.shaderTexCoord;
+
+				modAdd[j] = speed[j] * tess.shaderTime;
+				modAdd[j] -= floor( modAdd[j] );
+			}
+			break;
+		case TMOD_STRETCH:
+			modBy[0] = modBy[1] = 1.0f / EvalWaveForm( &tmi->wave );
+			modAdd[0] = modAdd[1] = 0.5 - 0.5 * modBy[0];
+			break;
+		case TMOD_TRANSFORM:
+			modBy[0] = tmi->matrix[0][0];
+			modBy[1] = tmi->matrix[1][1];
+			modAdd[0] = tmi->translate[0];
+			modAdd[1] = tmi->translate[1];
+			break;
+		default:
+			break;
+		}
+		for ( j = 0; j < 2; j++ )
+		{
+			by[j] *= modBy[j];
+			add[j] = add[j] * modBy[j] + modAdd[j];
+		}
+	}
+	for ( j = 0; j < 2; j++ )
+	{
+		scale[j] = by[j];
+		offset[j] = add[j];
+	}
+}
+
+/*
+** RB_CalcVboColor
+**
+** The one colour that a stage has for a batch from the world VBO now, as
+** ComputeColors gives it to each vertex (StageVboColor)
+*/
+void RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] )
+{
+	const int numVertexes = tess.numVertexes;
+
+	Com_Memcpy( color, pStage->vboColor, 4 );
+	if ( !pStage->vboColorChanges )
+		return;
+
+	tess.numVertexes = 1;
+	switch ( pStage->rgbGen )
+	{
+	case CGEN_WAVEFORM:
+		RB_CalcWaveColor( &pStage->rgbWave, color );
+		break;
+	case CGEN_ENTITY:
+		RB_CalcColorFromEntity( color );
+		break;
+	case CGEN_ONE_MINUS_ENTITY:
+		RB_CalcColorFromOneMinusEntity( color );
+		break;
+	default:
+		break;
+	}
+	switch ( pStage->alphaGen )
+	{
+	case AGEN_IDENTITY:
+		color[3] = 255;
+		break;
+	case AGEN_CONST:
+		if ( pStage->rgbGen != CGEN_CONST )
+			color[3] = pStage->constantColor[3];
+		break;
+	case AGEN_WAVEFORM:
+		RB_CalcWaveAlpha( &pStage->alphaWave, color );
+		break;
+	case AGEN_ENTITY:
+		RB_CalcAlphaFromEntity( color );
+		break;
+	case AGEN_ONE_MINUS_ENTITY:
+		RB_CalcAlphaFromOneMinusEntity( color );
+		break;
+	default:
+		break;
+	}
+	tess.numVertexes = numVertexes;
+}

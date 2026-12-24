@@ -1209,6 +1209,7 @@
 #define HWR_SetState wolf_HWR_SetState
 #define HWR_SetTexCoordPlane wolf_HWR_SetTexCoordPlane
 #define HWR_SetTexCoordScale wolf_HWR_SetTexCoordScale
+#define HWR_SetTexCoordScaleOffset wolf_HWR_SetTexCoordScaleOffset
 #define HWR_SetViewport wolf_HWR_SetViewport
 #define HWR_Shutdown wolf_HWR_Shutdown
 #define HWR_StreamColors wolf_HWR_StreamColors
@@ -2004,6 +2005,8 @@
 #define RB_CalcTransformTexMatrix wolf_RB_CalcTransformTexMatrix
 #define RB_CalcTurbulentFactors wolf_RB_CalcTurbulentFactors
 #define RB_CalcTurbulentTexCoords wolf_RB_CalcTurbulentTexCoords
+#define RB_CalcVboColor wolf_RB_CalcVboColor
+#define RB_CalcVboTexCoords wolf_RB_CalcVboTexCoords
 #define RB_CalcWaveAlpha wolf_RB_CalcWaveAlpha
 #define RB_CalcWaveAlphaSingle wolf_RB_CalcWaveAlphaSingle
 #define RB_CalcWaveColor wolf_RB_CalcWaveColor

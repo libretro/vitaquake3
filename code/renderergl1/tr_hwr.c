@@ -302,6 +302,19 @@ void HWR_SetTexCoordScale( float s, float t )
 	}
 }
 
+void HWR_SetTexCoordScaleOffset( const float *scale, const float *offset )
+{
+	HWR_SetTexCoordScale( scale[0], scale[1] );
+	if ( offset[0] || offset[1] )
+	{
+		/* as HWR_SetTexCoordPlane, the same for each position */
+		hwr.tcOther    = qtrue;
+		hwr.tcPlane[3] = offset[0];
+		hwr.tcScale[3] = offset[1];
+		hwr.dirty |= HWR_DIRTY_TCSCALE;
+	}
+}
+
 void HWR_SetTexCoordPlane( const float *plane, float t )
 {
 	hwr.tcOther = qtrue;

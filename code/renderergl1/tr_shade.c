@@ -1671,12 +1671,14 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 	qglTexCoordPointer( 2, GL_FLOAT, sizeof( worldVert_t ),
 		bundle->tcGen == TCGEN_LIGHTMAP ? WORLD_VERT_OFS( lightmap ) : WORLD_VERT_OFS( st ) );
 
-	/* tcMod scale, as RB_CalcScaleTexCoords: s * scale[0], t * scale[1]. */
 	if ( bundle->numTexMods ) {
-		float m[16] = { 0 };
+		float m[16] = { 0 }, scale[2], offset[2];
 
-		m[0] = bundle->texMods[0].scale[0];
-		m[5] = bundle->texMods[0].scale[1];
+		RB_CalcVboTexCoords( bundle, scale, offset );
+		m[0] = scale[0];
+		m[5] = scale[1];
+		m[12] = offset[0];
+		m[13] = offset[1];
 		m[10] = m[15] = 1;
 		qglMatrixMode( GL_TEXTURE );
 		qglLoadMatrixf( m );
@@ -1694,9 +1696,12 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 /* As below, from the world VBO in device memory: nothing is copied. */
 static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
 	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP, constColor );
-	if ( bundle->numTexMods )
-		HWR_SetTexCoordScale( bundle->texMods[0].scale[0], bundle->texMods[0].scale[1] );
-	else
+	if ( bundle->numTexMods ) {
+		float scale[2], offset[2];
+
+		RB_CalcVboTexCoords( bundle, scale, offset );
+		HWR_SetTexCoordScaleOffset( scale, offset );
+	} else
 		HWR_SetTexCoordScale( 1, 1 );
 	R_BindAnimatedImage( (textureBundle_t *)bundle );
 }
@@ -1889,12 +1894,16 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 
 		for ( stage = 0; stage < MAX_SHADER_STAGES; stage++ ) {
 			shaderStage_t *pStage = tess.xstages[stage];
-			const byte *color;
+			byte stageColor[4];
+			const byte *color = NULL;
 
 			if ( !pStage ) {
 				break;
 			}
-			color = pStage->vboVertexColor ? NULL : pStage->vboColor;
+			if ( !pStage->vboVertexColor ) {
+				RB_CalcVboColor( pStage, stageColor );
+				color = stageColor;
+			}
 
 			GL_State( pStage->stateBits );
 			RB_VkVboBundle( &pStage->bundle[0], color );
@@ -2004,9 +2013,11 @@ void RB_StageIteratorStaticVbo( void ) {
 				qglEnableClientState( GL_COLOR_ARRAY );
 				qglColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( worldVert_t ), WORLD_VERT_OFS( color ) );
 			} else {
+				byte color[4];
+
+				RB_CalcVboColor( pStage, color );
 				qglDisableClientState( GL_COLOR_ARRAY );
-				qglColor4f( pStage->vboColor[0] / 255.0f, pStage->vboColor[1] / 255.0f,
-					pStage->vboColor[2] / 255.0f, pStage->vboColor[3] / 255.0f );
+				qglColor4f( color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, color[3] / 255.0f );
 			}
 
 			if ( pStage->bundle[1].image[0] != 0 ) {

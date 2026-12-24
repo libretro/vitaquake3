@@ -2538,7 +2538,7 @@ constant colour or the vertex colours as stored. Returns qfalse otherwise.
 ===============
 */
 static qboolean StageVboColor( shaderStage_t *pStage ) {
-	qboolean vertex = qfalse;
+	qboolean vertex = qfalse, changes = qfalse;
 	byte c[4] = { 255, 255, 255, 255 };
 
 	switch ( pStage->rgbGen ) {
@@ -2559,6 +2559,11 @@ static qboolean StageVboColor( shaderStage_t *pStage ) {
 		break;
 	case CGEN_EXACT_VERTEX:
 		vertex = qtrue;
+		break;
+	case CGEN_WAVEFORM:
+	case CGEN_ENTITY:
+	case CGEN_ONE_MINUS_ENTITY:
+		changes = qtrue;
 		break;
 	default:
 		return qfalse;
@@ -2590,13 +2595,45 @@ static qboolean StageVboColor( shaderStage_t *pStage ) {
 			return qfalse;
 		}
 		break;
+	case AGEN_WAVEFORM:
+	case AGEN_ENTITY:
+	case AGEN_ONE_MINUS_ENTITY:
+		if ( vertex ) {
+			return qfalse;
+		}
+		changes = qtrue;
+		break;
 	default:
 		return qfalse;
 	}
 
+	pStage->vboColorChanges = changes;
 	pStage->vboVertexColor = vertex;
 	Com_Memcpy( pStage->vboColor, c, 4 );
 	return qtrue;
+}
+
+/*
+===============
+TexModStaticVbo
+
+Whether a tcMod does the same to all coordinates, s and t apart: what
+RB_CalcVboTexCoords knows
+===============
+*/
+static qboolean TexModStaticVbo( const texModInfo_t *tmi ) {
+	switch ( tmi->type ) {
+	case TMOD_NONE:
+	case TMOD_SCALE:
+	case TMOD_SCROLL:
+	case TMOD_STRETCH:
+	case TMOD_ENTITY_TRANSLATE:
+		return qtrue;
+	case TMOD_TRANSFORM:
+		return tmi->matrix[0][1] == 0 && tmi->matrix[1][0] == 0;
+	default:
+		return qfalse;
+	}
 }
 
 /*
@@ -2605,7 +2642,8 @@ R_ShaderStaticVbo
 
 A shader can draw world surfaces straight from tr.worldVbo when nothing in
 it is computed per vertex on the CPU: no deforms, and every stage takes its
-texture coordinates and colours as stored.
+texture coordinates and colours as stored, or the former scaled and moved all
+alike, and one colour for all.
 ===============
 */
 static qboolean R_ShaderStaticVbo( void ) {
@@ -2629,11 +2667,14 @@ static qboolean R_ShaderStaticVbo( void ) {
 			if ( b && !stages[i].bundle[b].image[0] ) {
 				break;
 			}
-			/* A single tcMod scale is one float multiply, which the
-			 * texture matrix reproduces exactly; others are not. */
-			if ( stages[i].bundle[b].numTexMods > 1 ||
-				( stages[i].bundle[b].numTexMods && stages[i].bundle[b].texMods[0].type != TMOD_SCALE ) ||
-				( stages[i].bundle[b].tcGen != TCGEN_TEXTURE && stages[i].bundle[b].tcGen != TCGEN_LIGHTMAP ) ) {
+			int m;
+
+			for ( m = 0; m < stages[i].bundle[b].numTexMods; m++ ) {
+				if ( !TexModStaticVbo( &stages[i].bundle[b].texMods[m] ) ) {
+					return qfalse;
+				}
+			}
+			if ( ( stages[i].bundle[b].tcGen != TCGEN_TEXTURE && stages[i].bundle[b].tcGen != TCGEN_LIGHTMAP ) ) {
 				return qfalse;
 			}
 		}

@@ -315,8 +315,10 @@ typedef struct {
 
 	qboolean		isDetail;
 
-	/* For world VBO batches: vertex colours, or this constant colour. */
+	/* For world VBO batches: vertex colours, or this constant colour, or one
+	 * that changes with the time or the entity (RB_CalcVboColor). */
 	qboolean		vboVertexColor;
+	qboolean		vboColorChanges;
 	byte			vboColor[4];
 #ifdef WOLF
 	qboolean isFogged;              // used only for shaders that have fog disabled, so we can enable it for individual stages
@@ -1709,6 +1711,8 @@ void	RB_CalcEnvironmentTexCoords( float *dstTexCoords );
 void    RB_CalcFireRiseEnvTexCoords( float *st );
 #endif
 void	RB_CalcFogTexCoords( float *dstTexCoords );
+void	RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] );
+void	RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float offset[2] );
 float	RB_CalcFogVectors( const fog_t *fog, vec4_t fogDistanceVector, vec4_t fogDepthVector );
 void	RB_CalcScrollTexCoords( const float scroll[2], float *dstTexCoords );
 void	RB_CalcRotateTexCoords( float rotSpeed, float *dstTexCoords );

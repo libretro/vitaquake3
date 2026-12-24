@@ -369,6 +369,8 @@ void     HWR_SetCull( int cull );
 void     HWR_SetPolygonOffset( qboolean enable, float factor, float units );
 void     HWR_BindImage( int texnum );
 void     HWR_SetTexCoordScale( float s, float t );
+/* The same, and moved */
+void     HWR_SetTexCoordScaleOffset( const float *scale, const float *offset );
 /* Texture coordinates from the position alone, until the next
  * HWR_SetTexCoordScale: s from the plane, and one t */
 void     HWR_SetTexCoordPlane( const float *plane, float t );
