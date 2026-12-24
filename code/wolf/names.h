@@ -1205,6 +1205,7 @@
 #define HWR_SetProjection wolf_HWR_SetProjection
 #define HWR_SetScissor wolf_HWR_SetScissor
 #define HWR_SetState wolf_HWR_SetState
+#define HWR_SetTexCoordPlane wolf_HWR_SetTexCoordPlane
 #define HWR_SetTexCoordScale wolf_HWR_SetTexCoordScale
 #define HWR_SetViewport wolf_HWR_SetViewport
 #define HWR_Shutdown wolf_HWR_Shutdown
@@ -2024,6 +2025,7 @@
 #define RB_GlFogModulate wolf_RB_GlFogModulate
 #define RB_GlFogOnShader wolf_RB_GlFogOnShader
 #define RB_GlFogOnStage wolf_RB_GlFogOnStage
+#define RB_GlFogPlane wolf_RB_GlFogPlane
 #define RB_GlFogTexCoords wolf_RB_GlFogTexCoords
 #define RB_GlFogUniforms wolf_RB_GlFogUniforms
 #define RB_IQMSurfaceAnim wolf_RB_IQMSurfaceAnim

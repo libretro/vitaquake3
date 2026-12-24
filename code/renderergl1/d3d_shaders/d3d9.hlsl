@@ -9,9 +9,10 @@
  * Built into shader model 2 bytecode by compile.sh. */
 
 column_major float4x4 d9_mvp : register(c0);
-float4 d9_tc_scale : register(c4);
+float4 d9_tc_scale : register(c4);      /* xy the scale, w added to t */
 float4 d9_pixel    : register(c5);      /* xy: -1/width, 1/height of the viewport */
 float4 d9_color    : register(c6);
+float4 d9_tc_plane : register(c7);      /* s is as much more as the position gives in it */
 
 sampler2D d9_texture : register(s0);
 
@@ -28,7 +29,7 @@ d9_vs_out d9_place(float3 position, float2 texcoord)
 
 	o.position     = mul(d9_mvp, float4(position, 1.0));
 	o.position.xy += d9_pixel.xy * o.position.w;
-	o.texcoord     = texcoord * d9_tc_scale.xy;
+	o.texcoord     = texcoord * d9_tc_scale.xy + float2(dot(d9_tc_plane, float4(position, 1.0)), d9_tc_scale.w);
 	o.color        = d9_color;
 	return o;
 }

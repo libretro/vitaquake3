@@ -1917,6 +1917,7 @@ void	R_GlFogImage( byte *data, int *width, int *height );
 void	RB_GlFogBegin( void );
 qboolean RB_GlFogOnShader( const shader_t *shader );
 void	RB_GlFogTexCoords( float *st, byte *colors );
+const byte *RB_GlFogPlane( vec4_t plane, float *t );
 void	RB_GlFogModulate( byte *colors, acff_t adjust );
 
 /* tr_zombie.c */

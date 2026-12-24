@@ -411,6 +411,26 @@ void RB_GlFogTexCoords( float *st, byte *colors ) {
 
 /*
 ==============
+RB_GlFogPlane
+
+The same where the vertexes are in a buffer already: s is a plane's distance,
+which the texture matrix or the vertex shader works out
+==============
+*/
+const byte *RB_GlFogPlane( vec4_t plane, float *t ) {
+	const float	scale = ( GLFOG_IMAGE - 1.0f ) / GLFOG_IMAGE;
+
+	RB_GlFogVector( plane );
+	plane[0] *= scale;
+	plane[1] *= scale;
+	plane[2] *= scale;
+	plane[3] = plane[3] * scale + 0.5f / GLFOG_IMAGE;
+	*t = rb_glfog.exponential ? 0.75f : 0.25f;
+	return rb_glfog.color;
+}
+
+/*
+==============
 RB_GlFogModulate
 
 What is blended is less there the more of it there is

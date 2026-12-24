@@ -121,6 +121,7 @@ typedef struct
 {
 	float            mvp[16];
 	float            tcScale[4];
+	float            tcPlane[4];
 } vkr_push_t;
 
 #define VKR_MOTION_FORMAT    VK_FORMAT_R16G16_SFLOAT
@@ -1593,10 +1594,9 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		}
 		if ( hwr.dirty & HWR_DIRTY_TCSCALE )
 		{
-			float tc[4];
-			tc[0] = hwr.tcScale[0];
-			tc[1] = hwr.tcScale[1];
-			tc[2] = tc[3] = 1.0f;
+			float tc[8];
+			memcpy( tc, hwr.tcScale, sizeof( hwr.tcScale ) );
+			memcpy( tc + 4, hwr.tcPlane, sizeof( hwr.tcPlane ) );
 			vkCmdPushConstants( cmd, vkr.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
 				offsetof( vkr_push_t, tcScale ), sizeof( tc ), tc );
 		}

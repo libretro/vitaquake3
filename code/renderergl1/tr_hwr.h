@@ -134,7 +134,8 @@ typedef struct
 	qboolean        polygonOffset;
 	float           offsetFactor, offsetUnits;
 	int             texnum;
-	float           tcScale[2];
+	float           tcScale[4];       /* xy the scale, w added to t */
+	float           tcPlane[4];       /* s is as much more as this gives for the position */
 	int             textureMode;
 	unsigned        dirty;
 	qboolean        clamp[HWR_MAX_IMAGES];
@@ -358,6 +359,9 @@ void     HWR_SetCull( int cull );
 void     HWR_SetPolygonOffset( qboolean enable, float factor, float units );
 void     HWR_BindImage( int texnum );
 void     HWR_SetTexCoordScale( float s, float t );
+/* Texture coordinates from the position alone, until the next
+ * HWR_SetTexCoordScale: s from the plane, and one t */
+void     HWR_SetTexCoordPlane( const float *plane, float t );
 void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
 
 /* ---- vertex arrays ---- */

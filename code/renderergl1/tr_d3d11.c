@@ -85,6 +85,7 @@ typedef struct
 {
 	float mvp[16];
 	float tcScale[4];
+	float tcPlane[4];
 } d3d11r_constants_t;
 
 /* what changes less often than from draw to draw */
@@ -878,9 +879,8 @@ static const float d3d11r_clipCorrection[16] = {
 static void D3D11R_Constants( d3d11r_constants_t *c )
 {
 	HWR_ComputeMvp( d3d11r_clipCorrection, c->mvp );
-	c->tcScale[0] = hwr.tcScale[0];
-	c->tcScale[1] = hwr.tcScale[1];
-	c->tcScale[2] = c->tcScale[3] = 1.0f;
+	memcpy( c->tcScale, hwr.tcScale, sizeof( c->tcScale ) );
+	memcpy( c->tcPlane, hwr.tcPlane, sizeof( c->tcPlane ) );
 }
 
 static void D3D11R_BindConstants( const d3d11r_constants_t *c )

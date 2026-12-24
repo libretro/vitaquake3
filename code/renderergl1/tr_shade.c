@@ -353,12 +353,13 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numPasses = state->numUnfoggedPasses;
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 
-	/* Fog, debug views and greyscale need the CPU vertexes. */
+	/* Fog volumes, debug views and greyscale need the CPU vertexes, and so
+	 * does Wolfenstein's fog where it fades what is blended. */
 	tess.vboMode = qfalse;
 #ifdef WOLF
 	RB_GlFogBegin();
 	tess.glFogged = RB_GlFogOnShader( state );
-	tess.vboAllowed = !tess.glFogged && tr.worldVbo &&
+	tess.vboAllowed = ( !tess.glFogged || state->fogPass ) && tr.worldVbo &&
 		!( backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime ) &&
 		!( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) && !backEnd.projection2D &&
 	 state->staticVbo && !fogNum && state != tr.shadowShader &&
@@ -1698,6 +1699,22 @@ static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColo
 	R_BindAnimatedImage( (textureBundle_t *)bundle );
 }
 
+#ifdef WOLF
+/* RB_GlFogPass over world VBO batches */
+static void RB_VkVboGlFogPass( void ) {
+	vec4_t		plane;
+	float		t;
+	const byte	*color = RB_GlFogPlane( plane, &t );
+
+	GL_Bind( tr.glfogImage );
+	GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+		( tess.shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ) );
+	HWR_ArrayWorld( qfalse, color );
+	HWR_SetTexCoordPlane( plane, t );
+	R_DrawElements( tess.numIndexes, tess.indexes );
+}
+#endif
+
 static void RB_VkStageIteratorStaticVbo( void ) {
 	shader_t *shader = tess.shader;
 	int stage;
@@ -1710,6 +1727,10 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 		R_DrawElements( tess.numIndexes, tess.indexes );
 		RB_VkVboBundle( &tess.xstages[0]->bundle[1], vkr_white );
 		R_DrawElements( tess.numIndexes, tess.indexes );
+#ifdef WOLF
+		if ( tess.glFogged )
+			RB_VkVboGlFogPass();
+#endif
 	} else {
 		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
 
@@ -1731,9 +1752,41 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 			}
 		}
 
+#ifdef WOLF
+		if ( tess.glFogged )
+			RB_VkVboGlFogPass();
+#endif
 		HWR_SetPolygonOffset( qfalse, 0, 0 );
 	}
 	HWR_SetTexCoordScale( 1, 1 );
+}
+#endif
+
+#ifdef WOLF
+static void RB_VboGlFogPass( void ) {
+	float		m[16] = { 0 };
+	vec4_t		plane;
+	float		t;
+	const byte	*color = RB_GlFogPlane( plane, &t );
+
+	qglDisableClientState( GL_COLOR_ARRAY );
+	qglColor4f( color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, color[3] / 255.0f );
+	m[0] = plane[0];
+	m[4] = plane[1];
+	m[8] = plane[2];
+	m[12] = plane[3];
+	m[13] = t;
+	m[10] = m[15] = 1;
+	qglTexCoordPointer( 3, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( xyz ) );
+	qglMatrixMode( GL_TEXTURE );
+	qglLoadMatrixf( m );
+	qglMatrixMode( GL_MODELVIEW );
+	vboTexMatrix = qtrue;
+
+	GL_Bind( tr.glfogImage );
+	GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+		( tess.shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ) );
+	R_DrawElements( tess.numIndexes, tess.indexes );
 }
 #endif
 
@@ -1769,6 +1822,10 @@ void RB_StageIteratorStaticVbo( void ) {
 		R_DrawElements( tess.numIndexes, tess.indexes );
 
 		GL_SelectTexture( 0 );
+#ifdef WOLF
+		if ( tess.glFogged )
+			RB_VboGlFogPass();
+#endif
 	} else {
 		if ( shader->polygonOffset ) {
 			qglEnable( GL_POLYGON_OFFSET_FILL );
@@ -1815,6 +1872,10 @@ void RB_StageIteratorStaticVbo( void ) {
 			}
 		}
 
+#ifdef WOLF
+		if ( tess.glFogged )
+			RB_VboGlFogPass();
+#endif
 		if ( shader->polygonOffset ) {
 			qglDisable( GL_POLYGON_OFFSET_FILL );
 		}

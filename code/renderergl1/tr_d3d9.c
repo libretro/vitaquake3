@@ -932,10 +932,9 @@ static void D3D9R_Constants( void )
 	float c[20];
 
 	HWR_ComputeMvp( d3d9r_clipCorrection, c );
-	c[16] = hwr.tcScale[0];
-	c[17] = hwr.tcScale[1];
-	c[18] = c[19] = 1.0f;
+	memcpy( c + 16, hwr.tcScale, sizeof( hwr.tcScale ) );
 	IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 0, c, 5 );
+	IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 7, hwr.tcPlane, 1 );
 }
 
 static IDirect3DVertexBuffer9 *D3D9R_Source( int src, UINT *size )

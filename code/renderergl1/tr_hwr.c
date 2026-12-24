@@ -291,12 +291,23 @@ void HWR_BindImage( int texnum )
 
 void HWR_SetTexCoordScale( float s, float t )
 {
+	/* a scale of 0 is HWR_SetTexCoordPlane's */
 	if ( s != hwr.tcScale[0] || t != hwr.tcScale[1] )
 	{
 		hwr.tcScale[0] = s;
 		hwr.tcScale[1] = t;
+		hwr.tcScale[3] = 0.0f;
+		memset( hwr.tcPlane, 0, sizeof( hwr.tcPlane ) );
 		hwr.dirty |= HWR_DIRTY_TCSCALE;
 	}
+}
+
+void HWR_SetTexCoordPlane( const float *plane, float t )
+{
+	hwr.tcScale[0] = hwr.tcScale[1] = 0.0f;
+	hwr.tcScale[3] = t;
+	memcpy( hwr.tcPlane, plane, sizeof( hwr.tcPlane ) );
+	hwr.dirty |= HWR_DIRTY_TCSCALE;
 }
 
 void HWR_TextureMode( int mode )
@@ -449,6 +460,12 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
 			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
+#ifdef WOLF
+	if ( shader->fogPass && shader->staticVbo )
+		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
+			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST );
+#endif
 }
 
 /* The ones drawn outside any shader's stages */

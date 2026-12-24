@@ -160,6 +160,7 @@ typedef struct
 {
 	float mvp[16];
 	float tcScale[4];
+	float tcPlane[4];
 } d3d12r_constants_t;
 
 static struct
@@ -1360,10 +1361,9 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			d3d12r_constants_t c;
 
 			HWR_ComputeMvp( d3d12r_clipCorrection, c.mvp );
-			c.tcScale[0] = hwr.tcScale[0];
-			c.tcScale[1] = hwr.tcScale[1];
-			c.tcScale[2] = c.tcScale[3] = 1.0f;
-			ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, 20, &c, 0 );
+			memcpy( c.tcScale, hwr.tcScale, sizeof( c.tcScale ) );
+			memcpy( c.tcPlane, hwr.tcPlane, sizeof( c.tcPlane ) );
+			ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, sizeof( c ) / 4, &c, 0 );
 		}
 		/* polygon offset is in the pipeline */
 		hwr.dirty = 0;
@@ -1881,7 +1881,7 @@ static qboolean D3D12R_MakeRootSignature( void )
 	memset( params, 0, sizeof( params ) );
 	/* the view's matrix and texture coordinate scale */
 	params[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-	params[0].Constants.Num32BitValues = 20;
+	params[0].Constants.Num32BitValues = sizeof( d3d12r_constants_t ) / 4;
 	params[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_VERTEX;
 	params[1].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
 	params[1].DescriptorTable.NumDescriptorRanges = 1;

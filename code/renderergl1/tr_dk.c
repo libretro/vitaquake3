@@ -91,6 +91,7 @@ typedef struct
 {
 	float mvp[16];
 	float tcScale[4];
+	float tcPlane[4];
 } dkr_constants_t;
 
 static struct
@@ -878,9 +879,8 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			dkr_constants_t c;
 
 			HWR_ComputeMvp( dkr_clipCorrection, c.mvp );
-			c.tcScale[0] = hwr.tcScale[0];
-			c.tcScale[1] = hwr.tcScale[1];
-			c.tcScale[2] = c.tcScale[3] = 1.0f;
+			memcpy( c.tcScale, hwr.tcScale, sizeof( c.tcScale ) );
+			memcpy( c.tcPlane, hwr.tcPlane, sizeof( c.tcPlane ) );
 			dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( c ), DK_UNIFORM_BUF_ALIGNMENT ),
 				0, sizeof( c ), &c );
 		}
