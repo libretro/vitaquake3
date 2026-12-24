@@ -1272,7 +1272,8 @@ vmint_call:
 			((float *) opStack)[opStackOfs] = (float) opStack[opStackOfs];
 			VMINT_NEXT;
 		VMINT_CASE(OP_CVFI):
-			opStack[opStackOfs] = Q_ftol(((float *) opStack)[opStackOfs]);
+			// a cast in the game's C: towards zero
+			opStack[opStackOfs] = (int)(long)((float *) opStack)[opStackOfs];
 			VMINT_NEXT;
 		VMINT_CASE(OP_SEX8):
 			opStack[opStackOfs] = (signed char) opStack[opStackOfs];

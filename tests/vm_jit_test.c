@@ -409,6 +409,24 @@ static void vmjt_test_unary(void)
 	printf("%s unary integer and float instructions\n", vmjt_failures == before ? "ok  " : "FAIL");
 }
 
+/* a float cast to an int in the game's C loses its fraction, as anywhere in C */
+static void vmjt_test_truncates(void)
+{
+	static const float vals[] = { 8.8f, -8.8f, 2.5f, 3.5f, -0.75f, 0.99f, -7.0f, 123456.7f };
+	static const int want[] = { 8, -8, 2, 3, 0, 0, -7, 123456 };
+	int before = vmjt_failures, i;
+
+	vmjt_build_unary(OP_CVFI);
+	vmjt_prepare("CVFI");
+	for (i = 0; i < VMJT_N(vals); i++) {
+		if (!vmjt_call(vmjt_fbits(vals[i]), 0, 0) && vmjt_interp.r != want[i]) {
+			vmjt_failures++;
+			printf("FAIL: CVFI %f gives %d, not %d\n", vals[i], vmjt_interp.r, want[i]);
+		}
+	}
+	printf("%s float to int goes towards zero\n", vmjt_failures == before ? "ok  " : "FAIL");
+}
+
 /* loads of each size at an address, from a register and from a constant;
  * stores of each size; addresses past the memory wrap with the mask */
 static void vmjt_test_memory(void)
@@ -627,6 +645,7 @@ int main(void)
 	vmjt_test_binary("integer instructions", intops, VMJT_N(intops), vmjt_ints, VMJT_N(vmjt_ints));
 	vmjt_test_binary("float instructions", floatops, VMJT_N(floatops), vmjt_floats, VMJT_N(vmjt_floats));
 	vmjt_test_unary();
+	vmjt_test_truncates();
 	vmjt_test_memory();
 	vmjt_test_calls();
 	vmjt_test_jumps();

@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * does exactly what vm_interpreted.c does with it - the same 256-entry operand
  * stack, wrapping the same way, every value written to its slot; every load
  * and store masked with dataMask; integers that wrap, division by zero giving
- * 0, shift counts mod 32; float to int as lrintf. Floats go through the x87,
+ * 0, shift counts mod 32; float to int as a cast. Floats go through the x87,
  * which every 32-bit x86 has, and are rounded to single by each store: from
  * two singles that gives what SSE gives. CALL writes the same return position
  * into the VM's stack frame.
@@ -759,10 +759,23 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 		st->topCached = qfalse;
 		break;
 	case OP_CVFI:
-		/* lrintf: round to nearest even */
+		/* a cast: towards zero */
+#if defined( __SSE__ ) || ( defined( _M_IX86_FP ) && _M_IX86_FP >= 1 )
+		VMJIT_EMIT( st, "\xf3\x0f\x2c\x44" VMJIT_TOP );	/* cvttss2si eax, TOP */
+		VM_JitPushed( st );
+#else
+		/* the x87 rounds the way its control word says; the helpers' argument
+		 * slots at the bottom of the frame are free here */
 		VMJIT_EMIT( st, "\xd9\x44" VMJIT_TOP );		/* fld dword TOP */
+		VMJIT_EMIT( st, "\xd9\x3c\x24" );			/* fnstcw [esp] */
+		VMJIT_EMIT( st, "\x0f\xb7\x04\x24" );		/* movzx eax, word [esp] */
+		VMJIT_EMIT( st, "\x80\xcc\x0c" );			/* or ah, 0x0c: truncate */
+		VMJIT_EMIT( st, "\x89\x44\x24\x04" );		/* mov [esp+4], eax */
+		VMJIT_EMIT( st, "\xd9\x6c\x24\x04" );		/* fldcw [esp+4] */
 		VMJIT_EMIT( st, "\xdb\x5c" VMJIT_TOP );		/* fistp dword TOP */
+		VMJIT_EMIT( st, "\xd9\x2c\x24" );			/* fldcw [esp] */
 		st->topCached = qfalse;
+#endif
 		break;
 	case OP_SEX8:
 		VM_JitTop( st );

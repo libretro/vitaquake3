@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * wrapping the same way; every load and store masked with dataMask; integer
  * arithmetic that wraps, division by zero giving 0, shift counts mod 32;
  * single-precision SSE floats, with no fused multiply-add; float to int as
- * lrintf. CALL writes the same return position into the VM's stack frame as
+ * a cast does. CALL writes the same return position into the VM's stack frame as
  * the interpreter does, so the VM's memory stays the same as the
  * interpreter's, call for call.
  *
@@ -815,13 +815,13 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 		VM_JitPushed( st );
 		break;
 	case OP_CVFI:
-		/* lrintf: round to nearest even, keep the low 32 bits of a long */
+		/* a cast: towards zero, keep the low 32 bits of a long */
 		VM_JitTop( st );
 		VMJIT_EMIT( st, "\x66\x0f\x6e\xc0" );		/* movd xmm0, eax */
 #if VMJIT_WIN64
-		VMJIT_EMIT( st, "\xf3\x0f\x2d\xc0" );		/* cvtss2si eax, xmm0 */
+		VMJIT_EMIT( st, "\xf3\x0f\x2c\xc0" );		/* cvttss2si eax, xmm0 */
 #else
-		VMJIT_EMIT( st, "\xf3\x48\x0f\x2d\xc0" );	/* cvtss2si rax, xmm0 */
+		VMJIT_EMIT( st, "\xf3\x48\x0f\x2c\xc0" );	/* cvttss2si rax, xmm0 */
 #endif
 		VM_JitPushed( st );
 		break;

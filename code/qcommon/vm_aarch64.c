@@ -28,7 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * wrapping the same way, every value written to its slot; every load and
  * store masked with dataMask; integers that wrap, division by zero giving 0,
  * shift counts mod 32; single-precision floats with no fused multiply-add;
- * float to int as GCC compiles lrintf here (frintx, then fcvtzs to 64 bits).
+ * float to int as a cast to long and then int (fcvtzs to 64 bits).
  * CALL writes the same return position into the VM's stack frame.
  *
  * As there, CALL pushes the native return address on a return stack in the
@@ -686,7 +686,6 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	case OP_CVFI:
 		VM_JitTop( st );
 		VM_JitWord( st, 0x1e270000 | ( R_TOP << 5 ) | 0 );	/* fmov s0, w0 */
-		VM_JitWord( st, 0x1e274000 | ( 0 << 5 ) | 0 );		/* frintx s0, s0 */
 		VM_JitWord( st, 0x9e380000 | ( 0 << 5 ) | R_TOP );	/* fcvtzs x0, s0 */
 		VM_JitPushed( st );
 		break;

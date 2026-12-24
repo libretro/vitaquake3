@@ -752,7 +752,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	case OP_CVFI:
 		VM_JitTop( st );
 		VM_JitS0FromTop( st );
-		VM_JitWord( st, 0xeebd0a40 );				/* vcvtr.s32.f32 s0, s0 */
+		VM_JitWord( st, 0xeebd0ac0 );				/* vcvt.s32.f32 s0, s0: towards zero */
 		VM_JitTopFromS0( st );
 		VM_JitPushed( st );
 		break;
