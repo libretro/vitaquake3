@@ -159,117 +159,91 @@ static qboolean	R_CullSurface( surfaceType_t *surface, shader_t *shader ) {
 }
 
 
-static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
-	float		d;
-	int			i;
-	dlight_t	*dl;
-
-	for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {
-		if ( ! ( dlightBits & ( 1 << i ) ) ) {
-			continue;
-		}
-		dl = &tr.refdef.dlights[i];
-		d = DotProduct( dl->origin, face->plane.normal ) - face->plane.dist;
-		if ( d < -dl->radius || d > dl->radius ) {
-			// dlight doesn't reach the plane
-			dlightBits &= ~( 1 << i );
-		}
-	}
-
-	if ( !dlightBits ) {
-		tr.pc.c_dlightSurfacesCulled++;
-	}
-
-	face->dlightBits = dlightBits;
-	return dlightBits;
-}
-
-static int R_DlightGrid( srfGridMesh_t *grid, int dlightBits ) {
-	int			i;
-	dlight_t	*dl;
-
-	for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {
-		if ( ! ( dlightBits & ( 1 << i ) ) ) {
-			continue;
-		}
-		dl = &tr.refdef.dlights[i];
-		if ( dl->origin[0] - dl->radius > grid->meshBounds[1][0]
-			|| dl->origin[0] + dl->radius < grid->meshBounds[0][0]
-			|| dl->origin[1] - dl->radius > grid->meshBounds[1][1]
-			|| dl->origin[1] + dl->radius < grid->meshBounds[0][1]
-			|| dl->origin[2] - dl->radius > grid->meshBounds[1][2]
-			|| dl->origin[2] + dl->radius < grid->meshBounds[0][2] ) {
-			// dlight doesn't reach the bounds
-			dlightBits &= ~( 1 << i );
-		}
-	}
-
-	if ( !dlightBits ) {
-		tr.pc.c_dlightSurfacesCulled++;
-	}
-
-	grid->dlightBits = dlightBits;
-	return dlightBits;
-}
-
-
-static int R_DlightTrisurf( srfTriangles_t *surf, int dlightBits ) {
-	// FIXME: more dlight culling to trisurfs...
-	surf->dlightBits = dlightBits;
-	return dlightBits;
-#if 0
-	int			i;
-	dlight_t	*dl;
-
-	for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {
-		if ( ! ( dlightBits & ( 1 << i ) ) ) {
-			continue;
-		}
-		dl = &tr.refdef.dlights[i];
-		if ( dl->origin[0] - dl->radius > grid->meshBounds[1][0]
-			|| dl->origin[0] + dl->radius < grid->meshBounds[0][0]
-			|| dl->origin[1] - dl->radius > grid->meshBounds[1][1]
-			|| dl->origin[1] + dl->radius < grid->meshBounds[0][1]
-			|| dl->origin[2] - dl->radius > grid->meshBounds[1][2]
-			|| dl->origin[2] + dl->radius < grid->meshBounds[0][2] ) {
-			// dlight doesn't reach the bounds
-			dlightBits &= ~( 1 << i );
-		}
-	}
-
-	if ( !dlightBits ) {
-		tr.pc.c_dlightSurfacesCulled++;
-	}
-
-	grid->dlightBits = dlightBits;
-	return dlightBits;
-#endif
-}
-
 /*
 ====================
 R_DlightSurface
 
 The given surface is going to be drawn, and it touches a leaf
 that is touched by one or more dlights, so try to throw out
-more dlights if possible.
+more dlights if possible: one that is left has the surface's vertexes
+computed and sent again (ProjectDlightTexture), instead of drawn from
+tr.worldVbo.
 ====================
 */
 static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
+	const shader_t	*shader = surf->shader->remappedShader ? surf->shader->remappedShader : surf->shader;
+	const cplane_t	*plane = NULL;
+	const vec3_t	*bounds;
+	int				*surfDlightBits;
+	int				dlighted;
+	int				i;
+
+	// (Wolfenstein asks for all 32, whatever there are)
+	dlightBits &= (int)( ( 1ULL << tr.refdef.num_dlights ) - 1 );
+	dlighted = dlightBits;
+
 	if ( *surf->data == SF_FACE ) {
-		dlightBits = R_DlightFace( (srfSurfaceFace_t *)surf->data, dlightBits );
+		srfSurfaceFace_t *face = (srfSurfaceFace_t *)surf->data;
+
+		plane = &face->plane;
+		bounds = (const vec3_t *)face->bounds;
+		surfDlightBits = &face->dlightBits;
 	} else if ( *surf->data == SF_GRID ) {
-		dlightBits = R_DlightGrid( (srfGridMesh_t *)surf->data, dlightBits );
+		srfGridMesh_t *grid = (srfGridMesh_t *)surf->data;
+
+		bounds = (const vec3_t *)grid->meshBounds;
+		surfDlightBits = &grid->dlightBits;
 	} else if ( *surf->data == SF_TRIANGLES ) {
-		dlightBits = R_DlightTrisurf( (srfTriangles_t *)surf->data, dlightBits );
+		srfTriangles_t *tri = (srfTriangles_t *)surf->data;
+
+		bounds = (const vec3_t *)tri->bounds;
+		surfDlightBits = &tri->dlightBits;
 	} else {
-		dlightBits = 0;
+		return 0;
+	}
+
+	for ( i = 0 ; dlightBits && i < tr.refdef.num_dlights ; i++ ) {
+		const dlight_t	*dl = &tr.refdef.dlights[i];
+		const float		*origin;
+		float			d, reach;
+
+		if ( ! ( dlightBits & ( 1 << i ) ) ) {
+			continue;
+		}
+		// a model's surfaces are in its own space (R_DlightBmodel)
+		origin = tr.currentEntityNum == REFENTITYNUM_WORLD ? dl->origin : dl->transformed;
+		if ( plane ) {
+			d = DotProduct( origin, plane->normal ) - plane->dist;
+			if ( d < -dl->radius || d > dl->radius ) {
+				// dlight doesn't reach the plane
+				dlightBits &= ~( 1 << i );
+				continue;
+			}
+		}
+		if ( shader->numDeforms ) {
+			// the vertexes go elsewhere yet
+			continue;
+		}
+		// its texture is a radius wide, and it goes as far as that up and down
+		reach = dl->radius * 0.5f;
+		if ( origin[0] - reach > bounds[1][0]
+			|| origin[0] + reach < bounds[0][0]
+			|| origin[1] - reach > bounds[1][1]
+			|| origin[1] + reach < bounds[0][1]
+			|| origin[2] - dl->radius > bounds[1][2]
+			|| origin[2] + dl->radius < bounds[0][2] ) {
+			// dlight doesn't reach the bounds
+			dlightBits &= ~( 1 << i );
+		}
 	}
 
 	if ( dlightBits ) {
 		tr.pc.c_dlightSurfaces++;
+	} else if ( dlighted ) {
+		tr.pc.c_dlightSurfacesCulled++;
 	}
 
+	*surfDlightBits = dlightBits;
 	return dlightBits;
 }
 
@@ -294,10 +268,8 @@ static void R_AddWorldSurface( msurface_t *surf, int dlightBits ) {
 	}
 
 	// check for dlighting
-	if ( dlightBits ) {
-		dlightBits = R_DlightSurface( surf, dlightBits );
-		dlightBits = ( dlightBits != 0 );
-	}
+	// (with none as well: the surface has those of the last time)
+	dlightBits = R_DlightSurface( surf, dlightBits ) != 0;
 
 	R_AddDrawSurf( surf->data, surf->shader, surf->fogIndex, dlightBits );
 }

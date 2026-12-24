@@ -88,11 +88,8 @@ void R_DlightBmodel( bmodel_t *bmodel ) {
 		mask |= 1 << i;
 	}
 
-#ifdef WOLF
+	// which of them, for R_DlightSurface
 	tr.currentEntity->needDlights = mask;
-#else
-	tr.currentEntity->needDlights = (mask != 0);
-#endif
 
 	// set the dlight bits in all the surfaces
 	for ( i = 0 ; i < bmodel->numSurfaces ; i++ ) {

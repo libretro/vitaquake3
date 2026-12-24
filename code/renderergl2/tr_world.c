@@ -159,6 +159,9 @@ static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
 	int         i;
 	dlight_t    *dl;
 	
+	// (Wolfenstein asks for all 32, whatever there are)
+	dlightBits &= (int)( ( 1ULL << tr.refdef.num_dlights ) - 1 );
+
 	if ( surf->cullinfo.type & CULLINFO_PLANE )
 	{
 		for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {

@@ -62,7 +62,7 @@ typedef struct {
 
 	float		axisLength;		// compensate for non-normalized axis
 
-	qboolean	needDlights;	// true for bmodels that touch a dlight
+	int			needDlights;	// the dlights a bmodel touches, one bit each
 	qboolean	lightingCalculated;
 	vec3_t		lightDir;		// normalized direction towards light
 	vec3_t		ambientLight;	// color normalized to 0-255
@@ -660,6 +660,7 @@ typedef struct {
 	// dynamic lighting information
 	int			dlightBits;
 	int			vboFirstVertex;		/* in tr.worldVbo, or -1 */
+	vec3_t		bounds[2];
 
 	// triangle definitions (no normals at points)
 	int			numPoints;
