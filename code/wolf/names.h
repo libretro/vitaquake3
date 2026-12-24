@@ -3218,6 +3218,7 @@
 #define qglGetString wolf_qglGetString
 #define qglGetStringi wolf_qglGetStringi
 #define qglGetUniformLocation wolf_qglGetUniformLocation
+#define qglInvalidateFramebuffer wolf_qglInvalidateFramebuffer
 #define qglLineWidth wolf_qglLineWidth
 #define qglLinkProgram wolf_qglLinkProgram
 #define qglLoadIdentity wolf_qglLoadIdentity

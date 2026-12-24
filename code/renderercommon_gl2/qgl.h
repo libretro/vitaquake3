@@ -264,6 +264,15 @@ extern void (APIENTRYP qglUnlockArraysEXT) (void);
 	GLE(void *, MapBufferRange, GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) \
 	GLE(GLboolean, UnmapBuffer, GLenum target) \
 
+// built-in to OpenGL ES 3.0; GL_EXT_discard_framebuffer before
+#define QGL_ES_invalidate_framebuffer_PROCS \
+	GLE(void, InvalidateFramebuffer, GLenum target, GLsizei numAttachments, const GLenum *attachments) \
+
+#ifndef GL_DEPTH
+#define GL_DEPTH                                   0x1801
+#define GL_STENCIL                                 0x1802
+#endif
+
 #ifndef GL_MAP_UNSYNCHRONIZED_BIT
 #define GL_MAP_WRITE_BIT                           0x0002
 #define GL_MAP_INVALIDATE_RANGE_BIT                0x0004
@@ -335,6 +344,7 @@ QGL_ARB_occlusion_query_PROCS;
 QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
 QGL_ARB_map_buffer_range_PROCS;
+QGL_ES_invalidate_framebuffer_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 

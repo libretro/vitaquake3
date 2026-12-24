@@ -1311,7 +1311,9 @@ const void	*RB_DrawBuffer( const void *data ) {
 		qglClearColor( 0, 0, 0, 1 );
 	}
 	GL_State( GLS_DEFAULT );	// or the depth is not written
-	qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+	// (the stencil shares the depth's memory: with one of them left, a tiled
+	// GPU would have to load both)
+	qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT );
 
 	return (const void *)(cmd + 1);
 }
@@ -1631,6 +1633,16 @@ const void	*RB_SwapBuffers( const void *data ) {
 	RB_PresentToScreen();
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
+
+	/* the next frame clears depth and stencil, and nobody else reads them: a
+	 * tiled GPU need not store them */
+	if ( qglInvalidateFramebuffer )
+	{
+		static const GLenum own[2] = { GL_DEPTH, GL_STENCIL };
+		static const GLenum attached[2] = { GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
+
+		qglInvalidateFramebuffer( GL_FRAMEBUFFER, 2, GLimp_DefaultFramebuffer() ? attached : own );
+	}
 
 #ifdef __LIBRETRO__
 	if ( glimp_frontend_context )

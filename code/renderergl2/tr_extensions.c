@@ -37,6 +37,7 @@ void GLimp_InitExtraExtensions(void)
 	// Check if we need Intel graphics specific fixes.
 	glRefConfig.intelGraphics = qfalse;
 	glRefConfig.mapBufferRange = qfalse;
+	qglInvalidateFramebuffer = NULL;
 	glRefConfig.vertexArrayObject = qfalse;
 	if (strstr((char *)qglGetString(GL_RENDERER), "Intel"))
 		glRefConfig.intelGraphics = qtrue;
@@ -162,6 +163,23 @@ void GLimp_InitExtraExtensions(void)
 			glRefConfig.vertexArrayObject = r_arb_vertex_array_object->integer &&
 				qglBindVertexArray && qglDeleteVertexArrays && qglGenVertexArrays;
 			ri.Printf(PRINT_ALL, result[glRefConfig.vertexArrayObject], "GL_ARB_vertex_array_object");
+		}
+
+		// GL_EXT_discard_framebuffer
+		extension = "GL_EXT_discard_framebuffer";
+		if (qglesMajorVersion >= 3)
+		{
+			QGL_ES_invalidate_framebuffer_PROCS;
+			ri.Printf(PRINT_ALL, result[qglInvalidateFramebuffer != NULL], extension);
+		}
+		else if (GLimp_ExtensionSupported(extension))
+		{
+			qglInvalidateFramebuffer = (InvalidateFramebufferproc *) GLimp_GetProcAddress("glDiscardFramebufferEXT");
+			ri.Printf(PRINT_ALL, result[qglInvalidateFramebuffer != NULL], extension);
+		}
+		else
+		{
+			ri.Printf(PRINT_ALL, result[2], extension);
 		}
 
 		// GL_EXT_map_buffer_range
