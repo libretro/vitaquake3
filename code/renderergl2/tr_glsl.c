@@ -986,6 +986,350 @@ void GLSL_DeleteGPUShader(shaderProgram_t *program)
 	}
 }
 
+/* The program of these GENERICDEF bits, if there is such a combination. A solid one
+ * has no alpha test: a shader that can discard keeps many GPUs, those of phones
+ * above all, from leaving out what is hidden. */
+static qboolean GLSL_InitGenericShader(shaderProgram_t *program, int i, qboolean solid)
+{
+	char extradefines[1024];
+	int attribs;
+
+	if ((i & GENERICDEF_USE_VERTEX_ANIMATION) && (i & GENERICDEF_USE_BONE_ANIMATION))
+		return qfalse;
+
+	if ((i & GENERICDEF_USE_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
+		return qfalse;
+
+	attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_NORMAL | ATTR_COLOR;
+	extradefines[0] = '\0';
+
+	if (solid)
+		Q_strcat(extradefines, 1024, "#define USE_SOLID\n");
+
+	if (i & GENERICDEF_USE_DEFORM_VERTEXES)
+		Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
+
+	if (i & GENERICDEF_USE_TCGEN_AND_TCMOD)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_TCGEN\n");
+		Q_strcat(extradefines, 1024, "#define USE_TCMOD\n");
+	}
+
+	if (i & GENERICDEF_USE_VERTEX_ANIMATION)
+	{
+		if (!glRefConfig.gpuVertexAnimation)
+			return qfalse;
+
+		Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+		attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+	}
+	else if (i & GENERICDEF_USE_BONE_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+		attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+	}
+
+	if (i & GENERICDEF_USE_FOG)
+		Q_strcat(extradefines, 1024, "#define USE_FOG\n");
+
+	if (i & GENERICDEF_USE_RGBAGEN)
+		Q_strcat(extradefines, 1024, "#define USE_RGBAGEN\n");
+
+	if (!GLSL_InitGPUShader(program, "generic", attribs, qtrue, extradefines, qtrue, fallbackShader_generic_vp, fallbackShader_generic_fp))
+	{
+		ri.Error(ERR_FATAL, "Could not load generic shader!");
+	}
+
+	GLSL_InitUniforms(program);
+
+	GLSL_SetUniformInt(program, UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+	GLSL_SetUniformInt(program, UNIFORM_LIGHTMAP,   TB_LIGHTMAP);
+
+	GLSL_FinishGPUShader(program);
+
+	return qtrue;
+}
+
+/* The same of LIGHTDEF bits */
+static qboolean GLSL_InitLightallShader(shaderProgram_t *program, int i, qboolean solid)
+{
+	char extradefines[1024];
+	int attribs;
+	int lightType = i & LIGHTDEF_LIGHTTYPE_MASK;
+	qboolean fastLight = !(r_normalMapping->integer || r_specularMapping->integer);
+
+	// skip impossible combos
+	if ((i & LIGHTDEF_USE_PARALLAXMAP) && !r_parallaxMapping->integer)
+		return qfalse;
+
+	if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !r_sunlightMode->integer))
+		return qfalse;
+
+	if ((i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && (i & LIGHTDEF_ENTITY_BONE_ANIMATION))
+		return qfalse;
+
+	if ((i & LIGHTDEF_ENTITY_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
+		return qfalse;
+
+	attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_COLOR | ATTR_NORMAL;
+
+	extradefines[0] = '\0';
+
+	if (solid)
+		Q_strcat(extradefines, 1024, "#define USE_SOLID\n");
+
+	if (r_dlightMode->integer >= 2)
+		Q_strcat(extradefines, 1024, "#define USE_SHADOWMAP\n");
+
+	if (glRefConfig.swizzleNormalmap)
+		Q_strcat(extradefines, 1024, "#define SWIZZLE_NORMALMAP\n");
+
+	if (lightType)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_LIGHT\n");
+
+		if (fastLight)
+			Q_strcat(extradefines, 1024, "#define USE_FAST_LIGHT\n");
+
+		switch (lightType)
+		{
+			case LIGHTDEF_USE_LIGHTMAP:
+				Q_strcat(extradefines, 1024, "#define USE_LIGHTMAP\n");
+				if (r_deluxeMapping->integer && !fastLight)
+					Q_strcat(extradefines, 1024, "#define USE_DELUXEMAP\n");
+				attribs |= ATTR_LIGHTCOORD | ATTR_LIGHTDIRECTION;
+				break;
+			case LIGHTDEF_USE_LIGHT_VECTOR:
+				Q_strcat(extradefines, 1024, "#define USE_LIGHT_VECTOR\n");
+				break;
+			case LIGHTDEF_USE_LIGHT_VERTEX:
+				Q_strcat(extradefines, 1024, "#define USE_LIGHT_VERTEX\n");
+				attribs |= ATTR_LIGHTDIRECTION;
+				break;
+			default:
+				break;
+		}
+
+		if (r_normalMapping->integer)
+		{
+			Q_strcat(extradefines, 1024, "#define USE_NORMALMAP\n");
+
+			attribs |= ATTR_TANGENT;
+
+			if ((i & LIGHTDEF_USE_PARALLAXMAP) && !(i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && !(i & LIGHTDEF_ENTITY_BONE_ANIMATION) && r_parallaxMapping->integer)
+			{
+				Q_strcat(extradefines, 1024, "#define USE_PARALLAXMAP\n");
+				if (r_parallaxMapping->integer > 1)
+					Q_strcat(extradefines, 1024, "#define USE_RELIEFMAP\n");
+
+				if (r_parallaxMapShadows->integer)
+					Q_strcat(extradefines, 1024, "#define USE_PARALLAXMAP_SHADOWS\n");
+
+				Q_strcat(extradefines, 1024, va("#define r_parallaxMapOffset %f\n", r_parallaxMapOffset->value));
+			}
+		}
+
+		if (r_specularMapping->integer)
+			Q_strcat(extradefines, 1024, "#define USE_SPECULARMAP\n");
+
+		if (r_cubeMapping->integer)
+		{
+			Q_strcat(extradefines, 1024, "#define USE_CUBEMAP\n");
+			if (r_cubeMapping->integer == 2)
+				Q_strcat(extradefines, 1024, "#define USE_BOX_CUBEMAP_PARALLAX\n");
+		}
+		else if (r_deluxeSpecular->value > 0.000001f)
+		{
+			Q_strcat(extradefines, 1024, va("#define r_deluxeSpecular %f\n", r_deluxeSpecular->value));
+		}
+
+		switch (r_glossType->integer)
+		{
+			case 0:
+			default:
+				Q_strcat(extradefines, 1024, "#define GLOSS_IS_GLOSS\n");
+				break;
+			case 1:
+				Q_strcat(extradefines, 1024, "#define GLOSS_IS_SMOOTHNESS\n");
+				break;
+			case 2:
+				Q_strcat(extradefines, 1024, "#define GLOSS_IS_ROUGHNESS\n");
+				break;
+			case 3:
+				Q_strcat(extradefines, 1024, "#define GLOSS_IS_SHININESS\n");
+				break;
+		}
+	}
+
+	if (i & LIGHTDEF_USE_SHADOWMAP)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_SHADOWMAP\n");
+
+		if (r_sunlightMode->integer == 1)
+			Q_strcat(extradefines, 1024, "#define SHADOWMAP_MODULATE\n");
+		else if (r_sunlightMode->integer == 2)
+			Q_strcat(extradefines, 1024, "#define USE_PRIMARY_LIGHT\n");
+	}
+
+	if (i & LIGHTDEF_USE_TCGEN_AND_TCMOD)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_TCGEN\n");
+		Q_strcat(extradefines, 1024, "#define USE_TCMOD\n");
+	}
+
+	if (i & LIGHTDEF_ENTITY_VERTEX_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_MODELMATRIX\n");
+
+		if (glRefConfig.gpuVertexAnimation)
+		{
+			Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+			attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+
+			if (r_normalMapping->integer)
+			{
+				attribs |= ATTR_TANGENT2;
+			}
+		}
+	}
+	else if (i & LIGHTDEF_ENTITY_BONE_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_MODELMATRIX\n");
+		Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+		attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+	}
+
+	if (!GLSL_InitGPUShader(program, "lightall", attribs, qtrue, extradefines, qtrue, fallbackShader_lightall_vp, fallbackShader_lightall_fp))
+	{
+		ri.Error(ERR_FATAL, "Could not load lightall shader!");
+	}
+
+	GLSL_InitUniforms(program);
+
+	GLSL_SetUniformInt(program, UNIFORM_DIFFUSEMAP,  TB_DIFFUSEMAP);
+	GLSL_SetUniformInt(program, UNIFORM_LIGHTMAP,    TB_LIGHTMAP);
+	GLSL_SetUniformInt(program, UNIFORM_NORMALMAP,   TB_NORMALMAP);
+	GLSL_SetUniformInt(program, UNIFORM_DELUXEMAP,   TB_DELUXEMAP);
+	GLSL_SetUniformInt(program, UNIFORM_SPECULARMAP, TB_SPECULARMAP);
+	GLSL_SetUniformInt(program, UNIFORM_SHADOWMAP,   TB_SHADOWMAP);
+	GLSL_SetUniformInt(program, UNIFORM_CUBEMAP,     TB_CUBEMAP);
+
+	GLSL_FinishGPUShader(program);
+
+	return qtrue;
+}
+
+/* What the shader alone decides of a generic program */
+static int GLSL_GenericShaderBits(const shader_t *shader, const shaderStage_t *pStage)
+{
+	int shaderAttribs = 0;
+
+	switch (pStage->rgbGen)
+	{
+		case CGEN_LIGHTING_DIFFUSE:
+			shaderAttribs |= GENERICDEF_USE_RGBAGEN;
+			break;
+		default:
+			break;
+	}
+
+	switch (pStage->alphaGen)
+	{
+		case AGEN_LIGHTING_SPECULAR:
+		case AGEN_PORTAL:
+#ifdef WOLF
+		case AGEN_NORMALZFADE:
+#endif
+			shaderAttribs |= GENERICDEF_USE_RGBAGEN;
+			break;
+		default:
+			break;
+	}
+
+	if (pStage->bundle[0].tcGen != TCGEN_TEXTURE)
+	{
+		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
+	}
+
+	if (shader->numDeforms && !ShaderRequiresCPUDeforms(shader))
+	{
+		shaderAttribs |= GENERICDEF_USE_DEFORM_VERTEXES;
+	}
+
+	if (pStage->bundle[0].numTexMods)
+	{
+		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
+	}
+
+	return shaderAttribs;
+}
+
+/* Whether a stage writes all that it covers */
+static qboolean GLSL_StateIsSolid(unsigned int stateBits)
+{
+	return (stateBits & GLS_DEPTHMASK_TRUE) &&
+		!(stateBits & (GLS_ATEST_BITS | GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS));
+}
+
+static void GLSL_PrepareSolid(qboolean lightall, int index)
+{
+	shaderProgram_t *program = lightall ? &tr.lightallSolidShader[index] : &tr.genericSolidShader[index];
+
+	if (program->program)
+		return;
+	R_IssuePendingRenderCommands();
+	if (lightall)
+		GLSL_InitLightallShader(program, index, qtrue);
+	else
+		GLSL_InitGenericShader(program, index, qtrue);
+}
+
+/* Makes the solid programs that this stage of a shader being loaded is drawn
+ * with, in the world and on a model. */
+void GLSL_PrepareStage(const shader_t *shader, const shaderStage_t *pStage)
+{
+	if (!GLSL_StateIsSolid(pStage->stateBits))
+		return;
+
+	if (pStage->glslShaderGroup == tr.lightallShader)
+	{
+		const int index = pStage->glslShaderIndex;
+
+		if ((index & LIGHTDEF_LIGHTTYPE_MASK) != LIGHTDEF_USE_LIGHT_VECTOR)
+			GLSL_PrepareSolid(qtrue, index);
+		GLSL_PrepareSolid(qtrue, index | LIGHTDEF_ENTITY_VERTEX_ANIMATION);
+		if (glRefConfig.glslMaxAnimatedBones)
+			GLSL_PrepareSolid(qtrue, index | LIGHTDEF_ENTITY_BONE_ANIMATION);
+	}
+	else
+	{
+		int index = GLSL_GenericShaderBits(shader, pStage);
+
+		GLSL_PrepareSolid(qfalse, index);
+		if (glRefConfig.gpuVertexAnimation)
+			GLSL_PrepareSolid(qfalse, index | GENERICDEF_USE_VERTEX_ANIMATION);
+		if (glRefConfig.glslMaxAnimatedBones)
+			GLSL_PrepareSolid(qfalse, index | GENERICDEF_USE_BONE_ANIMATION);
+	}
+}
+
+/* The program to draw with in this state: the solid one of sp where it applies
+ * and has been made. Nothing is compiled here. */
+shaderProgram_t *GLSL_SolidProgram(shaderProgram_t *sp, unsigned int stateBits)
+{
+	shaderProgram_t *solid;
+
+	if (!GLSL_StateIsSolid(stateBits))
+		return sp;
+	if (sp >= tr.lightallShader && sp < tr.lightallShader + LIGHTDEF_COUNT)
+		solid = &tr.lightallSolidShader[sp - tr.lightallShader];
+	else if (sp >= tr.genericShader && sp < tr.genericShader + GENERICDEF_COUNT)
+		solid = &tr.genericSolidShader[sp - tr.genericShader];
+	else
+		return sp;
+	return solid->program ? solid : sp;
+}
+
 void GLSL_InitGPUShaders(void)
 {
 	int             startTime, endTime;
@@ -999,6 +1343,7 @@ void GLSL_InitGPUShaders(void)
 	R_IssuePendingRenderCommands();
 
 	startTime = ri.Milliseconds();
+	extradefines[0] = '\0';
 
 	// OpenGL ES may not have enough attributes to fit ones used for vertex animation
 	if ( glRefConfig.maxVertexAttribs > ATTR_INDEX_NORMAL2 ) {
@@ -1010,58 +1355,9 @@ void GLSL_InitGPUShaders(void)
 	}
 
 	for (i = 0; i < GENERICDEF_COUNT; i++)
-	{	
-		if ((i & GENERICDEF_USE_VERTEX_ANIMATION) && (i & GENERICDEF_USE_BONE_ANIMATION))
-			continue;
-
-		if ((i & GENERICDEF_USE_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
-			continue;
-
-		attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_NORMAL | ATTR_COLOR;
-		extradefines[0] = '\0';
-
-		if (i & GENERICDEF_USE_DEFORM_VERTEXES)
-			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
-
-		if (i & GENERICDEF_USE_TCGEN_AND_TCMOD)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_TCGEN\n");
-			Q_strcat(extradefines, 1024, "#define USE_TCMOD\n");
-		}
-
-		if (i & GENERICDEF_USE_VERTEX_ANIMATION)
-		{
-			if (!glRefConfig.gpuVertexAnimation)
-				continue;
-
-			Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
-			attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
-		}
-		else if (i & GENERICDEF_USE_BONE_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
-			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
-		}
-
-		if (i & GENERICDEF_USE_FOG)
-			Q_strcat(extradefines, 1024, "#define USE_FOG\n");
-
-		if (i & GENERICDEF_USE_RGBAGEN)
-			Q_strcat(extradefines, 1024, "#define USE_RGBAGEN\n");
-
-		if (!GLSL_InitGPUShader(&tr.genericShader[i], "generic", attribs, qtrue, extradefines, qtrue, fallbackShader_generic_vp, fallbackShader_generic_fp))
-		{
-			ri.Error(ERR_FATAL, "Could not load generic shader!");
-		}
-
-		GLSL_InitUniforms(&tr.genericShader[i]);
-
-		GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
-		GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_LIGHTMAP,   TB_LIGHTMAP);
-
-		GLSL_FinishGPUShader(&tr.genericShader[i]);
-
-		numGenShaders++;
+	{
+		if (GLSL_InitGenericShader(&tr.genericShader[i], i, qfalse))
+			numGenShaders++;
 	}
 
 
@@ -1147,165 +1443,8 @@ void GLSL_InitGPUShaders(void)
 
 	for (i = 0; i < LIGHTDEF_COUNT; i++)
 	{
-		int lightType = i & LIGHTDEF_LIGHTTYPE_MASK;
-		qboolean fastLight = !(r_normalMapping->integer || r_specularMapping->integer);
-
-		// skip impossible combos
-		if ((i & LIGHTDEF_USE_PARALLAXMAP) && !r_parallaxMapping->integer)
-			continue;
-
-		if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !r_sunlightMode->integer))
-			continue;
-
-		if ((i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && (i & LIGHTDEF_ENTITY_BONE_ANIMATION))
-			continue;
-
-		if ((i & LIGHTDEF_ENTITY_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
-			continue;
-
-		attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_COLOR | ATTR_NORMAL;
-
-		extradefines[0] = '\0';
-
-		if (r_dlightMode->integer >= 2)
-			Q_strcat(extradefines, 1024, "#define USE_SHADOWMAP\n");
-
-		if (glRefConfig.swizzleNormalmap)
-			Q_strcat(extradefines, 1024, "#define SWIZZLE_NORMALMAP\n");
-
-		if (lightType)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_LIGHT\n");
-
-			if (fastLight)
-				Q_strcat(extradefines, 1024, "#define USE_FAST_LIGHT\n");
-
-			switch (lightType)
-			{
-				case LIGHTDEF_USE_LIGHTMAP:
-					Q_strcat(extradefines, 1024, "#define USE_LIGHTMAP\n");
-					if (r_deluxeMapping->integer && !fastLight)
-						Q_strcat(extradefines, 1024, "#define USE_DELUXEMAP\n");
-					attribs |= ATTR_LIGHTCOORD | ATTR_LIGHTDIRECTION;
-					break;
-				case LIGHTDEF_USE_LIGHT_VECTOR:
-					Q_strcat(extradefines, 1024, "#define USE_LIGHT_VECTOR\n");
-					break;
-				case LIGHTDEF_USE_LIGHT_VERTEX:
-					Q_strcat(extradefines, 1024, "#define USE_LIGHT_VERTEX\n");
-					attribs |= ATTR_LIGHTDIRECTION;
-					break;
-				default:
-					break;
-			}
-
-			if (r_normalMapping->integer)
-			{
-				Q_strcat(extradefines, 1024, "#define USE_NORMALMAP\n");
-
-				attribs |= ATTR_TANGENT;
-
-				if ((i & LIGHTDEF_USE_PARALLAXMAP) && !(i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && !(i & LIGHTDEF_ENTITY_BONE_ANIMATION) && r_parallaxMapping->integer)
-				{
-					Q_strcat(extradefines, 1024, "#define USE_PARALLAXMAP\n");
-					if (r_parallaxMapping->integer > 1)
-						Q_strcat(extradefines, 1024, "#define USE_RELIEFMAP\n");
-
-					if (r_parallaxMapShadows->integer)
-						Q_strcat(extradefines, 1024, "#define USE_PARALLAXMAP_SHADOWS\n");
-
-					Q_strcat(extradefines, 1024, va("#define r_parallaxMapOffset %f\n", r_parallaxMapOffset->value));
-				}
-			}
-
-			if (r_specularMapping->integer)
-				Q_strcat(extradefines, 1024, "#define USE_SPECULARMAP\n");
-
-			if (r_cubeMapping->integer)
-			{
-				Q_strcat(extradefines, 1024, "#define USE_CUBEMAP\n");
-				if (r_cubeMapping->integer == 2)
-					Q_strcat(extradefines, 1024, "#define USE_BOX_CUBEMAP_PARALLAX\n");
-			}
-			else if (r_deluxeSpecular->value > 0.000001f)
-			{
-				Q_strcat(extradefines, 1024, va("#define r_deluxeSpecular %f\n", r_deluxeSpecular->value));
-			}
-
-			switch (r_glossType->integer)
-			{
-				case 0:
-				default:
-					Q_strcat(extradefines, 1024, "#define GLOSS_IS_GLOSS\n");
-					break;
-				case 1:
-					Q_strcat(extradefines, 1024, "#define GLOSS_IS_SMOOTHNESS\n");
-					break;
-				case 2:
-					Q_strcat(extradefines, 1024, "#define GLOSS_IS_ROUGHNESS\n");
-					break;
-				case 3:
-					Q_strcat(extradefines, 1024, "#define GLOSS_IS_SHININESS\n");
-					break;
-			}
-		}
-
-		if (i & LIGHTDEF_USE_SHADOWMAP)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_SHADOWMAP\n");
-
-			if (r_sunlightMode->integer == 1)
-				Q_strcat(extradefines, 1024, "#define SHADOWMAP_MODULATE\n");
-			else if (r_sunlightMode->integer == 2)
-				Q_strcat(extradefines, 1024, "#define USE_PRIMARY_LIGHT\n");
-		}
-
-		if (i & LIGHTDEF_USE_TCGEN_AND_TCMOD)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_TCGEN\n");
-			Q_strcat(extradefines, 1024, "#define USE_TCMOD\n");
-		}
-
-		if (i & LIGHTDEF_ENTITY_VERTEX_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_MODELMATRIX\n");
-
-			if (glRefConfig.gpuVertexAnimation)
-			{
-				Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
-				attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
-
-				if (r_normalMapping->integer)
-				{
-					attribs |= ATTR_TANGENT2;
-				}
-			}
-		}
-		else if (i & LIGHTDEF_ENTITY_BONE_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_MODELMATRIX\n");
-			Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
-			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
-		}
-
-		if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue, extradefines, qtrue, fallbackShader_lightall_vp, fallbackShader_lightall_fp))
-		{
-			ri.Error(ERR_FATAL, "Could not load lightall shader!");
-		}
-
-		GLSL_InitUniforms(&tr.lightallShader[i]);
-
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DIFFUSEMAP,  TB_DIFFUSEMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_LIGHTMAP,    TB_LIGHTMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_NORMALMAP,   TB_NORMALMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DELUXEMAP,   TB_DELUXEMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SHADOWMAP,   TB_SHADOWMAP);
-		GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_CUBEMAP,     TB_CUBEMAP);
-
-		GLSL_FinishGPUShader(&tr.lightallShader[i]);
-
-		numLightShaders++;
+		if (GLSL_InitLightallShader(&tr.lightallShader[i], i, qfalse))
+			numLightShaders++;
 	}
 
 	for (i = 0; i < SHADOWMAPDEF_COUNT; i++)
@@ -1594,7 +1733,10 @@ void GLSL_ShutdownGPUShaders(void)
 	GL_BindNullProgram();
 
 	for ( i = 0; i < GENERICDEF_COUNT; i++)
+	{
 		GLSL_DeleteGPUShader(&tr.genericShader[i]);
+		GLSL_DeleteGPUShader(&tr.genericSolidShader[i]);
+	}
 
 	GLSL_DeleteGPUShader(&tr.textureColorShader);
 
@@ -1605,7 +1747,10 @@ void GLSL_ShutdownGPUShaders(void)
 		GLSL_DeleteGPUShader(&tr.dlightShader[i]);
 
 	for ( i = 0; i < LIGHTDEF_COUNT; i++)
+	{
 		GLSL_DeleteGPUShader(&tr.lightallShader[i]);
+		GLSL_DeleteGPUShader(&tr.lightallSolidShader[i]);
+	}
 
 	for ( i = 0; i < SHADOWMAPDEF_COUNT; i++)
 		GLSL_DeleteGPUShader(&tr.shadowmapShader[i]);
@@ -1641,10 +1786,9 @@ void GLSL_BindProgram(shaderProgram_t * program)
 		backEnd.pc.c_glslShaderBinds++;
 }
 
-
 shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage)
 {
-	int shaderAttribs = 0;
+	int shaderAttribs = GLSL_GenericShaderBits(tess.shader, pStage);
 
 #ifdef WOLF
 	if ((tess.fogNum || RB_GlFogOnStage( pStage )) && pStage->adjustColorsForFog)
@@ -1655,38 +1799,6 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage)
 		shaderAttribs |= GENERICDEF_USE_FOG;
 	}
 
-	switch (pStage->rgbGen)
-	{
-		case CGEN_LIGHTING_DIFFUSE:
-			shaderAttribs |= GENERICDEF_USE_RGBAGEN;
-			break;
-		default:
-			break;
-	}
-
-	switch (pStage->alphaGen)
-	{
-		case AGEN_LIGHTING_SPECULAR:
-		case AGEN_PORTAL:
-#ifdef WOLF
-		case AGEN_NORMALZFADE:
-#endif
-			shaderAttribs |= GENERICDEF_USE_RGBAGEN;
-			break;
-		default:
-			break;
-	}
-
-	if (pStage->bundle[0].tcGen != TCGEN_TEXTURE)
-	{
-		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
-	}
-
-	if (tess.shader->numDeforms && !ShaderRequiresCPUDeforms(tess.shader))
-	{
-		shaderAttribs |= GENERICDEF_USE_DEFORM_VERTEXES;
-	}
-
 	if (glState.vertexAnimation)
 	{
 		shaderAttribs |= GENERICDEF_USE_VERTEX_ANIMATION;
@@ -1694,11 +1806,6 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage)
 	else if (glState.boneAnimation)
 	{
 		shaderAttribs |= GENERICDEF_USE_BONE_ANIMATION;
-	}
-
-	if (pStage->bundle[0].numTexMods)
-	{
-		shaderAttribs |= GENERICDEF_USE_TCGEN_AND_TCMOD;
 	}
 
 	return &tr.genericShader[shaderAttribs];

@@ -1737,10 +1737,12 @@ typedef struct {
 	// GPU shader programs
 	//
 	shaderProgram_t genericShader[GENERICDEF_COUNT];
+	shaderProgram_t genericSolidShader[GENERICDEF_COUNT];	/* GLSL_PrepareStage */
 	shaderProgram_t textureColorShader;
 	shaderProgram_t fogShader[FOGDEF_COUNT];
 	shaderProgram_t dlightShader[DLIGHTDEF_COUNT];
 	shaderProgram_t lightallShader[LIGHTDEF_COUNT];
+	shaderProgram_t lightallSolidShader[LIGHTDEF_COUNT];
 	shaderProgram_t shadowmapShader[SHADOWMAPDEF_COUNT];
 	shaderProgram_t pshadowShader;
 	shaderProgram_t down4xShader;
@@ -2466,6 +2468,8 @@ void GLSL_SetUniformMat4(shaderProgram_t *program, int uniformNum, const mat4_t 
 void GLSL_SetUniformMat4BoneMatrix(shaderProgram_t *program, int uniformNum, /*const*/ mat4_t *matrix, int numMatricies);
 
 shaderProgram_t *GLSL_GetGenericShaderProgram(const shaderStage_t *pStage);
+void GLSL_PrepareStage(const shader_t *shader, const shaderStage_t *pStage);
+shaderProgram_t *GLSL_SolidProgram(shaderProgram_t *sp, unsigned int stateBits);
 
 /*
 ============================================================

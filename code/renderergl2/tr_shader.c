@@ -3640,6 +3640,9 @@ static shader_t *FinishShader( void ) {
 	ComputeVertexAttribs();
 
 	shader.spriteBake = R_ShaderSpriteBake();
+	for ( stage = 0; stage < shader.numUnfoggedPasses; stage++ ) {
+		GLSL_PrepareStage( &shader, &stages[stage] );
+	}
 
 	return GeneratePermanentShader();
 }

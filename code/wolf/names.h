@@ -1110,6 +1110,7 @@
 #define GLSL_GetGenericShaderProgram wolf_GLSL_GetGenericShaderProgram
 #define GLSL_InitGPUShaders wolf_GLSL_InitGPUShaders
 #define GLSL_InitUniforms wolf_GLSL_InitUniforms
+#define GLSL_PrepareStage wolf_GLSL_PrepareStage
 #define GLSL_SetUniformFloat wolf_GLSL_SetUniformFloat
 #define GLSL_SetUniformFloat5 wolf_GLSL_SetUniformFloat5
 #define GLSL_SetUniformInt wolf_GLSL_SetUniformInt
@@ -1119,6 +1120,7 @@
 #define GLSL_SetUniformVec3 wolf_GLSL_SetUniformVec3
 #define GLSL_SetUniformVec4 wolf_GLSL_SetUniformVec4
 #define GLSL_ShutdownGPUShaders wolf_GLSL_ShutdownGPUShaders
+#define GLSL_SolidProgram wolf_GLSL_SolidProgram
 #define GL_Bind wolf_GL_Bind
 #define GL_BindFramebuffer wolf_GL_BindFramebuffer
 #define GL_BindMultiTexture wolf_GL_BindMultiTexture
