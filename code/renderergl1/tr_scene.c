@@ -576,7 +576,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 	if (!( fd->rdflags & RDF_NOWORLDMODEL ) && r_widescreen->integer) // don't affect interface refdefs
 	{
 		float zoomfov = tr.refdef.fov_x / 90;	// figure out our zoom or changed fov magnitiude from cg_fov and cg_zoomfov
-		int thisisit;
+		int thisisit = 0;
 
 		// find aspect to immediately match our vidwidth for perfect match with resized screens...
 		float erspact = tr.refdef.width / tr.refdef.height;
@@ -593,6 +593,13 @@ void RE_RenderScene( const refdef_t *fd ) {
 			// recalculate the fov
 			parms.fovX = (atan (glConfig.vidWidth / (glConfig.vidHeight / tan ((parms.fovY * M_PI) / 360.0f))) * 360.0f) / M_PI;
 			parms.fovY = (atan (glConfig.vidHeight / (glConfig.vidWidth / tan ((parms.fovX * M_PI) / 360.0f))) * 360.0f) / M_PI;
+			}
+		else if (((tr.refdef.fov_x /  tr.refdef.fov_y) > 1.3) && (tr.refdef.width * 3 > glConfig.vidHeight * 4))
+			{
+			// one with bars above and below it: as much more at the sides, and
+			// the height it has
+			parms.fovX = (atan (tan ((parms.fovX * M_PI) / 360.0f) * tr.refdef.width * 3 / (glConfig.vidHeight * 4)) * 360.0f) / M_PI;
+			parms.fovY = (atan (tan ((parms.fovX * M_PI) / 360.0f) * tr.refdef.height / tr.refdef.width) * 360.0f) / M_PI;
 			}
 	}
 

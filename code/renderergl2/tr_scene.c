@@ -459,6 +459,7 @@ to handle mirrors,
 void RE_RenderScene( const refdef_t *fd ) {
 	viewParms_t		parms;
 	int				startTime;
+	refdef_t		wide;
 
 	if ( !tr.registered ) {
 		return;
@@ -473,6 +474,26 @@ void RE_RenderScene( const refdef_t *fd ) {
 
 	if (!tr.world && !( fd->rdflags & RDF_NOWORLDMODEL ) ) {
 		ri.Error (ERR_DROP, "R_RenderScene: NULL worldmodel");
+	}
+
+	// the game's views are for 4:3, with less at the top and the bottom on a
+	// wider screen: more at the sides instead, as renderergl1 has it
+	if ( !( fd->rdflags & RDF_NOWORLDMODEL ) && r_widescreen->integer
+		&& fd->fov_x / fd->fov_y > 1.3f )
+	{
+		wide = *fd;
+		if ( fd->width / fd->height == glConfig.vidWidth / glConfig.vidHeight )
+		{
+			wide.fov_y = 73.739792f * fd->fov_x / 90.0f;
+			wide.fov_x = atan( glConfig.vidWidth * tan( wide.fov_y * M_PI / 360.0f ) / glConfig.vidHeight ) * 360.0f / M_PI;
+		}
+		else if ( fd->width * 3 > glConfig.vidHeight * 4 )
+		{
+			// one with bars above and below it
+			wide.fov_x = atan( tan( fd->fov_x * M_PI / 360.0f ) * fd->width * 3 / ( glConfig.vidHeight * 4 ) ) * 360.0f / M_PI;
+			wide.fov_y = atan( tan( wide.fov_x * M_PI / 360.0f ) * fd->height / fd->width ) * 360.0f / M_PI;
+		}
+		fd = &wide;
 	}
 
 	RE_BeginScene(fd);
