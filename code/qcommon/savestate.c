@@ -23,7 +23,7 @@ renderer restart since (Com_SavestateGeneration).
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
 #define SS_VERSION	5
-#define SS_MAX_STATIC	32
+#define SS_MAX_STATIC	256
 /* Sanitizer builds also check that the ranges skipped as static really did
  * not change between a save and its load. */
 #if defined( __SANITIZE_ADDRESS__ ) && !defined( SS_CHECK_STATIC )
@@ -102,6 +102,7 @@ static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 void CM_StaticRegions( ssVisit_t visit, void *ctx );
 void VM_StaticRegions( ssVisit_t visit, void *ctx );
 void AAS_StaticRegions( ssVisit_t visit, void *ctx );
+void R_StaticRegions( ssVisit_t visit, void *ctx );
 
 typedef struct {
 	byte	*p;
@@ -315,6 +316,7 @@ static void SS_StaticRanges( ssHeader_t *h ) {
 	CM_StaticRegions( SS_VisitStatic, NULL );
 	VM_StaticRegions( SS_VisitStatic, NULL );
 	AAS_StaticRegions( SS_VisitStatic, NULL );
+	R_StaticRegions( SS_VisitStatic, NULL );
 	h->staticBytes = 0;
 	for ( k = 0; k < ss_numStatic; k++ ) {
 		h->staticBytes += ss_static[k].n;

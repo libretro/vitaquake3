@@ -1422,3 +1422,17 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 	VectorClear( mins );
 	VectorClear( maxs );
 }
+
+/* What of the renderer's is only written while loading, for savestates: the
+ * model files. */
+void R_StaticRegions( ssVisit_t visit, void *ctx ) {
+	int		i;
+
+	for ( i = 1; i < tr.numModels; i++ ) {
+		const model_t	*mod = tr.models[i];
+
+		if ( mod->type == MOD_MDR ) {
+			visit( ctx, mod->modelData, ( (mdrHeader_t *)mod->modelData )->ofsEnd, 0 );
+		}
+	}
+}

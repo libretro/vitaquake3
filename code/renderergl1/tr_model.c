@@ -1118,3 +1118,32 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 	VectorClear( mins );
 	VectorClear( maxs );
 }
+
+/* What of the renderer's is only written while loading, for savestates: the
+ * model files and the light grid. */
+void R_StaticRegions( ssVisit_t visit, void *ctx ) {
+	int		i, lod;
+
+	for ( i = 1; i < tr.numModels; i++ ) {
+		const model_t	*mod = tr.models[i];
+
+		switch ( mod->type ) {
+		case MOD_MESH:
+			for ( lod = 0; lod < MD3_MAX_LODS; lod++ ) {
+				if ( mod->md3[lod] && ( !lod || mod->md3[lod] != mod->md3[lod - 1] ) ) {
+					visit( ctx, mod->md3[lod], mod->md3[lod]->ofsEnd, 0 );
+				}
+			}
+			break;
+		case MOD_MDR:
+			visit( ctx, mod->modelData, ( (mdrHeader_t *)mod->modelData )->ofsEnd, 0 );
+			break;
+		default:
+			break;
+		}
+	}
+	if ( tr.world && tr.world->lightGridData ) {
+		visit( ctx, tr.world->lightGridData, 8 * tr.world->lightGridBounds[0]
+			* tr.world->lightGridBounds[1] * tr.world->lightGridBounds[2], 0 );
+	}
+}
