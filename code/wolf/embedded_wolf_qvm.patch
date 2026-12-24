@@ -1,0 +1,302 @@
+diff -ru a/SP/code/cgame/cg_players.c b/SP/code/cgame/cg_players.c
+--- a/SP/code/cgame/cg_players.c
++++ b/SP/code/cgame/cg_players.c
+@@ -193,6 +193,7 @@
+ 	qboolean isStrafe;
+ 	orientation_t o[2];
+ 
++	memset( &refent, 0, sizeof( refent ) );
+ 	refent.hModel = ci->legsModel;
+ 
+ 	for ( i = 0, anim = ci->modelInfo->animations; i < ci->modelInfo->numAnimations; i++, anim++ ) {
+diff -ru a/SP/code/game/g_save.c b/SP/code/game/g_save.c
+--- a/SP/code/game/g_save.c
++++ b/SP/code/game/g_save.c
+@@ -257,12 +257,7 @@
+ ===============
+ */
+ void G_SaveWriteError( void ) {
+-// TTimo
+-#ifdef __linux__
+-	G_Error( "Unable to save game.\n\nPlease check that you have at least 5mb free of disk space in your home directory." );
+-#else
+-	G_Error( "Insufficient free disk space.\n\nPlease free at least 5mb of free space on game drive." );
+-#endif
++	G_Error( "The game could not be saved.\n\nPlease check that there is room for it in the save directory." );
+ }
+ 
+ static int saveByteCount;
+diff -ru a/SP/code/ui/ui_main.c b/SP/code/ui/ui_main.c
+--- a/SP/code/ui/ui_main.c
++++ b/SP/code/ui/ui_main.c
+@@ -6963,6 +6963,7 @@
+ =================
+ */
+ void _UI_MouseEvent( int dx, int dy ) {
++	Menu_NavMouse();
+ 	// update mouse screen position
+ 	uiInfo.uiDC.cursorx += dx;
+ 	if ( uiInfo.uiDC.cursorx < 0 ) {
+diff -ru a/SP/code/ui/ui_shared.c b/SP/code/ui/ui_shared.c
+--- a/SP/code/ui/ui_shared.c
++++ b/SP/code/ui/ui_shared.c
+@@ -2993,6 +2993,11 @@
+ 	}
+ }
+ 
++/* moving about by keys or a gamepad, until the mouse moves; and what has been
++ * opened that way, to go to its first item */
++static qboolean navKeys;
++static menuDef_t *navOpened;
++
+ void  Menus_Activate( menuDef_t *menu ) {
+ 	menu->window.flags |= ( WINDOW_HASFOCUS | WINDOW_VISIBLE );
+ 	if ( menu->onOpen ) {
+@@ -3007,7 +3012,7 @@
+ 	}
+ 
+ 	Display_CloseCinematics();
+-
++	navOpened = navKeys ? menu : NULL;
+ }
+ 
+ int Display_VisibleMenuCount( void ) {
+@@ -3090,6 +3095,164 @@
+ 	return 0;
+ }
+ 
++/*
++=============================================================================
++
++moving about without a mouse: a direction takes the cursor to the nearest thing
++that way that can be used, as if it had been moved there, so that all that menus
++do for one that is pointed at they do for a gamepad as well
++
++=============================================================================
++*/
++
++/* where to point at an item; qfalse when there is nothing to do with it */
++static qboolean Menu_NavPoint( itemDef_t *item, float *x, float *y ) {
++	const rectDef_t *r = &item->window.rect;
++
++	if ( !( item->window.flags & ( WINDOW_VISIBLE | WINDOW_FORCED ) ) || ( item->window.flags & WINDOW_DECORATION ) ) {
++		return qfalse;
++	}
++	if ( item->cvarFlags & ( CVAR_ENABLE | CVAR_DISABLE ) && !Item_EnableShowViaCvar( item, CVAR_ENABLE ) ) {
++		return qfalse;
++	}
++	if ( item->cvarFlags & ( CVAR_SHOW | CVAR_HIDE ) && !Item_EnableShowViaCvar( item, CVAR_SHOW ) ) {
++		return qfalse;
++	}
++	switch ( item->type ) {
++	case ITEM_TYPE_TEXT:
++	case ITEM_TYPE_BUTTON:
++		if ( !item->action && !item->mouseEnter ) {
++			return qfalse;
++		}
++		if ( item->type == ITEM_TYPE_TEXT && item->text ) {
++			r = Item_CorrectedTextRect( item );
++		}
++		break;
++	case ITEM_TYPE_OWNERDRAW:
++	case ITEM_TYPE_MODEL:
++		if ( !item->action ) {
++			return qfalse;
++		}
++		break;
++	default:
++		break;
++	}
++	if ( r->w <= 0 || r->h <= 0 ) {
++		return qfalse;
++	}
++	*x = r->x + r->w / 2;
++	*y = r->y + r->h / 2;
++	return qtrue;
++}
++
++static void Menu_NavTo( float x, float y ) {
++	DC->cursorx = x;
++	DC->cursory = y;
++	/* twice: what shows up under it because it is there is to know as well */
++	Display_MouseMove( NULL, x, y );
++	Display_MouseMove( NULL, x, y );
++}
++
++/* dx, dy: which way, or 0, 0 for the nearest of all */
++static qboolean Menu_Nav( menuDef_t *menu, int dx, int dy ) {
++	float bestX = 0, bestY = 0, best = 0;
++	int pass, i;
++
++	for ( pass = 0; pass < 2; pass++ ) {
++		qboolean found = qfalse;
++
++		for ( i = 0; i < menu->itemCount; i++ ) {
++			float x, y, along, across, score;
++
++			if ( !Menu_NavPoint( menu->items[i], &x, &y ) ) {
++				continue;
++			}
++			if ( !dx && !dy ) {
++				along = 0;
++				across = fabs( x - DC->cursorx ) + fabs( y - DC->cursory );
++			} else {
++				along = ( x - DC->cursorx ) * dx + ( y - DC->cursory ) * dy;
++				across = fabs( ( x - DC->cursorx ) * dy ) + fabs( ( y - DC->cursory ) * dx );
++				/* in the first pass that way, and not mostly to the side; in the
++				 * second round the edge, up and down only */
++				if ( pass == 0 ? along < 2 || across > along * 3 + 40 : along > -2 || !dy ) {
++					continue;
++				}
++			}
++			score = along + across * 2;
++			if ( !found || score < best ) {
++				found = qtrue;
++				best = score;
++				bestX = x;
++				bestY = y;
++			}
++		}
++		if ( found ) {
++			Menu_NavTo( bestX, bestY );
++			return qtrue;
++		}
++		if ( !dx && !dy ) {
++			break;
++		}
++	}
++	return qfalse;
++}
++
++/* qtrue when that was all there is to it */
++static qboolean Menu_NavKey( menuDef_t *menu, itemDef_t *item, int key ) {
++	const int dx = key == K_RIGHTARROW ? 1 : key == K_LEFTARROW ? -1 : 0;
++	const int dy = key == K_DOWNARROW ? 1 : key == K_UPARROW ? -1 : 0;
++
++	if ( key == K_ENTER || dx || dy ) {
++		navKeys = qtrue;
++	}
++	if ( key == K_ENTER ) {
++		int i;
++		float x, y, firstX = -1, firstY = -1;
++		qboolean only = qtrue;
++
++		/* on nothing: go to something, and use it if there is nothing else */
++		if ( item && item->window.flags & WINDOW_MOUSEOVER ) {
++			return qfalse;
++		}
++		for ( i = 0; i < menu->itemCount; i++ ) {
++			if ( Menu_NavPoint( menu->items[i], &x, &y ) ) {
++				if ( firstX < 0 ) {
++					firstX = x;
++					firstY = y;
++				} else if ( x != firstX || y != firstY ) {
++					only = qfalse;
++				}
++			}
++		}
++		if ( firstX < 0 || !Menu_Nav( menu, 0, 0 ) ) {
++			return qfalse;
++		}
++		return !only;
++	}
++	if ( !dx && !dy ) {
++		return qfalse;
++	}
++	/* a list goes first, up to its end */
++	if ( item && item->type == ITEM_TYPE_LISTBOX && Rect_ContainsPoint( &item->window.rect, DC->cursorx, DC->cursory ) ) {
++		const listBoxDef_t *list = (listBoxDef_t *)item->typeData;
++		const int dir = item->window.flags & WINDOW_HORIZONTAL ? dx : dy;
++		const int at = list->notselectable ? list->startPos : list->cursorPos;
++		const int last = list->notselectable ? Item_ListBox_MaxScroll( item ) : DC->feederCount( item->special ) - 1;
++
++		if ( dir < 0 ? at > 0 : dir > 0 && at < last ) {
++			return qfalse;
++		}
++	}
++	/* and what goes left and right by itself */
++	if ( dx && item && ( item->type == ITEM_TYPE_YESNO || item->type == ITEM_TYPE_MULTI || item->type == ITEM_TYPE_SLIDER
++		|| item->type == ITEM_TYPE_OWNERDRAW ) ) {
++		return qfalse;
++	}
++	Menu_Nav( menu, dx, dy );
++	return qtrue;
++}
++
+ void Menu_HandleKey( menuDef_t *menu, int key, qboolean down ) {
+ 	int i;
+ 	itemDef_t *item = NULL;
+@@ -3140,6 +3303,17 @@
+ 		}
+ 	}
+ 
++	if ( down && Menu_NavKey( menu, item, key ) ) {
++		return;
++	}
++	if ( down && key == K_ENTER ) {		// it may be another one now
++		for ( i = 0; i < menu->itemCount; i++ ) {
++			if ( menu->items[i]->window.flags & WINDOW_HASFOCUS ) {
++				item = menu->items[i];
++			}
++		}
++	}
++
+ 	if ( item != NULL ) {
+ 		if ( Item_HandleKey( item, key, down ) ) {
+ 			Item_Action( item );
+@@ -6443,8 +6617,44 @@
+ 	return menuCount;
+ }
+ 
++void Menu_NavMouse( void ) {
++	navKeys = qfalse;
++	navOpened = NULL;
++}
++
++static void Menu_NavFirst( menuDef_t *menu ) {
++	float bestX = 0, bestY = 0;
++	qboolean found = qfalse;
++	int i;
++
++	for ( i = 0; i < menu->itemCount; i++ ) {
++		float x, y;
++
++		if ( !Menu_NavPoint( menu->items[i], &x, &y ) ) {
++			continue;
++		}
++		if ( menu->items[i]->type == ITEM_TYPE_LISTBOX && DC->feederCount( menu->items[i]->special ) > 0 ) {
++			Menu_NavTo( x, y );
++			return;
++		}
++		if ( !found || y < bestY - 4 || ( y < bestY + 4 && x < bestX ) ) {
++			found = qtrue;
++			bestX = x;
++			bestY = y;
++		}
++	}
++	if ( found ) {
++		Menu_NavTo( bestX, bestY );
++	}
++}
++
+ void Menu_PaintAll( void ) {
+ 	int i;
++
++	if ( navOpened && navOpened->window.flags & WINDOW_VISIBLE && navOpened->window.flags & WINDOW_HASFOCUS ) {
++		Menu_NavFirst( navOpened );
++	}
++	navOpened = NULL;
+ 	if ( captureFunc ) {
+ 		captureFunc( captureData );
+ 	}
+diff -ru a/SP/code/ui/ui_shared.h b/SP/code/ui/ui_shared.h
+--- a/SP/code/ui/ui_shared.h
++++ b/SP/code/ui/ui_shared.h
+@@ -479,6 +479,7 @@
+ displayContextDef_t *Display_GetContext( void );
+ void        *Display_CaptureItem( int x, int y );
+ qboolean    Display_MouseMove( void *p, int x, int y );
++void        Menu_NavMouse( void );
+ int         Display_CursorType( int x, int y );
+ qboolean    Display_KeyBindPending( void );
+ void        Menus_OpenByName( const char *p );
