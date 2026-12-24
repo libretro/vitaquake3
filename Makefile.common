@@ -79,6 +79,28 @@ INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
 SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
 
+# Return to Castle Wolfenstein: the same engine files compiled a second time
+# with WOLF defined, and what is in code/wolf, which has names of its own for
+# all that is global (code/wolf/names.h). Which of the two runs is up to the
+# content (code/libretro/libretro.c).
+ifneq ($(RENDERER_GL2), 1)
+HAVE_WOLF ?= 1
+endif
+ifeq ($(HAVE_WOLF), 1)
+   COREDEFINES += -DHAVE_WOLF
+   WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
+   # these are the same in both, or are not for this game
+   WOLF_ONCE   := $(CORE_DIR)/code/libretro/glsm.c \
+					$(CORE_DIR)/code/libretro/glimp_gl2.c \
+					$(CORE_DIR)/code/qcommon/stef.c \
+					$(CORE_DIR)/code/qcommon/stef_msg.c \
+					$(CORE_DIR)/code/renderergl1/tr_stef.c \
+					$(wildcard $(CORE_DIR)/code/botlib/be_*.c)
+   SOURCES_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_C)) \
+					$(wildcard $(CORE_DIR)/code/wolf/*.c) \
+					$(wildcard $(CORE_DIR)/code/wolf/botlib/*.c)
+endif
+
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/encodings/encoding_utf.c \
 				$(LIBRETRO_COMM_DIR)/encodings/encoding_crc32.c \

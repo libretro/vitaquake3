@@ -203,7 +203,7 @@ endif
 
 include Makefile.common
 
-OBJECTS := $(SOURCES_C:.c=.o)
+OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_WOLF:.c=.wolf.o)
 
 COMPILE_PLATFORM=$(shell uname | sed -e 's/_.*//' | tr '[:upper:]' '[:lower:]' | sed -e 's/\//_/g')
 COMPILE_ARCH=$(shell uname -m | sed -e 's/i.86/x86/' | sed -e 's/^arm.*/arm/')
@@ -291,6 +291,9 @@ headers_in = $(foreach d,$(wildcard $(1)/*),$(call headers_in,$(d)) $(filter %.h
 HEADERS := $(call headers_in,$(CORE_DIR)/code)
 
 $(OBJECTS): $(HEADERS) $(CORE_DIR)/Makefile $(CORE_DIR)/Makefile.common
+
+%.wolf.o: %.c
+	$(CC) $(WOLFDEFINES) $(CFLAGS) $(fpic) -c -o $@ $<
 
 %.o: %.c
 	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<

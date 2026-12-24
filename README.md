@@ -31,6 +31,7 @@ no separate cores, no command-line editing. The path is matched case-insensitive
 | `baseoa`         | OpenArena                | `baseoa`  | standalone |
 | `baseq3r`        | Q3 Rally                 | `baseq3r` | standalone |
 | `baseEF` *(the pak's folder)* | Star Trek: Voyager – Elite Force, Holomatch | `baseEF` | retail data |
+| `main` *(the pak's folder)* | Return to Castle Wolfenstein, single player | `main` | retail data |
 
 Load any `.pk3` inside the corresponding game directory (for example
 `baseq3/pak0.pk3`) and the core boots that game. Quake III: Arena and Team Arena
@@ -43,6 +44,14 @@ needs the retail game's `pak0.pk3` and the 1.2 patch's paks in a folder named
 `baseEF`; load `baseEF/pak0.pk3`. It talks to servers and clients of the original
 game (protocol 24) and of ioEF and Lilium Voyager (26). This replaces the
 separate vitaVoyager core.
+
+Return to Castle Wolfenstein's single player runs with the engine and the game
+code that the core has for it (`code/wolf`), from iortcw. Load `main/pak0.pk3`:
+the retail game's paks (`pak0.pk3`, `sp_pak1.pk3` and on), or those of id's free
+single-player demo. The levels' cutscenes, saved games (in the save directory),
+savestates and run-ahead work as they do for Quake III. Its multiplayer half is
+not in the core, nor is Enemy Territory; and the OpenGL ES build (Android,
+webOS, Switch, iOS) does not have it yet.
 
 ## Rendering
 
@@ -219,6 +228,9 @@ game assets.
 
 vitaQuakeIII is by Rinnegatamante, built on ioquake3, which derives from id
 Software's Quake III: Arena GPL source release. The core and all bundled engine
-sources are distributed under the **GPL-2.0** license; see `COPYING.txt`. Retail
+sources are distributed under the **GPL-2.0** license (or later); see
+`COPYING.txt`. The parts for Return to Castle Wolfenstein are under the
+**GPL-3.0** (or later) with id Software's additional terms, and so is a core
+built with them (`HAVE_WOLF=0` leaves them out): `code/wolf/README.md`. Retail
 Quake III game data is not included and must be supplied by the user. OpenArena
 and Q3 Rally provide their own freely distributable data.

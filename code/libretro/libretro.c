@@ -26,6 +26,7 @@
 #include "../client/client.h"
 #include "../client/snd_public.h"
 #include "net_link.h"
+#include "wolf_core.h"
 
 #ifndef RENDERER_GL2
 #include "glsm.h"
@@ -384,6 +385,32 @@ typedef struct {
    const char *key;
    char *com;
    const char *desc;
+#ifdef WOLF
+} gp_own_bind_t;
+
+#define GP_OWN_BINDS 1
+static const gp_own_bind_t gp_own_binds[] = {
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L2,      "JOY_L2",      "+zoom",       "Zoom / Scope" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_B,       "JOY_B",       "+moveup",     "Jump" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_A,       "JOY_A",       "+activate",   "Use" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_X,       "JOY_X",       "+movedown",   "Crouch" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_Y,       "JOY_Y",       "+reload",     "Reload" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L3,      "JOY_L3",      "+sprint",     "Sprint" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_R3,      "JOY_R3",      "+kick",       "Kick" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_UP,      "JOY_UP",      "weapalt",     "Alternate Weapon" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_DOWN,    "JOY_DOWN",    "+useitem",    "Use Item" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_LEFT,    "JOY_LEFT",    "+leanleft",   "Lean Left" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_RIGHT,   "JOY_RIGHT",   "+leanright",  "Lean Right" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_SELECT,  "JOY_SELECT",  "notebook",    "Notebook" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_X,       "JOY_X",       "+activate",   "Use" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_L3,      "JOY_L3",      "+movedown",   "Crouch" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,      "JOY_R3",      "+reload",     "Reload" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_SELECT,  "JOY_SELECT",  "notebook",    "Notebook" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L2,      "JOY_L2",      "+activate",   "Use" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,      "JOY_L3",      "+movedown",   "Crouch" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_R3,      "JOY_R3",      "+reload",     "Reload" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_SELECT,  "JOY_SELECT",  "notebook",    "Notebook" }
+#else
 } gp_stef_bind_t;
 
 static const gp_stef_bind_t gp_stef_binds[] = {
@@ -400,6 +427,7 @@ static const gp_stef_bind_t gp_stef_binds[] = {
    { &classic,     RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "+button2",   "Use Item" },
    { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+altattack", "Alternate Fire" },
    { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+use",       "Use Object" }
+#endif
 };
 
 gp_layout_t *gp_layoutp = NULL;
@@ -1487,10 +1515,17 @@ void retro_init(void)
 
    if (environ_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
       libretro_supports_bitmasks = true;
+#if defined(HAVE_WOLF) && !defined(WOLF)
+   wolf_retro_init();
+#endif
 }
 
 void retro_deinit(void)
 {
+#if defined(HAVE_WOLF) && !defined(WOLF)
+   wolf_retro_deinit();
+   wolf_on = false;
+#endif
    /* core_teardown() is idempotent; ensures cleanup even if the frontend calls
     * retro_deinit without a preceding retro_unload_game. */
    core_teardown();
@@ -1524,6 +1559,15 @@ void gp_layout_apply(void)
       for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
          if (!strcmp(gp_layoutp->bind[i].key, gp_layout_keys[k].name))
             Key_SetBinding(gp_layout_keys[k].key, gp_layoutp->bind[i].com);
+#ifdef WOLF
+   if (!GP_OWN_BINDS)
+      return;
+   for (i = 0; i < sizeof(gp_own_binds) / sizeof(gp_own_binds[0]); i++)
+      if (gp_own_binds[i].layout == gp_layoutp)
+         for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
+            if (!strcmp(gp_own_binds[i].key, gp_layout_keys[k].name))
+               Key_SetBinding(gp_layout_keys[k].key, gp_own_binds[i].com);
+#else
    if (!com_stef)
       return;
    for (i = 0; i < sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]); i++)
@@ -1531,6 +1575,7 @@ void gp_layout_apply(void)
          for (k = 0; k < sizeof(gp_layout_keys) / sizeof(gp_layout_keys[0]); k++)
             if (!strcmp(gp_stef_binds[i].key, gp_layout_keys[k].name))
                Key_SetBinding(gp_layout_keys[k].key, gp_stef_binds[i].com);
+#endif
 }
 
 /* Tells the frontend what the chosen layout's buttons do: once the content
@@ -1542,7 +1587,11 @@ static void gp_layout_describe(void)
 
    if (!gp_layoutp)
       return;
+#ifdef WOLF
+   if (!GP_OWN_BINDS)
+#else
    if (!com_stef)
+#endif
    {
       environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, gp_layoutp->desc);
       return;
@@ -1551,12 +1600,21 @@ static void gp_layout_describe(void)
    memcpy(desc, gp_layoutp->desc, sizeof(desc));
    while (desc[count].description)
       count++;
+#ifdef WOLF
+   for (i = 0; i < sizeof(gp_own_binds) / sizeof(gp_own_binds[0]); i++)
+   {
+      if (gp_own_binds[i].layout != gp_layoutp)
+         continue;
+      for (k = 0; k < count; k++)
+         if (desc[k].device == RETRO_DEVICE_JOYPAD && desc[k].id == gp_own_binds[i].id)
+#else
    for (i = 0; i < sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]); i++)
    {
       if (gp_stef_binds[i].layout != gp_layoutp)
          continue;
       for (k = 0; k < count; k++)
          if (desc[k].device == RETRO_DEVICE_JOYPAD && desc[k].id == gp_stef_binds[i].id)
+#endif
             break;
       if (k == count)
       {
@@ -1568,8 +1626,13 @@ static void gp_layout_describe(void)
       desc[k].port        = 0;
       desc[k].device      = RETRO_DEVICE_JOYPAD;
       desc[k].index       = 0;
+#ifdef WOLF
+      desc[k].id          = gp_own_binds[i].id;
+      desc[k].description = gp_own_binds[i].desc;
+#else
       desc[k].id          = gp_stef_binds[i].id;
       desc[k].description = gp_stef_binds[i].desc;
+#endif
    }
    environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc);
 }
@@ -1800,6 +1863,12 @@ static void update_variables(bool startup)
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
+#if defined(HAVE_WOLF) && !defined(WOLF)
+   /* before the content is known as well */
+   wolf_retro_set_controller_port_device(port, device);
+   if (wolf_on)
+      return;
+#endif
    if (port == 0)
    {
       switch (device)
@@ -1846,6 +1915,7 @@ void retro_get_system_info(struct retro_system_info *info)
 
 void retro_get_system_av_info(struct retro_system_av_info *info)
 {
+   WOLF_PASS(get_system_av_info(info));
    info->timing.fps            = framerate;
    info->timing.sample_rate    = audio_sample_rate;
 
@@ -1874,6 +1944,12 @@ void retro_set_environment(retro_environment_t cb)
    };
 
    environ_cb = cb;
+#ifdef WOLF
+   (void)ports;
+#else
+#ifdef HAVE_WOLF
+   wolf_retro_set_environment(cb);
+#endif
 
    {
       bool categories_supported = false;
@@ -1907,12 +1983,14 @@ void retro_set_environment(retro_environment_t cb)
          dirent_vfs_init(&vfs_iface_info);
       }
    }
+#endif
 }
 
 /* Back to the main menu, on the next frame: queued as a command, which a
  * savestate made before that frame holds */
 void retro_reset(void)
 {
+   WOLF_PASS(reset());
    if (!core_initialized)
       return;
    Cbuf_Clear();
@@ -1924,26 +2002,31 @@ void retro_unset_rumble_strong(void) { }
 void retro_set_audio_sample(retro_audio_sample_t cb)
 {
    audio_cb = cb;
+   WOLF_SET(set_audio_sample(cb));
 }
 
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
 {
    audio_batch_cb = cb;
+   WOLF_SET(set_audio_sample_batch(cb));
 }
 
 void retro_set_input_poll(retro_input_poll_t cb)
 {
    poll_cb = cb;
+   WOLF_SET(set_input_poll(cb));
 }
 
 void retro_set_input_state(retro_input_state_t cb)
 {
    input_cb = cb;
+   WOLF_SET(set_input_state(cb));
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb)
 {
    video_cb = cb;
+   WOLF_SET(set_video_refresh(cb));
 }
 
 extern int old_x;
@@ -1984,8 +2067,18 @@ static void core_teardown(void)
 
 void retro_unload_game(void)
 {
+#if defined(HAVE_WOLF) && !defined(WOLF)
+   if (wolf_on)
+   {
+      wolf_retro_unload_game();
+      wolf_on = false;
+      return;
+   }
+#endif
    core_teardown();
+#ifndef WOLF
    NETLINK_Unload();
+#endif
 }
 
 unsigned retro_get_region(void)
@@ -2005,6 +2098,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
  * within one session and one map. */
 size_t retro_serialize_size(void)
 {
+   WOLF_PASS_RETURN(serialize_size());
    /* a bound, also before the first frame: run-ahead sizes its buffer then */
    return SS_Size();
 }
@@ -2013,6 +2107,7 @@ bool retro_serialize(void *data_, size_t size)
 {
    int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
 
+   WOLF_PASS_RETURN(serialize(data_, size));
    if (!core_initialized)
       return false;
    if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
@@ -2023,6 +2118,7 @@ bool retro_serialize(void *data_, size_t size)
 
 bool retro_unserialize(const void *data_, size_t size)
 {
+   WOLF_PASS_RETURN(unserialize(data_, size));
    if (!core_initialized || !SS_Load(data_, size))
       return false;
    Com_SetAhead(qfalse);
@@ -2127,6 +2223,14 @@ char is_rally = false;
 bool retro_load_game(const struct retro_game_info *info)
 {
 	enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+#if defined(HAVE_WOLF) && !defined(WOLF)
+	wolf_on = info && info->path && wolf_content(info->path);
+	if (wolf_on)
+	{
+		wolf_on = wolf_retro_load_game(info);
+		return wolf_on;
+	}
+#endif
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
 	{
 		if (log_cb)
@@ -2184,7 +2288,9 @@ bool retro_load_game(const struct retro_game_info *info)
 	environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 	
 	update_variables(true);
+#ifndef WOLF
 	NETLINK_Load(environ_cb, framerate);
+#endif
 
 	extract_directory(g_rom_dir, info->path, sizeof(g_rom_dir));
 	
@@ -2230,7 +2336,9 @@ bool retro_load_game(const struct retro_game_info *info)
 		char folder[256];
 
 		extract_basename(folder, g_rom_dir, sizeof(folder));
+#ifndef WOLF
 		com_stef = !Q_stricmp(folder, STEF_BASEGAME);
+#endif
 		BASEGAME = (char*)malloc(256);
 		snprintf(BASEGAME, 256, "%s", folder);
 	}
@@ -2250,7 +2358,11 @@ bool retro_load_game(const struct retro_game_info *info)
 	D3D12R_SetCacheDir(g_save_dir);
 #endif
 	
+#ifdef WOLF
+	if (1) {
+#else
 	if (com_stef) {
+#endif
 		/* none of Quake III's paks, nor its CD key */
 		is_standalone = true;
 		Sys_SetBinaryPath(g_rom_dir);
@@ -2286,6 +2398,7 @@ void retro_run(void)
 {
 	int av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
 
+	WOLF_PASS(run());
 	if (core_halted)
 		return;
 	if (setjmp(sys_exit_jmp))
