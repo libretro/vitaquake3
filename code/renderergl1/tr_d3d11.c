@@ -87,6 +87,7 @@ typedef struct
 	float mvp[16];
 	float tcScale[4];
 	float tcPlane[4];
+	float fogEye[4];
 } d3d11r_constants_t;
 
 /* what changes less often than from draw to draw */
@@ -133,6 +134,7 @@ static struct
 	ID3D11VertexShader       *vs;
 	ID3D11PixelShader        *ps[4];
 	ID3D11VertexShader       *vsLight;
+	ID3D11VertexShader       *vsFog;
 	ID3D11InputLayout        *layout;
 	ID3D11Buffer             *constants;
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
@@ -488,7 +490,8 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 			s->depth  = D3D11R_DepthState( key );
 			s->raster = D3D11R_RasterState( key );
 			s->ps     = d3d.ps[HWR_KEY_ATEST( key )];
-			s->vs     = HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? d3d.vsLight : d3d.vs;
+			s->vs     = ( key & HWR_KEY_FOG ) ? d3d.vsFog
+				: HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? d3d.vsLight : d3d.vs;
 			if ( !s->blend || !s->depth || !s->raster || !s->ps )
 				return NULL;
 			s->key  = key;
@@ -884,6 +887,7 @@ static void D3D11R_Constants( d3d11r_constants_t *c )
 	HWR_ComputeMvp( d3d11r_clipCorrection, c->mvp );
 	memcpy( c->tcScale, hwr.tcScale, sizeof( c->tcScale ) );
 	memcpy( c->tcPlane, hwr.tcPlane, sizeof( c->tcPlane ) );
+	memcpy( c->fogEye, hwr.fogEye, sizeof( c->fogEye ) );
 }
 
 static void D3D11R_BindConstants( const d3d11r_constants_t *c )
@@ -1261,6 +1265,8 @@ static qboolean D3D11R_MakeShaders( void )
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_light, sizeof( d3d_dxbc_vs_light ), NULL,
 			&d3d.vsLight );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_fog, sizeof( d3d_dxbc_vs_fog ), NULL, &d3d.vsFog );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateVertexShader", hr );
@@ -1365,6 +1371,7 @@ static void D3D11R_Destroy( void )
 		D3D11R_RELEASE( d3d.ps[i] );
 	D3D11R_RELEASE( d3d.vs );
 	D3D11R_RELEASE( d3d.vsLight );
+	D3D11R_RELEASE( d3d.vsFog );
 	D3D11R_RELEASE( d3d.layout );
 	D3D11R_RELEASE( d3d.constants );
 	D3D11R_RELEASE( d3d.dsv );

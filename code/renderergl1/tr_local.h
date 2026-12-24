@@ -387,6 +387,7 @@ typedef struct shader_s {
 
 	cullType_t	cullType;				// CT_FRONT_SIDED, CT_BACK_SIDED, or CT_TWO_SIDED
 	qboolean	staticVbo;				/* can draw world surfaces from tr.worldVbo */
+	qboolean	staticVboFog;			/* and those in a fog volume */
 	qboolean	polygonOffset;			// set for decals and other items that must be offset 
 	qboolean	noMipMaps;				// for console fonts, 2D elements, etc.
 	qboolean	noPicMip;				// for images that must always be full resolution
@@ -1021,6 +1022,8 @@ typedef struct {
 	 * the GPU does the rest for such a light (RB_VboDlights) */
 	const vec3_t			*worldVboXyz;
 	GLuint					dlightProgram;	/* OpenGL's vertex program for it */
+	GLuint					fogProgram;		/* and for a fog volume */
+	qboolean				worldVboFog;	/* the GPU does fog volumes for tr.worldVbo */
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
@@ -1706,6 +1709,7 @@ void	RB_CalcEnvironmentTexCoords( float *dstTexCoords );
 void    RB_CalcFireRiseEnvTexCoords( float *st );
 #endif
 void	RB_CalcFogTexCoords( float *dstTexCoords );
+float	RB_CalcFogVectors( const fog_t *fog, vec4_t fogDistanceVector, vec4_t fogDepthVector );
 void	RB_CalcScrollTexCoords( const float scroll[2], float *dstTexCoords );
 void	RB_CalcRotateTexCoords( float rotSpeed, float *dstTexCoords );
 void	RB_CalcScaleTexCoords( const float scale[2], float *dstTexCoords );

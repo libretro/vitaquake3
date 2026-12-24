@@ -58,6 +58,19 @@ d9_vs_out vs_light(float3 position : POSITION)
 	return o;
 }
 
+/* a fog volume over the world VBO, as generic.hlsl's vs_fog */
+float4 d9_fog_eye  : register(c8);
+
+d9_vs_out vs_fog(float3 position : POSITION)
+{
+	d9_vs_out o = d9_place(position, float2(0.0, 0.0));
+	float depth = dot(d9_tc_plane, float4(position, 1.0));
+	float part  = lerp(1.0, depth / max(depth - d9_fog_eye.x, 1.0), d9_fog_eye.y) * step(d9_fog_eye.y, depth);
+
+	o.texcoord = float2(dot(d9_tc_scale, float4(position, 1.0)), 1.0 / 32.0 + 30.0 / 32.0 * part);
+	return o;
+}
+
 float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0
 {
 	return tex2D(d9_texture, texcoord) * color;

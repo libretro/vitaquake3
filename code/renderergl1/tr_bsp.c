@@ -2323,12 +2323,45 @@ void RE_LoadWorldMap( const char *name ) {
 
 /*
 =================
+R_MakeVertexProgram
+
+An OpenGL vertex program for passes over the world VBO: with the position from
+the fixed function, whose other passes have the same depth then. 0 where the
+driver has none.
+=================
+*/
+static GLuint R_MakeVertexProgram( const char *program, const char *what ) {
+	GLfloat	errorPos = 0, enabled = 0;
+	GLuint	name = 0;
+
+	if ( !qglGenProgramsARB || !qglDeleteProgramsARB || !qglBindProgramARB || !qglProgramStringARB || !qglProgramEnvParameter4fvARB ) {
+		return 0;
+	}
+	qglGenProgramsARB( 1, &name );
+	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, name );
+	qglProgramStringARB( GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_ASCII_ARB, (GLsizei)strlen( program ), program );
+	/* (a driver without it leaves these as they are) */
+	qglGetFloatv( GL_PROGRAM_ERROR_POSITION_ARB, &errorPos );
+	qglEnable( GL_VERTEX_PROGRAM_ARB );
+	qglGetFloatv( GL_VERTEX_PROGRAM_ARB, &enabled );
+	qglDisable( GL_VERTEX_PROGRAM_ARB );
+	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, 0 );
+	if ( errorPos != -1 || !enabled ) {
+		ri.Printf( PRINT_DEVELOPER, "No vertex program for %s\n", what );
+		if ( name ) {
+			qglDeleteProgramsARB( 1, &name );
+		}
+		return 0;
+	}
+	return name;
+}
+
+/*
+=================
 R_MakeDlightProgram
 
 Whether the GPU works out for the world VBO's vertexes what a dynamic light is
-on them (as ProjectDlightTexture does for those of other batches). In OpenGL
-that is a vertex program, with the position from the fixed function: the light
-goes where the depth is the same.
+on them (as ProjectDlightTexture does for those of other batches).
 =================
 */
 static qboolean R_MakeDlightProgram( void ) {
@@ -2354,37 +2387,61 @@ static qboolean R_MakeDlightProgram( void ) {
 		"MOV m.w, c.w;\n"
 		"MUL result.color, m, byte;\n"
 		"END\n";
-	GLfloat	errorPos = 0, enabled = 0;
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
 		return qtrue;
 	}
 #endif
-	if ( !qglGenProgramsARB || !qglDeleteProgramsARB || !qglBindProgramARB || !qglProgramStringARB || !qglProgramEnvParameter4fvARB ) {
-		return qfalse;
+	if ( !tr.dlightProgram ) {
+		tr.dlightProgram = R_MakeVertexProgram( program, "dynamic lights" );
 	}
-	if ( tr.dlightProgram ) {
+	return tr.dlightProgram != 0;
+}
+
+/*
+=================
+R_MakeFogProgram
+
+The same for a fog volume (as RB_CalcFogTexCoords does).
+=================
+*/
+static qboolean R_MakeFogProgram( void ) {
+	/* env 0: the distance's plane; 1: the depth's; 2: the eye's own depth,
+	 * and 1 outside the fog, 0 inside. A vertex above the surface has none
+	 * of it; from outside it begins where the line of sight goes in, and no
+	 * less than 1 deep. */
+	static const char program[] =
+		"!!ARBvp1.0\n"
+		"OPTION ARB_position_invariant;\n"
+		"PARAM distance = program.env[0];\n"
+		"PARAM depth = program.env[1];\n"
+		"PARAM eye = program.env[2];\n"
+		"PARAM c = { 0.0, 0.03125, 0.9375, 1.0 };\n"
+		"TEMP d, part;\n"
+		"DP4 result.texcoord[0].x, distance, vertex.position;\n"
+		"DP4 d.x, depth, vertex.position;\n"
+		"ADD part.x, d.x, -eye.x;\n"
+		"MAX part.x, part.x, c.w;\n"
+		"RCP part.x, part.x;\n"
+		"MAD part.x, d.x, part.x, -c.w;\n"
+		"MAD part.x, part.x, eye.y, c.w;\n"
+		"SGE d.y, d.x, eye.y;\n"
+		"MUL part.x, part.x, d.y;\n"
+		"MAD result.texcoord[0].y, part.x, c.z, c.y;\n"
+		"MOV result.texcoord[0].zw, c.xxxw;\n"
+		"MOV result.color, vertex.color;\n"
+		"END\n";
+
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
 		return qtrue;
 	}
-	qglGenProgramsARB( 1, &tr.dlightProgram );
-	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, tr.dlightProgram );
-	qglProgramStringARB( GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_ASCII_ARB, sizeof( program ) - 1, program );
-	/* (a driver without it leaves these as they are) */
-	qglGetFloatv( GL_PROGRAM_ERROR_POSITION_ARB, &errorPos );
-	qglEnable( GL_VERTEX_PROGRAM_ARB );
-	qglGetFloatv( GL_VERTEX_PROGRAM_ARB, &enabled );
-	qglDisable( GL_VERTEX_PROGRAM_ARB );
-	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, 0 );
-	if ( errorPos != -1 || !enabled ) {
-		ri.Printf( PRINT_DEVELOPER, "No vertex program for dynamic lights\n" );
-		if ( tr.dlightProgram ) {
-			qglDeleteProgramsARB( 1, &tr.dlightProgram );
-		}
-		tr.dlightProgram = 0;
-		return qfalse;
+#endif
+	if ( !tr.fogProgram ) {
+		tr.fogProgram = R_MakeVertexProgram( program, "fog" );
 	}
-	return qtrue;
+	return tr.fogProgram != 0;
 }
 
 /*
@@ -2432,6 +2489,7 @@ void R_BuildWorldVbo( void ) {
 		return;
 	}
 
+	tr.worldVboFog = R_MakeFogProgram();
 	if ( R_MakeDlightProgram() ) {
 		xyz = ri.Hunk_Alloc( numVerts * sizeof( *xyz ), h_low );
 	}
@@ -2529,5 +2587,9 @@ void R_FreeWorldVbo( void ) {
 	if ( tr.dlightProgram ) {
 		qglDeleteProgramsARB( 1, &tr.dlightProgram );
 		tr.dlightProgram = 0;
+	}
+	if ( tr.fogProgram ) {
+		qglDeleteProgramsARB( 1, &tr.fogProgram );
+		tr.fogProgram = 0;
 	}
 }

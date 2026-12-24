@@ -46,6 +46,8 @@ extern qboolean hwr_active;
  * HWR_TC_LIGHTMAP_SHIFT bytes on from there, the others bind that much
  * further on. */
 #define HWR_LAYOUT_TC_LIGHTMAP 4
+/* Or'ed into HWR_LAYOUT_WORLD_CONST: the fog volume's vertex shader */
+#define HWR_LAYOUT_FOG         8
 #define HWR_LAYOUT_BASE( l )   ( (l) & 3 )
 #define HWR_TC_LIGHTMAP_SHIFT  ( offsetof( worldVert_t, lightmap ) - offsetof( worldVert_t, st ) )
 
@@ -64,6 +66,7 @@ extern qboolean hwr_active;
 #define HWR_KEY_LAYOUT_SHIFT   16
 #define HWR_KEY_LINES          0x00040000u
 #define HWR_KEY_TC_LIGHTMAP    0x00080000u
+#define HWR_KEY_FOG            0x00100000u
 
 #define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
 #define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
@@ -141,6 +144,8 @@ typedef struct
 	/* those two are HWR_SetTexCoordPlane's; or HWR_SetLight's, for
 	 * HWR_LAYOUT_WORLD_LIGHT: origin and 1 / radius, and colour */
 	qboolean        tcOther;
+	/* with HWR_LAYOUT_FOG: the distance's plane, the depth's, and this */
+	float           fogEye[4];
 	int             textureMode;
 	unsigned        dirty;
 	qboolean        clamp[HWR_MAX_IMAGES];
@@ -369,6 +374,9 @@ void     HWR_SetTexCoordScale( float s, float t );
 void     HWR_SetTexCoordPlane( const float *plane, float t );
 /* The world VBO's surfaces lit by a dynamic light, until the next
  * HWR_SetTexCoordScale and HWR_ArrayWorld */
+/* The same of a fog volume: how far a vertex is away is a plane's distance, and
+ * so is its depth in the fog; eyeDepth is the eye's (RB_CalcFogTexCoords) */
+void     HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color );
 void     HWR_ArrayWorldLight( const float *origin, float radius, const float *color );
 void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
 

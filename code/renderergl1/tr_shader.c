@@ -2836,6 +2836,14 @@ static shader_t *FinishShader( void ) {
 	ComputeStageIteratorFunc();
 
 	shader.staticVbo = R_ShaderStaticVbo();
+	/* what is blended fades in a fog volume, vertex by vertex, and has no
+	 * pass for it */
+	shader.staticVboFog = shader.staticVbo;
+	for ( stage = 0; stage < MAX_SHADER_STAGES && stages[stage].active; stage++ ) {
+		if ( stages[stage].adjustColorsForFog != ACFF_NONE ) {
+			shader.staticVboFog = qfalse;
+		}
+	}
 
 #ifdef HAVE_HWR
 	{

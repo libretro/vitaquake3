@@ -124,6 +124,7 @@ static struct
 	IDirect3DVertexDeclaration9 *boundDecl;
 	IDirect3DVertexShader9     *boundVs;
 	IDirect3DVertexShader9     *vsLight;
+	IDirect3DVertexShader9     *vsFog;
 	qboolean                   boundFrame;     /* targets, shaders, indexes */
 	float                      boundColor[4];
 } d9;
@@ -938,6 +939,7 @@ static void D3D9R_Constants( void )
 	memcpy( c + 16, hwr.tcScale, sizeof( hwr.tcScale ) );
 	IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 0, c, 5 );
 	IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 7, hwr.tcPlane, 1 );
+	IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 8, hwr.fogEye, 1 );
 }
 
 static IDirect3DVertexBuffer9 *D3D9R_Source( int src, UINT *size )
@@ -1020,7 +1022,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		IDirect3DDevice9_SetVertexDeclaration( d9.device, decl );
 		d9.boundDecl = decl;
 	}
-	vs = constColor ? d9.vsConst : HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD_LIGHT ? d9.vsLight : d9.vs;
+	vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsFog : constColor ? d9.vsConst : HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD_LIGHT ? d9.vsLight : d9.vs;
 	if ( vs != d9.boundVs )
 	{
 		IDirect3DDevice9_SetVertexShader( d9.device, vs );
@@ -1220,6 +1222,8 @@ static qboolean D3D9R_MakeObjects( void )
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_light, &d9.vsLight );
 	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_fog, &d9.vsFog );
+	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreatePixelShader( d9.device, (const DWORD *)d3d9_sm2_ps, &d9.ps );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, elements, &d9.decl );
@@ -1272,6 +1276,7 @@ static void D3D9R_Destroy( void )
 	D3D9R_FreeRings();
 	D3D9R_RELEASE( d9.vs );
 	D3D9R_RELEASE( d9.vsLight );
+	D3D9R_RELEASE( d9.vsFog );
 	D3D9R_RELEASE( d9.vsConst );
 	D3D9R_RELEASE( d9.ps );
 	D3D9R_RELEASE( d9.decl );

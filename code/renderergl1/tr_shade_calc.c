@@ -868,24 +868,17 @@ TEX COORDS
 
 /*
 ========================
-RB_CalcFogTexCoords
+RB_CalcFogVectors
 
-To do the clipped fog plane really correctly, we should use
-projected textures, but I don't trust the drivers and it
-doesn't fit our shader data.
+How far away a vertex is from distance, and how deep in the fog from depth, by
+the position; the eye's own depth is returned
 ========================
 */
-void RB_CalcFogTexCoords( float *st ) {
-	int			i;
-	float		*v;
-	float		s, t;
-	float		eyeT;
-	qboolean	eyeOutside;
-	fog_t		*fog;
+float RB_CalcFogVectors( const fog_t *fog, vec4_t fogDistanceVector, vec4_t fogDepthVector ) {
 	vec3_t		local;
-	vec4_t		fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
+	float		eyeT;
 
-	fog = tr.world->fogs + tess.fogNum;
+	fogDepthVector[0] = fogDepthVector[1] = fogDepthVector[2] = fogDepthVector[3] = 0;
 
 	// all fogging distance is based on world Z units
 	VectorSubtract( backEnd.or.origin, backEnd.viewParms.or.origin, local );
@@ -915,6 +908,29 @@ void RB_CalcFogTexCoords( float *st ) {
 		eyeT = 1;	// non-surface fog always has eye inside
 	}
 
+	fogDistanceVector[3] += 1.0/512;
+	return eyeT;
+}
+
+/*
+========================
+RB_CalcFogTexCoords
+
+To do the clipped fog plane really correctly, we should use
+projected textures, but I don't trust the drivers and it
+doesn't fit our shader data.
+========================
+*/
+void RB_CalcFogTexCoords( float *st ) {
+	int			i;
+	float		*v;
+	float		s, t;
+	float		eyeT;
+	qboolean	eyeOutside;
+	vec4_t		fogDistanceVector, fogDepthVector;
+
+	eyeT = RB_CalcFogVectors( tr.world->fogs + tess.fogNum, fogDistanceVector, fogDepthVector );
+
 	// see if the viewpoint is outside
 	// this is needed for clipping distance even for constant fog
 
@@ -923,8 +939,6 @@ void RB_CalcFogTexCoords( float *st ) {
 	} else {
 		eyeOutside = qfalse;
 	}
-
-	fogDistanceVector[3] += 1.0/512;
 
 	// calculate density for each point
 	for (i = 0, v = tess.xyz[0] ; i < tess.numVertexes ; i++, v += 4) {

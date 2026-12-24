@@ -12,6 +12,7 @@ cbuffer hwr_constants : register(b0)
 	column_major float4x4 hwr_mvp;
 	float4                hwr_tc_scale;   /* xy the scale, w added to t */
 	float4                hwr_tc_plane;   /* s is as much more as the position gives in it */
+	float4                hwr_fog_eye;    /* vs_fog's */
 };
 
 Texture2D    hwr_texture : register(t0);
@@ -54,6 +55,23 @@ hwr_vs_out vs_light(hwr_vs_in v)
 	o.position = mul(hwr_mvp, float4(v.position, 1.0));
 	o.color    = float4(floor(hwr_tc_plane.rgb * saturate(2.0 - 2.0 * abs(dist.z) * hwr_tc_scale.w)) / 255.0, 1.0);
 	o.texcoord = dist.xy * hwr_tc_scale.w + 0.5;
+	return o;
+}
+
+/* A fog volume over surfaces of the world VBO, what RB_CalcFogTexCoords works
+ * out for each vertex. The depth in the fog: none above its surface, and from
+ * outside only from where the line of sight goes in; no less than 1 of it
+ * then, and all of the distance from inside. Its constants: the distance's
+ * plane, the depth's, and the eye's own depth, with 1 outside and 0 inside. */
+hwr_vs_out vs_fog(hwr_vs_in v)
+{
+	hwr_vs_out o;
+	float depth = dot(hwr_tc_plane, float4(v.position, 1.0));
+	float part  = lerp(1.0, depth / max(depth - hwr_fog_eye.x, 1.0), hwr_fog_eye.y) * step(hwr_fog_eye.y, depth);
+
+	o.position = mul(hwr_mvp, float4(v.position, 1.0));
+	o.color    = v.color;
+	o.texcoord = float2(dot(hwr_tc_scale, float4(v.position, 1.0)), 1.0 / 32.0 + 30.0 / 32.0 * part);
 	return o;
 }
 

@@ -42,6 +42,7 @@ Public License, version 2 or later.
 #include "tr_d3d_dxbc.h"
 #define d3d_dxil_vs        d3d_dxbc_vs
 #define d3d_dxil_vs_light  d3d_dxbc_vs_light
+#define d3d_dxil_vs_fog    d3d_dxbc_vs_fog
 #define d3d_dxil_ps_atest0 d3d_dxbc_ps_atest0
 #define d3d_dxil_ps_atest1 d3d_dxbc_ps_atest1
 #define d3d_dxil_ps_atest2 d3d_dxbc_ps_atest2
@@ -162,6 +163,7 @@ typedef struct
 	float mvp[16];
 	float tcScale[4];
 	float tcPlane[4];
+	float fogEye[4];
 } d3d12r_constants_t;
 
 static struct
@@ -525,6 +527,11 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 	{
 		desc.VS.pShaderBytecode = d3d_dxil_vs_light;
 		desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_light );
+	}
+	else if ( key & HWR_KEY_FOG )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_vs_fog;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_fog );
 	}
 	desc.PS.pShaderBytecode    = ps[HWR_KEY_ATEST( key )].code;
 	desc.PS.BytecodeLength     = ps[HWR_KEY_ATEST( key )].size;
@@ -1369,6 +1376,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			HWR_ComputeMvp( d3d12r_clipCorrection, c.mvp );
 			memcpy( c.tcScale, hwr.tcScale, sizeof( c.tcScale ) );
 			memcpy( c.tcPlane, hwr.tcPlane, sizeof( c.tcPlane ) );
+			memcpy( c.fogEye, hwr.fogEye, sizeof( c.fogEye ) );
 			ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, sizeof( c ) / 4, &c, 0 );
 		}
 		/* polygon offset is in the pipeline */

@@ -92,6 +92,7 @@ typedef struct
 	float mvp[16];
 	float tcScale[4];
 	float tcPlane[4];
+	float fogEye[4];
 } dkr_constants_t;
 
 static struct
@@ -111,7 +112,7 @@ static struct
 	DkImage                   depth;
 
 	DkMemBlock                codeMemory;
-	DkShader                  shaders[3];     /* the light's vertex shader last */
+	DkShader                  shaders[4];     /* the light's and the fog's vertex shaders last */
 	DkMemBlock                dataMemory;      /* constants, descriptors */
 	DkGpuAddr                 uboAddress;
 	DkImageDescriptor        *imageDescriptors;
@@ -805,6 +806,12 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 	dkCmdBufBindDepthStencilState( cmd, &depth );
 }
 
+/* Which of dk.shaders a pipeline key's vertexes go through */
+static int DKR_VertexShader( uint32_t key )
+{
+	return ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
+}
+
 static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 {
 	DkCmdBuf cmd;
@@ -828,11 +835,11 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	key &= ~( HWR_KEY_LINES | HWR_KEY_TC_LIGHTMAP );
 	if ( !dk.boundKeyValid || key != dk.boundKey )
 	{
-		const qboolean light = HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT;
+		const int shader = DKR_VertexShader( key );
 
-		if ( !dk.boundKeyValid || light != ( HWR_KEY_LAYOUT( dk.boundKey ) == HWR_LAYOUT_WORLD_LIGHT ) )
+		if ( !dk.boundKeyValid || shader != DKR_VertexShader( dk.boundKey ) )
 		{
-			DkShader const *vsh = &dk.shaders[light ? 2 : 0];
+			DkShader const *vsh = &dk.shaders[shader];
 
 			dkCmdBufBindShaders( cmd, DkStageFlag_Vertex, &vsh, 1 );
 		}
@@ -889,6 +896,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			HWR_ComputeMvp( dkr_clipCorrection, c.mvp );
 			memcpy( c.tcScale, hwr.tcScale, sizeof( c.tcScale ) );
 			memcpy( c.tcPlane, hwr.tcPlane, sizeof( c.tcPlane ) );
+			memcpy( c.fogEye, hwr.fogEye, sizeof( c.fogEye ) );
 			dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( c ), DK_UNIFORM_BUF_ALIGNMENT ),
 				0, sizeof( c ), &c );
 		}
@@ -999,15 +1007,16 @@ qboolean DKR_HaveInterface( void )
 
 static qboolean DKR_MakeShaders( void )
 {
-	static const struct { const unsigned char *code; uint32_t size; } dksh[3] = {
+	static const struct { const unsigned char *code; uint32_t size; } dksh[4] = {
 		{ dkr_dksh_vsh, sizeof( dkr_dksh_vsh ) },
 		{ dkr_dksh_fsh, sizeof( dkr_dksh_fsh ) },
-		{ dkr_dksh_light, sizeof( dkr_dksh_light ) }
+		{ dkr_dksh_light, sizeof( dkr_dksh_light ) },
+		{ dkr_dksh_fog, sizeof( dkr_dksh_fog ) }
 	};
-	uint32_t offsets[3], total = 0;
+	uint32_t offsets[4], total = 0;
 	int i;
 
-	for ( i = 0; i < 3; i++ )
+	for ( i = 0; i < 4; i++ )
 	{
 		offsets[i] = total;
 		total = DKR_ALIGN( total + dksh[i].size, DK_SHADER_CODE_ALIGNMENT );
@@ -1016,7 +1025,7 @@ static qboolean DKR_MakeShaders( void )
 		DkMemBlockFlags_Code );
 	if ( !dk.codeMemory )
 		return qfalse;
-	for ( i = 0; i < 3; i++ )
+	for ( i = 0; i < 4; i++ )
 	{
 		DkShaderMaker maker;
 

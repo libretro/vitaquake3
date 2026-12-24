@@ -1163,6 +1163,7 @@
 #define HWR_ArrayTexCoordConst wolf_HWR_ArrayTexCoordConst
 #define HWR_ArrayTexCoords wolf_HWR_ArrayTexCoords
 #define HWR_ArrayWorld wolf_HWR_ArrayWorld
+#define HWR_ArrayWorldFog wolf_HWR_ArrayWorldFog
 #define HWR_ArrayWorldLight wolf_HWR_ArrayWorldLight
 #define HWR_ArrayXyz wolf_HWR_ArrayXyz
 #define HWR_BindImage wolf_HWR_BindImage
@@ -1982,6 +1983,7 @@
 #define RB_CalcEnvironmentTexCoords wolf_RB_CalcEnvironmentTexCoords
 #define RB_CalcFireRiseEnvTexCoords wolf_RB_CalcFireRiseEnvTexCoords
 #define RB_CalcFogTexCoords wolf_RB_CalcFogTexCoords
+#define RB_CalcFogVectors wolf_RB_CalcFogVectors
 #define RB_CalcMDSLod wolf_RB_CalcMDSLod
 #define RB_CalcModulateAlphasByFog wolf_RB_CalcModulateAlphasByFog
 #define RB_CalcModulateColorsByFog wolf_RB_CalcModulateColorsByFog

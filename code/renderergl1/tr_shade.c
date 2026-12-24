@@ -353,8 +353,8 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numPasses = state->numUnfoggedPasses;
 	tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
 
-	/* Fog volumes, debug views and greyscale need the CPU vertexes, and so
-	 * does Wolfenstein's fog where it fades what is blended. */
+	/* Debug views and greyscale need the CPU vertexes, and so does fog where
+	 * it fades what is blended. */
 	tess.vboMode = qfalse;
 #ifdef WOLF
 	RB_GlFogBegin();
@@ -362,9 +362,9 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.vboAllowed = ( !tess.glFogged || state->fogPass ) && tr.worldVbo &&
 		!( backEnd.currentEntity && backEnd.currentEntity->e.fadeStartTime ) &&
 		!( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) && !backEnd.projection2D &&
-	 state->staticVbo && !fogNum && state != tr.shadowShader &&
+	 ( fogNum ? tr.worldVboFog && state->staticVboFog : state->staticVbo ) && state != tr.shadowShader &&
 #else
-	tess.vboAllowed = tr.worldVbo && state->staticVbo && !fogNum && state != tr.shadowShader &&
+	tess.vboAllowed = tr.worldVbo && ( fogNum ? tr.worldVboFog && state->staticVboFog : state->staticVbo ) && state != tr.shadowShader &&
 #endif
 		!r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value;
 	/* a light that is only on what faces it needs the normals */
@@ -1804,6 +1804,50 @@ static void RB_VboDlights( void ) {
 	}
 }
 
+/*
+===================
+RB_VboFogPass
+
+RB_FogPass for a batch from the world VBO: the GPU works the texture
+coordinates out
+===================
+*/
+static void RB_VboFogPass( void ) {
+	const fog_t	*fog = tr.world->fogs + tess.fogNum;
+	vec4_t		distance, depth, eye = { 0, 0, 0, 0 };
+
+#ifdef WOLF
+	if ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		return;
+#endif
+	eye[0] = RB_CalcFogVectors( fog, distance, depth );
+	eye[1] = eye[0] < 0;
+
+	GL_Bind( tr.fogImage );
+	GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+		( tess.shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ) );
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_ArrayWorldFog( distance, depth, eye[0], (const byte *)&fog->colorInt );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+		return;
+	}
+#endif
+	{
+		const byte *color = (const byte *)&fog->colorInt;
+
+		qglDisableClientState( GL_COLOR_ARRAY );
+		qglColor4f( color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, color[3] / 255.0f );
+	}
+	qglEnable( GL_VERTEX_PROGRAM_ARB );
+	qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, tr.fogProgram );
+	qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, 0, distance );
+	qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, 1, depth );
+	qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, 2, eye );
+	R_DrawElements( tess.numIndexes, tess.indexes );
+	qglDisable( GL_VERTEX_PROGRAM_ARB );
+}
+
 #ifdef WOLF
 /* RB_GlFogPass over world VBO batches */
 static void RB_VkVboGlFogPass( void ) {
@@ -1838,6 +1882,8 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 #endif
 		if ( tess.dlightBits && shader->sort <= SS_OPAQUE )
 			RB_VboDlights();
+		if ( tess.fogNum && shader->fogPass )
+			RB_VboFogPass();
 	} else {
 		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
 
@@ -1865,6 +1911,8 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 #endif
 		if ( tess.dlightBits && shader->sort <= SS_OPAQUE && !( shader->surfaceFlags & ( SURF_NODLIGHT | SURF_SKY ) ) )
 			RB_VboDlights();
+		if ( tess.fogNum && shader->fogPass )
+			RB_VboFogPass();
 		HWR_SetPolygonOffset( qfalse, 0, 0 );
 	}
 	HWR_SetTexCoordScale( 1, 1 );
@@ -1937,6 +1985,8 @@ void RB_StageIteratorStaticVbo( void ) {
 #endif
 		if ( tess.dlightBits && shader->sort <= SS_OPAQUE )
 			RB_VboDlights();
+		if ( tess.fogNum && shader->fogPass )
+			RB_VboFogPass();
 	} else {
 		if ( shader->polygonOffset ) {
 			qglEnable( GL_POLYGON_OFFSET_FILL );
@@ -1989,6 +2039,8 @@ void RB_StageIteratorStaticVbo( void ) {
 #endif
 		if ( tess.dlightBits && shader->sort <= SS_OPAQUE && !( shader->surfaceFlags & ( SURF_NODLIGHT | SURF_SKY ) ) )
 			RB_VboDlights();
+		if ( tess.fogNum && shader->fogPass )
+			RB_VboFogPass();
 		if ( shader->polygonOffset ) {
 			qglDisable( GL_POLYGON_OFFSET_FILL );
 		}

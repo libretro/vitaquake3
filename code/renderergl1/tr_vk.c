@@ -122,6 +122,7 @@ typedef struct
 	float            mvp[16];
 	float            tcScale[4];
 	float            tcPlane[4];
+	float            fogEye[4];
 } vkr_push_t;
 
 #define VKR_MOTION_FORMAT    VK_FORMAT_R16G16_SFLOAT
@@ -171,6 +172,7 @@ static struct
 	const VkDescriptorSet    *activeSamplerSets;   /* this frame's */
 	VkShaderModule            vertShader;
 	VkShaderModule            lightShader;
+	VkShaderModule            fogShader;
 	VkShaderModule            fragShader;
 	VkPipelineCache           pipelineCache;
 	qboolean                  pipelineCacheDirty;
@@ -424,7 +426,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	spec.pData           = &alphaTest;
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
+	stages[0].module = ( key & HWR_KEY_FOG ) ? vkr.fogShader
+		: layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
 	stages[0].pName  = "main";
 	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -1595,9 +1598,10 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		}
 		if ( hwr.dirty & HWR_DIRTY_TCSCALE )
 		{
-			float tc[8];
+			float tc[12];
 			memcpy( tc, hwr.tcScale, sizeof( hwr.tcScale ) );
 			memcpy( tc + 4, hwr.tcPlane, sizeof( hwr.tcPlane ) );
+			memcpy( tc + 8, hwr.fogEye, sizeof( hwr.fogEye ) );
 			vkCmdPushConstants( cmd, vkr.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
 				offsetof( vkr_push_t, tcScale ), sizeof( tc ), tc );
 		}
@@ -2556,6 +2560,10 @@ static qboolean VKR_MakeLayouts( void )
 	shader.pCode    = vkr_spirv_light_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.lightShader ) != VK_SUCCESS )
 		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_fog_vert );
+	shader.pCode    = vkr_spirv_fog_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.fogShader ) != VK_SUCCESS )
+		return qfalse;
 	shader.codeSize = sizeof( vkr_spirv_generic_frag );
 	shader.pCode    = vkr_spirv_generic_frag;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.fragShader ) != VK_SUCCESS )
@@ -2644,6 +2652,8 @@ static void VKR_Destroy( void )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.texLayout, NULL );
 	if ( vkr.samplerLayout )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.samplerLayout, NULL );
+	if ( vkr.fogShader )
+		vkDestroyShaderModule( vkr.device, vkr.fogShader, NULL );
 	if ( vkr.lightShader )
 		vkDestroyShaderModule( vkr.device, vkr.lightShader, NULL );
 	if ( vkr.vertShader )

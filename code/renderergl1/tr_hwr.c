@@ -394,6 +394,8 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 	key |= (uint32_t)HWR_LAYOUT_BASE( layout ) << HWR_KEY_LAYOUT_SHIFT;
 	if ( layout & HWR_LAYOUT_TC_LIGHTMAP )
 		key |= HWR_KEY_TC_LIGHTMAP;
+	if ( layout & HWR_LAYOUT_FOG )
+		key |= HWR_KEY_FOG;
 	if ( lines )
 		key |= HWR_KEY_LINES;
 	return key;
@@ -468,6 +470,10 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
 			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
+	if ( shader->fogPass && shader->staticVboFog )
+		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
+			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST | HWR_LAYOUT_FOG );
 #ifdef WOLF
 	if ( shader->fogPass && shader->staticVbo )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
@@ -871,6 +877,19 @@ void HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor )
 	}
 	if ( lightmapTc )
 		hwr.layout |= HWR_LAYOUT_TC_LIGHTMAP;
+}
+
+void HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color )
+{
+	HWR_ArrayWorld( qfalse, color );
+	hwr.layout |= HWR_LAYOUT_FOG;
+
+	hwr.tcOther = qtrue;
+	memcpy( hwr.tcScale, distance, sizeof( hwr.tcScale ) );
+	memcpy( hwr.tcPlane, depth, sizeof( hwr.tcPlane ) );
+	hwr.fogEye[0] = eyeDepth;
+	hwr.fogEye[1] = eyeDepth < 0 ? 1.0f : 0.0f;
+	hwr.dirty |= HWR_DIRTY_TCSCALE;
 }
 
 void HWR_ArrayWorldLight( const float *origin, float radius, const float *color )
