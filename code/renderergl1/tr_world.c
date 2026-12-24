@@ -163,11 +163,8 @@ static qboolean	R_CullSurface( surfaceType_t *surface, shader_t *shader ) {
 ====================
 R_DlightSurface
 
-The given surface is going to be drawn, and it touches a leaf
-that is touched by one or more dlights, so try to throw out
-more dlights if possible: one that is left has the surface's vertexes
-computed and sent again (ProjectDlightTexture), instead of drawn from
-tr.worldVbo.
+The given surface is going to be drawn: throw out the dlights
+that do not reach it, as each that is left is another pass over it.
 ====================
 */
 static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
@@ -178,7 +175,7 @@ static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
 	int				dlighted;
 	int				i;
 
-	// (Wolfenstein asks for all 32, whatever there are)
+	// (all 32 are asked for with the world's, whatever there are)
 	dlightBits &= (int)( ( 1ULL << tr.refdef.num_dlights ) - 1 );
 	dlighted = dlightBits;
 
@@ -373,11 +370,9 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 R_RecursiveWorldNode
 ================
 */
-static void R_RecursiveWorldNode( mnode_t *node, unsigned int planeBits, unsigned int dlightBits ) {
+static void R_RecursiveWorldNode( mnode_t *node, unsigned int planeBits ) {
 
 	do {
-		unsigned int newDlights[2];
-
 		// if the node wasn't marked as potentially visible, exit
 		if (node->visframe != tr.visCount) {
 			return;
@@ -438,45 +433,17 @@ static void R_RecursiveWorldNode( mnode_t *node, unsigned int planeBits, unsigne
 		// node is just a decision point, so go down both sides
 		// since we don't care about sort orders, just go positive to negative
 
-		// determine which dlights are needed
-		newDlights[0] = 0;
-		newDlights[1] = 0;
-		if ( dlightBits ) {
-			int	i;
-
-			for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {
-				dlight_t	*dl;
-				float		dist;
-
-				if ( dlightBits & ( 1 << i ) ) {
-					dl = &tr.refdef.dlights[i];
-					dist = DotProduct( dl->origin, node->plane->normal ) - node->plane->dist;
-					
-					if ( dist > -dl->radius ) {
-						newDlights[0] |= ( 1 << i );
-					}
-					if ( dist < dl->radius ) {
-						newDlights[1] |= ( 1 << i );
-					}
-				}
-			}
-		}
-
 		// recurse down the children, front side first
-		R_RecursiveWorldNode (node->children[0], planeBits, newDlights[0] );
+		R_RecursiveWorldNode (node->children[0], planeBits );
 
 		// tail recurse
 		node = node->children[1];
-		dlightBits = newDlights[1];
 	} while ( 1 );
 
 	{
 		// leaf node, so add mark surfaces
 		int			c;
 		msurface_t	*surf, **mark;
-#ifdef WOLF
-		dlightBits = 0xffffffff;
-#endif
 
 		tr.pc.c_leafs++;
 
@@ -508,7 +475,9 @@ static void R_RecursiveWorldNode( mnode_t *node, unsigned int planeBits, unsigne
 			// the surface may have already been added if it
 			// spans multiple leafs
 			surf = *mark;
-			R_AddWorldSurface( surf, dlightBits );
+			// (or in others that are not visible: with any of the
+			// lights, not those that reach this leaf)
+			R_AddWorldSurface( surf, ~0 );
 			mark++;
 		}
 	}
@@ -693,5 +662,5 @@ void R_AddWorldSurfaces (void) {
 	if ( tr.refdef.num_dlights > MAX_DLIGHTS ) {
 		tr.refdef.num_dlights = MAX_DLIGHTS ;
 	}
-	R_RecursiveWorldNode( tr.world->nodes, 15, ( 1ULL << tr.refdef.num_dlights ) - 1 );
+	R_RecursiveWorldNode( tr.world->nodes, 15 );
 }
