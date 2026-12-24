@@ -16,6 +16,13 @@ ifeq ($(RENDERER_GL2), 1)
    RENDERER_INCS := $(CORE_DIR)/code/renderercommon_gl2 \
 					$(CORE_DIR)/code/renderergl2
    COREDEFINES += -DRENDERER_GL2
+   # deko3d is a backend of renderergl1 (tr_dk.c): that is in the core as well
+   # then, without its OpenGL and with names of its own for its globals, for
+   # the frontend whose context is deko3d's (SOURCES_HWR)
+   ifeq ($(HAVE_DEKO3D), 1)
+      HWR_BESIDE_GL2 = 1
+      COREDEFINES   += -DHAVE_DEKO3D -DHWR_BESIDE_GL2 -I$(CORE_DIR)/code/deko3d/include
+   endif
 else
    RENDERER_DIRS := $(CORE_DIR)/code/renderercommon \
 					$(CORE_DIR)/code/renderergl1
@@ -100,6 +107,17 @@ endif
 SOURCES_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_C)) \
 					$(filter-out $(WOLF_NOT), $(wildcard $(CORE_DIR)/code/wolf/*.c)) \
 					$(wildcard $(CORE_DIR)/code/wolf/botlib/*.c)
+
+# renderergl1 beside renderergl2, for both games
+ifeq ($(HWR_BESIDE_GL2), 1)
+HWRINCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon
+HWRDEFINES  := -URENDERER_GL2 -UHAVE_OPENGLES -DRENDERER_HWR_ONLY -include $(CORE_DIR)/code/renderergl1/hwr_names.h
+SOURCES_HWR := $(wildcard $(CORE_DIR)/code/renderercommon/*.c) \
+					$(wildcard $(CORE_DIR)/code/renderergl1/*.c) \
+					$(CORE_DIR)/code/libretro/glimp_hwr.c
+SOURCES_HWR_WOLF := $(filter-out $(CORE_DIR)/code/renderergl1/tr_stef.c, $(SOURCES_HWR)) \
+					$(filter-out $(CORE_DIR)/code/wolf/tr_mdcmdv.c, $(wildcard $(CORE_DIR)/code/wolf/tr_*.c))
+endif
 
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/encodings/encoding_utf.c \

@@ -28,6 +28,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../sys/sys_local.h"
 #include "../sys/sys_loadlib.h"
 
+#ifdef HWR_BESIDE_GL2
+/* renderergl1, beside the OpenGL 2 renderer for the contexts that are not
+ * OpenGL's (code/renderergl1/hwr_names.h) */
+#ifdef WOLF
+#define HWR_GetRefAPI wolf_hwr_GetRefAPI
+#else
+#define HWR_GetRefAPI hwr_GetRefAPI
+#endif
+refexport_t *HWR_GetRefAPI( int apiVersion, refimport_t *rimp );
+qboolean HWR_Selected( void );
+#endif
+
 #ifdef USE_MUMBLE
 #include "libmumblelink.h"
 #endif
@@ -3435,6 +3447,12 @@ void CL_InitRef( void ) {
 	ri.Sys_GLimpInit = Sys_GLimpInit;
 	ri.Sys_LowPhysicalMemory = Sys_LowPhysicalMemory;
 
+#ifdef HWR_BESIDE_GL2
+	/* the renderer for the context that the frontend gave */
+	if ( HWR_Selected() )
+		ret = HWR_GetRefAPI( REF_API_VERSION, &ri );
+	else
+#endif
 	ret = GetRefAPI( REF_API_VERSION, &ri );
 
 #ifndef WOLF

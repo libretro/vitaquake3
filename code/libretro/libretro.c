@@ -42,12 +42,21 @@ void HWR_FrameSize( int *width, int *height );
  * (tr_upscaler.c) */
 void UPS_SetInterface( const struct retro_hw_render_upscaler_interface *iface );
 void UPS_Reset( void );
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D12)
 static void upscaler_fetch(void);
+#endif
 
 /* The frontend gave a context other than OpenGL's: renderergl1 draws with
  * that API. */
 static bool hwr_context = false;
 static struct retro_hw_render_callback hwr_hw_render;
+
+/* Whether it did: a core of the OpenGL 2 renderer has renderergl1 beside it
+ * for these contexts (HWR_BESIDE_GL2), and the client starts that then */
+qboolean HWR_Selected( void )
+{
+	return hwr_context ? qtrue : qfalse;
+}
 #endif
 #ifdef HAVE_VULKAN
 #include <libretro_vulkan.h>
@@ -96,6 +105,7 @@ static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiat
 #include <libretro_deko3d.h>
 
 void DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface );
+qboolean DKR_HaveLibrary( void );
 void DKR_ContextDestroyed( void );
 #endif
 
@@ -614,134 +624,6 @@ static bool first_reset = true;
 
 extern void CL_Vid_Restart_f( void );
 
-#ifdef RENDERER_GL2
-/* The OpenGL 2 renderer runs on desktop OpenGL 3.2 core or on OpenGL ES 3/2,
- * whichever the frontend gives, with nothing between it and the context: it
- * keeps its own idea of the GL state, so the frontend is asked for a shared
- * context, where it keeps its state apart from the core's. */
-struct retro_hw_render_callback hw_render;
-qboolean glimp_frontend_context = qfalse;
-
-GLuint GLimp_DefaultFramebuffer(void)
-{
-	return hw_render.get_current_framebuffer ? (GLuint)hw_render.get_current_framebuffer() : 0;
-}
-
-static void context_reset() {
-	if (!context_needs_reinit)
-		return;
-
-	if (!first_reset)
-		CL_Vid_Restart_f();
-	first_reset = false;
-	context_needs_reinit = false;
-}
-
-bool initialize_opengl(void)
-{
-	static const struct { enum retro_hw_context_type type; unsigned major, minor; } contexts[] = {
-#ifdef HAVE_OPENGLES
-		{ RETRO_HW_CONTEXT_OPENGLES3, 3, 0 },
-		{ RETRO_HW_CONTEXT_OPENGLES2, 2, 0 },
-#else
-		{ RETRO_HW_CONTEXT_OPENGL_CORE, 3, 2 },
-		{ RETRO_HW_CONTEXT_OPENGL, 2, 1 },
-#endif
-	};
-	unsigned i;
-
-	for (i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++)
-	{
-		memset(&hw_render, 0, sizeof(hw_render));
-		hw_render.context_type       = contexts[i].type;
-		hw_render.version_major      = contexts[i].major;
-		hw_render.version_minor      = contexts[i].minor;
-		hw_render.context_reset      = context_reset;
-		hw_render.context_destroy    = context_destroy;
-		hw_render.depth              = true;
-		hw_render.stencil            = true;
-		hw_render.bottom_left_origin = true;
-		if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
-		{
-			log_cb(RETRO_LOG_INFO, "vitaQuakeIII: OpenGL%s %u.%u context requested\n",
-#ifdef HAVE_OPENGLES
-				" ES",
-#else
-				contexts[i].type == RETRO_HW_CONTEXT_OPENGL_CORE ? " core" : "",
-#endif
-				contexts[i].major, contexts[i].minor);
-			libretro_shared_context = environ_cb(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL);
-#ifdef SWITCH
-			/* No second GL context there: RetroArch answers the
-			 * request and runs the core in its own context. */
-			glimp_frontend_context = qtrue;
-#else
-			glimp_frontend_context = libretro_shared_context ? qfalse : qtrue;
-#endif
-			return true;
-		}
-	}
-
-	log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no OpenGL context.\n");
-	return false;
-}
-
-void destroy_opengl(void)
-{
-	libretro_shared_context = false;
-	glimp_frontend_context  = qfalse;
-}
-#else
-/* renderergl1 calls GL itself, past glsm, so glsm knows of none of the
- * state it saves and restores: the renderer puts its own in place. */
-void GL_ResetState( void );
-void GL_LeaveState( void );
-
-static void gl_state_enter(void)
-{
-	unsigned i;
-	/* a program or an attribute array would take the place of the fixed
-	 * function's */
-	glUseProgram(0);
-	for (i = 0; i < 8; i++)
-		glDisableVertexAttribArray(i);
-	glActiveTexture(GL_TEXTURE0);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-#if defined(GL_UNPACK_ROW_LENGTH) && !defined(HAVE_OPENGLES2)
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-#endif
-	GL_ResetState();
-}
-
-static void gl_state_leave(void)
-{
-	GL_LeaveState();
-	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, 0);
-}
-
-static void context_reset() { 
-	if (!context_needs_reinit)
-		return;
-	
-	glsm_ctl(GLSM_CTL_STATE_CONTEXT_RESET, NULL);
-
-   if (!libretro_shared_context)
-      if (!glsm_ctl(GLSM_CTL_STATE_SETUP, NULL))
-         return;
-
-	initialize_gl();
-	if (!first_reset) {
-		CL_Vid_Restart_f();
-	}
-	first_reset = false;
-	context_needs_reinit = false;
-}
-
-static bool context_framebuffer_lock(void *data)
-{
-    return false;
-}
-
 #ifdef HAVE_VULKAN
 static void vk_context_reset(void)
 {
@@ -1006,6 +888,7 @@ static void upscaler_ask(void)
 	environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, (void *)&upscaler);
 }
 
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D12)
 static void upscaler_fetch(void)
 {
 	const struct retro_hw_render_upscaler_interface *upscaler = NULL;
@@ -1017,6 +900,7 @@ static void upscaler_fetch(void)
 	if (upscaler)
 		log_cb(RETRO_LOG_INFO, "vitaQuakeIII: the frontend's temporal upscaler takes the frames\n");
 }
+#endif
 
 /* Asks the frontend for one of the contexts a backend draws with. */
 static bool request_context(enum retro_hw_context_type type, bool quiet)
@@ -1058,8 +942,9 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 #endif
 #ifdef HAVE_DEKO3D
 	case RETRO_HW_CONTEXT_DEKO3D:
-		/* drawn with the device's origin lower left, as GL's */
-		hwr_hw_render.bottom_left_origin = true;
+		/* the frontend has the library, or there is nothing to draw with */
+		if (!DKR_HaveLibrary())
+			return false;
 		hwr_hw_render.context_reset      = dk_context_reset;
 		hwr_hw_render.context_destroy    = dk_context_destroy;
 		break;
@@ -1142,6 +1027,145 @@ static bool initialize_hwr(bool fallback)
 	return false;
 }
 #endif /* HAVE_HWR */
+
+#ifdef RENDERER_GL2
+/* The OpenGL 2 renderer runs on desktop OpenGL 3.2 core or on OpenGL ES 3/2,
+ * whichever the frontend gives, with nothing between it and the context: it
+ * keeps its own idea of the GL state, so the frontend is asked for a shared
+ * context, where it keeps its state apart from the core's. */
+struct retro_hw_render_callback hw_render;
+qboolean glimp_frontend_context = qfalse;
+
+GLuint GLimp_DefaultFramebuffer(void)
+{
+	return hw_render.get_current_framebuffer ? (GLuint)hw_render.get_current_framebuffer() : 0;
+}
+
+static void context_reset() {
+	if (!context_needs_reinit)
+		return;
+
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+bool initialize_opengl(void)
+{
+	static const struct { enum retro_hw_context_type type; unsigned major, minor; } contexts[] = {
+#ifdef HAVE_OPENGLES
+		{ RETRO_HW_CONTEXT_OPENGLES3, 3, 0 },
+		{ RETRO_HW_CONTEXT_OPENGLES2, 2, 0 },
+#else
+		{ RETRO_HW_CONTEXT_OPENGL_CORE, 3, 2 },
+		{ RETRO_HW_CONTEXT_OPENGL, 2, 1 },
+#endif
+	};
+	unsigned i;
+
+#ifdef HAVE_HWR
+	if (initialize_hwr(false))
+		return true;
+#endif
+	for (i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++)
+	{
+		memset(&hw_render, 0, sizeof(hw_render));
+		hw_render.context_type       = contexts[i].type;
+		hw_render.version_major      = contexts[i].major;
+		hw_render.version_minor      = contexts[i].minor;
+		hw_render.context_reset      = context_reset;
+		hw_render.context_destroy    = context_destroy;
+		hw_render.depth              = true;
+		hw_render.stencil            = true;
+		hw_render.bottom_left_origin = true;
+		if (environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+		{
+			log_cb(RETRO_LOG_INFO, "vitaQuakeIII: OpenGL%s %u.%u context requested\n",
+#ifdef HAVE_OPENGLES
+				" ES",
+#else
+				contexts[i].type == RETRO_HW_CONTEXT_OPENGL_CORE ? " core" : "",
+#endif
+				contexts[i].major, contexts[i].minor);
+			libretro_shared_context = environ_cb(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL);
+#ifdef SWITCH
+			/* No second GL context there: RetroArch answers the
+			 * request and runs the core in its own context. */
+			glimp_frontend_context = qtrue;
+#else
+			glimp_frontend_context = libretro_shared_context ? qfalse : qtrue;
+#endif
+			return true;
+		}
+	}
+
+#ifdef HAVE_HWR
+	if (initialize_hwr(true))
+		return true;
+#endif
+	log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no OpenGL context.\n");
+	return false;
+}
+
+void destroy_opengl(void)
+{
+#ifdef HAVE_HWR
+	hwr_context = false;
+#endif
+	libretro_shared_context = false;
+	glimp_frontend_context  = qfalse;
+}
+#else
+/* renderergl1 calls GL itself, past glsm, so glsm knows of none of the
+ * state it saves and restores: the renderer puts its own in place. */
+void GL_ResetState( void );
+void GL_LeaveState( void );
+
+static void gl_state_enter(void)
+{
+	unsigned i;
+	/* a program or an attribute array would take the place of the fixed
+	 * function's */
+	glUseProgram(0);
+	for (i = 0; i < 8; i++)
+		glDisableVertexAttribArray(i);
+	glActiveTexture(GL_TEXTURE0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+#if defined(GL_UNPACK_ROW_LENGTH) && !defined(HAVE_OPENGLES2)
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
+	GL_ResetState();
+}
+
+static void gl_state_leave(void)
+{
+	GL_LeaveState();
+	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, 0);
+}
+
+static void context_reset() { 
+	if (!context_needs_reinit)
+		return;
+	
+	glsm_ctl(GLSM_CTL_STATE_CONTEXT_RESET, NULL);
+
+   if (!libretro_shared_context)
+      if (!glsm_ctl(GLSM_CTL_STATE_SETUP, NULL))
+         return;
+
+	initialize_gl();
+	if (!first_reset) {
+		CL_Vid_Restart_f();
+	}
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+static bool context_framebuffer_lock(void *data)
+{
+    return false;
+}
 
 bool initialize_opengl(void)
 {
@@ -2445,6 +2469,9 @@ void retro_run(void)
 	NETLINK_BeginRun();
 
 #ifdef RENDERER_GL2
+#ifdef HAVE_HWR
+	if (!hwr_context)
+#endif
 	/* Draw into the frontend's framebuffer. The renderer binds it itself when
 	 * it presents from its own framebuffers, but without those - OpenGL ES
 	 * here - it draws into whatever is bound, which in the core's shared
@@ -3179,8 +3206,23 @@ extern vidmode_t r_vidModes[];
 
 uint32_t cur_width;
 
+#ifdef HAVE_HWR
+/* GLimp_EndFrame of the backends of tr_hwr.c */
+void HWR_ShowFrame( void )
+{
+	/* drawn at the size a frontend's temporal upscaler asks for, if one does */
+	qboolean presented = HWR_Present();
+	int width = scr_width, height = scr_height;
+
+	HWR_FrameSize(&width, &height);
+	video_cb(presented ? RETRO_HW_FRAME_BUFFER_VALID : NULL, width, height, 0);
+	video_handed_over = true;
+}
+#endif
+
 #ifdef RENDERER_GL2
-/* GLimp_Init for the OpenGL 2 renderer is in glimp_gl2.c. */
+/* GLimp_Init for the OpenGL 2 renderer is in glimp_gl2.c, and for
+ * renderergl1 beside it in glimp_hwr.c. */
 void GLimp_EndFrame( void )
 {
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
@@ -3243,13 +3285,7 @@ void GLimp_EndFrame( void )
 #ifdef HAVE_HWR
    if (hwr_context)
    {
-      /* drawn at the size a frontend's temporal upscaler asks for, if one does */
-      qboolean presented = HWR_Present();
-      int width = scr_width, height = scr_height;
-
-      HWR_FrameSize(&width, &height);
-      video_cb(presented ? RETRO_HW_FRAME_BUFFER_VALID : NULL, width, height, 0);
-      video_handed_over = true;
+      HWR_ShowFrame();
       return;
    }
 #endif

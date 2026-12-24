@@ -914,6 +914,11 @@
 #define D3D9R_Init wolf_D3D9R_Init
 #define D3D9R_SetInterface wolf_D3D9R_SetInterface
 #define DIID_XMLDOMDocumentEvents wolf_DIID_XMLDOMDocumentEvents
+#define DKR_ContextDestroyed wolf_DKR_ContextDestroyed
+#define DKR_HaveInterface wolf_DKR_HaveInterface
+#define DKR_HaveLibrary wolf_DKR_HaveLibrary
+#define DKR_Init wolf_DKR_Init
+#define DKR_SetInterface wolf_DKR_SetInterface
 #define DeformText wolf_DeformText
 #define DirToByte wolf_DirToByte
 #define EA_Attack wolf_EA_Attack
@@ -1198,6 +1203,7 @@
 #define HWR_Sampler wolf_HWR_Sampler
 #define HWR_SavePipelineCache wolf_HWR_SavePipelineCache
 #define HWR_ScratchIndexes wolf_HWR_ScratchIndexes
+#define HWR_Selected wolf_HWR_Selected
 #define HWR_SetClipPlane wolf_HWR_SetClipPlane
 #define HWR_SetCull wolf_HWR_SetCull
 #define HWR_SetDepthRange wolf_HWR_SetDepthRange
@@ -1212,6 +1218,7 @@
 #define HWR_SetTexCoordScale wolf_HWR_SetTexCoordScale
 #define HWR_SetTexCoordScaleOffset wolf_HWR_SetTexCoordScaleOffset
 #define HWR_SetViewport wolf_HWR_SetViewport
+#define HWR_ShowFrame wolf_HWR_ShowFrame
 #define HWR_Shutdown wolf_HWR_Shutdown
 #define HWR_StreamColors wolf_HWR_StreamColors
 #define HWR_StreamTexCoords wolf_HWR_StreamTexCoords

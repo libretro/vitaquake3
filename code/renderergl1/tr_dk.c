@@ -1,6 +1,7 @@
 /*
 ===========================================================================
-deko3d backend of renderergl1 (Nintendo Switch). See tr_hwr.h.
+deko3d backend of renderergl1 (Nintendo Switch, and drako3d on the Switch 2).
+See tr_hwr.h.
 
 The frontend owns the device; the core draws on a queue of its own. Per
 frontend sync index (a "slot") there is a colour image, a command buffer
@@ -15,9 +16,12 @@ and sampler descriptors are in memory the GPU reads, every image's at its
 texnum, so a draw names its texture by a handle. Mip chains are made on the
 GPU by blits, as glGenerateMipmap makes them.
 
-The frontend's device is assumed to be made as RetroArch's deko3d driver
-makes it: depth 0..1 and the origin lower left, as GL's. The frame is
-then bottom-up, which the core says with bottom_left_origin.
+The frontend's device has depth 0..1, clip space's y up and the origin upper
+left (libretro_deko3d.h): a frame's top row is its first, and the viewport and
+the scissor, GL's, are counted from the other side.
+
+The library is the frontend's, as the device is. Its functions are referred
+to weakly: a frontend without it has the core all the same (DKR_HaveLibrary).
 
 This file is part of Quake III Arena source code, under the GNU General
 Public License, version 2 or later.
@@ -31,16 +35,93 @@ Public License, version 2 or later.
 #include <libretro.h>
 #include <libretro_deko3d.h>
 
+/* the same shaders for either console's GPU */
+#ifdef __SWITCH2__
+#include "tr_dk_dksh2.h"
+#else
 #include "tr_dk_dksh.h"
+#endif
+
+/* Every function of the library's that is called here */
+#define DKR_LIBRARY( F ) \
+	F(dkCmdBufAddMemory) F(dkCmdBufBarrier) F(dkCmdBufBindBlendStates) F(dkCmdBufBindColorState) \
+	F(dkCmdBufBindColorWriteState) F(dkCmdBufBindDepthStencilState) F(dkCmdBufBindIdxBuffer) \
+	F(dkCmdBufBindImageDescriptorSet) F(dkCmdBufBindMultisampleState) F(dkCmdBufBindRasterizerState) \
+	F(dkCmdBufBindRenderTargets) F(dkCmdBufBindSamplerDescriptorSet) F(dkCmdBufBindShaders) \
+	F(dkCmdBufBindTextures) F(dkCmdBufBindUniformBuffers) F(dkCmdBufBindVtxAttribState) \
+	F(dkCmdBufBindVtxBufferState) F(dkCmdBufBindVtxBuffers) F(dkCmdBufBlitImage) F(dkCmdBufClear) \
+	F(dkCmdBufClearColor) F(dkCmdBufClearDepthStencil) F(dkCmdBufCopyBufferToImage) F(dkCmdBufCreate) \
+	F(dkCmdBufDestroy) F(dkCmdBufDrawIndexed) F(dkCmdBufFinishList) F(dkCmdBufPushConstants) \
+	F(dkCmdBufSetAlphaRef) F(dkCmdBufSetDepthBias) F(dkCmdBufSetScissors) F(dkCmdBufSetViewports) \
+	F(dkFenceWait) F(dkImageDescriptorInitialize) F(dkImageInitialize) F(dkImageLayoutGetAlignment) \
+	F(dkImageLayoutGetSize) F(dkImageLayoutInitialize) F(dkMemBlockCreate) F(dkMemBlockDestroy) \
+	F(dkMemBlockFlushCpuCache) F(dkMemBlockGetCpuAddr) F(dkMemBlockGetGpuAddr) F(dkQueueCreate) \
+	F(dkQueueDestroy) F(dkQueueFlush) F(dkQueueSignalFence) F(dkQueueSubmitCommands) F(dkQueueWaitIdle) \
+	F(dkSamplerDescriptorInitialize) F(dkShaderInitialize) F(dkShaderIsValid)
+
+#pragma weak dkCmdBufAddMemory
+#pragma weak dkCmdBufBarrier
+#pragma weak dkCmdBufBindBlendStates
+#pragma weak dkCmdBufBindColorState
+#pragma weak dkCmdBufBindColorWriteState
+#pragma weak dkCmdBufBindDepthStencilState
+#pragma weak dkCmdBufBindIdxBuffer
+#pragma weak dkCmdBufBindImageDescriptorSet
+#pragma weak dkCmdBufBindMultisampleState
+#pragma weak dkCmdBufBindRasterizerState
+#pragma weak dkCmdBufBindRenderTargets
+#pragma weak dkCmdBufBindSamplerDescriptorSet
+#pragma weak dkCmdBufBindShaders
+#pragma weak dkCmdBufBindTextures
+#pragma weak dkCmdBufBindUniformBuffers
+#pragma weak dkCmdBufBindVtxAttribState
+#pragma weak dkCmdBufBindVtxBufferState
+#pragma weak dkCmdBufBindVtxBuffers
+#pragma weak dkCmdBufBlitImage
+#pragma weak dkCmdBufClear
+#pragma weak dkCmdBufClearColor
+#pragma weak dkCmdBufClearDepthStencil
+#pragma weak dkCmdBufCopyBufferToImage
+#pragma weak dkCmdBufCreate
+#pragma weak dkCmdBufDestroy
+#pragma weak dkCmdBufDrawIndexed
+#pragma weak dkCmdBufFinishList
+#pragma weak dkCmdBufPushConstants
+#pragma weak dkCmdBufSetAlphaRef
+#pragma weak dkCmdBufSetDepthBias
+#pragma weak dkCmdBufSetScissors
+#pragma weak dkCmdBufSetViewports
+#pragma weak dkFenceWait
+#pragma weak dkImageDescriptorInitialize
+#pragma weak dkImageInitialize
+#pragma weak dkImageLayoutGetAlignment
+#pragma weak dkImageLayoutGetSize
+#pragma weak dkImageLayoutInitialize
+#pragma weak dkMemBlockCreate
+#pragma weak dkMemBlockDestroy
+#pragma weak dkMemBlockFlushCpuCache
+#pragma weak dkMemBlockGetCpuAddr
+#pragma weak dkMemBlockGetGpuAddr
+#pragma weak dkQueueCreate
+#pragma weak dkQueueDestroy
+#pragma weak dkQueueFlush
+#pragma weak dkQueueSignalFence
+#pragma weak dkQueueSubmitCommands
+#pragma weak dkQueueWaitIdle
+#pragma weak dkSamplerDescriptorInitialize
+#pragma weak dkShaderInitialize
+#pragma weak dkShaderIsValid
 
 #define DKR_MAX_SLOTS          8
 #define DKR_RING_SIZE          ( 16u << 20 )
 #define DKR_INDEX_RING_SIZE    ( 4u << 20 )
 #define DKR_CMD_SIZE           ( 1u << 20 )
+#define DKR_CMD_CHUNKS         16
 #define DKR_STAGING_SIZE       ( 16u << 20 )
 #define DKR_IMAGE_BLOCK_SIZE   ( 32u << 20 )
 #define DKR_MAX_IMAGE_BLOCKS   32
 #define DKR_MAX_DEFERRED       64
+#define DKR_MAX_FILLED         512
 #define DKR_IMAGE_DESCRIPTORS  ( HWR_MAX_IMAGES + DKR_MAX_DEFERRED )
 
 #define DKR_ALIGN( x, a )      ( ( (x) + (a) - 1 ) & ~(uint32_t)( (a) - 1 ) )
@@ -52,12 +133,21 @@ typedef struct
 	hwr_ring_t      r;
 } dkr_ring_t;
 
+/* A command buffer and its memory: a chunk, and more when a frame has more to
+ * say. deko3d ends the process when it is given none. */
+typedef struct
+{
+	DkCmdBuf        cmd;
+	DkMemBlock      memory[DKR_CMD_CHUNKS];
+	unsigned        used;
+} dkr_commands_t;
+
 typedef struct
 {
 	DkMemBlock      colorMemory;
 	DkImage         color;
-	DkMemBlock      cmdMemory;
-	DkCmdBuf        cmd;
+	dkr_commands_t  commands;
+	DkCmdBuf        cmd;            /* commands' */
 	DkFence         fence;
 	qboolean        fenceValid;
 	dkr_ring_t      vring;
@@ -72,6 +162,7 @@ typedef struct
 	int             levels;
 	int             components;
 	qboolean        mipmap;
+	qboolean        filled;         /* one of dk.filled */
 	DkMemBlock      ownMemory;      /* an image made again has its own */
 } dkr_image_t;
 
@@ -133,9 +224,13 @@ static struct
 	DkMemBlock                stagingMemory;
 	byte                     *staging;
 	uint32_t                  stagingUsed;
-	DkMemBlock                uploadCmdMemory;
-	DkCmdBuf                  uploadCmd;
+	dkr_commands_t            uploadCommands;
+	DkCmdBuf                  uploadCmd;       /* its */
 	qboolean                  uploadOpen;
+	/* copied into by the open upload commands: a barrier is still to come, and
+	 * the levels below the first */
+	dkr_image_t              *filled[DKR_MAX_FILLED];
+	unsigned                  numFilled;
 	DkFence                   uploadFence;
 	qboolean                  uploadFenceValid;
 
@@ -151,6 +246,15 @@ static struct
 	uint32_t                  boundStrides[3];
 } dk;
 
+/* Pictures that the frontend may still be reading as they are let go of, on a
+ * queue of its own: they go once it has been handed enough others, or with the
+ * context. Outlives dk, for a renderer that starts again on the same device. */
+static struct
+{
+	DkMemBlock      memory;
+	unsigned        frames;
+} dkr_leaving[DKR_MAX_SLOTS * 4];
+
 /*
 ===============================================================================
 memory
@@ -164,6 +268,87 @@ static DkMemBlock DKR_MakeBlock( uint32_t size, uint32_t flags )
 	dkMemBlockMakerDefaults( &maker, dk.device, DKR_ALIGN( size, DK_MEMBLOCK_ALIGNMENT ) );
 	maker.flags = flags;
 	return dkMemBlockCreate( &maker );
+}
+
+/* deko3d's call for more command memory */
+static void DKR_AddCommandMemory( void *user, DkCmdBuf cmd, size_t least )
+{
+	dkr_commands_t *c = (dkr_commands_t *)user;
+
+	(void)least;
+	if ( c->used == DKR_CMD_CHUNKS )
+		return;
+	if ( !c->memory[c->used] )
+		c->memory[c->used] = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	if ( c->memory[c->used] )
+		dkCmdBufAddMemory( cmd, c->memory[c->used++], 0, DKR_CMD_SIZE );
+}
+
+static DkCmdBuf DKR_MakeCommands( dkr_commands_t *c )
+{
+	DkCmdBufMaker maker;
+
+	dkCmdBufMakerDefaults( &maker, dk.device );
+	maker.userData = c;
+	maker.cbAddMem = DKR_AddCommandMemory;
+	c->memory[0] = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	if ( c->memory[0] )
+		c->cmd = dkCmdBufCreate( &maker );
+	return c->cmd;
+}
+
+/* Over from the start: the GPU has run what was recorded last */
+static void DKR_RestartCommands( dkr_commands_t *c )
+{
+	dkCmdBufClear( c->cmd );
+	dkCmdBufAddMemory( c->cmd, c->memory[0], 0, DKR_CMD_SIZE );
+	c->used = 1;
+}
+
+static void DKR_FreeCommands( dkr_commands_t *c )
+{
+	unsigned i;
+
+	if ( c->cmd )
+		dkCmdBufDestroy( c->cmd );
+	for ( i = 0; i < DKR_CMD_CHUNKS; i++ )
+		if ( c->memory[i] )
+			dkMemBlockDestroy( c->memory[i] );
+	memset( c, 0, sizeof( *c ) );
+}
+
+/* A picture the frontend was handed goes, when it is safe to */
+static void DKR_Leave( DkMemBlock memory )
+{
+	unsigned i, oldest = 0;
+
+	for ( i = 0; i < ARRAY_LEN( dkr_leaving ); i++ )
+	{
+		if ( !dkr_leaving[i].memory )
+		{
+			oldest = i;
+			break;
+		}
+		if ( dkr_leaving[i].frames < dkr_leaving[oldest].frames )
+			oldest = i;
+	}
+	if ( dkr_leaving[oldest].memory )
+		dkMemBlockDestroy( dkr_leaving[oldest].memory );
+	dkr_leaving[oldest].memory = memory;
+	dkr_leaving[oldest].frames = DKR_MAX_SLOTS + 1;
+}
+
+/* With each picture handed over; with the context, all */
+static void DKR_RunLeaving( qboolean all )
+{
+	unsigned i;
+
+	for ( i = 0; i < ARRAY_LEN( dkr_leaving ); i++ )
+		if ( dkr_leaving[i].memory && ( all || !--dkr_leaving[i].frames ) )
+		{
+			dkMemBlockDestroy( dkr_leaving[i].memory );
+			dkr_leaving[i].memory = NULL;
+		}
 }
 
 /* Room for an image in one of the big image blocks */
@@ -206,16 +391,73 @@ static void DKR_UploadBegin( void )
 {
 	if ( dk.uploadOpen )
 		return;
-	/* the last upload commands have run: their memory is free */
+	/* the last upload commands have run: their memory is free. (Not when
+	 * they are with the queue still, which goes to the GPU with a flush.) */
 	if ( dk.uploadFenceValid )
+	{
+		dkQueueFlush( dk.queue );
 		dkFenceWait( &dk.uploadFence, -1 );
+	}
 	dk.uploadFenceValid = qfalse;
-	dkCmdBufClear( dk.uploadCmd );
-	dkCmdBufAddMemory( dk.uploadCmd, dk.uploadCmdMemory, 0, DKR_CMD_SIZE );
+	DKR_RestartCommands( &dk.uploadCommands );
 	/* after what the frames before it read */
 	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, 0 );
 	dk.stagingUsed = 0;
 	dk.uploadOpen  = qtrue;
+}
+
+static uint32_t DKR_LevelSize( int size, int level )
+{
+	return size >> level ? (uint32_t)( size >> level ) : 1;
+}
+
+/* The levels below the first of the images copied into, each blitted from the
+ * one above. A level of all of them at a time: a barrier that lets one be read
+ * is then one for them all, where one for each level of each image had the GPU
+ * empty itself hundreds of times over a level's load (and deko3d keep a kilobyte
+ * for good for every 30 or so barriers in a list). */
+static void DKR_FinishImages( void )
+{
+	unsigned i;
+	int level, levels = 1;
+
+	if ( !dk.numFilled )
+		return;
+	for ( i = 0; i < dk.numFilled; i++ )
+		if ( dk.filled[i]->levels > levels )
+			levels = dk.filled[i]->levels;
+	for ( level = 1; level < levels; level++ )
+	{
+		dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+		for ( i = 0; i < dk.numFilled; i++ )
+		{
+			dkr_image_t *img = dk.filled[i];
+			DkImageView from, to;
+			DkImageRect fromRect, toRect;
+
+			if ( level >= img->levels )
+				continue;
+			dkImageViewDefaults( &from, &img->image );
+			from.mipLevelOffset = (uint8_t)( level - 1 );
+			from.mipLevelCount  = 1;
+			dkImageViewDefaults( &to, &img->image );
+			to.mipLevelOffset = (uint8_t)level;
+			to.mipLevelCount  = 1;
+			memset( &fromRect, 0, sizeof( fromRect ) );
+			fromRect.width  = DKR_LevelSize( img->width, level - 1 );
+			fromRect.height = DKR_LevelSize( img->height, level - 1 );
+			fromRect.depth  = 1;
+			memset( &toRect, 0, sizeof( toRect ) );
+			toRect.width  = DKR_LevelSize( img->width, level );
+			toRect.height = DKR_LevelSize( img->height, level );
+			toRect.depth  = 1;
+			dkCmdBufBlitImage( dk.uploadCmd, &from, &fromRect, &to, &toRect, DkBlitFlag_FilterLinear, 0 );
+		}
+	}
+	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+	for ( i = 0; i < dk.numFilled; i++ )
+		dk.filled[i]->filled = qfalse;
+	dk.numFilled = 0;
 }
 
 /* Hands the uploads to the queue, ahead of anything submitted after. */
@@ -223,6 +465,7 @@ static void DKR_FlushUploads( void )
 {
 	if ( !dk.uploadOpen )
 		return;
+	DKR_FinishImages();
 	dkQueueSubmitCommands( dk.queue, dkCmdBufFinishList( dk.uploadCmd ) );
 	dkQueueSignalFence( dk.queue, &dk.uploadFence, true );
 	dk.uploadFenceValid = qtrue;
@@ -317,8 +560,12 @@ static void DKR_FillImage( dkr_image_t *img, const byte *rgba )
 	DkGpuAddr address;
 	byte *dst;
 	uint32_t size = (uint32_t)img->width * img->height * 4;
-	int level, w, h;
 
+	/* again before what is in it was made whole */
+	if ( img->filled )
+		DKR_FinishImages();
+	if ( dk.numFilled == DKR_MAX_FILLED )
+		DKR_FlushUploads();
 	dst = DKR_StagingAlloc( size, &address );
 	if ( !dst )
 		return;
@@ -334,35 +581,8 @@ static void DKR_FillImage( dkr_image_t *img, const byte *rgba )
 	rect.height = (uint32_t)img->height;
 	rect.depth  = 1;
 	dkCmdBufCopyBufferToImage( dk.uploadCmd, &src, &view, &rect, 0 );
-
-	/* the chain, each level blitted from the one above */
-	w = img->width;
-	h = img->height;
-	for ( level = 1; level < img->levels; level++ )
-	{
-		DkImageView from, to;
-		DkImageRect fromRect, toRect;
-
-		dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
-		dkImageViewDefaults( &from, &img->image );
-		from.mipLevelOffset = (uint8_t)( level - 1 );
-		from.mipLevelCount  = 1;
-		dkImageViewDefaults( &to, &img->image );
-		to.mipLevelOffset = (uint8_t)level;
-		to.mipLevelCount  = 1;
-		memset( &fromRect, 0, sizeof( fromRect ) );
-		fromRect.width  = (uint32_t)w;
-		fromRect.height = (uint32_t)h;
-		fromRect.depth  = 1;
-		w = w > 1 ? w >> 1 : 1;
-		h = h > 1 ? h >> 1 : 1;
-		memset( &toRect, 0, sizeof( toRect ) );
-		toRect.width  = (uint32_t)w;
-		toRect.height = (uint32_t)h;
-		toRect.depth  = 1;
-		dkCmdBufBlitImage( dk.uploadCmd, &from, &fromRect, &to, &toRect, DkBlitFlag_FilterLinear, 0 );
-	}
-	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_Image );
+	dk.filled[dk.numFilled++] = img;
+	img->filled = qtrue;
 }
 
 static qboolean DKR_MakeImage( dkr_image_t *img, qboolean ownMemory )
@@ -425,7 +645,11 @@ static void DKR_UploadImage( int texnum, const byte *rgba, int width, int height
 		return;
 	}
 	if ( remade )
+	{
+		if ( img->filled )
+			DKR_FinishImages();
 		DKR_Defer( img->ownMemory );
+	}
 	img->width      = width;
 	img->height     = height;
 	img->levels     = levels;
@@ -554,16 +778,16 @@ static void DKR_DestroySlots( void )
 {
 	unsigned i;
 
+	/* the frontend shows the last picture again until it has another */
+	if ( dk.slotMask && dk.di )
+		dk.di->set_image( dk.di->handle, NULL, NULL );
 	for ( i = 0; i < DKR_MAX_SLOTS; i++ )
 	{
 		dkr_slot_t *s = &dk.slots[i];
 
-		if ( s->cmd )
-			dkCmdBufDestroy( s->cmd );
-		if ( s->cmdMemory )
-			dkMemBlockDestroy( s->cmdMemory );
+		DKR_FreeCommands( &s->commands );
 		if ( s->colorMemory )
-			dkMemBlockDestroy( s->colorMemory );
+			DKR_Leave( s->colorMemory );
 		DKR_FreeRing( &s->vring );
 		DKR_FreeRing( &s->iring );
 	}
@@ -576,7 +800,6 @@ static qboolean DKR_MakeSlots( uint32_t mask )
 {
 	DkImageLayoutMaker maker;
 	DkImageLayout layout;
-	DkCmdBufMaker cmdMaker;
 	unsigned i;
 
 	dkImageLayoutMakerDefaults( &maker, dk.device );
@@ -596,9 +819,7 @@ static qboolean DKR_MakeSlots( uint32_t mask )
 		if ( !s->colorMemory )
 			return qfalse;
 		dkImageInitialize( &s->color, &layout, s->colorMemory, 0 );
-		s->cmdMemory = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
-		dkCmdBufMakerDefaults( &cmdMaker, dk.device );
-		if ( !s->cmdMemory || !( s->cmd = dkCmdBufCreate( &cmdMaker ) ) )
+		if ( !( s->cmd = DKR_MakeCommands( &s->commands ) ) )
 			return qfalse;
 		if ( !DKR_MakeRing( &s->vring, DKR_RING_SIZE ) || !DKR_MakeRing( &s->iring, DKR_INDEX_RING_SIZE ) )
 			return qfalse;
@@ -658,8 +879,7 @@ static void DKR_BeginFrame( void )
 	if ( !s->vring.block || !s->iring.block )
 		return;
 
-	dkCmdBufClear( s->cmd );
-	dkCmdBufAddMemory( s->cmd, s->cmdMemory, 0, DKR_CMD_SIZE );
+	DKR_RestartCommands( &s->commands );
 	if ( dk.descriptorsChanged )
 	{
 		dkCmdBufBarrier( s->cmd, DkBarrier_None, DkInvalidateFlags_Descriptors );
@@ -721,7 +941,10 @@ static qboolean DKR_Present( void )
 	DKR_FlushUploads();
 	dkQueueSubmitCommands( dk.queue, dkCmdBufFinishList( s->cmd ) );
 	dkQueueSignalFence( dk.queue, &s->fence, true );
+	/* to the GPU, before the frontend's queue waits for it */
+	dkQueueFlush( dk.queue );
 	s->fenceValid = qtrue;
+	DKR_RunLeaving( qfalse );
 
 	frame.image        = &s->color;
 	frame.x            = 0;
@@ -758,8 +981,7 @@ static const DkBlendFactor dkr_blendFactors[] = {
 	DkBlendFactor_SrcAlphaSaturate
 };
 
-/* GL's clip space to the device's: depth 0..1; y up and the origin lower
- * left as GL's, so nothing else changes */
+/* GL's clip space to the device's: depth 0..1; y is up, as GL's */
 static const float dkr_clipCorrection[16] = {
 	1.0f, 0.0f, 0.0f, 0.0f,
 	0.0f, 1.0f, 0.0f, 0.0f,
@@ -779,6 +1001,7 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 
 	dkRasterizerStateDefaults( &raster );
 	raster.cullMode = cull == HWR_CULL_FRONT ? DkFace_Front : cull == HWR_CULL_BACK ? DkFace_Back : DkFace_None;
+	/* as GL's: a face goes round as it does in the picture */
 	raster.frontFace = DkFrontFace_CCW;
 	raster.depthBiasEnableMask = ( key & HWR_KEY_POLYOFFSET ) ? DkPolygonFlag_All : 0;
 	dkCmdBufBindRasterizerState( cmd, &raster );
@@ -818,6 +1041,24 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 static int DKR_VertexShader( uint32_t key )
 {
 	return ( key & HWR_KEY_LIGHTMAPPED ) ? 4 : ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
+}
+
+/* GL's scissor, counted from the bottom row, within the picture */
+static void DKR_SetScissor( DkCmdBuf cmd )
+{
+	DkScissor sc;
+	int x = hwr.scissor[0], w = hwr.scissor[2], h = hwr.scissor[3];
+	int y = dk.height - hwr.scissor[1] - h;
+
+	if ( x < 0 ) { w += x; x = 0; }
+	if ( y < 0 ) { h += y; y = 0; }
+	if ( x + w > dk.width )  w = dk.width - x;
+	if ( y + h > dk.height ) h = dk.height - y;
+	sc.x      = (uint32_t)x;
+	sc.y      = (uint32_t)y;
+	sc.width  = (uint32_t)( w > 0 ? w : 0 );
+	sc.height = (uint32_t)( h > 0 ? h : 0 );
+	dkCmdBufSetScissors( cmd, 0, &sc, 1 );
 }
 
 static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
@@ -892,11 +1133,11 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		if ( hwr.dirty & HWR_DIRTY_VIEWPORT )
 		{
-			/* the origin is lower left, as GL's */
+			/* GL's is counted from the bottom row, the last here */
 			DkViewport v;
 
 			v.x      = (float)hwr.viewport[0];
-			v.y      = (float)hwr.viewport[1];
+			v.y      = (float)( dk.height - hwr.viewport[1] - hwr.viewport[3] );
 			v.width  = (float)hwr.viewport[2];
 			v.height = (float)hwr.viewport[3];
 			v.near   = hwr.depthRange[0];
@@ -905,18 +1146,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		}
 		if ( hwr.dirty & HWR_DIRTY_SCISSOR )
 		{
-			DkScissor sc;
-			int x = hwr.scissor[0], y = hwr.scissor[1], w = hwr.scissor[2], h = hwr.scissor[3];
-
-			if ( x < 0 ) { w += x; x = 0; }
-			if ( y < 0 ) { h += y; y = 0; }
-			if ( x + w > dk.width )  w = dk.width - x;
-			if ( y + h > dk.height ) h = dk.height - y;
-			sc.x      = (uint32_t)x;
-			sc.y      = (uint32_t)y;
-			sc.width  = (uint32_t)( w > 0 ? w : 0 );
-			sc.height = (uint32_t)( h > 0 ? h : 0 );
-			dkCmdBufSetScissors( cmd, 0, &sc, 1 );
+			DKR_SetScissor( cmd );
 		}
 		if ( hwr.dirty & HWR_DIRTY_BIAS )
 			dkCmdBufSetDepthBias( cmd, hwr.offsetUnits, 0.0f, hwr.offsetFactor );
@@ -992,16 +1222,7 @@ static void DKR_Clear( qboolean color, qboolean depth, float r, float g, float b
 {
 	if ( hwr.dirty & HWR_DIRTY_SCISSOR )
 	{
-		DkScissor sc;
-		int x = hwr.scissor[0], y = hwr.scissor[1], w = hwr.scissor[2], h = hwr.scissor[3];
-
-		if ( x < 0 ) { w += x; x = 0; }
-		if ( y < 0 ) { h += y; y = 0; }
-		if ( x + w > dk.width )  w = dk.width - x;
-		if ( y + h > dk.height ) h = dk.height - y;
-		sc.x = (uint32_t)x; sc.y = (uint32_t)y;
-		sc.width = (uint32_t)( w > 0 ? w : 0 ); sc.height = (uint32_t)( h > 0 ? h : 0 );
-		dkCmdBufSetScissors( dk.slot->cmd, 0, &sc, 1 );
+		DKR_SetScissor( dk.slot->cmd );
 		hwr.dirty &= ~HWR_DIRTY_SCISSOR;
 	}
 	if ( color )
@@ -1031,6 +1252,14 @@ void DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface )
 	dk.di = iface;
 }
 
+/* Whether the frontend has deko3d for the core to call */
+qboolean DKR_HaveLibrary( void )
+{
+#define HAVE( f ) && f
+	return qtrue DKR_LIBRARY( HAVE );
+#undef HAVE
+}
+
 qboolean DKR_HaveInterface( void )
 {
 	return dk.di != NULL;
@@ -1054,7 +1283,8 @@ static qboolean DKR_MakeShaders( void )
 		offsets[i] = total;
 		total = DKR_ALIGN( total + dksh[i].size, DK_SHADER_CODE_ALIGNMENT );
 	}
-	dk.codeMemory = DKR_MakeBlock( total, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached |
+	/* (the GPU reads ahead of what it runs) */
+	dk.codeMemory = DKR_MakeBlock( total + DK_SHADER_CODE_UNUSABLE_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached |
 		DkMemBlockFlags_Code );
 	if ( !dk.codeMemory )
 		return qfalse;
@@ -1143,12 +1373,8 @@ static qboolean DKR_MakeDepth( void )
 
 static qboolean DKR_MakeUploads( void )
 {
-	DkCmdBufMaker maker;
-
 	dk.stagingMemory = DKR_MakeBlock( DKR_STAGING_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
-	dk.uploadCmdMemory = DKR_MakeBlock( DKR_CMD_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
-	dkCmdBufMakerDefaults( &maker, dk.device );
-	if ( !dk.stagingMemory || !dk.uploadCmdMemory || !( dk.uploadCmd = dkCmdBufCreate( &maker ) ) )
+	if ( !dk.stagingMemory || !( dk.uploadCmd = DKR_MakeCommands( &dk.uploadCommands ) ) )
 		return qfalse;
 	dk.staging = (byte *)dkMemBlockGetCpuAddr( dk.stagingMemory );
 	return qtrue;
@@ -1167,10 +1393,7 @@ static void DKR_Destroy( void )
 	DKR_FreeImages();
 	if ( dk.worldVbo )
 		dkMemBlockDestroy( dk.worldVbo );
-	if ( dk.uploadCmd )
-		dkCmdBufDestroy( dk.uploadCmd );
-	if ( dk.uploadCmdMemory )
-		dkMemBlockDestroy( dk.uploadCmdMemory );
+	DKR_FreeCommands( &dk.uploadCommands );
 	if ( dk.stagingMemory )
 		dkMemBlockDestroy( dk.stagingMemory );
 	if ( dk.dataMemory )
@@ -1251,6 +1474,8 @@ void DKR_ContextDestroyed( void )
 		HWR_Lost();
 		DKR_Destroy();
 	}
+	/* the frontend reads none of them any more */
+	DKR_RunLeaving( qtrue );
 	dk.di = NULL;
 }
 

@@ -9,6 +9,14 @@ build_harness() {
 			-o "$1/retro_headless.exe" -ld3d9 -ld3d11 -ld3d12
 		harness="${WINE:-wine} $1/retro_headless.exe" ;;
 	*)
+		if [ -n "$HEADLESS_DEKO3D" ]; then
+			# (the core's dk* are the frontend's: these are exported)
+			cc -O2 -Wall -DHAVE_DEKO3D_MODEL $DKSH2 -DSHADERS="\"$here/../code/renderergl1/dk_shaders/\"" $inc \
+				-I"$here/../code/deko3d/include" "$here/retro_headless.c" "$here/deko3d/frontend.c" "$here/deko3d/model.c" \
+				-o "$1/retro_headless" -rdynamic -ldl -lEGL -lOSMesa -lm
+			harness="$1/retro_headless"
+			return
+		fi
 		cc -O2 -Wall $inc "$here/retro_headless.c" -o "$1/retro_headless" -ldl -lEGL
 		harness="$1/retro_headless" ;;
 	esac

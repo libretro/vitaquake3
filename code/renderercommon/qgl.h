@@ -112,11 +112,30 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #else
 
-#ifdef __LIBRETRO__
+#if defined(__LIBRETRO__) && !defined(RENDERER_HWR_ONLY)
 #include "gl_legacy_apple.h"
 #endif
 
-#ifdef SWITCH
+#ifdef RENDERER_HWR_ONLY
+/* no OpenGL is called: its types and the values the renderer names things by */
+#include "../renderercommon_gl2/qgl_defs.h"
+#define GL_ADD               0x0104
+#define GL_ALPHA_TEST        0x0BC0
+#define GL_CLIP_PLANE0       0x3000
+#define GL_DECAL             0x2101
+#define GL_DONT_CARE         0x1100
+#define GL_EXP               0x0800
+#define GL_GEQUAL            0x0206
+#define GL_LESS              0x0201
+#define GL_MODELVIEW         0x1700
+#define GL_MODULATE          0x2100
+#define GL_PROJECTION        0x1701
+#define GL_REPLACE           0x1E01
+#define GL_TEXTURE           0x1702
+#define GL_TEXTURE_ENV       0x2300
+#define GL_TEXTURE_ENV_MODE  0x2200
+#define GL_TRIANGLE_FAN      0x0006
+#elif defined(SWITCH)
 #include <glsym/switch/nx_gl.h>
 #elif defined(RGLGEN_DECL_H__)
 /* glsym already included - skip GL headers to avoid macro conflicts */

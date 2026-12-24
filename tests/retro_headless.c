@@ -24,6 +24,11 @@
  * HEADLESS_CONTEXT_RESET=N then loses the device before frame N and gives
  * the core a new one, as a frontend reinitialising its video driver does.
  *
+ * HEADLESS_DEKO3D offers a deko3d context, as RetroArch does on the Switch
+ * and Switch 2, over a stand-in for deko3d that draws the shaders' GLSL and
+ * fails the run for what breaks a rule of deko3d's (tests/deko3d).
+ * HEADLESS_CONTEXT_RESET works as with Vulkan.
+ *
  * HEADLESS_RESTART=N,M,... calls retro_reset before frames N, M, ...
  *
  * HEADLESS_VFS gives the core a VFS (v3: files, paths, directories) and
@@ -86,6 +91,9 @@ static const char *dlerror(void) { return "LoadLibrary failed"; }
 #include "libretro.h"
 #define VK_NO_PROTOTYPES
 #include <libretro_vulkan.h>
+#ifdef HAVE_DEKO3D_MODEL
+#include "deko3d/frontend.h"
+#endif
 #ifdef _WIN32
 #include <initguid.h>
 #include <libretro_d3d9.h>
@@ -182,6 +190,16 @@ static uint32_t *ss_hash[2];
 
 /* ---- Vulkan frontend ---- */
 static int vk_mode;
+static int dk_mode;
+#ifndef HAVE_DEKO3D_MODEL
+#define dk_context_make(sync) 1
+#define dk_context_idle()
+#define dk_context_gone()
+#define dk_interface() NULL
+#define dk_frame(w, h)
+#define dk_read(w, h, px)
+#define dk_errors() 0
+#endif
 static unsigned vk_slots = 2, vk_index;
 static int vk_errors;
 static PFN_vkGetInstanceProcAddr vk_gipa;
@@ -1102,6 +1120,8 @@ static unsigned offered_context(void)
 {
 	if (vk_mode)
 		return RETRO_HW_CONTEXT_VULKAN;
+	if (dk_mode)
+		return RETRO_HW_CONTEXT_DEKO3D;
 #ifdef _WIN32
 	if (d3d9_mode)
 		return RETRO_HW_CONTEXT_D3D9;
@@ -1112,7 +1132,7 @@ static unsigned offered_context(void)
 #endif
 	return RETRO_HW_CONTEXT_NONE;
 }
-static int d3d_mode(void) { return offered_context() != RETRO_HW_CONTEXT_NONE && !vk_mode; }
+static int d3d_mode(void) { return offered_context() != RETRO_HW_CONTEXT_NONE && !vk_mode && !dk_mode; }
 /* what SET_HW_RENDER takes: the offered API, or in GL mode any GL type */
 static unsigned offered_context_or_gl(unsigned asked)
 {
@@ -1196,6 +1216,12 @@ static bool env_cb(unsigned cmd, void *data)
 			return true;
 		}
 #endif
+		if (dk_mode) {
+			if (!dk_interface())
+				return false;
+			*(const struct retro_hw_render_interface **)data = dk_interface();
+			return true;
+		}
 		if (!vk_mode || !vk_dev)
 			return false;
 		*(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&vk_iface;
@@ -1330,6 +1356,10 @@ static void read_frame(unsigned w, unsigned h, unsigned char *px)
 		vk_read(w, h, px);
 		return;
 	}
+	if (dk_mode) {
+		dk_read(w, h, px);
+		return;
+	}
 	p_glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
 	p_glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
 }
@@ -1347,7 +1377,7 @@ static void save_ppm(unsigned w, unsigned h)
 	fprintf(f, "P6\n%u %u\n255\n", w, h);
 	for (y = 0; y < h; y++) {
 		/* GL rows are bottom-up unless the core renders top-down. */
-		const unsigned char *row = px + (size_t)(!vk_mode && !d3d_mode() && hw.bottom_left_origin ? h - 1 - y : y) * w * 4;
+		const unsigned char *row = px + (size_t)(!vk_mode && !dk_mode && !d3d_mode() && hw.bottom_left_origin ? h - 1 - y : y) * w * 4;
 		for (x = 0; x < w; x++)
 			fwrite(row + x * 4, 1, 3, f);
 	}
@@ -1550,6 +1580,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 				read = 1;
 		vk_frame(w, h, read);
 	}
+	if (dk_mode)
+		dk_frame(w, h);
 #ifdef _WIN32
 	if (d3d11_mode && d3d11_locked && d3d11_errors++ < 8)
 		fprintf(stderr, "D3D11: video_refresh with the context lock held\n");
@@ -2091,6 +2123,11 @@ static void destroy_vk_context(int keep_instance)
 	memset(vk_fence_used, 0, sizeof(vk_fence_used));
 }
 
+static int make_dk_context(void)
+{
+	return dk_context_make((unsigned)atoi(getenv("HEADLESS_DEKO3D")));
+}
+
 int main(int argc, char **argv)
 {
 	void *core;
@@ -2160,6 +2197,8 @@ int main(int argc, char **argv)
 		if (vk_slots < 1 || vk_slots > 8)
 			vk_slots = 2;
 	}
+	if (getenv("HEADLESS_DEKO3D"))
+		dk_mode = 1;
 	if (getenv("HEADLESS_UPSCALER") &&
 		sscanf(getenv("HEADLESS_UPSCALER"), "%ux%u", &ups_w, &ups_h) != 2) {
 		fprintf(stderr, "HEADLESS_UPSCALER wants WxH\n");
@@ -2257,10 +2296,10 @@ int main(int argc, char **argv)
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
 #ifdef _WIN32
 	if (d3d9_mode ? make_d3d9_context() : d3d11_mode ? make_d3d11_context() : d3d12_mode ? make_d3d12_context()
-			: vk_mode ? make_vk_context() : make_context())
+			: vk_mode ? make_vk_context() : dk_mode ? make_dk_context() : make_context())
 		return 1;
 #else
-	if (vk_mode ? make_vk_context() : make_context())
+	if (vk_mode ? make_vk_context() : dk_mode ? make_dk_context() : make_context())
 		return 1;
 #endif
 	if (hw.context_reset)
@@ -2390,6 +2429,17 @@ int main(int argc, char **argv)
 				hw.context_reset();
 			printf("context: reset before frame %u\n", frame_no);
 		}
+		if (dk_mode && reset_at && frame_no == reset_at && !ss_pass) {
+			dk_context_idle();
+			if (hw.context_destroy)
+				hw.context_destroy();
+			dk_context_gone();
+			if (make_dk_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			printf("context: reset before frame %u\n", frame_no);
+		}
 		if (n_restarts && !ss_pass) {
 			int r;
 			for (r = 0; r < n_restarts; r++)
@@ -2431,18 +2481,22 @@ int main(int argc, char **argv)
 		for (p = list; p && *p; p = next, base += 1000) {
 			if ((next = strchr(p, ':')))
 				*next++ = '\0';
+			if (dk_mode)
+				dk_context_idle();
 			if (hw.context_destroy)
 				hw.context_destroy();
 			retro_unload_game();
 			if (vk_mode)
 				destroy_vk_context(1);
+			if (dk_mode)
+				dk_context_gone();
 			have_hw = 0;
 			game.path = p;
 			if (!retro_load_game(&game)) {
 				fprintf(stderr, "then: loading %s failed\n", p);
 				return 1;
 			}
-			if (vk_mode && make_vk_context())
+			if ((vk_mode && make_vk_context()) || (dk_mode && make_dk_context()))
 				return 1;
 			if (hw.context_reset)
 				hw.context_reset();
@@ -2462,8 +2516,16 @@ int main(int argc, char **argv)
 		printf("audio: %lu frames, peak %.3f, %lu bad samples\n", audio_frames, audio_peak, audio_bad);
 	}
 
+	if (dk_mode) {
+		/* (RetroArch's driver goes, and the context with it, before the game) */
+		dk_context_idle();
+		if (hw.context_destroy)
+			hw.context_destroy();
+	}
 	retro_unload_game();
 	retro_deinit();
+	if (dk_mode)
+		dk_context_gone();
 	destroy_vk_context(1);
 #ifdef _WIN32
 	destroy_d3d9_context();
@@ -2476,6 +2538,8 @@ int main(int argc, char **argv)
 	if (d3d12_errors)
 		fprintf(stderr, "%d Direct3D 12 interface errors\n", d3d12_errors);
 #endif
+	if (dk_errors())
+		fprintf(stderr, "%d deko3d errors\n", dk_errors());
 	if (vk_mode && vk_errors)
 		fprintf(stderr, "%d Vulkan validation errors\n", vk_errors);
 	if (ups_w) {
@@ -2503,5 +2567,5 @@ int main(int argc, char **argv)
 			fprintf(stderr, "%d frames drawn that nobody sees\n", frames_seen);
 		captures = nwant;
 	}
-	return (getenv("HEADLESS_UNSEEN") ? !frames_seen : frames_seen > 0) && !frames_mute && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
+	return (getenv("HEADLESS_UNSEEN") ? !frames_seen : frames_seen > 0) && !frames_mute && captures == nwant && !blank && !ss_fail && !state_bad && !vk_errors && !dk_errors() && !ups_errors && !d3d_errors() && !vfs_misses && !audio_bad ? 0 : 1;
 }

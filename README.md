@@ -71,10 +71,11 @@ A build of the core has one of two renderers:
   | Direct3D 9  | yes     |       |       |        |
   | Direct3D 11 | yes     |       |       |        |
   | Direct3D 12 | yes     |       |       |        |
-  | deko3d      |         |       |       | with `HAVE_DEKO3D=1` |
+  | deko3d      |         |       |       | yes    |
 
 - **On OpenGL ES** (Android, iOS, tvOS, webOS, Switch 2), ioquake3's shader-based
   renderer.
+  On the Switch 2 the classic renderer is in the core as well, for deko3d alone.
 
 Both run every game above. A level is kept in the graphics card's memory and drawn
 from there, dynamic lights and fog included, a lit wall is one draw, and sprites
@@ -268,7 +269,7 @@ deko3d, and the compiled shaders, are in the tree.
 | Variable | |
 |---|---|
 | `HAVE_VULKAN=0`, `HAVE_D3D9=0`, `HAVE_D3D11=0`, `HAVE_D3D12=0` | leave a backend out |
-| `HAVE_DEKO3D=1` | on the Switch, the deko3d backend, for a RetroArch that is built with it too |
+| `HAVE_DEKO3D=0` | on the Switch and Switch 2, leave the deko3d backend out. With it, a RetroArch without deko3d gets OpenGL |
 | `HAVE_GLES=1` | the OpenGL ES renderer, as on Android |
 | `RENDERER_GL2=1` | the same renderer on desktop OpenGL 3.2 |
 | `DEBUG=1` | a debug build |

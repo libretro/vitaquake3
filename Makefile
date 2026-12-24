@@ -160,10 +160,10 @@ else ifeq ($(platform), libnx)
     CFLAGS	+= -march=armv8-a -mtune=cortex-a57 -mtp=soft -mcpu=cortex-a57+crc+fp+simd
     CXXFLAGS := $(ASFLAGS) $(CFLAGS) -std=gnu++11
     STATIC_LINKING = 1
-    # The deko3d renderer is for a RetroArch built with HAVE_DEKO3D=1: that
-    # links libdeko3d, which this static core calls. RetroArch's
-    # Makefile.libnx leaves it off by default, so it is off here as well.
-    HAVE_DEKO3D ?= 0
+    # The deko3d renderer calls the library of a RetroArch built with
+    # HAVE_DEKO3D=1, by weak references: with another RetroArch, the core
+    # draws with OpenGL.
+    HAVE_DEKO3D ?= 1
 # Nintendo Switch 2 (libounce)
 else ifeq ($(platform), libounce)
    include $(DEVKITPRO)/libounce/switch2_rules
@@ -180,6 +180,9 @@ else ifeq ($(platform), libounce)
 
    LDFLAGS += -Wl,-soname,$(TARGET_NRO)
    HAVE_GLES = 1
+   # drako3d, deko3d for this console, is RetroArch's too
+   CFLAGS += -D__SWITCH2__
+   HAVE_DEKO3D ?= $(if $(wildcard $(LIBNX)/include/drako3d.h),1,0)
 else
    CC ?= gcc
    TARGET := $(TARGET_NAME)_libretro.dll
@@ -203,7 +206,7 @@ endif
 
 include Makefile.common
 
-OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_WOLF:.c=.wolf.o)
+OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_WOLF:.c=.wolf.o) $(SOURCES_HWR:.c=.hwr.o) $(SOURCES_HWR_WOLF:.c=.hwrwolf.o)
 
 COMPILE_PLATFORM=$(shell uname | sed -e 's/_.*//' | tr '[:upper:]' '[:lower:]' | sed -e 's/\//_/g')
 COMPILE_ARCH=$(shell uname -m | sed -e 's/i.86/x86/' | sed -e 's/^arm.*/arm/')
@@ -294,6 +297,12 @@ $(OBJECTS): $(HEADERS) $(CORE_DIR)/Makefile $(CORE_DIR)/Makefile.common
 
 %.wolf.o: %.c
 	$(CC) $(WOLFDEFINES) $(CFLAGS) $(fpic) -c -o $@ $<
+
+%.hwr.o: %.c
+	$(CC) $(HWRINCLUDES) $(CFLAGS) $(HWRDEFINES) $(fpic) -c -o $@ $<
+
+%.hwrwolf.o: %.c
+	$(CC) $(HWRINCLUDES) $(WOLFDEFINES) $(CFLAGS) $(HWRDEFINES) $(fpic) -c -o $@ $<
 
 %.o: %.c
 	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<

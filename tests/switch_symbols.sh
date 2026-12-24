@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Switch (libnx) core is a static library: what it leaves undefined, the
 # RetroArch it is linked into has to have. RetroArch links libdeko3d only when
-# built with HAVE_DEKO3D=1, so a default build of the core calls nothing in it.
+# built with HAVE_DEKO3D=1, so the core refers to it weakly (DKR_LIBRARY in
+# tr_dk.c), and asks for a deko3d context only where all of it is there.
 #   NM=aarch64-none-elf-nm sh tests/switch_symbols.sh vitaquake3_libretro_libnx.a
 set -e
 core=$1
