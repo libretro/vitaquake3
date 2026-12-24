@@ -91,3 +91,53 @@ float4 ps_main(hwr_vs_out v) : SV_Target
 #endif
 	return c;
 }
+
+/* A surface of the world VBO, its texture and its lightmap at once: what two
+ * passes, the second multiplied by what the first left, come to. The alpha
+ * test is the texture's. */
+Texture2D    hwr_lightmap         : register(t1);
+SamplerState hwr_lightmap_sampler : register(s1);
+
+struct hwr_vs_lightmapped_in
+{
+	float3 position  : POSITION;
+	float4 color     : COLOR;
+	float4 texcoords : TEXCOORD;    /* xy the texture's, zw the lightmap's */
+};
+
+struct hwr_vs_lightmapped_out
+{
+	float4 position : SV_Position;
+	float4 color    : COLOR;
+	float2 texcoord : TEXCOORD0;
+	float2 lightmap : TEXCOORD1;
+};
+
+hwr_vs_lightmapped_out vs_lightmapped(hwr_vs_lightmapped_in v)
+{
+	hwr_vs_lightmapped_out o;
+
+	o.position = mul(hwr_mvp, float4(v.position, 1.0));
+	o.color    = v.color;
+	o.texcoord = v.texcoords.xy * hwr_tc_scale.xy + float2(hwr_tc_plane.w, hwr_tc_scale.w);
+	o.lightmap = v.texcoords.zw;
+	return o;
+}
+
+float4 ps_lightmapped(hwr_vs_lightmapped_out v) : SV_Target
+{
+	float4 c = hwr_texture.Sample(hwr_sampler, v.texcoord) * v.color;
+	float4 l = hwr_lightmap.Sample(hwr_lightmap_sampler, v.lightmap);
+
+#if ALPHA_TEST == 1
+	if (c.a <= 0.0)
+		discard;
+#elif ALPHA_TEST == 2
+	if (c.a >= 0.5)
+		discard;
+#elif ALPHA_TEST == 3
+	if (c.a < 0.5)
+		discard;
+#endif
+	return c * l;
+}

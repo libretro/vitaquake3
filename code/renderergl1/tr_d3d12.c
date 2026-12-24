@@ -43,6 +43,11 @@ Public License, version 2 or later.
 #define d3d_dxil_vs        d3d_dxbc_vs
 #define d3d_dxil_vs_light  d3d_dxbc_vs_light
 #define d3d_dxil_vs_fog    d3d_dxbc_vs_fog
+#define d3d_dxil_vs_lightmapped d3d_dxbc_vs_lightmapped
+#define d3d_dxil_ps_lightmapped_atest0 d3d_dxbc_ps_lightmapped_atest0
+#define d3d_dxil_ps_lightmapped_atest1 d3d_dxbc_ps_lightmapped_atest1
+#define d3d_dxil_ps_lightmapped_atest2 d3d_dxbc_ps_lightmapped_atest2
+#define d3d_dxil_ps_lightmapped_atest3 d3d_dxbc_ps_lightmapped_atest3
 #define d3d_dxil_ps_atest0 d3d_dxbc_ps_atest0
 #define d3d_dxil_ps_atest1 d3d_dxbc_ps_atest1
 #define d3d_dxil_ps_atest2 d3d_dxbc_ps_atest2
@@ -248,6 +253,8 @@ static struct
 	ID3D12PipelineState      *boundPso;
 	int                       boundSrv;
 	int                       boundSampler;
+	int                       boundLightmap;
+	int                       boundLightmapSampler;
 	D3D12_VERTEX_BUFFER_VIEW  boundViews[3];
 	int                       boundTopology;
 } d3d;
@@ -493,7 +500,9 @@ static void D3D12R_PipelineName( uint32_t key, WCHAR *name )
 	static const char hex[] = "0123456789abcdef";
 	int i;
 
-	name[0] = 'q';
+	/* another letter where a pipeline of an earlier build's library has the
+	 * same key and another root signature or shader */
+	name[0] = 'r';
 	for ( i = 0; i < 8; i++ )
 		name[1 + i] = (WCHAR)hex[( key >> ( 28 - i * 4 ) ) & 15];
 	name[9] = 0;
@@ -505,6 +514,12 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "COLOR",    0, DXGI_FORMAT_R8G8B8A8_UNORM,  1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    2, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+	};
+	static const struct { const void *code; size_t size; } psLightmapped[4] = {
+		{ d3d_dxil_ps_lightmapped_atest0, sizeof( d3d_dxil_ps_lightmapped_atest0 ) },
+		{ d3d_dxil_ps_lightmapped_atest1, sizeof( d3d_dxil_ps_lightmapped_atest1 ) },
+		{ d3d_dxil_ps_lightmapped_atest2, sizeof( d3d_dxil_ps_lightmapped_atest2 ) },
+		{ d3d_dxil_ps_lightmapped_atest3, sizeof( d3d_dxil_ps_lightmapped_atest3 ) }
 	};
 	static const struct { const void *code; size_t size; } ps[4] = {
 		{ d3d_dxil_ps_atest0, sizeof( d3d_dxil_ps_atest0 ) },
@@ -535,6 +550,14 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 	}
 	desc.PS.pShaderBytecode    = ps[HWR_KEY_ATEST( key )].code;
 	desc.PS.BytecodeLength     = ps[HWR_KEY_ATEST( key )].size;
+	if ( key & HWR_KEY_LIGHTMAPPED )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_vs_lightmapped;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_lightmapped );
+		desc.PS.pShaderBytecode = psLightmapped[HWR_KEY_ATEST( key )].code;
+		desc.PS.BytecodeLength  = psLightmapped[HWR_KEY_ATEST( key )].size;
+		elements[2].Format      = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	}
 	desc.SampleMask            = 0xffffffffu;
 	rt->RenderTargetWriteMask  = D3D12_COLOR_WRITE_ENABLE_ALL;
 	rt->LogicOp                = D3D12_LOGIC_OP_NOOP;
@@ -1024,7 +1047,7 @@ static void D3D12R_DestroyImages( void )
 		D3D12R_RELEASE( d3d.images[i].texture );
 	memset( d3d.images, 0, sizeof( d3d.images ) );
 	D3D12R_ResetSrvFree();
-	d3d.boundSrv = -1;
+	d3d.boundSrv = d3d.boundLightmap = -1;
 }
 
 /*
@@ -1234,6 +1257,7 @@ static void D3D12R_BeginFrame( void )
 	d3d.boundPso      = NULL;
 	d3d.boundSrv      = -1;
 	d3d.boundSampler  = -1;
+	d3d.boundLightmap = d3d.boundLightmapSampler = -1;
 	d3d.boundTopology = -1;
 	memset( d3d.boundViews, 0, sizeof( d3d.boundViews ) );
 	hwr.vring     = &s->vring.r;
@@ -1342,6 +1366,28 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		h.ptr = d3d.samplerGpu.ptr + (UINT64)( d3d.samplerTable * HWR_SAMPLERS + sampler ) * d3d.samplerStep;
 		ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable( list, 2, h );
 		d3d.boundSampler = sampler;
+	}
+	if ( hwr.layout & HWR_LAYOUT_LIGHTMAPPED )
+	{
+		D3D12_GPU_DESCRIPTOR_HANDLE h;
+
+		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
+		if ( !d3d.images[i].texture )
+			i = tr.whiteImage->texnum;
+		srv     = d3d.images[i].srv;
+		sampler = HWR_Sampler( i, d3d.images[i].mipmap );
+		if ( (int)srv != d3d.boundLightmap )
+		{
+			h.ptr = d3d.srvGpu.ptr + (UINT64)srv * d3d.srvStep;
+			ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable( list, 3, h );
+			d3d.boundLightmap = (int)srv;
+		}
+		if ( sampler != d3d.boundLightmapSampler )
+		{
+			h.ptr = d3d.samplerGpu.ptr + (UINT64)( d3d.samplerTable * HWR_SAMPLERS + sampler ) * d3d.samplerStep;
+			ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable( list, 4, h );
+			d3d.boundLightmapSampler = sampler;
+		}
 	}
 
 	if ( hwr.dirty )
@@ -1876,8 +1922,8 @@ static qboolean D3D12R_MakeDepth( void )
 
 static qboolean D3D12R_MakeRootSignature( void )
 {
-	D3D12_DESCRIPTOR_RANGE ranges[2];
-	D3D12_ROOT_PARAMETER params[3];
+	D3D12_DESCRIPTOR_RANGE ranges[4];
+	D3D12_ROOT_PARAMETER params[5];
 	D3D12_ROOT_SIGNATURE_DESC desc;
 	ID3DBlob *blob = NULL, *errors = NULL;
 	d3d12r_serialize_root_signature_t serialize;
@@ -1892,6 +1938,10 @@ static qboolean D3D12R_MakeRootSignature( void )
 	ranges[0].NumDescriptors     = 1;
 	ranges[1].RangeType          = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
 	ranges[1].NumDescriptors     = 1;
+	/* and the lightmap's, where one is drawn with the texture */
+	ranges[2] = ranges[0];
+	ranges[3] = ranges[1];
+	ranges[2].BaseShaderRegister = ranges[3].BaseShaderRegister = 1;
 	memset( params, 0, sizeof( params ) );
 	/* the view's matrix and texture coordinate scale */
 	params[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -1905,8 +1955,12 @@ static qboolean D3D12R_MakeRootSignature( void )
 	params[2].DescriptorTable.NumDescriptorRanges = 1;
 	params[2].DescriptorTable.pDescriptorRanges   = &ranges[1];
 	params[2].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_PIXEL;
+	params[3] = params[1];
+	params[3].DescriptorTable.pDescriptorRanges = &ranges[2];
+	params[4] = params[2];
+	params[4].DescriptorTable.pDescriptorRanges = &ranges[3];
 	memset( &desc, 0, sizeof( desc ) );
-	desc.NumParameters = 3;
+	desc.NumParameters = 5;
 	desc.pParameters   = params;
 	desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 	hr = serialize( &desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors );

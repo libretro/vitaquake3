@@ -117,7 +117,7 @@ static struct
 	uint32_t                   boundKey;
 	qboolean                   boundKeySet;
 	IDirect3DBaseTexture9     *boundTexture;
-	int                        boundSampler;
+	int                        boundSampler[2];    /* the lightmap's second */
 	IDirect3DVertexBuffer9    *boundBuffers[3];
 	UINT                       boundOffsets[3];
 	UINT                       boundStrides[3];
@@ -125,6 +125,13 @@ static struct
 	IDirect3DVertexShader9     *boundVs;
 	IDirect3DVertexShader9     *vsLight;
 	IDirect3DVertexShader9     *vsFog;
+	IDirect3DVertexShader9     *vsLightmapped;
+	IDirect3DVertexShader9     *vsLightmappedConst;
+	IDirect3DPixelShader9      *psLightmapped;
+	IDirect3DVertexDeclaration9 *declLightmapped;
+	IDirect3DVertexDeclaration9 *declLightmappedConst;
+	IDirect3DPixelShader9      *boundPs;
+	IDirect3DBaseTexture9      *boundLightmap;
 	qboolean                   boundFrame;     /* targets, shaders, indexes */
 	float                      boundColor[4];
 } d9;
@@ -143,7 +150,9 @@ static void D3D9R_ForgetBindings( void )
 		d9.renderState[i] = D3D9R_UNKNOWN;
 	d9.boundKeySet  = qfalse;
 	d9.boundTexture = NULL;
-	d9.boundSampler = -1;
+	d9.boundLightmap = NULL;
+	d9.boundSampler[0] = d9.boundSampler[1] = -1;
+	d9.boundPs      = NULL;
 	memset( d9.boundBuffers, 0, sizeof( d9.boundBuffers ) );
 	d9.boundDecl    = NULL;
 	d9.boundVs      = NULL;
@@ -246,12 +255,14 @@ static void D3D9R_BaseState( void )
 
 	for ( i = 0; i < sizeof( states ) / sizeof( states[0] ); i++ )
 		D3D9R_State( (D3DRENDERSTATETYPE)states[i][0], states[i][1] );
-	IDirect3DDevice9_SetPixelShader( d9.device, d9.ps );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MAXANISOTROPY, 1 );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MIPMAPLODBIAS, 0 );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_SRGBTEXTURE, FALSE );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MAXMIPLEVEL, 0 );
+	for ( i = 0; i < 2; i++ )
+	{
+		IDirect3DDevice9_SetSamplerState( d9.device, (DWORD)i, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP );
+		IDirect3DDevice9_SetSamplerState( d9.device, (DWORD)i, D3DSAMP_MAXANISOTROPY, 1 );
+		IDirect3DDevice9_SetSamplerState( d9.device, (DWORD)i, D3DSAMP_MIPMAPLODBIAS, 0 );
+		IDirect3DDevice9_SetSamplerState( d9.device, (DWORD)i, D3DSAMP_SRGBTEXTURE, FALSE );
+		IDirect3DDevice9_SetSamplerState( d9.device, (DWORD)i, D3DSAMP_MAXMIPLEVEL, 0 );
+	}
 }
 
 /*
@@ -464,7 +475,7 @@ static void D3D9R_KeyStates( uint32_t key )
 
 /* GL_TextureMode's six filters, then linear without mips; each also
  * clamped (HWR_Sampler) */
-static void D3D9R_Sampler( int sampler )
+static void D3D9R_Sampler( DWORD stage, int sampler )
 {
 	static const DWORD modes[HWR_FILTERS][3] = {
 		{ D3DTEXF_POINT,  D3DTEXF_POINT,  D3DTEXF_NONE },
@@ -478,14 +489,14 @@ static void D3D9R_Sampler( int sampler )
 	int filter = sampler % HWR_FILTERS;
 	DWORD address = sampler >= HWR_FILTERS ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
 
-	if ( sampler == d9.boundSampler )
+	if ( sampler == d9.boundSampler[stage] )
 		return;
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MINFILTER, modes[filter][0] );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MAGFILTER, modes[filter][1] );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_MIPFILTER, modes[filter][2] );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_ADDRESSU, address );
-	IDirect3DDevice9_SetSamplerState( d9.device, 0, D3DSAMP_ADDRESSV, address );
-	d9.boundSampler = sampler;
+	IDirect3DDevice9_SetSamplerState( d9.device, stage, D3DSAMP_MINFILTER, modes[filter][0] );
+	IDirect3DDevice9_SetSamplerState( d9.device, stage, D3DSAMP_MAGFILTER, modes[filter][1] );
+	IDirect3DDevice9_SetSamplerState( d9.device, stage, D3DSAMP_MIPFILTER, modes[filter][2] );
+	IDirect3DDevice9_SetSamplerState( d9.device, stage, D3DSAMP_ADDRESSU, address );
+	IDirect3DDevice9_SetSamplerState( d9.device, stage, D3DSAMP_ADDRESSV, address );
+	d9.boundSampler[stage] = sampler;
 }
 
 static void D3D9R_Precreate( uint32_t key )
@@ -511,6 +522,12 @@ static void D3D9R_FreeImage( d3d9r_image_t *img )
 		if ( d9.locked )
 			IDirect3DDevice9_SetTexture( d9.device, 0, NULL );
 		d9.boundTexture = NULL;
+	}
+	if ( d9.boundLightmap == (IDirect3DBaseTexture9 *)img->texture )
+	{
+		if ( d9.locked )
+			IDirect3DDevice9_SetTexture( d9.device, 1, NULL );
+		d9.boundLightmap = NULL;
 	}
 	D3D9R_RELEASE( img->staging );
 	D3D9R_RELEASE( img->texture );
@@ -669,10 +686,12 @@ static void D3D9R_DestroyImages( void )
 
 	D3D9R_Lock();
 	IDirect3DDevice9_SetTexture( d9.device, 0, NULL );
+	IDirect3DDevice9_SetTexture( d9.device, 1, NULL );
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
 		D3D9R_FreeImage( &d9.images[i] );
 	memset( d9.images, 0, sizeof( d9.images ) );
 	d9.boundTexture = NULL;
+	d9.boundLightmap = NULL;
 }
 
 /*
@@ -818,7 +837,6 @@ static void D3D9R_BindFrame( void )
 	IDirect3DDevice9_SetRenderTarget( d9.device, 0, d9.slot->surface );
 	IDirect3DDevice9_SetDepthStencilSurface( d9.device, d9.depth );
 	IDirect3DDevice9_SetIndices( d9.device, d9.rings.ibuffer );
-	IDirect3DDevice9_SetPixelShader( d9.device, d9.ps );
 	D3D9R_BeginScene();
 	if ( !d9.frameCleared )
 	{
@@ -958,6 +976,8 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	IDirect3DVertexBuffer9 *buffers[3];
 	IDirect3DVertexDeclaration9 *decl;
 	IDirect3DVertexShader9 *vs;
+	IDirect3DPixelShader9 *ps;
+	qboolean lightmapped;
 	UINT offsets[3], strides[3], sizes[3], vertexes;
 	d3d9r_image_t *img;
 	qboolean constColor;
@@ -982,7 +1002,27 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		IDirect3DDevice9_SetTexture( d9.device, 0, (IDirect3DBaseTexture9 *)img->texture );
 		d9.boundTexture = (IDirect3DBaseTexture9 *)img->texture;
 	}
-	D3D9R_Sampler( HWR_Sampler( i, img->mipmap ) );
+	D3D9R_Sampler( 0, HWR_Sampler( i, img->mipmap ) );
+	lightmapped = ( hwr.layout & HWR_LAYOUT_LIGHTMAPPED ) != 0;
+	if ( lightmapped )
+	{
+		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
+		if ( !d9.images[i].texture )
+			i = tr.whiteImage->texnum;
+		img = &d9.images[i];
+		if ( (IDirect3DBaseTexture9 *)img->texture != d9.boundLightmap )
+		{
+			IDirect3DDevice9_SetTexture( d9.device, 1, (IDirect3DBaseTexture9 *)img->texture );
+			d9.boundLightmap = (IDirect3DBaseTexture9 *)img->texture;
+		}
+		D3D9R_Sampler( 1, HWR_Sampler( i, img->mipmap ) );
+	}
+	ps = lightmapped ? d9.psLightmapped : d9.ps;
+	if ( ps != d9.boundPs )
+	{
+		IDirect3DDevice9_SetPixelShader( d9.device, ps );
+		d9.boundPs = ps;
+	}
 
 	if ( hwr.dirty )
 	{
@@ -1016,13 +1056,18 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			memcpy( d9.boundColor, color, sizeof( color ) );
 		}
 	}
-	decl = constColor ? d9.declConst : d9.decl;
+	if ( lightmapped )
+		decl = constColor ? d9.declLightmappedConst : d9.declLightmapped;
+	else
+		decl = constColor ? d9.declConst : d9.decl;
 	if ( decl != d9.boundDecl )
 	{
 		IDirect3DDevice9_SetVertexDeclaration( d9.device, decl );
 		d9.boundDecl = decl;
 	}
 	vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsFog : constColor ? d9.vsConst : HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD_LIGHT ? d9.vsLight : d9.vs;
+	if ( lightmapped )
+		vs = constColor ? d9.vsLightmappedConst : d9.vsLightmapped;
 	if ( vs != d9.boundVs )
 	{
 		IDirect3DDevice9_SetVertexShader( d9.device, vs );
@@ -1214,6 +1259,7 @@ static qboolean D3D9R_MakeObjects( void )
 		{ 1, 0, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
 		D3DDECL_END()
 	};
+	D3DVERTEXELEMENT9 lightmapped[4];
 	HRESULT hr;
 
 	hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs, &d9.vs );
@@ -1224,11 +1270,26 @@ static qboolean D3D9R_MakeObjects( void )
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_fog, &d9.vsFog );
 	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_lightmapped, &d9.vsLightmapped );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_lightmapped_const, &d9.vsLightmappedConst );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreatePixelShader( d9.device, (const DWORD *)d3d9_sm2_ps_lightmapped, &d9.psLightmapped );
+	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreatePixelShader( d9.device, (const DWORD *)d3d9_sm2_ps, &d9.ps );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, elements, &d9.decl );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, constElements, &d9.declConst );
+	/* texture and lightmap coordinates */
+	memcpy( lightmapped, elements, sizeof( elements ) );
+	lightmapped[2].Type = D3DDECLTYPE_FLOAT4;
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, lightmapped, &d9.declLightmapped );
+	memcpy( lightmapped, constElements, sizeof( constElements ) );
+	lightmapped[1].Type = D3DDECLTYPE_FLOAT4;
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, lightmapped, &d9.declLightmappedConst );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateDepthStencilSurface( d9.device, (UINT)d9.width, (UINT)d9.height,
 			d9.depthFormat, D3DMULTISAMPLE_NONE, 0, TRUE, &d9.depth, NULL );
@@ -1258,6 +1319,7 @@ static void D3D9R_Destroy( void )
 		d9.inScene = qfalse;
 	}
 	IDirect3DDevice9_SetTexture( d9.device, 0, NULL );
+	IDirect3DDevice9_SetTexture( d9.device, 1, NULL );
 	for ( i = 0; i < 3; i++ )
 		IDirect3DDevice9_SetStreamSource( d9.device, (UINT)i, NULL, 0, 0 );
 	IDirect3DDevice9_SetIndices( d9.device, NULL );
@@ -1277,6 +1339,11 @@ static void D3D9R_Destroy( void )
 	D3D9R_RELEASE( d9.vs );
 	D3D9R_RELEASE( d9.vsLight );
 	D3D9R_RELEASE( d9.vsFog );
+	D3D9R_RELEASE( d9.vsLightmapped );
+	D3D9R_RELEASE( d9.vsLightmappedConst );
+	D3D9R_RELEASE( d9.psLightmapped );
+	D3D9R_RELEASE( d9.declLightmapped );
+	D3D9R_RELEASE( d9.declLightmappedConst );
 	D3D9R_RELEASE( d9.vsConst );
 	D3D9R_RELEASE( d9.ps );
 	D3D9R_RELEASE( d9.decl );

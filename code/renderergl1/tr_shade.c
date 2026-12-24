@@ -1791,9 +1791,7 @@ static void RB_VboTexCoordPointer( const textureBundle_t *bundle ) {
 }
 
 #ifdef HAVE_HWR
-/* As below, from the world VBO in device memory: nothing is copied. */
-static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
-	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP, constColor );
+static void RB_VkTexCoordScale( const textureBundle_t *bundle ) {
 	if ( bundle->numTexMods ) {
 		float scale[2], offset[2];
 
@@ -1801,6 +1799,12 @@ static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColo
 		HWR_SetTexCoordScaleOffset( scale, offset );
 	} else
 		HWR_SetTexCoordScale( 1, 1 );
+}
+
+/* As below, from the world VBO in device memory: nothing is copied. */
+static void RB_VkVboBundle( const textureBundle_t *bundle, const byte *constColor ) {
+	HWR_ArrayWorld( bundle->tcGen == TCGEN_LIGHTMAP, constColor );
+	RB_VkTexCoordScale( bundle );
 	R_BindAnimatedImage( (textureBundle_t *)bundle );
 }
 
@@ -1909,6 +1913,81 @@ static void RB_VboDlights( void ) {
 
 /*
 ===================
+RB_VboLightmapped
+
+The first two stages of a shader for a batch from the world VBO at once, a
+texture and its lightmap (R_ShaderLightmappedPair)
+===================
+*/
+static void RB_VboLightmapped( void ) {
+	shaderStage_t	*first = tess.xstages[0], *second = tess.xstages[1];
+	textureBundle_t	*lightmap = &first->bundle[0], *texture = &second->bundle[0];
+	const qboolean	vertexColor = first->vboVertexColor || second->vboVertexColor;
+	byte			color[4], other[4];
+	int				i;
+
+	if ( lightmap->tcGen != TCGEN_LIGHTMAP ) {
+		lightmap = &second->bundle[0];
+		texture = &first->bundle[0];
+	}
+	if ( !vertexColor ) {
+		RB_CalcVboColor( first, color );
+		RB_CalcVboColor( second, other );
+		for ( i = 0 ; i < 4 ; i++ )
+			color[i] = ( color[i] * other[i] + 127 ) / 255;
+	}
+
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		R_BindAnimatedImage( lightmap );
+		HWR_ArrayWorldLightmapped( vertexColor ? NULL : color );
+		RB_VkTexCoordScale( texture );
+		R_BindAnimatedImage( texture );
+		GL_State( first->stateBits );
+		R_DrawElements( tess.numIndexes, tess.indexes );
+		return;
+	}
+#endif
+	if ( vertexColor ) {
+		qglEnableClientState( GL_COLOR_ARRAY );
+		qglColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( worldVert_t ), WORLD_VERT_OFS( color ) );
+	} else {
+		qglDisableClientState( GL_COLOR_ARRAY );
+		qglColor4f( color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, color[3] / 255.0f );
+	}
+	if ( backEnd.viewParms.isPortal ) {
+		qglPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
+	}
+
+	/* the lightmap on the second unit, whose environment is GL's own:
+	 * GL_MODULATE; GL_SelectTexture knows of one unit alone */
+	qglActiveTexture( GL_TEXTURE0 + 1 );
+	qglClientActiveTexture( GL_TEXTURE0 + 1 );
+	qglEnable( GL_TEXTURE_2D );
+	qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+	qglTexCoordPointer( 2, GL_FLOAT, sizeof( worldVert_t ), WORLD_VERT_OFS( lightmap ) );
+	glState.currenttextures[glState.currenttmu] = -1;
+	R_BindAnimatedImage( lightmap );
+	qglActiveTexture( GL_TEXTURE0 );
+	qglClientActiveTexture( GL_TEXTURE0 );
+	glState.currenttextures[glState.currenttmu] = -1;
+
+	RB_VboTexCoordPointer( texture );
+	R_BindAnimatedImage( texture );
+	GL_State( first->stateBits );
+	R_DrawElements( tess.numIndexes, tess.indexes );
+
+	qglActiveTexture( GL_TEXTURE0 + 1 );
+	qglClientActiveTexture( GL_TEXTURE0 + 1 );
+	qglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+	qglBindTexture( GL_TEXTURE_2D, 0 );
+	qglDisable( GL_TEXTURE_2D );
+	qglActiveTexture( GL_TEXTURE0 );
+	qglClientActiveTexture( GL_TEXTURE0 );
+}
+
+/*
+===================
 RB_VboFogPass
 
 RB_FogPass for a batch from the world VBO: the GPU works the texture
@@ -1997,6 +2076,11 @@ static void RB_VkStageIteratorStaticVbo( void ) {
 
 			if ( !pStage ) {
 				break;
+			}
+			if ( stage == 0 && shader->lightmappedPair ) {
+				RB_VboLightmapped();
+				stage++;
+				continue;
 			}
 			if ( !pStage->vboVertexColor ) {
 				RB_CalcVboColor( pStage, stageColor );
@@ -2105,6 +2189,11 @@ void RB_StageIteratorStaticVbo( void ) {
 
 			if ( !pStage ) {
 				break;
+			}
+			if ( stage == 0 && shader->lightmappedPair && tr.worldVboLightmaps ) {
+				RB_VboLightmapped();
+				stage++;
+				continue;
 			}
 
 			if ( pStage->vboVertexColor ) {

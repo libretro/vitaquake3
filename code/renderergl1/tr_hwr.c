@@ -409,6 +409,8 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 		key |= HWR_KEY_TC_LIGHTMAP;
 	if ( layout & HWR_LAYOUT_FOG )
 		key |= HWR_KEY_FOG;
+	if ( layout & HWR_LAYOUT_LIGHTMAPPED )
+		key |= HWR_KEY_LIGHTMAPPED;
 	if ( lines )
 		key |= HWR_KEY_LINES;
 	return key;
@@ -451,7 +453,14 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 		if ( !stage || !stage->active )
 			break;
 		HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
-		if ( shader->staticVbo )
+		if ( shader->lightmappedPair && i < 2 )
+		{
+			/* RB_VboLightmapped draws both */
+			if ( i == 0 )
+				HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_LIGHTMAPPED |
+					( stage->vboVertexColor || shader->stages[1]->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST ) );
+		}
+		else if ( shader->staticVbo )
 		{
 			int layout = stage->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST;
 			int b;
@@ -890,6 +899,13 @@ void HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor )
 	}
 	if ( lightmapTc )
 		hwr.layout |= HWR_LAYOUT_TC_LIGHTMAP;
+}
+
+void HWR_ArrayWorldLightmapped( const byte *constColor )
+{
+	HWR_ArrayWorld( qfalse, constColor );
+	hwr.layout |= HWR_LAYOUT_LIGHTMAPPED;
+	hwr.lightmapTexnum = hwr.texnum;
 }
 
 void HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color )

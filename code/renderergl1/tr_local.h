@@ -390,6 +390,8 @@ typedef struct shader_s {
 	cullType_t	cullType;				// CT_FRONT_SIDED, CT_BACK_SIDED, or CT_TWO_SIDED
 	qboolean	staticVbo;				/* can draw world surfaces from tr.worldVbo */
 	qboolean	staticVboFog;			/* and those in a fog volume */
+	qboolean	lightmappedPair;		/* stages 0 and 1 are a texture and its lightmap,
+										 * which RB_VboLightmapped draws at once */
 	qboolean	spriteBake;				/* sprites of it go into one batch, each with
 										 * its own colour and coordinates (RB_BakeSprite) */
 	qboolean	polygonOffset;			// set for decals and other items that must be offset 
@@ -1028,6 +1030,7 @@ typedef struct {
 	GLuint					dlightProgram;	/* OpenGL's vertex program for it */
 	GLuint					fogProgram;		/* and for a fog volume */
 	qboolean				worldVboFog;	/* the GPU does fog volumes for tr.worldVbo */
+	qboolean				worldVboLightmaps;	/* and a texture and its lightmap at once */
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;

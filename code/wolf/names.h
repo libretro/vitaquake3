@@ -1165,6 +1165,7 @@
 #define HWR_ArrayWorld wolf_HWR_ArrayWorld
 #define HWR_ArrayWorldFog wolf_HWR_ArrayWorldFog
 #define HWR_ArrayWorldLight wolf_HWR_ArrayWorldLight
+#define HWR_ArrayWorldLightmapped wolf_HWR_ArrayWorldLightmapped
 #define HWR_ArrayXyz wolf_HWR_ArrayXyz
 #define HWR_BindImage wolf_HWR_BindImage
 #define HWR_BlendFactor wolf_HWR_BlendFactor
@@ -3132,6 +3133,7 @@
 #define qglClearDepth wolf_qglClearDepth
 #define qglClearDepthf wolf_qglClearDepthf
 #define qglClearStencil wolf_qglClearStencil
+#define qglClientActiveTexture wolf_qglClientActiveTexture
 #define qglClientActiveTextureARB wolf_qglClientActiveTextureARB
 #define qglClipPlane wolf_qglClipPlane
 #define qglClipPlanef wolf_qglClipPlanef

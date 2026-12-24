@@ -112,7 +112,9 @@ static struct
 	DkImage                   depth;
 
 	DkMemBlock                codeMemory;
-	DkShader                  shaders[4];     /* the light's and the fog's vertex shaders last */
+	/* vertex, fragment; the light's and the fog's vertex shaders; the texture
+	 * with its lightmap's two */
+	DkShader                  shaders[6];
 	DkMemBlock                dataMemory;      /* constants, descriptors */
 	DkGpuAddr                 uboAddress;
 	DkImageDescriptor        *imageDescriptors;
@@ -142,6 +144,7 @@ static struct
 
 	/* what the command buffer has bound */
 	DkResHandle               boundTexture;
+	DkResHandle               boundLightmap;
 	uint32_t                  boundKey;
 	qboolean                  boundKeyValid;
 	DkBufExtents              boundBuffers[3];
@@ -469,7 +472,7 @@ static void DKR_DestroyImages( void )
 	DKR_FlushUploads();
 	dkQueueWaitIdle( dk.queue );
 	DKR_FreeImages();
-	dk.boundTexture = ~(DkResHandle)0;
+	dk.boundTexture = dk.boundLightmap = ~(DkResHandle)0;
 }
 
 /*
@@ -604,6 +607,20 @@ static qboolean DKR_MakeSlots( uint32_t mask )
 	return qtrue;
 }
 
+/* Position, colour, texture coordinates: one buffer each. With the lightmap's
+ * coordinates the last has four. */
+static void DKR_BindAttribs( DkCmdBuf cmd, qboolean lightmapped )
+{
+	DkVtxAttribState attribs[3];
+
+	memset( attribs, 0, sizeof( attribs ) );
+	attribs[0].bufferId = 0; attribs[0].size = DkVtxAttribSize_3x32; attribs[0].type = DkVtxAttribType_Float;
+	attribs[1].bufferId = 1; attribs[1].size = DkVtxAttribSize_4x8;  attribs[1].type = DkVtxAttribType_Unorm;
+	attribs[2].bufferId = 2; attribs[2].size = lightmapped ? DkVtxAttribSize_4x32 : DkVtxAttribSize_2x32;
+	attribs[2].type     = DkVtxAttribType_Float;
+	dkCmdBufBindVtxAttribState( cmd, attribs, 3 );
+}
+
 static void DKR_BeginFrame( void )
 {
 	DkImageView colorView, depthView;
@@ -672,22 +689,13 @@ static void DKR_BeginFrame( void )
 	dkCmdBufBindSamplerDescriptorSet( s->cmd, dk.samplerDescriptorAddress, HWR_SAMPLERS );
 	dkMultisampleStateDefaults( &ms );
 	dkCmdBufBindMultisampleState( s->cmd, &ms );
-	{
-		/* position, colour, texture coordinates: one buffer each */
-		DkVtxAttribState attribs[3];
-
-		memset( attribs, 0, sizeof( attribs ) );
-		attribs[0].bufferId = 0; attribs[0].size = DkVtxAttribSize_3x32; attribs[0].type = DkVtxAttribType_Float;
-		attribs[1].bufferId = 1; attribs[1].size = DkVtxAttribSize_4x8;  attribs[1].type = DkVtxAttribType_Unorm;
-		attribs[2].bufferId = 2; attribs[2].size = DkVtxAttribSize_2x32; attribs[2].type = DkVtxAttribType_Float;
-		dkCmdBufBindVtxAttribState( s->cmd, attribs, 3 );
-	}
+	DKR_BindAttribs( s->cmd, qfalse );
 	/* every draw's indexes are in this one buffer */
 	dkCmdBufBindIdxBuffer( s->cmd, DkIdxFormat_Uint32, s->iring.address );
 
 	dk.slot          = s;
 	dk.recording     = qtrue;
-	dk.boundTexture  = ~(DkResHandle)0;
+	dk.boundTexture  = dk.boundLightmap = ~(DkResHandle)0;
 	dk.boundKeyValid = qfalse;
 	memset( dk.boundBuffers, 0, sizeof( dk.boundBuffers ) );
 	memset( dk.boundStrides, 0xff, sizeof( dk.boundStrides ) );
@@ -809,7 +817,7 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 /* Which of dk.shaders a pipeline key's vertexes go through */
 static int DKR_VertexShader( uint32_t key )
 {
-	return ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
+	return ( key & HWR_KEY_LIGHTMAPPED ) ? 4 : ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
 }
 
 static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
@@ -836,12 +844,21 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	if ( !dk.boundKeyValid || key != dk.boundKey )
 	{
 		const int shader = DKR_VertexShader( key );
+		const qboolean lightmapped = ( key & HWR_KEY_LIGHTMAPPED ) != 0;
 
 		if ( !dk.boundKeyValid || shader != DKR_VertexShader( dk.boundKey ) )
 		{
 			DkShader const *vsh = &dk.shaders[shader];
 
 			dkCmdBufBindShaders( cmd, DkStageFlag_Vertex, &vsh, 1 );
+		}
+		if ( lightmapped != ( dk.boundKeyValid && ( dk.boundKey & HWR_KEY_LIGHTMAPPED ) ) )
+		{
+			/* (a frame starts without) */
+			DkShader const *fsh = &dk.shaders[lightmapped ? 5 : 1];
+
+			dkCmdBufBindShaders( cmd, DkStageFlag_Fragment, &fsh, 1 );
+			DKR_BindAttribs( cmd, lightmapped );
 		}
 		DKR_BindKey( cmd, key );
 		dk.boundKey      = key;
@@ -854,6 +871,20 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		{
 			dkCmdBufBindTexture( cmd, DkStage_Fragment, 0, handle );
 			dk.boundTexture = handle;
+		}
+	}
+	if ( hwr.layout & HWR_LAYOUT_LIGHTMAPPED )
+	{
+		DkResHandle handle;
+
+		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
+		if ( !dk.images[i].valid )
+			i = tr.whiteImage->texnum;
+		handle = dkMakeTextureHandle( (uint32_t)i, (uint32_t)HWR_Sampler( i, dk.images[i].mipmap ) );
+		if ( handle != dk.boundLightmap )
+		{
+			dkCmdBufBindTexture( cmd, DkStage_Fragment, 1, handle );
+			dk.boundLightmap = handle;
 		}
 	}
 
@@ -1007,16 +1038,18 @@ qboolean DKR_HaveInterface( void )
 
 static qboolean DKR_MakeShaders( void )
 {
-	static const struct { const unsigned char *code; uint32_t size; } dksh[4] = {
+	static const struct { const unsigned char *code; uint32_t size; } dksh[6] = {
 		{ dkr_dksh_vsh, sizeof( dkr_dksh_vsh ) },
 		{ dkr_dksh_fsh, sizeof( dkr_dksh_fsh ) },
 		{ dkr_dksh_light, sizeof( dkr_dksh_light ) },
-		{ dkr_dksh_fog, sizeof( dkr_dksh_fog ) }
+		{ dkr_dksh_fog, sizeof( dkr_dksh_fog ) },
+		{ dkr_dksh_lightmapped_vsh, sizeof( dkr_dksh_lightmapped_vsh ) },
+		{ dkr_dksh_lightmapped_fsh, sizeof( dkr_dksh_lightmapped_fsh ) }
 	};
-	uint32_t offsets[4], total = 0;
+	uint32_t offsets[6], total = 0;
 	int i;
 
-	for ( i = 0; i < 4; i++ )
+	for ( i = 0; i < 6; i++ )
 	{
 		offsets[i] = total;
 		total = DKR_ALIGN( total + dksh[i].size, DK_SHADER_CODE_ALIGNMENT );
@@ -1025,7 +1058,7 @@ static qboolean DKR_MakeShaders( void )
 		DkMemBlockFlags_Code );
 	if ( !dk.codeMemory )
 		return qfalse;
-	for ( i = 0; i < 4; i++ )
+	for ( i = 0; i < 6; i++ )
 	{
 		DkShaderMaker maker;
 

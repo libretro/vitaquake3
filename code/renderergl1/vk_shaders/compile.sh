@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 out=../tr_vk_spirv.h
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for s in generic.vert light.vert fog.vert generic.frag mv_camera.vert mv_camera.frag mv_entity.vert mv_entity.frag; do
+for s in generic.vert light.vert fog.vert lightmapped.vert generic.frag lightmapped.frag mv_camera.vert mv_camera.frag mv_entity.vert mv_entity.frag; do
 	name=vkr_spirv_$(echo "$s" | tr . _)
 	glslangValidator -V -g0 --target-env vulkan1.0 --quiet --vn "$name" -o "$tmp/$name.h" "$s"
 done

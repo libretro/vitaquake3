@@ -48,6 +48,10 @@ extern qboolean hwr_active;
 #define HWR_LAYOUT_TC_LIGHTMAP 4
 /* Or'ed into HWR_LAYOUT_WORLD_CONST: the fog volume's vertex shader */
 #define HWR_LAYOUT_FOG         8
+/* Or'ed into HWR_LAYOUT_WORLD or HWR_LAYOUT_WORLD_CONST: hwr.texnum and
+ * hwr.lightmapTexnum at once. The texture coordinate stream has four floats,
+ * worldVert_t.st and .lightmap, which are next to each other. */
+#define HWR_LAYOUT_LIGHTMAPPED 16
 #define HWR_LAYOUT_BASE( l )   ( (l) & 3 )
 #define HWR_TC_LIGHTMAP_SHIFT  ( offsetof( worldVert_t, lightmap ) - offsetof( worldVert_t, st ) )
 
@@ -67,6 +71,7 @@ extern qboolean hwr_active;
 #define HWR_KEY_LINES          0x00040000u
 #define HWR_KEY_TC_LIGHTMAP    0x00080000u
 #define HWR_KEY_FOG            0x00100000u
+#define HWR_KEY_LIGHTMAPPED    0x00200000u
 
 #define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
 #define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
@@ -139,6 +144,7 @@ typedef struct
 	qboolean        polygonOffset;
 	float           offsetFactor, offsetUnits;
 	int             texnum;
+	int             lightmapTexnum;   /* with HWR_LAYOUT_LIGHTMAPPED */
 	float           tcScale[4];       /* xy the scale, w added to t */
 	float           tcPlane[4];       /* s is as much more as this gives for the position */
 	/* those two are HWR_SetTexCoordPlane's; or HWR_SetLight's, for
@@ -376,6 +382,9 @@ void     HWR_SetTexCoordScaleOffset( const float *scale, const float *offset );
 void     HWR_SetTexCoordPlane( const float *plane, float t );
 /* The world VBO's surfaces lit by a dynamic light, until the next
  * HWR_SetTexCoordScale and HWR_ArrayWorld */
+/* HWR_ArrayWorld for a texture with its lightmap: the image bound last is the
+ * lightmap, and the next one bound the texture */
+void     HWR_ArrayWorldLightmapped( const byte *constColor );
 /* The same of a fog volume: how far a vertex is away is a plane's distance, and
  * so is its depth in the fog; eyeDepth is the eye's (RB_CalcFogTexCoords) */
 void     HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color );

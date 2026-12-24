@@ -80,6 +80,7 @@ typedef struct
 	ID3D11RasterizerState    *raster;
 	ID3D11PixelShader        *ps;
 	ID3D11VertexShader       *vs;
+	ID3D11InputLayout        *layout;
 } d3d11r_state_t;
 
 typedef struct
@@ -103,6 +104,8 @@ typedef struct
 	const d3d11r_state_t     *state;
 	ID3D11ShaderResourceView *srv;
 	ID3D11SamplerState       *sampler;
+	ID3D11ShaderResourceView *lightmap;          /* NULL without one */
+	ID3D11SamplerState       *lightmapSampler;
 	ID3D11Buffer             *buffers[3];
 	UINT                      offsets[3];
 	UINT                      strides[3];
@@ -135,6 +138,9 @@ static struct
 	ID3D11PixelShader        *ps[4];
 	ID3D11VertexShader       *vsLight;
 	ID3D11VertexShader       *vsFog;
+	ID3D11VertexShader       *vsLightmapped;
+	ID3D11PixelShader        *psLightmapped[4];
+	ID3D11InputLayout        *layoutLightmapped;
 	ID3D11InputLayout        *layout;
 	ID3D11Buffer             *constants;
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
@@ -163,6 +169,8 @@ static struct
 	const d3d11r_state_t     *boundState;
 	ID3D11ShaderResourceView *boundSrv;
 	ID3D11SamplerState       *boundSampler;
+	ID3D11ShaderResourceView *boundLightmap;
+	ID3D11SamplerState       *boundLightmapSampler;
 	ID3D11Buffer             *boundBuffers[3];
 	UINT                      boundOffsets[3];
 	UINT                      boundStrides[3];
@@ -185,6 +193,8 @@ static void D3D11R_ForgetBindings( void )
 	d3d.boundState    = NULL;
 	d3d.boundSrv      = NULL;
 	d3d.boundSampler  = NULL;
+	d3d.boundLightmap = NULL;
+	d3d.boundLightmapSampler = NULL;
 	memset( d3d.boundBuffers, 0, sizeof( d3d.boundBuffers ) );
 	d3d.boundTopology = -1;
 	d3d.boundTargets  = qfalse;
@@ -492,6 +502,13 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 			s->ps     = d3d.ps[HWR_KEY_ATEST( key )];
 			s->vs     = ( key & HWR_KEY_FOG ) ? d3d.vsFog
 				: HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? d3d.vsLight : d3d.vs;
+			s->layout = d3d.layout;
+			if ( key & HWR_KEY_LIGHTMAPPED )
+			{
+				s->ps     = d3d.psLightmapped[HWR_KEY_ATEST( key )];
+				s->vs     = d3d.vsLightmapped;
+				s->layout = d3d.layoutLightmapped;
+			}
 			if ( !s->blend || !s->depth || !s->raster || !s->ps )
 				return NULL;
 			s->key  = key;
@@ -528,7 +545,7 @@ static void D3D11R_SubmitImage( const d3d11r_image_t *img )
 	int i;
 
 	for ( i = 0; img->srv && i < d3d.numDraws; i++ )
-		if ( d3d.draws[i].srv == img->srv )
+		if ( d3d.draws[i].srv == img->srv || d3d.draws[i].lightmap == img->srv )
 		{
 			D3D11R_Submit();
 			return;
@@ -540,6 +557,8 @@ static void D3D11R_FreeImage( d3d11r_image_t *img )
 	D3D11R_SubmitImage( img );
 	if ( d3d.boundSrv == img->srv )
 		d3d.boundSrv = NULL;
+	if ( d3d.boundLightmap == img->srv )
+		d3d.boundLightmap = NULL;
 	D3D11R_RELEASE( img->srv );
 	D3D11R_RELEASE( img->texture );
 }
@@ -681,6 +700,7 @@ static void D3D11R_DestroyImages( void )
 		D3D11R_FreeImage( &d3d.images[i] );
 	memset( d3d.images, 0, sizeof( d3d.images ) );
 	d3d.boundSrv = NULL;
+	d3d.boundLightmap = NULL;
 }
 
 /*
@@ -956,6 +976,8 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 			ID3D11DeviceContext_PSSetShader( d3d.ctx, state->ps, NULL, 0 );
 		if ( !d3d.boundState || state->vs != d3d.boundState->vs )
 			ID3D11DeviceContext_VSSetShader( d3d.ctx, state->vs, NULL, 0 );
+		if ( !d3d.boundState || state->layout != d3d.boundState->layout )
+			ID3D11DeviceContext_IASetInputLayout( d3d.ctx, state->layout );
 		d3d.boundState = state;
 	}
 	if ( d->topology != d3d.boundTopology )
@@ -972,6 +994,16 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 	{
 		ID3D11DeviceContext_PSSetSamplers( d3d.ctx, 0, 1, &d->sampler );
 		d3d.boundSampler = d->sampler;
+	}
+	if ( d->lightmap && d->lightmap != d3d.boundLightmap )
+	{
+		ID3D11DeviceContext_PSSetShaderResources( d3d.ctx, 1, 1, &d->lightmap );
+		d3d.boundLightmap = d->lightmap;
+	}
+	if ( d->lightmap && d->lightmapSampler != d3d.boundLightmapSampler )
+	{
+		ID3D11DeviceContext_PSSetSamplers( d3d.ctx, 1, 1, &d->lightmapSampler );
+		d3d.boundLightmapSampler = d->lightmapSampler;
 	}
 	if ( memcmp( d->buffers, d3d.boundBuffers, sizeof( d->buffers ) ) ||
 		memcmp( d->offsets, d3d.boundOffsets, sizeof( d->offsets ) ) ||
@@ -1010,7 +1042,6 @@ static void D3D11R_Submit( void )
 	{
 		/* everything that does not change in a frame */
 		ID3D11DeviceContext_OMSetRenderTargets( d3d.ctx, 1, &d3d.slot->rtv, d3d.dsv );
-		ID3D11DeviceContext_IASetInputLayout( d3d.ctx, d3d.layout );
 		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
 			(UINT)d3d.rings.indexBase );
 		/* the stages this renderer has no shader for: a frontend that
@@ -1060,6 +1091,16 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	d->state      = state;
 	d->srv        = img->srv;
 	d->sampler    = d3d.samplers[HWR_Sampler( i, img->mipmap )];
+	d->lightmap   = NULL;
+	d->lightmapSampler = NULL;
+	if ( hwr.layout & HWR_LAYOUT_LIGHTMAPPED )
+	{
+		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
+		if ( !d3d.images[i].srv )
+			i = tr.whiteImage->texnum;
+		d->lightmap        = d3d.images[i].srv;
+		d->lightmapSampler = d3d.samplers[HWR_Sampler( i, d3d.images[i].mipmap )];
+	}
 	d->topology   = lines ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 	d->firstIndex = (UINT)( indexOffset >> 2 );
 	d->numIndexes = (UINT)numIndexes;
@@ -1117,6 +1158,7 @@ static const d3d11r_state_t *D3D11R_ClearState( qboolean color, qboolean depth )
 	s->raster = D3D11R_RasterState( HWR_Key( 0, HWR_CULL_NONE, qfalse, HWR_LAYOUT_STREAM, qfalse ) );
 	s->ps     = d3d.ps[0];
 	s->vs     = d3d.vs;
+	s->layout = d3d.layout;
 	s->used   = qtrue;
 	return s;
 }
@@ -1258,6 +1300,14 @@ static qboolean D3D11R_MakeShaders( void )
 		{ d3d_dxbc_ps_atest2, sizeof( d3d_dxbc_ps_atest2 ) },
 		{ d3d_dxbc_ps_atest3, sizeof( d3d_dxbc_ps_atest3 ) }
 	};
+	static const struct { const void *code; size_t size; } psLightmapped[4] = {
+		{ d3d_dxbc_ps_lightmapped_atest0, sizeof( d3d_dxbc_ps_lightmapped_atest0 ) },
+		{ d3d_dxbc_ps_lightmapped_atest1, sizeof( d3d_dxbc_ps_lightmapped_atest1 ) },
+		{ d3d_dxbc_ps_lightmapped_atest2, sizeof( d3d_dxbc_ps_lightmapped_atest2 ) },
+		{ d3d_dxbc_ps_lightmapped_atest3, sizeof( d3d_dxbc_ps_lightmapped_atest3 ) }
+	};
+	/* the last with the lightmap's coordinates */
+	D3D11_INPUT_ELEMENT_DESC elementsLightmapped[3];
 	HRESULT hr;
 	int i;
 
@@ -1267,6 +1317,9 @@ static qboolean D3D11R_MakeShaders( void )
 			&d3d.vsLight );
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_fog, sizeof( d3d_dxbc_vs_fog ), NULL, &d3d.vsFog );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_lightmapped, sizeof( d3d_dxbc_vs_lightmapped ),
+			NULL, &d3d.vsLightmapped );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateVertexShader", hr );
@@ -1275,6 +1328,9 @@ static qboolean D3D11R_MakeShaders( void )
 	for ( i = 0; i < 4; i++ )
 	{
 		hr = ID3D11Device_CreatePixelShader( d3d.device, ps[i].code, ps[i].size, NULL, &d3d.ps[i] );
+		if ( SUCCEEDED( hr ) )
+			hr = ID3D11Device_CreatePixelShader( d3d.device, psLightmapped[i].code, psLightmapped[i].size, NULL,
+				&d3d.psLightmapped[i] );
 		if ( FAILED( hr ) )
 		{
 			D3D11R_Fail( "CreatePixelShader", hr );
@@ -1283,6 +1339,11 @@ static qboolean D3D11R_MakeShaders( void )
 	}
 	hr = ID3D11Device_CreateInputLayout( d3d.device, elements, 3, d3d_dxbc_vs, sizeof( d3d_dxbc_vs ),
 		&d3d.layout );
+	memcpy( elementsLightmapped, elements, sizeof( elementsLightmapped ) );
+	elementsLightmapped[2].Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateInputLayout( d3d.device, elementsLightmapped, 3, d3d_dxbc_vs_lightmapped,
+			sizeof( d3d_dxbc_vs_lightmapped ), &d3d.layoutLightmapped );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateInputLayout", hr );
@@ -1372,6 +1433,10 @@ static void D3D11R_Destroy( void )
 	D3D11R_RELEASE( d3d.vs );
 	D3D11R_RELEASE( d3d.vsLight );
 	D3D11R_RELEASE( d3d.vsFog );
+	D3D11R_RELEASE( d3d.vsLightmapped );
+	D3D11R_RELEASE( d3d.layoutLightmapped );
+	for ( i = 0; i < 4; i++ )
+		D3D11R_RELEASE( d3d.psLightmapped[i] );
 	D3D11R_RELEASE( d3d.layout );
 	D3D11R_RELEASE( d3d.constants );
 	D3D11R_RELEASE( d3d.dsv );

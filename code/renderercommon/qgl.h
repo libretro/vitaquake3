@@ -169,6 +169,9 @@ extern  void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 extern  void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
 extern  void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 extern  void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
+/* OpenGL 1.3's texture units, NULL without them */
+extern  void ( APIENTRY * qglActiveTexture )(GLenum texture);
+extern  void ( APIENTRY * qglClientActiveTexture )(GLenum texture);
 /* ARB_vertex_program, NULL without it */
 extern  void ( APIENTRY * qglGenProgramsARB )(GLsizei n, GLuint *programs);
 extern  void ( APIENTRY * qglDeleteProgramsARB )(GLsizei n, const GLuint *programs);
@@ -176,6 +179,12 @@ extern  void ( APIENTRY * qglBindProgramARB )(GLenum target, GLuint program);
 extern  void ( APIENTRY * qglProgramStringARB )(GLenum target, GLenum format, GLsizei len, const GLvoid *string);
 extern  void ( APIENTRY * qglProgramEnvParameter4fvARB )(GLenum target, GLuint index, const GLfloat *params);
 
+#ifndef GL_TEXTURE0
+#define GL_TEXTURE0 0x84C0
+#endif
+#ifndef GL_MAX_TEXTURE_UNITS
+#define GL_MAX_TEXTURE_UNITS 0x84E2
+#endif
 #ifndef GL_VERTEX_PROGRAM_ARB
 #define GL_VERTEX_PROGRAM_ARB 0x8620
 #endif

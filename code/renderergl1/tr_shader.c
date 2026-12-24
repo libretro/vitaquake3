@@ -2615,6 +2615,59 @@ static qboolean StageVboColor( shaderStage_t *pStage ) {
 
 /*
 ===============
+R_ShaderLightmappedPair
+
+Whether the first two stages, for world VBO batches, are a texture and its
+lightmap, either one first and the other multiplied by it: one draw is the same
+then. Their colours go together where one has no other than white, or both have
+one for all.
+===============
+*/
+static qboolean R_ShaderLightmappedPair( void ) {
+	const int blend = GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS;
+	const shaderStage_t *texture, *lightmap;
+	int i;
+
+	if ( !shader.staticVbo || shader.numUnfoggedPasses < 2 || shader.optimalStageIteratorFunc != RB_StageIteratorGeneric ) {
+		return qfalse;
+	}
+	for ( i = 0; i < 2; i++ ) {
+		if ( !stages[i].active || stages[i].bundle[1].image[0] || stages[i].bundle[0].isVideoMap ||
+			( stages[i].stateBits & GLS_DEPTHTEST_DISABLE ) ) {
+			return qfalse;
+		}
+	}
+	lightmap = &stages[stages[0].bundle[0].tcGen == TCGEN_LIGHTMAP ? 0 : 1];
+	texture = &stages[lightmap == &stages[0] ? 1 : 0];
+	if ( lightmap->bundle[0].tcGen != TCGEN_LIGHTMAP || lightmap->bundle[0].numTexMods ||
+		texture->bundle[0].tcGen != TCGEN_TEXTURE ) {
+		return qfalse;
+	}
+	if ( ( stages[0].stateBits & blend ) || !( stages[0].stateBits & GLS_DEPTHMASK_TRUE ) ||
+		( stages[1].stateBits & GLS_ATEST_BITS ) ||
+		( ( stages[1].stateBits & blend ) != ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) &&
+		( stages[1].stateBits & blend ) != ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) ) ) {
+		return qfalse;
+	}
+	if ( stages[0].stateBits & GLS_ATEST_BITS ) {
+		/* the lightmap where the texture is, and with no alpha of its own */
+		if ( texture != &stages[0] || !( stages[1].stateBits & GLS_DEPTHFUNC_EQUAL ) || lightmap->rgbGen != CGEN_IDENTITY ) {
+			return qfalse;
+		}
+	}
+	for ( i = 0; i < 2; i++ ) {
+		const byte *c = stages[1 - i].vboColor;
+
+		if ( stages[i].vboVertexColor && ( stages[1 - i].vboVertexColor || stages[1 - i].vboColorChanges ||
+			( c[0] & c[1] & c[2] & c[3] ) != 255 ) ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
+===============
 R_ShaderSpriteBake
 
 Whether what a shader does with a sprite is known when that is added, by its
@@ -2932,6 +2985,7 @@ static shader_t *FinishShader( void ) {
 
 	shader.spriteBake = R_ShaderSpriteBake();
 	shader.staticVbo = R_ShaderStaticVbo();
+	shader.lightmappedPair = R_ShaderLightmappedPair();
 	/* what is blended fades in a fog volume, vertex by vertex, and has no
 	 * pass for it */
 	shader.staticVboFog = shader.staticVbo;

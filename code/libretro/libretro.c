@@ -188,6 +188,8 @@ void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
 void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
 void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
 void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
+void ( APIENTRY * qglActiveTexture )(GLenum texture);
+void ( APIENTRY * qglClientActiveTexture )(GLenum texture);
 void ( APIENTRY * qglGenProgramsARB )(GLsizei n, GLuint *programs);
 void ( APIENTRY * qglDeleteProgramsARB )(GLsizei n, const GLuint *programs);
 void ( APIENTRY * qglBindProgramARB )(GLenum target, GLuint program);
@@ -522,7 +524,10 @@ static bool initialize_gl()
 		}
 	}
 
-	/* ARB_vertex_program, which can be missing (R_MakeDlightProgram) */
+	/* a second texture unit (R_BuildWorldVbo), and ARB_vertex_program
+	 * (R_MakeVertexProgram), which can be missing */
+	qglActiveTexture             = (void (*)(GLenum))hw_render.get_proc_address ("glActiveTexture");
+	qglClientActiveTexture       = (void (*)(GLenum))hw_render.get_proc_address ("glClientActiveTexture");
 	qglGenProgramsARB            = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenProgramsARB");
 	qglDeleteProgramsARB         = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteProgramsARB");
 	qglBindProgramARB            = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindProgramARB");

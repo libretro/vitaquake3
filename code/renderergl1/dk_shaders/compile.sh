@@ -12,6 +12,8 @@ trap 'rm -rf "$tmp"' EXIT
 "$uam" -s vert -o "$tmp/light.dksh" light_vsh.glsl
 "$uam" -s vert -o "$tmp/fog.dksh" fog_vsh.glsl
 "$uam" -s frag -o "$tmp/fsh.dksh" generic_fsh.glsl
+"$uam" -s vert -o "$tmp/lmvsh.dksh" lightmapped_vsh.glsl
+"$uam" -s frag -o "$tmp/lmfsh.dksh" lightmapped_fsh.glsl
 emit() {
 	echo "static const unsigned char $1[] = {"
 	od -An -v -tx1 "$2" | sed -e 's/ \([0-9a-f][0-9a-f]\)/0x\1,/g' -e 's/^/\t/'
@@ -28,6 +30,8 @@ out=../tr_dk_dksh.h
 	emit dkr_dksh_light "$tmp/light.dksh"
 	emit dkr_dksh_fog "$tmp/fog.dksh"
 	emit dkr_dksh_fsh "$tmp/fsh.dksh"
+	emit dkr_dksh_lightmapped_vsh "$tmp/lmvsh.dksh"
+	emit dkr_dksh_lightmapped_fsh "$tmp/lmfsh.dksh"
 	echo "#endif"
 } > "$out"
 echo "wrote $out"

@@ -2490,6 +2490,19 @@ void R_BuildWorldVbo( void ) {
 	}
 
 	tr.worldVboFog = R_MakeFogProgram();
+	tr.worldVboLightmaps = qtrue;
+#ifdef HAVE_HWR
+	if ( !hwr_active )
+#endif
+	{
+		/* two of the fixed function's texture units */
+		GLfloat	units = 0;
+
+		if ( qglActiveTexture && qglClientActiveTexture ) {
+			qglGetFloatv( GL_MAX_TEXTURE_UNITS, &units );
+		}
+		tr.worldVboLightmaps = units >= 2;
+	}
 	if ( R_MakeDlightProgram() ) {
 		xyz = ri.Hunk_Alloc( numVerts * sizeof( *xyz ), h_low );
 	}

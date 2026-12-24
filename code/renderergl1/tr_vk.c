@@ -173,6 +173,8 @@ static struct
 	VkShaderModule            vertShader;
 	VkShaderModule            lightShader;
 	VkShaderModule            fogShader;
+	VkShaderModule            lightmappedVertShader;
+	VkShaderModule            lightmappedFragShader;
 	VkShaderModule            fragShader;
 	VkPipelineCache           pipelineCache;
 	qboolean                  pipelineCacheDirty;
@@ -203,6 +205,8 @@ static struct
 	VkPipeline                boundPipeline;
 	VkDescriptorSet           boundTex;
 	VkDescriptorSet           boundSampler;
+	VkDescriptorSet           boundLightmap;
+	VkDescriptorSet           boundLightmapSampler;
 	VkBuffer                  boundVertexBuffers[3];
 	VkDeviceSize              boundVertexOffsets[3];
 
@@ -426,12 +430,12 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	spec.pData           = &alphaTest;
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = ( key & HWR_KEY_FOG ) ? vkr.fogShader
+	stages[0].module = ( key & HWR_KEY_LIGHTMAPPED ) ? vkr.lightmappedVertShader : ( key & HWR_KEY_FOG ) ? vkr.fogShader
 		: layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
 	stages[0].pName  = "main";
 	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
-	stages[1].module = vkr.fragShader;
+	stages[1].module = ( key & HWR_KEY_LIGHTMAPPED ) ? vkr.lightmappedFragShader : vkr.fragShader;
 	stages[1].pName  = "main";
 	stages[1].pSpecializationInfo = &spec;
 
@@ -454,6 +458,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	attribs[0].location = 0; attribs[0].binding = 0; attribs[0].format = VK_FORMAT_R32G32B32_SFLOAT; attribs[0].offset = 0;
 	attribs[1].location = 1; attribs[1].binding = 1; attribs[1].format = VK_FORMAT_R8G8B8A8_UNORM;   attribs[1].offset = 0;
 	attribs[2].location = 2; attribs[2].binding = 2; attribs[2].format = VK_FORMAT_R32G32_SFLOAT;
+	if ( key & HWR_KEY_LIGHTMAPPED )
+		attribs[2].format = VK_FORMAT_R32G32B32A32_SFLOAT;
 	attribs[2].offset = ( key & HWR_KEY_TC_LIGHTMAP ) ? (uint32_t)HWR_TC_LIGHTMAP_SHIFT : 0;
 	memset( &vertexInput, 0, sizeof( vertexInput ) );
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -1114,6 +1120,7 @@ static void VKR_DestroyImages( void )
 		vkr.haveBias = qfalse;
 	}
 	vkr.boundTex = vkr.boundSampler = VK_NULL_HANDLE;
+	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
 }
 
 /*
@@ -1481,6 +1488,7 @@ static void VKR_BeginFrame( void )
 	vkr.boundPipeline = VK_NULL_HANDLE;
 	vkr.boundTex      = VK_NULL_HANDLE;
 	vkr.boundSampler  = VK_NULL_HANDLE;
+	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
 	memset( vkr.boundVertexBuffers, 0, sizeof( vkr.boundVertexBuffers ) );
 	hwr.vring     = &s->ring.r;
 	hwr.iring     = &s->indexRing.r;
@@ -1564,6 +1572,21 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 				1, 1, &sets[1], 0, NULL );
 		vkr.boundTex     = sets[0];
 		vkr.boundSampler = sets[1];
+	}
+	if ( hwr.layout & HWR_LAYOUT_LIGHTMAPPED )
+	{
+		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
+		if ( !vkr.images[i].set )
+			i = tr.whiteImage->texnum;
+		sets[0] = vkr.images[i].set;
+		sets[1] = vkr.activeSamplerSets[HWR_Sampler( i, vkr.images[i].mipmap )];
+		if ( sets[0] != vkr.boundLightmap || sets[1] != vkr.boundLightmapSampler )
+		{
+			vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkr.pipelineLayout,
+				2, sets[1] != vkr.boundLightmapSampler ? 2 : 1, sets, 0, NULL );
+			vkr.boundLightmap        = sets[0];
+			vkr.boundLightmapSampler = sets[1];
+		}
 	}
 
 	if ( hwr.dirty )
@@ -2500,7 +2523,7 @@ static qboolean VKR_MakeLayouts( void )
 {
 	VkDescriptorSetLayoutBinding binding;
 	VkDescriptorSetLayoutCreateInfo setInfo;
-	VkDescriptorSetLayout sets[2];
+	VkDescriptorSetLayout sets[4];
 	VkPushConstantRange push;
 	VkPipelineLayoutCreateInfo layout;
 	VkDescriptorPoolSize sizes[2];
@@ -2523,12 +2546,15 @@ static qboolean VKR_MakeLayouts( void )
 
 	sets[0] = vkr.texLayout;
 	sets[1] = vkr.samplerLayout;
+	/* the lightmap's, where one is drawn with the texture */
+	sets[2] = vkr.texLayout;
+	sets[3] = vkr.samplerLayout;
 	push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 	push.offset     = 0;
 	push.size       = sizeof( vkr_push_t );
 	memset( &layout, 0, sizeof( layout ) );
 	layout.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	layout.setLayoutCount         = 2;
+	layout.setLayoutCount         = 4;
 	layout.pSetLayouts            = sets;
 	layout.pushConstantRangeCount = 1;
 	layout.pPushConstantRanges    = &push;
@@ -2563,6 +2589,14 @@ static qboolean VKR_MakeLayouts( void )
 	shader.codeSize = sizeof( vkr_spirv_fog_vert );
 	shader.pCode    = vkr_spirv_fog_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.fogShader ) != VK_SUCCESS )
+		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_lightmapped_vert );
+	shader.pCode    = vkr_spirv_lightmapped_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.lightmappedVertShader ) != VK_SUCCESS )
+		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_lightmapped_frag );
+	shader.pCode    = vkr_spirv_lightmapped_frag;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.lightmappedFragShader ) != VK_SUCCESS )
 		return qfalse;
 	shader.codeSize = sizeof( vkr_spirv_generic_frag );
 	shader.pCode    = vkr_spirv_generic_frag;
@@ -2652,6 +2686,10 @@ static void VKR_Destroy( void )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.texLayout, NULL );
 	if ( vkr.samplerLayout )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.samplerLayout, NULL );
+	if ( vkr.lightmappedVertShader )
+		vkDestroyShaderModule( vkr.device, vkr.lightmappedVertShader, NULL );
+	if ( vkr.lightmappedFragShader )
+		vkDestroyShaderModule( vkr.device, vkr.lightmappedFragShader, NULL );
 	if ( vkr.fogShader )
 		vkDestroyShaderModule( vkr.device, vkr.fogShader, NULL );
 	if ( vkr.lightShader )

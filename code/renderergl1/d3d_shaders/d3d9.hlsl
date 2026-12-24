@@ -75,3 +75,41 @@ float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0
 {
 	return tex2D(d9_texture, texcoord) * color;
 }
+
+/* a surface of the world VBO, its texture and its lightmap at once, as
+ * generic.hlsl's; the lightmap's alpha is 1, so the alpha test is the
+ * texture's */
+sampler2D d9_lightmap : register(s1);
+
+struct d9_vs_lightmapped_out
+{
+	float4 position : POSITION;
+	float4 color    : TEXCOORD1;
+	float2 texcoord : TEXCOORD0;
+	float2 lightmap : TEXCOORD2;
+};
+
+d9_vs_lightmapped_out vs_lightmapped_const(float3 position : POSITION, float4 texcoords : TEXCOORD0)
+{
+	d9_vs_out p = d9_place(position, texcoords.xy);
+	d9_vs_lightmapped_out o;
+
+	o.position = p.position;
+	o.color    = p.color;
+	o.texcoord = p.texcoord;
+	o.lightmap = texcoords.zw;
+	return o;
+}
+
+d9_vs_lightmapped_out vs_lightmapped(float3 position : POSITION, float4 color : COLOR0, float4 texcoords : TEXCOORD0)
+{
+	d9_vs_lightmapped_out o = vs_lightmapped_const(position, texcoords);
+
+	o.color = color.zyxw;
+	return o;
+}
+
+float4 ps_lightmapped(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0, float2 lightmap : TEXCOORD2) : COLOR0
+{
+	return tex2D(d9_texture, texcoord) * color * tex2D(d9_lightmap, lightmap);
+}
