@@ -45,10 +45,11 @@ for a in 0 1 2 3; do
 	dxil generic.hlsl -T ps_6_0 -E ps_main -D ALPHA_TEST=$a -Fo "$tmp/ps$a.dxil"
 done
 fxc mip.hlsl cs_main cs_5_0 "$tmp/mip.cso"
-for e in vs_camera ps_camera vs_entity ps_entity; do
+for e in vs_camera ps_camera vs_entity ps_entity vs_model vs_bones; do
 	case $e in vs_*) t=vs ;; *) t=ps ;; esac
-	fxc mv.hlsl $e ${t}_5_0 "$tmp/$e.cso"
-	dxil mv.hlsl -T ${t}_6_0 -E $e -Fo "$tmp/$e.dxil"
+	case $e in vs_model|vs_bones) d=MV_MODELS ;; *) d= ;; esac
+	fxc mv.hlsl $e ${t}_5_0 "$tmp/mv_$e.cso" ${d:+$d=1}
+	dxil mv.hlsl -T ${t}_6_0 -E $e ${d:+-D $d=1} -Fo "$tmp/mv_$e.dxil"
 done
 dxil mip.hlsl -T cs_6_0 -E cs_main -Fo "$tmp/mip.dxil"
 emit() {
@@ -79,8 +80,8 @@ header() {	# out guard prefix ext what
 		# Direct3D 12's motion vector pass (mv.hlsl); the DXBC only for
 		# its test builds (D3D12R_TEST_DXBC), Direct3D 11 has none
 		[ "$4" = cso ] && echo "#ifdef D3D12R_TEST_DXBC"
-		for e in vs_camera ps_camera vs_entity ps_entity; do
-			emit ${3}_mv_$e "$tmp/$e.$4"
+		for e in vs_camera ps_camera vs_entity ps_entity vs_model vs_bones; do
+			emit ${3}_mv_$e "$tmp/mv_$e.$4"
 		done
 		[ "$4" = cso ] && echo "#endif"
 		echo "#endif"

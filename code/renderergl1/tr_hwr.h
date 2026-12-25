@@ -314,6 +314,8 @@ void     HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size );
 /* Where the ring's written data ends: rooms at its head that nothing has
  * used yet are left out, as they may be given back. */
 size_t   HWR_RingDataEnd( const hwr_ring_t *ring );
+/* So much of the frame's vertex ring; NULL when it is full */
+byte    *HWR_RingVertexes( size_t size, size_t align, size_t *offset );
 /* The state a new device starts with */
 void     HWR_ResetState( int width, int height );
 
@@ -322,6 +324,12 @@ void     HWR_ResetState( int width, int height );
 struct retro_hw_render_upscaler_interface;
 struct retro_hw_upscaler_image;
 
+#define HWR_MOTION_STREAM    0       /* positions of 16 bytes */
+#define HWR_MOTION_WORLD     1       /* worldVert_t */
+#define HWR_MOTION_MODEL     2       /* md3XyzNormal_t */
+#define HWR_MOTION_BONES     3       /* hwr_skin_t */
+#define HWR_MOTION_KINDS     4
+
 /* An entity's opaque draw in the main view, for its motion vectors */
 typedef struct
 {
@@ -329,7 +337,14 @@ typedef struct
 	int      numIndexes;
 	int      posSrc;           /* HWR_SRC_*: where its positions are */
 	size_t   posOffset;
-	int      layout;           /* HWR_LAYOUT_STREAM or HWR_LAYOUT_WORLD */
+	int      kind;             /* HWR_MOTION_*: what is at posOffset */
+	/* HWR_MOTION_MODEL: the frame before, both as last frame had them, and in
+	 * the ring how much of each of the four (mv_model.vert) */
+	size_t   olderOffset;
+	size_t   thenOffset, thenOlderOffset;
+	size_t   lerpsOffset;
+	/* HWR_MOTION_BONES: this frame's and the last's, in the ring */
+	size_t   bonesOffset, thenBonesOffset;
 	int      cull;
 	qboolean polygonOffset;
 	float    offsetFactor, offsetUnits;
@@ -367,6 +382,12 @@ void     UPS_ApplyJitter( float *proj );
  * 3D view's counts */
 void     UPS_BeginView( void );
 void     UPS_EndView( void );
+/* Before a model of backEnd.currentEntity's is drawn from the GPU's memory: its
+ * frames begin at framesAt, frameSize apart, and scale is what its positions
+ * are multiplied by */
+void     UPS_ModelPose( int framesAt, int frameSize, float scale );
+/* Before one that bones move: after HWR_ModelBones, with the same */
+void     UPS_ModelBones( const void *surface, const float *bones, int numBones );
 /* After a draw: kept when it is an entity's, opaque, in the main view */
 void     UPS_RecordDraw( size_t indexOffset, int numIndexes );
 /* At the end of the frame: what its motion vector pass draws, or NULL

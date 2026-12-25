@@ -736,10 +736,6 @@ qboolean RB_BeginModels( const shader_t *shader, int fogNum ) {
 		/* (a sky that is another place, of which only its sky is drawn) */
 		&& !( skyboxportal && ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) && !drawskyboxportal )
 #endif
-#ifdef HAVE_HWR
-		/* (its motion vectors are drawn from tess's vertexes) */
-		&& !( hwr_active && UPS_Active() )
-#endif
 		&& !r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value
 		&& !r_debugSort->integer;
 }
@@ -991,6 +987,8 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 		Com_Memcpy( room, s.triangles, d.numIndexes * sizeof( glIndex_t ) );
 		d.indexes = room;
 		scale *= 32767.0f;	/* the GPU reads them as -1..1 */
+		if ( UPS_Active() )
+			UPS_ModelPose( at + R_ModelFramesAt( &s ), frame, scale );
 	} else
 #endif
 	{
@@ -1062,6 +1060,8 @@ qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int
 		if ( room && HWR_ModelBones( rows[0][0], surface->numBoneReferences ) ) {
 			d.indexes = room;
 			d.numIndexes = RB_AnimIndexes( surface, renderCount, 0, room );
+			if ( UPS_Active() )
+				UPS_ModelBones( surface, rows[0][0], surface->numBoneReferences );
 			RB_ModelStages( &d, renderCount );
 		}
 	} else

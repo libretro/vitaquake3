@@ -20,7 +20,9 @@ seen last frame, through last frame's matrices:
   shader, counting those alike in the scene's order, and its opaque draws
   are drawn again over the depth with both matrices. One that has no
   match, or went further than anything goes in a frame, moves with the
-  camera only.
+  camera only. What moves within it - the frames of a model, the bones of
+  a skeleton - is in its vectors where it is drawn from the GPU's memory
+  (tr_model_gpu.c), which has it as it stood last frame as well.
 The vectors go from where a pixel is to where it was, in half the view's
 clip space units; the frontend gets the view's size in render pixels as
 their scale. Both frames' matrices are jittered alike, so the jitter
@@ -47,7 +49,22 @@ typedef struct
 	uint32_t  signature;
 	vec3_t    origin;
 	vec3_t    axis[3];
+	int       frame, oldframe;
+	float     backlerp;
 } upsEntity_t;
+
+#ifdef WOLF
+#define UPS_MAX_SKINS      512
+#define UPS_MAX_BONES      4096
+
+/* The bones that a surface of an entity was drawn with */
+typedef struct
+{
+	int         entity;
+	const void *surface;
+	int         first;            /* of its frame's bones */
+} upsSkin_t;
+#endif
 
 static struct
 {
@@ -83,6 +100,17 @@ static struct
 	int        numEntities[2];
 	int        current;
 	float      prevModelview[MAX_REFENTITIES][16];
+	int        matches[MAX_REFENTITIES];   /* the one before's it is, or -1 */
+
+	/* the model from the GPU's memory that is being drawn */
+	qboolean   posed;
+	hwr_motion_draw_t pose;
+#ifdef WOLF
+	upsSkin_t  skins[2][UPS_MAX_SKINS];
+	int        numSkins[2];
+	float      bones[2][UPS_MAX_BONES][12];
+	int        numBones[2];
+#endif
 
 	hwr_motion_draw_t draws[UPS_MAX_DRAWS];
 	hwr_motion_t motion;
@@ -129,6 +157,9 @@ void UPS_Reset( void )
 	ups.jitterIndex  = 0;
 	ups.havePrev     = qfalse;
 	ups.numEntities[0] = ups.numEntities[1] = 0;
+#ifdef WOLF
+	ups.numSkins[0] = ups.numSkins[1] = 0;
+#endif
 }
 
 qboolean UPS_Active( void )
@@ -302,6 +333,9 @@ static void UPS_MatchEntities( qboolean reset )
 		VectorCopy( e->axis[0], now[i].axis[0] );
 		VectorCopy( e->axis[1], now[i].axis[1] );
 		VectorCopy( e->axis[2], now[i].axis[2] );
+		now[i].frame    = e->frame;
+		now[i].oldframe = e->oldframe;
+		now[i].backlerp = e->backlerp;
 		/* the how-manyth of its kind this is... */
 		for ( j = 0; j < i; j++ )
 			if ( now[j].signature == now[i].signature )
@@ -312,6 +346,7 @@ static void UPS_MatchEntities( qboolean reset )
 				match = &then[j];
 		if ( match && Distance( match->origin, now[i].origin ) > UPS_FARTHEST )
 			match = NULL;
+		ups.matches[i] = match ? (int)( match - then ) : -1;
 		if ( match )
 			UPS_ModelMatrix( match->origin, (vec3_t *)match->axis, model );
 		else
@@ -319,6 +354,9 @@ static void UPS_MatchEntities( qboolean reset )
 		UPS_MatMul( ups.prevView, model, ups.prevModelview[i] );
 	}
 	ups.numEntities[ups.current] = num;
+#ifdef WOLF
+	ups.numSkins[ups.current] = ups.numBones[ups.current] = 0;
+#endif
 }
 
 void UPS_BeginView( void )
@@ -329,6 +367,13 @@ void UPS_BeginView( void )
 	if ( !ups.requested || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
 		vp->isPortal || vp->isMirror )
 		return;
+#ifdef WOLF
+	/* (the sky that is another place is drawn before the main view, from a
+	 * camera of its own; the main view has nothing at its depth there, and so
+	 * it turns with the camera as a sky does) */
+	if ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL )
+		return;
+#endif
 
 	memcpy( ups.view, vp->world.modelMatrix, sizeof( ups.view ) );
 	memcpy( ups.proj, vp->projectionMatrix, sizeof( ups.proj ) );
@@ -363,6 +408,7 @@ void UPS_BeginView( void )
 void UPS_EndView( void )
 {
 	ups.inView = qfalse;
+	ups.posed  = qfalse;
 }
 
 /* A matrix of GL's clip space, jittered as the main view is, in the API's */
@@ -376,27 +422,115 @@ static void UPS_ApiClip( const float *proj, const float *modelview, float *out )
 	UPS_MatMul( api, modelview, out );
 }
 
+/* Which of this frame's entities is drawn, or -1 */
+static int UPS_CurrentEntity( void )
+{
+	int entity;
+
+	if ( !ups.inView || !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity )
+		return -1;
+	entity = (int)( backEnd.currentEntity - backEnd.refdef.entities );
+	return entity >= 0 && entity < ups.numEntities[ups.current] ? entity : -1;
+}
+
+void UPS_ModelPose( int framesAt, int frameSize, float scale )
+{
+	const int entity = UPS_CurrentEntity();
+	const upsEntity_t *now, *then;
+	float *lerps, back;
+
+	ups.posed = qfalse;
+	if ( entity < 0 )
+		return;
+	lerps = (float *)HWR_RingVertexes( 16, 16, &ups.pose.lerpsOffset );
+	if ( !lerps )
+		return;
+	now  = &ups.entities[ups.current][entity];
+	then = ups.matches[entity] >= 0 ? &ups.entities[ups.current ^ 1][ups.matches[entity]] : now;
+	/* as RB_SurfaceMesh and RB_DrawModelGpu have it */
+	back = now->oldframe == now->frame ? 0.0f : now->backlerp;
+	lerps[0] = scale * ( 1.0f - back );
+	lerps[1] = scale * back;
+	back = then->oldframe == then->frame ? 0.0f : then->backlerp;
+	lerps[2] = scale * ( 1.0f - back );
+	lerps[3] = scale * back;
+	ups.pose.olderOffset     = (size_t)( framesAt + now->oldframe * frameSize );
+	ups.pose.thenOffset      = (size_t)( framesAt + then->frame * frameSize );
+	ups.pose.thenOlderOffset = (size_t)( framesAt + then->oldframe * frameSize );
+	ups.posed = qtrue;
+}
+
+#ifdef WOLF
+void UPS_ModelBones( const void *surface, const float *bones, int numBones )
+{
+	const int entity = UPS_CurrentEntity();
+	const int last = ups.current ^ 1;
+	int i;
+
+	ups.posed = qfalse;
+	if ( entity < 0 )
+		return;
+	ups.pose.bonesOffset = ups.pose.thenBonesOffset = hwr.bonesOffset;
+	ups.posed = qtrue;
+
+	/* for the next frame */
+	if ( ups.numSkins[ups.current] < UPS_MAX_SKINS && ups.numBones[ups.current] + numBones <= UPS_MAX_BONES )
+	{
+		upsSkin_t *skin = &ups.skins[ups.current][ups.numSkins[ups.current]++];
+
+		skin->entity  = entity;
+		skin->surface = surface;
+		skin->first   = ups.numBones[ups.current];
+		memcpy( ups.bones[ups.current][skin->first], bones, (size_t)numBones * 48 );
+		ups.numBones[ups.current] += numBones;
+	}
+
+	/* and as it stood in the last, if it was seen then */
+	if ( ups.matches[entity] < 0 )
+		return;
+	for ( i = 0; i < ups.numSkins[last]; i++ )
+		if ( ups.skins[last][i].entity == ups.matches[entity] && ups.skins[last][i].surface == surface )
+		{
+			size_t offset;
+			byte *dst = HWR_RingVertexes( HWR_BONES_SIZE, 256, &offset );
+
+			if ( dst )
+			{
+				memcpy( dst, ups.bones[last][ups.skins[last][i].first], (size_t)numBones * 48 );
+				ups.pose.thenBonesOffset = offset;
+			}
+			return;
+		}
+}
+#endif
+
 void UPS_RecordDraw( size_t indexOffset, int numIndexes )
 {
 	hwr_motion_draw_t *d;
 	int entity;
 
-	if ( !ups.inView || backEnd.currentEntity == &tr.worldEntity )
+	entity = UPS_CurrentEntity();
+	if ( entity < 0 )
 		return;
 	/* what leaves its depth: the surfaces the vectors are of */
 	if ( !( hwr.stateBits & GLS_DEPTHMASK_TRUE ) || ( hwr.stateBits & GLS_DEPTHTEST_DISABLE ) )
 		return;
-	entity = (int)( backEnd.currentEntity - backEnd.refdef.entities );
-	if ( entity < 0 || entity >= ups.numEntities[ups.current] ||
-		ups.motion.numDraws >= UPS_MAX_DRAWS || hwr.src[0] < 0 )
+	if ( ups.motion.numDraws >= UPS_MAX_DRAWS || hwr.src[0] < 0 ||
+		( ( hwr.layout & HWR_LAYOUT_MODEL ) && !ups.posed ) )
 		return;
 
 	d = &ups.draws[ups.motion.numDraws++];
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+	{
+		*d = ups.pose;
+		d->kind = ( hwr.layout & HWR_LAYOUT_BONES ) ? HWR_MOTION_BONES : HWR_MOTION_MODEL;
+	}
+	else
+		d->kind = HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_STREAM ? HWR_MOTION_STREAM : HWR_MOTION_WORLD;
 	d->indexOffset   = indexOffset;
 	d->numIndexes    = numIndexes;
 	d->posSrc        = hwr.src[0];
 	d->posOffset     = hwr.offset[0];
-	d->layout        = HWR_LAYOUT_BASE( hwr.layout );
 	d->cull          = hwr.cull;
 	d->polygonOffset = hwr.polygonOffset;
 	d->offsetFactor  = hwr.offsetFactor;

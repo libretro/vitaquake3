@@ -61,6 +61,8 @@ Public License, version 2 or later.
 #define d3d_dxil_mv_ps_camera d3d_dxbc_mv_ps_camera
 #define d3d_dxil_mv_vs_entity d3d_dxbc_mv_vs_entity
 #define d3d_dxil_mv_ps_entity d3d_dxbc_mv_ps_entity
+#define d3d_dxil_mv_vs_model d3d_dxbc_mv_vs_model
+#define d3d_dxil_mv_vs_bones d3d_dxbc_mv_vs_bones
 #else
 #include "tr_d3d_dxil.h"
 #endif
@@ -254,7 +256,7 @@ static struct
 	qboolean                  motionFailed;
 	ID3D12RootSignature      *motionRootSignature;
 	ID3D12PipelineState      *cameraPso;
-	ID3D12PipelineState      *entityPsos[2][3][2];   /* by layout, cull, polygon offset */
+	ID3D12PipelineState      *entityPsos[HWR_MOTION_KINDS][3][2];   /* by HWR_MOTION_*, cull, polygon offset */
 
 	/* what the list has bound */
 	ID3D12PipelineState      *boundPso;
@@ -1719,7 +1721,7 @@ static qboolean D3D12R_MakeMotionSlot( unsigned i )
 static qboolean D3D12R_MakeMotionRoot( void )
 {
 	D3D12_DESCRIPTOR_RANGE range;
-	D3D12_ROOT_PARAMETER params[2];
+	D3D12_ROOT_PARAMETER params[4];
 	D3D12_ROOT_SIGNATURE_DESC desc;
 	ID3DBlob *blob = NULL, *errors = NULL;
 	d3d12r_serialize_root_signature_t serialize;
@@ -1741,8 +1743,13 @@ static qboolean D3D12R_MakeMotionRoot( void )
 	params[1].DescriptorTable.NumDescriptorRanges = 1;
 	params[1].DescriptorTable.pDescriptorRanges   = &range;
 	params[1].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_PIXEL;
+	/* a model's bones, this frame's and the last's */
+	params[2].ParameterType             = params[3].ParameterType    = D3D12_ROOT_PARAMETER_TYPE_CBV;
+	params[2].Descriptor.ShaderRegister = 1;
+	params[3].Descriptor.ShaderRegister = 2;
+	params[2].ShaderVisibility          = params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 	memset( &desc, 0, sizeof( desc ) );
-	desc.NumParameters = 2;
+	desc.NumParameters = 4;
 	desc.pParameters   = params;
 	desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 	hr = serialize( &desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors );
@@ -1755,17 +1762,32 @@ static qboolean D3D12R_MakeMotionRoot( void )
 	return SUCCEEDED( hr );
 }
 
-/* The camera's pipeline (layout -1), or an entity's */
-static ID3D12PipelineState *D3D12R_MakeMotionPipeline( int layout, int cull, qboolean polygonOffset )
+/* The camera's pipeline (kind -1), or an entity's */
+static ID3D12PipelineState *D3D12R_MakeMotionPipeline( int kind, int cull, qboolean polygonOffset )
 {
 	D3D12_INPUT_ELEMENT_DESC element = {
 		"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0
 	};
+	/* two frames of a model now, two then, and one set of how much of each */
+	static const D3D12_INPUT_ELEMENT_DESC model[5] = {
+		{ "POSITION", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "POSITION", 1, DXGI_FORMAT_R16G16B16A16_SNORM, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "POSITION", 2, DXGI_FORMAT_R16G16B16A16_SNORM, 2, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "POSITION", 3, DXGI_FORMAT_R16G16B16A16_SNORM, 3, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "MODEL",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 4, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 }
+	};
+	/* hwr_skin_t */
+	static const D3D12_INPUT_ELEMENT_DESC bones[5] = {
+		{ "WEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "BONES",  0, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof( hwr_skin_t, bones ), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+	};
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
 	ID3D12PipelineState *pso = NULL;
-	qboolean camera = layout < 0;
+	qboolean camera = kind < 0;
 
-	(void)layout;
 	memset( &desc, 0, sizeof( desc ) );
 	desc.pRootSignature     = d3d.motionRootSignature;
 	desc.VS.pShaderBytecode = camera ? d3d_dxil_mv_vs_camera : d3d_dxil_mv_vs_entity;
@@ -1793,6 +1815,20 @@ static ID3D12PipelineState *D3D12R_MakeMotionPipeline( int layout, int cull, qbo
 	desc.DepthStencilState.DepthFunc      = D3D12_COMPARISON_FUNC_LESS_EQUAL;
 	desc.InputLayout.pInputElementDescs = camera ? NULL : &element;
 	desc.InputLayout.NumElements        = camera ? 0 : 1;
+	if ( kind == HWR_MOTION_MODEL )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_mv_vs_model;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_mv_vs_model );
+		desc.InputLayout.pInputElementDescs = model;
+		desc.InputLayout.NumElements        = 5;
+	}
+	else if ( kind == HWR_MOTION_BONES )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_mv_vs_bones;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_mv_vs_bones );
+		desc.InputLayout.pInputElementDescs = bones;
+		desc.InputLayout.NumElements        = 5;
+	}
 	desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 	desc.NumRenderTargets = 1;
 	desc.RTVFormats[0]    = D3D12R_MOTION_FORMAT;
@@ -1811,7 +1847,7 @@ static void D3D12R_DestroyMotion( void )
 	for ( i = 0; i < D3D12R_MAX_SLOTS; i++ )
 		D3D12R_DestroyMotionSlot( &d3d.slots[i] );
 	D3D12R_RELEASE( d3d.cameraPso );
-	for ( l = 0; l < 2; l++ )
+	for ( l = 0; l < HWR_MOTION_KINDS; l++ )
 		for ( c = 0; c < 3; c++ )
 			for ( o = 0; o < 2; o++ )
 				D3D12R_RELEASE( d3d.entityPsos[l][c][o] );
@@ -1829,7 +1865,7 @@ static qboolean D3D12R_MakeMotion( void )
 	/* every pipeline now, none mid-game */
 	if ( !( d3d.cameraPso = D3D12R_MakeMotionPipeline( -1, HWR_CULL_NONE, qfalse ) ) )
 		return qfalse;
-	for ( l = 0; l < 2; l++ )
+	for ( l = 0; l < HWR_MOTION_KINDS; l++ )
 		for ( c = 0; c < 3; c++ )
 			for ( o = 0; o < 2; o++ )
 				if ( !( d3d.entityPsos[l][c][o] = D3D12R_MakeMotionPipeline( l, c, (qboolean)o ) ) )
@@ -1865,6 +1901,11 @@ static D3D12_GPU_VIRTUAL_ADDRESS D3D12R_SrcAddress( int src, UINT64 *size )
 	{
 		*size = d3d.worldVboSize;
 		return ID3D12Resource_GetGPUVirtualAddress( d3d.worldVbo );
+	}
+	if ( src == HWR_SRC_MODEL && d3d.modelVbo )
+	{
+		*size = d3d.modelVboSize;
+		return ID3D12Resource_GetGPUVirtualAddress( d3d.modelVbo );
 	}
 	*size = (UINT64)d3d.slot->vring.r.size;
 	return d3d.slot->vring.address;
@@ -1932,7 +1973,8 @@ static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index )
 		for ( i = 0; i < m->numDraws; i++ )
 		{
 			const hwr_motion_draw_t *d = &m->draws[i];
-			D3D12_VERTEX_BUFFER_VIEW vb;
+			D3D12_VERTEX_BUFFER_VIEW vb[5];
+			D3D12_GPU_VIRTUAL_ADDRESS base;
 			UINT64 size;
 			float matrices[32];
 			int cull = d->cull >= 0 && d->cull < 3 ? d->cull : 0;
@@ -1941,14 +1983,34 @@ static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index )
 			v.MaxDepth = d->depthRange[1];
 			ID3D12GraphicsCommandList_RSSetViewports( list, 1, &v );
 			ID3D12GraphicsCommandList_SetPipelineState( list,
-				d3d.entityPsos[d->layout == HWR_LAYOUT_STREAM ? 0 : 1][cull][d->polygonOffset ? 1 : 0] );
+				d3d.entityPsos[d->kind][cull][d->polygonOffset ? 1 : 0] );
 			memcpy( matrices, d->mvp, sizeof( d->mvp ) );
 			memcpy( matrices + 16, d->prevMvp, sizeof( d->prevMvp ) );
 			ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants( list, 0, 32, matrices, 0 );
-			vb.BufferLocation = D3D12R_SrcAddress( d->posSrc, &size ) + d->posOffset;
-			vb.SizeInBytes    = (UINT)( size - d->posOffset );
-			vb.StrideInBytes  = d->layout == HWR_LAYOUT_STREAM ? 16 : sizeof( worldVert_t );
-			ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, 1, &vb );
+			base = D3D12R_SrcAddress( d->posSrc, &size );
+			vb[0].BufferLocation = base + d->posOffset;
+			vb[0].SizeInBytes    = (UINT)( size - d->posOffset );
+			vb[0].StrideInBytes  = d->kind == HWR_MOTION_STREAM ? 16 : d->kind == HWR_MOTION_WORLD ? sizeof( worldVert_t )
+				: d->kind == HWR_MOTION_BONES ? sizeof( hwr_skin_t ) : 8;
+			if ( d->kind == HWR_MOTION_MODEL )
+			{
+				vb[1] = vb[2] = vb[3] = vb[0];
+				vb[1].BufferLocation = base + d->olderOffset;
+				vb[1].SizeInBytes    = (UINT)( size - d->olderOffset );
+				vb[2].BufferLocation = base + d->thenOffset;
+				vb[2].SizeInBytes    = (UINT)( size - d->thenOffset );
+				vb[3].BufferLocation = base + d->thenOlderOffset;
+				vb[3].SizeInBytes    = (UINT)( size - d->thenOlderOffset );
+				vb[4].BufferLocation = s->vring.address + d->lerpsOffset;
+				vb[4].SizeInBytes    = 16;
+				vb[4].StrideInBytes  = 16;
+			}
+			else if ( d->kind == HWR_MOTION_BONES )
+			{
+				ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView( list, 2, s->vring.address + d->bonesOffset );
+				ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView( list, 3, s->vring.address + d->thenBonesOffset );
+			}
+			ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, d->kind == HWR_MOTION_MODEL ? 5 : 1, vb );
 			ID3D12GraphicsCommandList_DrawIndexedInstanced( list, (UINT)d->numIndexes, 1,
 				(UINT)( d->indexOffset >> 2 ), 0, 0 );
 		}

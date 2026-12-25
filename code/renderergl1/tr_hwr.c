@@ -616,6 +616,11 @@ static byte *HWR_RingTake( hwr_ring_t *ring, size_t size, size_t align, size_t *
 	return ring->mapped + at;
 }
 
+byte *HWR_RingVertexes( size_t size, size_t align, size_t *offset )
+{
+	return HWR_RingTake( hwr.vring, size, align, offset, "vertex" );
+}
+
 static byte *HWR_VertexAlloc( size_t size, size_t *offset )
 {
 	return HWR_RingTake( hwr.vring, size, 16, offset, "vertex" );

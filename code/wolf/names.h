@@ -1220,6 +1220,7 @@
 #define HWR_ResetState wolf_HWR_ResetState
 #define HWR_RingDataEnd wolf_HWR_RingDataEnd
 #define HWR_RingReset wolf_HWR_RingReset
+#define HWR_RingVertexes wolf_HWR_RingVertexes
 #define HWR_Sampler wolf_HWR_Sampler
 #define HWR_SavePipelineCache wolf_HWR_SavePipelineCache
 #define HWR_ScratchIndexes wolf_HWR_ScratchIndexes
@@ -2672,6 +2673,8 @@
 #define UPS_BeginFrame wolf_UPS_BeginFrame
 #define UPS_BeginView wolf_UPS_BeginView
 #define UPS_EndView wolf_UPS_EndView
+#define UPS_ModelBones wolf_UPS_ModelBones
+#define UPS_ModelPose wolf_UPS_ModelPose
 #define UPS_Motion wolf_UPS_Motion
 #define UPS_RecordDraw wolf_UPS_RecordDraw
 #define UPS_Reset wolf_UPS_Reset

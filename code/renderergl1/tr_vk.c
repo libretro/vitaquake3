@@ -236,9 +236,10 @@ static struct
 	VkPipelineLayout          motionLayout;
 	VkDescriptorPool          motionPool;
 	VkSampler                 motionSampler;
-	VkShaderModule            motionShaders[4];
+	VkPipelineLayout          motionBonesLayout;   /* two of vkr.bonesLayout */
+	VkShaderModule            motionShaders[6];
 	VkPipeline                cameraPipeline;
-	VkPipeline                entityPipelines[2][3];   /* by layout, by cull */
+	VkPipeline                entityPipelines[HWR_MOTION_KINDS][3];   /* by HWR_MOTION_*, by cull */
 } vkr;
 
 
@@ -2054,11 +2055,11 @@ static qboolean VKR_MakeMotionPass( void )
 }
 
 /* The camera's pipeline (layout -1: no vertexes), or an entity's */
-static VkPipeline VKR_MakeMotionPipeline( int layout, int cull )
+static VkPipeline VKR_MakeMotionPipeline( int kind, int cull )
 {
 	VkPipelineShaderStageCreateInfo        stages[2];
-	VkVertexInputBindingDescription        binding;
-	VkVertexInputAttributeDescription      attrib;
+	VkVertexInputBindingDescription        bindings[5];
+	VkVertexInputAttributeDescription      attribs[5];
 	VkPipelineVertexInputStateCreateInfo   vertexInput;
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
 	VkPipelineViewportStateCreateInfo      viewportState;
@@ -2071,34 +2072,48 @@ static VkPipeline VKR_MakeMotionPipeline( int layout, int cull )
 	VkPipelineDynamicStateCreateInfo       dynamic;
 	VkGraphicsPipelineCreateInfo           info;
 	VkPipeline                             pipeline = VK_NULL_HANDLE;
-	qboolean                               camera = layout < 0;
+	qboolean                               camera = kind < 0;
+	int                                    i;
 
 	memset( stages, 0, sizeof( stages ) );
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = vkr.motionShaders[camera ? 0 : 2];
+	stages[0].module = vkr.motionShaders[camera ? 0 : kind == HWR_MOTION_MODEL ? 4 : kind == HWR_MOTION_BONES ? 5 : 2];
 	stages[0].pName  = "main";
 	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = vkr.motionShaders[camera ? 1 : 3];
 	stages[1].pName  = "main";
 
-	/* positions only, from the ring or from the world VBO */
-	binding.binding   = 0;
-	binding.stride    = layout == HWR_LAYOUT_STREAM ? 16 : sizeof( worldVert_t );
-	binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-	attrib.location   = 0;
-	attrib.binding    = 0;
-	attrib.format     = VK_FORMAT_R32G32B32_SFLOAT;
-	attrib.offset     = 0;
+	/* positions only, from the ring or from the world VBO; a model's two
+	 * frames now and two then, and one set of how much of each; a vertex in
+	 * its bones */
+	for ( i = 0; i < 5; i++ )
+	{
+		bindings[i].binding   = (uint32_t)i;
+		bindings[i].stride    = kind == HWR_MOTION_STREAM ? 16 : kind == HWR_MOTION_WORLD ? sizeof( worldVert_t )
+			: kind == HWR_MOTION_BONES ? sizeof( hwr_skin_t ) : i == 4 ? 16 : 8;
+		bindings[i].inputRate = i == 4 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+		attribs[i].location   = (uint32_t)i;
+		attribs[i].binding    = kind == HWR_MOTION_MODEL ? (uint32_t)i : 0;
+		attribs[i].format     = kind == HWR_MOTION_MODEL && i < 4 ? VK_FORMAT_R16G16B16A16_SNORM
+			: kind == HWR_MOTION_MODEL || kind == HWR_MOTION_BONES ? VK_FORMAT_R32G32B32A32_SFLOAT
+			: VK_FORMAT_R32G32B32_SFLOAT;
+		attribs[i].offset     = kind == HWR_MOTION_BONES ? (uint32_t)( i * 16 ) : 0;
+	}
+	if ( kind == HWR_MOTION_BONES )
+	{
+		attribs[4].format = VK_FORMAT_R8G8B8A8_UINT;
+		attribs[4].offset = offsetof( hwr_skin_t, bones );
+	}
 	memset( &vertexInput, 0, sizeof( vertexInput ) );
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 	if ( !camera )
 	{
-		vertexInput.vertexBindingDescriptionCount   = 1;
-		vertexInput.pVertexBindingDescriptions      = &binding;
-		vertexInput.vertexAttributeDescriptionCount = 1;
-		vertexInput.pVertexAttributeDescriptions    = &attrib;
+		vertexInput.vertexBindingDescriptionCount   = kind == HWR_MOTION_MODEL ? 5 : 1;
+		vertexInput.pVertexBindingDescriptions      = bindings;
+		vertexInput.vertexAttributeDescriptionCount = kind >= HWR_MOTION_MODEL ? 5 : 1;
+		vertexInput.pVertexAttributeDescriptions    = attribs;
 	}
 
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
@@ -2159,7 +2174,7 @@ static VkPipeline VKR_MakeMotionPipeline( int layout, int cull )
 	info.pDepthStencilState  = &depthStencil;
 	info.pColorBlendState    = &blend;
 	info.pDynamicState       = &dynamic;
-	info.layout              = vkr.motionLayout;
+	info.layout              = kind == HWR_MOTION_BONES ? vkr.motionBonesLayout : vkr.motionLayout;
 	info.renderPass          = vkr.motionPass;
 	info.subpass             = 0;
 	if ( vkCreateGraphicsPipelines( vkr.device, vkr.pipelineCache, 1, &info, NULL, &pipeline ) != VK_SUCCESS )
@@ -2177,11 +2192,11 @@ static void VKR_DestroyMotion( void )
 		VKR_DestroyMotionSlot( &vkr.slots[i] );
 	if ( vkr.cameraPipeline )
 		vkDestroyPipeline( vkr.device, vkr.cameraPipeline, NULL );
-	for ( l = 0; l < 2; l++ )
+	for ( l = 0; l < HWR_MOTION_KINDS; l++ )
 		for ( c = 0; c < 3; c++ )
 			if ( vkr.entityPipelines[l][c] )
 				vkDestroyPipeline( vkr.device, vkr.entityPipelines[l][c], NULL );
-	for ( i = 0; i < 4; i++ )
+	for ( i = 0; i < 6; i++ )
 		if ( vkr.motionShaders[i] )
 			vkDestroyShaderModule( vkr.device, vkr.motionShaders[i], NULL );
 	if ( vkr.motionSampler )
@@ -2190,6 +2205,8 @@ static void VKR_DestroyMotion( void )
 		vkDestroyDescriptorPool( vkr.device, vkr.motionPool, NULL );
 	if ( vkr.motionLayout )
 		vkDestroyPipelineLayout( vkr.device, vkr.motionLayout, NULL );
+	if ( vkr.motionBonesLayout )
+		vkDestroyPipelineLayout( vkr.device, vkr.motionBonesLayout, NULL );
 	if ( vkr.motionSetLayout )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.motionSetLayout, NULL );
 	if ( vkr.motionPass )
@@ -2200,6 +2217,7 @@ static void VKR_DestroyMotion( void )
 	vkr.motionSampler   = VK_NULL_HANDLE;
 	vkr.motionPool      = VK_NULL_HANDLE;
 	vkr.motionLayout    = VK_NULL_HANDLE;
+	vkr.motionBonesLayout = VK_NULL_HANDLE;
 	vkr.motionSetLayout = VK_NULL_HANDLE;
 	vkr.motionPass      = VK_NULL_HANDLE;
 	vkr.motionReady     = qfalse;
@@ -2207,18 +2225,21 @@ static void VKR_DestroyMotion( void )
 
 static qboolean VKR_MakeMotion( void )
 {
-	static const uint32_t *code[4] = {
-		vkr_spirv_mv_camera_vert, vkr_spirv_mv_camera_frag, vkr_spirv_mv_entity_vert, vkr_spirv_mv_entity_frag
+	static const uint32_t *code[6] = {
+		vkr_spirv_mv_camera_vert, vkr_spirv_mv_camera_frag, vkr_spirv_mv_entity_vert, vkr_spirv_mv_entity_frag,
+		vkr_spirv_mv_model_vert, vkr_spirv_mv_bones_vert
 	};
-	static const size_t codeSize[4] = {
+	static const size_t codeSize[6] = {
 		sizeof( vkr_spirv_mv_camera_vert ), sizeof( vkr_spirv_mv_camera_frag ),
-		sizeof( vkr_spirv_mv_entity_vert ), sizeof( vkr_spirv_mv_entity_frag )
+		sizeof( vkr_spirv_mv_entity_vert ), sizeof( vkr_spirv_mv_entity_frag ),
+		sizeof( vkr_spirv_mv_model_vert ), sizeof( vkr_spirv_mv_bones_vert )
 	};
 	VkFormatProperties depthProps, motionProps;
 	VkDescriptorSetLayoutBinding binding;
 	VkDescriptorSetLayoutCreateInfo setInfo;
 	VkPushConstantRange push;
 	VkPipelineLayoutCreateInfo layout;
+	VkDescriptorSetLayout bones[2];
 	VkDescriptorPoolSize size;
 	VkDescriptorPoolCreateInfo pool;
 	VkSamplerCreateInfo sampler;
@@ -2260,6 +2281,11 @@ static qboolean VKR_MakeMotion( void )
 	layout.pPushConstantRanges    = &push;
 	if ( vkCreatePipelineLayout( vkr.device, &layout, NULL, &vkr.motionLayout ) != VK_SUCCESS )
 		return qfalse;
+	bones[0] = bones[1] = vkr.bonesLayout;
+	layout.setLayoutCount = 2;
+	layout.pSetLayouts    = bones;
+	if ( vkCreatePipelineLayout( vkr.device, &layout, NULL, &vkr.motionBonesLayout ) != VK_SUCCESS )
+		return qfalse;
 	size.type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 	size.descriptorCount = VKR_MAX_SLOTS;
 	memset( &pool, 0, sizeof( pool ) );
@@ -2276,7 +2302,7 @@ static qboolean VKR_MakeMotion( void )
 	sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 	if ( vkCreateSampler( vkr.device, &sampler, NULL, &vkr.motionSampler ) != VK_SUCCESS )
 		return qfalse;
-	for ( i = 0; i < 4; i++ )
+	for ( i = 0; i < 6; i++ )
 	{
 		memset( &shader, 0, sizeof( shader ) );
 		shader.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -2288,9 +2314,9 @@ static qboolean VKR_MakeMotion( void )
 	/* every pipeline now, none mid-game */
 	if ( !( vkr.cameraPipeline = VKR_MakeMotionPipeline( -1, HWR_CULL_NONE ) ) )
 		return qfalse;
-	for ( l = 0; l < 2; l++ )
+	for ( l = 0; l < HWR_MOTION_KINDS; l++ )
 		for ( c = 0; c < 3; c++ )
-			if ( !( vkr.entityPipelines[l][c] = VKR_MakeMotionPipeline( l ? HWR_LAYOUT_WORLD : HWR_LAYOUT_STREAM, c ) ) )
+			if ( !( vkr.entityPipelines[l][c] = VKR_MakeMotionPipeline( l, c ) ) )
 				return qfalse;
 	for ( i = 0; i < VKR_MAX_SLOTS; i++ )
 		if ( vkr.slots[i].cmd && !VKR_MakeMotionSlot( &vkr.slots[i] ) )
@@ -2400,26 +2426,49 @@ static void VKR_MotionPass( vkr_slot_t *s )
 		for ( i = 0; i < m->numDraws; i++ )
 		{
 			const hwr_motion_draw_t *d = &m->draws[i];
-			VkBuffer buffer = d->posSrc == HWR_SRC_WORLD ? vkr.worldVbo : s->ring.buffer;
-			VkDeviceSize offset = (VkDeviceSize)d->posOffset;
+			const VkPipelineLayout layout = d->kind == HWR_MOTION_BONES ? vkr.motionBonesLayout : vkr.motionLayout;
+			VkBuffer buffers[5];
+			VkDeviceSize offsets[5];
 			float matrices[32];
 
-			if ( !buffer )
+			buffers[0] = d->posSrc == HWR_SRC_WORLD ? vkr.worldVbo : d->posSrc == HWR_SRC_MODEL ? vkr.modelVbo
+				: s->ring.buffer;
+			offsets[0] = (VkDeviceSize)d->posOffset;
+			if ( !buffers[0] )
 				continue;
+			if ( d->kind == HWR_MOTION_MODEL )
+			{
+				buffers[1] = buffers[2] = buffers[3] = buffers[0];
+				buffers[4] = s->ring.buffer;
+				offsets[1] = (VkDeviceSize)d->olderOffset;
+				offsets[2] = (VkDeviceSize)d->thenOffset;
+				offsets[3] = (VkDeviceSize)d->thenOlderOffset;
+				offsets[4] = (VkDeviceSize)d->lerpsOffset;
+			}
+			else if ( d->kind == HWR_MOTION_BONES )
+			{
+				VkDescriptorSet sets[2];
+				uint32_t at[2];
+
+				sets[0] = sets[1] = s->bonesSet;
+				at[0]   = (uint32_t)d->bonesOffset;
+				at[1]   = (uint32_t)d->thenBonesOffset;
+				vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 2, at );
+			}
 			v.minDepth = d->depthRange[0];
 			v.maxDepth = d->depthRange[1];
 			vkCmdSetViewport( cmd, 0, 1, &v );
 			vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				vkr.entityPipelines[d->layout == HWR_LAYOUT_STREAM ? 0 : 1][d->cull >= 0 && d->cull < 3 ? d->cull : 0] );
+				vkr.entityPipelines[d->kind][d->cull >= 0 && d->cull < 3 ? d->cull : 0] );
 			if ( d->polygonOffset )
 				vkCmdSetDepthBias( cmd, d->offsetUnits, 0.0f, d->offsetFactor );
 			else
 				vkCmdSetDepthBias( cmd, 0.0f, 0.0f, 0.0f );
 			memcpy( matrices, d->mvp, sizeof( d->mvp ) );
 			memcpy( matrices + 16, d->prevMvp, sizeof( d->prevMvp ) );
-			vkCmdPushConstants( cmd, vkr.motionLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+			vkCmdPushConstants( cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 				0, sizeof( matrices ), matrices );
-			vkCmdBindVertexBuffers( cmd, 0, 1, &buffer, &offset );
+			vkCmdBindVertexBuffers( cmd, 0, d->kind == HWR_MOTION_MODEL ? 5 : 1, buffers, offsets );
 			vkCmdDrawIndexed( cmd, (uint32_t)d->numIndexes, 1, (uint32_t)( d->indexOffset >> 2 ), 0, 0 );
 		}
 	}

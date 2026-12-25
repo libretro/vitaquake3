@@ -7,10 +7,12 @@ cd "$(dirname "$0")"
 out=../tr_vk_spirv.h
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for s in generic.vert light.vert fog.vert lightmapped.vert model.vert generic.frag lightmapped.frag mv_camera.vert mv_camera.frag mv_entity.vert mv_entity.frag; do
+for s in generic.vert light.vert fog.vert lightmapped.vert model.vert generic.frag lightmapped.frag mv_camera.vert mv_camera.frag mv_entity.vert mv_entity.frag mv_model.vert; do
 	name=vkr_spirv_$(echo "$s" | tr . _)
 	glslangValidator -V -g0 --target-env vulkan1.0 --quiet --vn "$name" -o "$tmp/$name.h" "$s"
 done
+name=vkr_spirv_mv_bones_vert
+glslangValidator -V -g0 --target-env vulkan1.0 --quiet -DBONES --vn "$name" -o "$tmp/$name.h" mv_model.vert
 for d in FOG BONES BONES_FOG; do
 	name=vkr_spirv_model_$(echo $d | tr A-Z a-z)_vert
 	glslangValidator -V -g0 --target-env vulkan1.0 --quiet $(echo "_$d" | sed 's/_/ -D/g') --vn "$name" -o "$tmp/$name.h" model.vert
