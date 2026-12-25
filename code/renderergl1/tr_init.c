@@ -1191,13 +1191,14 @@ void RE_Shutdown( qboolean destroyWindow ) {
 		R_IssuePendingRenderCommands();
 		R_FreeWorldVbo();
 		RB_FreeStreamBuffers();
-		R_DeleteTextures();
+		R_DeleteTextures( !destroyWindow );
 	}
 
 	R_DoneFreeType();
 
 	// shut down platform specific OpenGL stuff
 	if ( destroyWindow ) {
+		R_EmptyImagePool();
 #ifdef HAVE_HWR
 		HWR_Shutdown();
 #endif
@@ -1226,6 +1227,8 @@ void RE_EndRegistration( void ) {
 	if (!ri.Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
+	/* the level has all that it takes from the one before */
+	R_EmptyImagePool();
 #ifdef HAVE_HWR
 	/* the pipelines the map's shaders brought, for next time */
 	HWR_SavePipelineCache();

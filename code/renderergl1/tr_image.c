@@ -32,6 +32,131 @@ int		gl_filter_max = GL_LINEAR;
 static	image_t*		hashTable[FILE_HASH_SIZE];
 
 /*
+ * Textures of images from files. Images whose pictures are the same have one
+ * between them (the sides of a sky can be), and those of a level wait here while
+ * the next one is loaded, which has many of them too: weapons, players, items,
+ * the menu. An image is taken for the same if it is of the same file of the same
+ * pak, by the pak's checksum, and went through the same settings.
+ * (The records are malloc's: what outlives a level would cut up the zone, which
+ * has to have room for whole pictures.)
+ */
+#define IMAGE_POOL_BYTES   (128 * 1024 * 1024)
+
+typedef struct imageTexture_s {
+	GLuint		texnum;
+	int			refs;
+	uint64_t	pictureKey[2];
+} imageTexture_t;
+
+typedef struct pooledImage_s {
+	struct pooledImage_s	*next;
+	image_t					image;
+} pooledImage_t;
+
+static struct {
+	pooledImage_t	*first;
+	int				bytes;
+	int				context;		/* glimp_context_count the pool is of */
+	int				usedContext;	/* and the images that are used */
+	uint64_t		settings[2];
+#ifdef HAVE_HWR
+	byte			texnums[HWR_MAX_IMAGES];	/* which there are, for the non-GL backends */
+#endif
+} imagePool;
+
+static uint64_t R_HashBytes( uint64_t hash, const void *data, int size ) {
+	const uint64_t	factor = ( (uint64_t)0x9e3779b9 << 32 ) | 0x7f4a7c15;
+	const byte		*in = data;
+	uint64_t		word;
+
+	for ( ; size >= 8; size -= 8, in += 8 ) {
+		Com_Memcpy( &word, in, 8 );
+		hash = ( hash ^ word ) * factor;
+		hash ^= hash >> 29;
+	}
+	word = (uint64_t)size << 56;
+	Com_Memcpy( &word, in, size );
+	hash = ( hash ^ word ^ ( (uint64_t)size << 60 ) ) * factor;
+	return hash ^ ( hash >> 32 );
+}
+
+static int R_ImageBytes( const image_t *image ) {
+	const int size = image->uploadWidth * image->uploadHeight * 4;
+
+	return ( image->flags & IMGFLAG_MIPMAP ) ? size + size / 3 : size;
+}
+
+/* The non-GL backends' texture goes with HWR_DestroyImages( imagePool.texnums ) */
+static void R_ReleaseTexnum( GLuint texnum, qboolean contextLost ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		imagePool.texnums[texnum] = 0;
+		return;
+	}
+#endif
+	if ( !contextLost ) {
+		qglDeleteTextures( 1, &texnum );
+	}
+}
+
+static void R_ReleaseTexture( imageTexture_t *texture, qboolean contextLost ) {
+	if ( --texture->refs > 0 ) {
+		return;
+	}
+	R_ReleaseTexnum( texture->texnum, contextLost );
+	free( texture );
+}
+
+static void R_FinishReleasing( void ) {
+#ifdef HAVE_HWR
+	if ( hwr_active ) {
+		HWR_DestroyImages( imagePool.texnums );
+	}
+#endif
+	/* (a texture deleted is no longer bound) */
+	Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
+}
+
+void R_EmptyImagePool( void ) {
+	if ( !imagePool.first ) {
+		return;
+	}
+	while ( imagePool.first ) {
+		pooledImage_t *entry = imagePool.first;
+
+		imagePool.first = entry->next;
+		R_ReleaseTexture( entry->image.texture, imagePool.context != glimp_context_count );
+		free( entry );
+	}
+	imagePool.bytes = 0;
+	R_FinishReleasing();
+}
+
+static GLuint R_NewTexnum( void ) {
+	GLuint texnum;
+
+#ifdef HAVE_HWR
+	/* they find their image by this, 1 and up */
+	if ( hwr_active ) {
+		for ( ;; ) {
+			for ( texnum = 1; texnum < HWR_MAX_IMAGES; texnum++ ) {
+				if ( !imagePool.texnums[texnum] ) {
+					imagePool.texnums[texnum] = 1;
+					return texnum;
+				}
+			}
+			if ( !imagePool.first ) {
+				ri.Error( ERR_DROP, "R_NewTexnum: out of images" );
+			}
+			R_EmptyImagePool();
+		}
+	}
+#endif
+	qglGenTextures( 1, &texnum );
+	return texnum;
+}
+
+/*
 ** R_GammaCorrect
 */
 void R_GammaCorrect( byte *buffer, int bufSize ) {
@@ -727,13 +852,7 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 	}
 
 	image = tr.images[tr.numImages] = ri.Hunk_Alloc( sizeof( image_t ), h_low );
-#ifdef HAVE_HWR
-	/* the non-GL backends find their image by this, 1 and up */
-	if ( hwr_active )
-		image->texnum = tr.numImages + 1;
-	else
-#endif
-	qglGenTextures(1, &image->texnum);
+	image->texnum = R_NewTexnum();
 	tr.numImages++;
 
 	image->type = type;
@@ -901,6 +1020,100 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height )
 }
 
 
+/* The file that R_LoadImage reads for a name, with all that is done to its
+ * picture. qfalse if it is not in a pak, or there is none. */
+static qboolean R_ImageFileKey( const char *name, imgType_t type, imgFlags_t flags, uint64_t key[2] ) {
+	char		base[MAX_QPATH];
+	const char	*ext = COM_GetExtension( name );
+	unsigned	what[6];
+	int			i, found = 0;
+
+	if ( !ri.FS_FileIdentity ) {
+		return qfalse;
+	}
+
+	COM_StripExtension( name, base, sizeof( base ) );
+	for ( i = 0; !found && i < numImageLoaders; i++ ) {
+		if ( !Q_stricmp( ext, imageLoaders[i].ext ) ) {
+			found = ri.FS_FileIdentity( name, what );
+		}
+	}
+	for ( i = 0; !found && i < numImageLoaders; i++ ) {
+		found = ri.FS_FileIdentity( va( "%s.%s", base, imageLoaders[i].ext ), what );
+	}
+	if ( found <= 0 ) {
+		return qfalse;
+	}
+	what[3] = type;
+	what[4] = flags;
+	what[5] = 0;
+	for ( i = 0; i < 2; i++ ) {
+		key[i] = R_HashBytes( imagePool.settings[i], what, sizeof( what ) );
+	}
+	return qtrue;
+}
+
+/* Another image with the texture of one there is, in this level or the pool */
+static image_t *R_CopyImage( const char *name, const image_t *from ) {
+	const long	hash = generateHashValue( name );
+	image_t		*image;
+
+	if ( tr.numImages == MAX_DRAWIMAGES ) {
+		ri.Error( ERR_DROP, "R_CopyImage: MAX_DRAWIMAGES hit" );
+	}
+	image = tr.images[tr.numImages] = ri.Hunk_Alloc( sizeof( image_t ), h_low );
+	tr.numImages++;
+	*image = *from;
+	Q_strncpyz( image->imgName, name, sizeof( image->imgName ) );
+	image->frameUsed = 0;
+	image->next = hashTable[hash];
+	hashTable[hash] = image;
+	return image;
+}
+
+static image_t *R_TakePooledImage( const char *name, const uint64_t key[2] ) {
+	pooledImage_t **link;
+
+	for ( link = &imagePool.first; *link; link = &( *link )->next ) {
+		pooledImage_t *entry = *link;
+
+		if ( entry->image.fileKey[0] == key[0] && entry->image.fileKey[1] == key[1] ) {
+			image_t *image = R_CopyImage( name, &entry->image );
+
+			imagePool.bytes -= R_ImageBytes( &entry->image );
+			*link = entry->next;
+			free( entry );
+#ifdef HAVE_HWR
+			if ( hwr_active ) {
+				return image;
+			}
+#endif
+			/* the filter may be another by now */
+			if ( image->flags & IMGFLAG_MIPMAP ) {
+				GL_Bind( image );
+				qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter_min );
+				qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter_max );
+			}
+			return image;
+		}
+	}
+	return NULL;
+}
+
+/* The image of this level that has this very picture, if there is one */
+static const image_t *R_FindPicture( const uint64_t key[2] ) {
+	int i;
+
+	for ( i = 0; i < tr.numImages; i++ ) {
+		const imageTexture_t *texture = tr.images[i]->texture;
+
+		if ( texture && texture->pictureKey[0] == key[0] && texture->pictureKey[1] == key[1] ) {
+			return tr.images[i];
+		}
+	}
+	return NULL;
+}
+
 /*
 ===============
 R_FindImageFile
@@ -915,6 +1128,12 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	int		width, height;
 	byte	*pic;
 	long	hash;
+	const image_t	*same;
+	imageTexture_t	*texture;
+	uint64_t	fileKey[2], pictureKey[2];
+	qboolean	keyed;
+	int		what[4];
+	int		i;
 
 	if (!name) {
 		return NULL;
@@ -937,6 +1156,14 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 		}
 	}
 
+	keyed = R_ImageFileKey( name, type, flags, fileKey );
+	if ( keyed ) {
+		image = R_TakePooledImage( name, fileKey );
+		if ( image ) {
+			return image;
+		}
+	}
+
 	//
 	// load the pic from disk
 	//
@@ -945,7 +1172,32 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 		return NULL;
 	}
 
-	image = R_CreateImage( ( char * ) name, pic, width, height, type, flags, 0 );
+	/* (before it is made into a texture, which is done in place) */
+	what[0] = width;
+	what[1] = height;
+	what[2] = type;
+	what[3] = flags;
+	for ( i = 0; i < 2; i++ ) {
+		pictureKey[i] = R_HashBytes( imagePool.settings[i], what, sizeof( what ) );
+		pictureKey[i] = R_HashBytes( pictureKey[i], pic, width * height * 4 );
+	}
+	same = R_FindPicture( pictureKey );
+	if ( same ) {
+		image = R_CopyImage( name, same );
+		image->texture->refs++;
+	} else {
+		image = R_CreateImage( ( char * ) name, pic, width, height, type, flags, 0 );
+		texture = malloc( sizeof( *texture ) );
+		if ( texture ) {
+			texture->texnum = image->texnum;
+			texture->refs = 1;
+			texture->pictureKey[0] = pictureKey[0];
+			texture->pictureKey[1] = pictureKey[1];
+			image->texture = texture;
+		}
+	}
+	image->fileKey[0] = keyed ? fileKey[0] : 0;
+	image->fileKey[1] = keyed ? fileKey[1] : 0;
 	ri.Free( pic );
 	return image;
 }
@@ -1249,6 +1501,22 @@ R_InitImages
 ===============
 */
 void	R_InitImages( void ) {
+	/* what pictures go through between file and texture (R_ImageFileKey) */
+	const int	settings[] = {
+		r_picmip->integer, r_roundImagesDown->integer, (int)( r_greyscale->value * 1024 ),
+		glConfig.maxTextureSize
+	};
+	int			i;
+
+	if ( imagePool.context != glimp_context_count ) {
+		R_EmptyImagePool();
+		imagePool.context = glimp_context_count;
+	}
+	imagePool.usedContext = glimp_context_count;
+	for ( i = 0; i < 2; i++ ) {
+		imagePool.settings[i] = R_HashBytes( i, settings, sizeof( settings ) );
+	}
+
 	Com_Memset(hashTable, 0, sizeof(hashTable));
 	// build brightness translation tables
 	R_SetColorMappings();
@@ -1262,34 +1530,37 @@ void	R_InitImages( void ) {
 R_DeleteTextures
 ===============
 */
-void R_DeleteTextures( void ) {
-	int		i;
+void R_DeleteTextures( qboolean keep ) {
+	const qboolean	contextLost = imagePool.usedContext != glimp_context_count;
+	int				i;
 
-#ifdef HAVE_HWR
-	if ( hwr_active ) {
-		HWR_DestroyImages( NULL );
-		Com_Memset( tr.images, 0, sizeof( tr.images ) );
-		tr.numImages = 0;
-		Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
-		return;
-	}
-#endif
 	for ( i=0; i<tr.numImages ; i++ ) {
-		qglDeleteTextures( 1, &tr.images[i]->texnum );
+		image_t			*image = tr.images[i];
+		pooledImage_t	*entry;
+
+		if ( !image->texture ) {
+			R_ReleaseTexnum( image->texnum, contextLost );
+		} else if ( keep && !contextLost && ( image->fileKey[0] | image->fileKey[1] ) &&
+			imagePool.bytes + R_ImageBytes( image ) <= IMAGE_POOL_BYTES &&
+			( entry = malloc( sizeof( *entry ) ) ) != NULL ) {
+			entry->image = *image;
+			entry->image.next = NULL;
+			entry->next = imagePool.first;
+			imagePool.first = entry;
+			imagePool.bytes += R_ImageBytes( image );
+		} else {
+			R_ReleaseTexture( image->texture, contextLost );
+		}
 	}
 	Com_Memset( tr.images, 0, sizeof( tr.images ) );
 
 	tr.numImages = 0;
 
-	Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
-	//->if ( qglActiveTextureARB ) {
-	//->	GL_SelectTexture( 1 );
-	//->	qglBindTexture( GL_TEXTURE_2D, 0 );
-	//->	GL_SelectTexture( 0 );
-	//->	qglBindTexture( GL_TEXTURE_2D, 0 );
-	//->} else {
-		qglBindTexture( GL_TEXTURE_2D, 0 );
-	//->}
+	R_FinishReleasing();
+#ifdef HAVE_HWR
+	if ( !hwr_active )
+#endif
+	qglBindTexture( GL_TEXTURE_2D, 0 );
 }
 
 /*

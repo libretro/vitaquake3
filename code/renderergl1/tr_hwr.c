@@ -1312,6 +1312,8 @@ void HWR_Shutdown( void )
 
 void HWR_Lost( void )
 {
+	/* images of it that wait for the next level are gone */
+	glimp_context_count++;
 	/* the backend releases its device itself after this */
 	if ( hwr_backend )
 	{

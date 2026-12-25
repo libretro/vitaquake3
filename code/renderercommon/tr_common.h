@@ -63,8 +63,17 @@ typedef struct image_s {
 	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
 #endif
 
+	/* the file and settings it is of (R_ImageFileKey), 0 for one that is not
+	 * to be used again, and what it may have together with other images */
+	uint64_t	fileKey[2];
+	struct imageTexture_s	*texture;	// NULL if it is not from a file
+
 	struct image_s*	next;
 } image_t;
+
+/* the graphics contexts and devices there have been (libretro.c): what was
+ * made in one is gone in the next */
+extern int glimp_context_count;
 
 // any change in the LIGHTMAP_* defines here MUST be reflected in
 // R_FindShader() in tr_bsp.c

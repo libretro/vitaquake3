@@ -622,6 +622,10 @@ static void keyboard_cb(bool down, unsigned keycode, uint32_t character, uint16_
 
 static bool first_reset = true;
 
+/* counts the graphics contexts and devices there have been: what was made in
+ * one is gone in the next */
+int glimp_context_count = 0;
+
 extern void CL_Vid_Restart_f( void );
 
 #ifdef HAVE_VULKAN
@@ -1035,8 +1039,6 @@ static bool initialize_hwr(bool fallback)
  * context, where it keeps its state apart from the core's. */
 struct retro_hw_render_callback hw_render;
 qboolean glimp_frontend_context = qfalse;
-/* counts the contexts there have been: what was made in one is gone in the next */
-int glimp_context_count = 0;
 
 GLuint GLimp_DefaultFramebuffer(void)
 {
@@ -1151,6 +1153,7 @@ static void context_reset() {
 	if (!context_needs_reinit)
 		return;
 	
+	glimp_context_count++;
 	glsm_ctl(GLSM_CTL_STATE_CONTEXT_RESET, NULL);
 
    if (!libretro_shared_context)
