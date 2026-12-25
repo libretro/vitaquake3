@@ -1099,6 +1099,7 @@ typedef struct {
 	int		num_surfaces;
 	int		num_joints;
 	int		num_poses;
+	int		stillJoint;		// 1 with vertexes that no joint moves
 	struct srfIQModel_s	*surfaces;
 
 	int		*triangles;
@@ -1517,7 +1518,7 @@ typedef struct {
 	float           vertexAttribsInterpolation;
 	qboolean        vertexAnimation;
 	int             boneAnimation; // number of bones
-	mat4_t          boneMatrix[IQM_MAX_JOINTS];
+	mat4_t          boneMatrix[IQM_MAX_JOINTS + 1];	// iqmData_t.stillJoint
 	uint32_t        vertexAttribsEnabled;  // global if no VAOs, tess only otherwise
 	FBO_t          *currentFBO;
 	vao_t          *currentVao;

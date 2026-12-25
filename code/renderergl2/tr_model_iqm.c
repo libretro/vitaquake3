@@ -173,6 +173,15 @@ static vec_t QuatNormalize2( const quat_t v, quat_t out) {
 	return length;
 }
 
+// whether a vertex has a joint: the others' weights are only read after the
+// first's (RB_IQMSurfaceAnim)
+static qboolean IQM_Weighted( int format, const byte *weights, int vertex ) {
+	if( format == IQM_FLOAT ) {
+		return ( (const float *)weights )[vertex * 4] > 0.0f;
+	}
+	return weights[vertex * 4] > 0;
+}
+
 /*
 =================
 R_LoadIQM
@@ -1006,7 +1015,15 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 	}
 
 	// Create VAO surfaces
-	if ( iqmData->num_surfaces && iqmData->num_joints <= glRefConfig.glslMaxAnimatedBones )
+	// a vertex that has no joint stays where it is: by a joint more, that
+	// does not move
+	if ( iqmData->num_joints ) {
+		for ( i = 0; i < iqmData->num_vertexes && !iqmData->stillJoint; i++ ) {
+			iqmData->stillJoint = !IQM_Weighted( vertexArrayFormat[IQM_BLENDWEIGHTS], blendWeights.b, i );
+		}
+	}
+
+	if ( iqmData->num_surfaces && iqmData->num_joints + iqmData->stillJoint <= glRefConfig.glslMaxAnimatedBones )
 	{
 		srfVaoIQModel_t *vaoSurf;
 		srfIQModel_t *surf;
@@ -1077,16 +1094,29 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 
 				if ( iqmData->num_joints )
 				{
+					const qboolean weighted = IQM_Weighted( vertexArrayFormat[IQM_BLENDWEIGHTS], blendWeights.b, vtx );
+
 					// blendindexes
 					memcpy(data + dataOfs, &blendIndexes[vtx*4], sizeof(byte) * 4);
+					if ( !weighted ) {
+						data[dataOfs] = iqmData->num_joints;
+					}
 					dataOfs += sizeof(byte) * 4;
 
 					// blendweights
 					if ( vertexArrayFormat[IQM_BLENDWEIGHTS] == IQM_FLOAT ) {
+						const float all = 1.0f;
+
 						memcpy(data + dataOfs, &blendWeights.f[vtx*4], sizeof(float) * 4);
+						if ( !weighted ) {
+							memcpy(data + dataOfs, &all, sizeof(all));
+						}
 						dataOfs += sizeof(float) * 4;
 					} else {
 						memcpy(data + dataOfs, &blendWeights.b[vtx*4], sizeof(byte) * 4);
+						if ( !weighted ) {
+							data[dataOfs] = 255;
+						}
 						dataOfs += sizeof(byte) * 4;
 					}
 				}
@@ -1764,6 +1794,10 @@ void RB_IQMSurfaceAnimVao(srfVaoIQModel_t * surface)
 			glState.boneMatrix[i][13] = jointMats[i*12+7];
 			glState.boneMatrix[i][14] = jointMats[i*12+11];
 			glState.boneMatrix[i][15] = 1.0f;
+		}
+		if ( data->stillJoint ) {
+			Mat4Identity( glState.boneMatrix[i] );
+			glState.boneAnimation++;
 		}
 	}
 
