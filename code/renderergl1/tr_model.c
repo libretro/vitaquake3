@@ -36,6 +36,16 @@ static qboolean R_LoadMD3(model_t *mod, int lod, void *buffer, const char *name 
 #endif
 static qboolean R_LoadMDR(model_t *mod, void *buffer, int filesize, const char *name );
 
+// a level of detail that is not there, or damaged, is the one below it
+static void R_CopyLod(model_t *mod, int lod)
+{
+	mod->numLods++;
+	mod->md3[lod] = mod->md3[lod + 1];
+#ifdef WOLF
+	mod->mdc[lod] = mod->mdc[lod + 1];
+#endif
+}
+
 /*
 ====================
 R_RegisterMD3
@@ -87,7 +97,12 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 #endif
 		ri.FS_ReadFileLent( namebuf, &buf.v );
 		if(!buf.u)
+		{
+			if(numLoaded)
+				R_CopyLod(mod, lod);
 			continue;
+		}
+		loaded = qfalse;
 		
 		ident = LittleLong(* (unsigned *) buf.u);
 #ifdef WOLF
@@ -113,16 +128,10 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 
 	if(numLoaded)
 	{
-		// duplicate into higher lod spots that weren't
+		// duplicate into higher lod spots that couldn't be
 		// loaded, in case the user changes r_lodbias on the fly
-		for(lod--; lod >= 0; lod--)
-		{
-			mod->numLods++;
-			mod->md3[lod] = mod->md3[lod + 1];
-#ifdef WOLF
-			mod->mdc[lod] = mod->mdc[lod + 1];
-#endif
-		}
+		for(; lod >= 0; lod--)
+			R_CopyLod(mod, lod);
 
 		return mod->index;
 	}
