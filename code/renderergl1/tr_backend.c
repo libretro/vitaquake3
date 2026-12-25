@@ -1008,6 +1008,8 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		return;
 	}
 #endif
+	/* the last surface can have left its own on: Wolfenstein's black bars */
+	qglDisableClientState(GL_COLOR_ARRAY);
 	qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
 	qglColor4f( tr.identityLight, tr.identityLight, tr.identityLight, 1 );
 	
