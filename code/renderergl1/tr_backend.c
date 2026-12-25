@@ -696,6 +696,14 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			Q_FETCH( drawSurf[8].surface );
 			Q_FETCH( (const byte *)drawSurf[8].surface + 64 );
 			Q_FETCH( (const byte *)drawSurf[8].surface + 128 );
+			// and what RB_BeginSurface needs of its shader
+			if ( drawSurf[8].sort != drawSurf[7].sort ) {
+				const shader_t	*next = tr.sortedShaders[ ( drawSurf[8].sort >> QSORT_SHADERNUM_SHIFT ) & ( MAX_SHADERS - 1 ) ];
+
+				Q_FETCH( &next->staticVbo );
+				Q_FETCH( &next->stages );
+				Q_FETCH( &next->remappedShader );
+			}
 		}
 		if ( drawSurf->sort == oldSort ) {
 			// fast path, same as previous sort
