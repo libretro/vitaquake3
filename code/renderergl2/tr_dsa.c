@@ -120,6 +120,12 @@ GLvoid APIENTRY GLDSA_CopyTextureSubImage2DEXT(GLuint texture, GLenum target, GL
 	qglCopyTexSubImage2D(target, level, xoffset, yoffset, x, y, width, height);
 }
 
+void GL_TextureStorage2D(GLuint texture, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height)
+{
+	GL_BindMultiTexture(glDsaState.texunit, GL_TEXTURE_2D, texture);
+	qglTexStorage2D(GL_TEXTURE_2D, levels, internalformat, width, height);
+}
+
 GLvoid APIENTRY  GLDSA_CompressedTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat,
 	GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
 {

@@ -1830,6 +1830,39 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 
 
 /*
+===========
+FS_FileIdentity
+
+What a file that would be read now is: 1 and three numbers that no other content
+has if it is in a pak, -1 if it is a file of its own, which can change, and 0 if
+there is none. The pak counts as referenced, as if it were read.
+===========
+*/
+int FS_FileIdentity( const char *filename, unsigned identity[3] ) {
+	searchpath_t	*search;
+	fileHandle_t	f;
+	int				found = -1;
+
+	FS_FOpenFileRead( filename, &f, qfalse );
+	if ( !f ) {
+		return 0;
+	}
+	if ( fsh[f].zipFile ) {
+		for ( search = fs_searchpaths ; search ; search = search->next ) {
+			if ( search->pack && search->pack->handle == fsh[f].handleFiles.file.z ) {
+				identity[0] = search->pack->checksum;
+				identity[1] = fsh[f].zipFilePos;
+				identity[2] = fsh[f].zipFileLen;
+				found = 1;
+				break;
+			}
+		}
+	}
+	FS_FCloseFile( f );
+	return found;
+}
+
+/*
 ======================================================================================
 
 CONVENIENCE FUNCTIONS FOR ENTIRE FILES

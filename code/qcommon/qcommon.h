@@ -751,6 +751,7 @@ long		FS_FOpenFileRead( const char *qpath, fileHandle_t *file, qboolean uniqueFI
 // file IO goes through FS_ReadFile, which Does The Right Thing already.
 
 int		FS_FileIsInPAK(const char *filename, int *pChecksum );
+int		FS_FileIdentity( const char *filename, unsigned identity[3] );
 #ifdef WOLF
 int     FS_Delete( char *filename );    // only works inside the 'save' directory (for deleting savegames/images)
 #endif

@@ -198,6 +198,7 @@ typedef struct {
 #else
 	int		(*FS_FileIsInPAK)( const char *name, int *pCheckSum );
 #endif
+	int		(*FS_FileIdentity)( const char *name, unsigned identity[3] );
 	long		(*FS_ReadFile)( const char *name, void **buf );
 	void	(*FS_FreeFile)( void *buf );
 	char **	(*FS_ListFiles)( const char *name, const char *extension, int *numfilesfound );

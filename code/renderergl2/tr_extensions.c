@@ -38,6 +38,7 @@ void GLimp_InitExtraExtensions(void)
 	glRefConfig.intelGraphics = qfalse;
 	glRefConfig.mapBufferRange = qfalse;
 	qglInvalidateFramebuffer = NULL;
+	qglTexStorage2D = NULL;
 	glRefConfig.vertexArrayObject = qfalse;
 	if (strstr((char *)qglGetString(GL_RENDERER), "Intel"))
 		glRefConfig.intelGraphics = qtrue;
@@ -163,6 +164,12 @@ void GLimp_InitExtraExtensions(void)
 			glRefConfig.vertexArrayObject = r_arb_vertex_array_object->integer &&
 				qglBindVertexArray && qglDeleteVertexArrays && qglGenVertexArrays;
 			ri.Printf(PRINT_ALL, result[glRefConfig.vertexArrayObject], "GL_ARB_vertex_array_object");
+		}
+
+		// immutable textures, built-in to OpenGL ES 3.0
+		if (qglesMajorVersion >= 3)
+		{
+			QGL_ES_texture_storage_PROCS;
 		}
 
 		// GL_EXT_discard_framebuffer

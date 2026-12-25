@@ -60,6 +60,7 @@ GLvoid APIENTRY GLDSA_ProgramUniformMatrix4fvEXT(GLuint program, GLint location,
 	GLsizei count, GLboolean transpose,
 	const GLfloat *value);
 
+void GL_TextureStorage2D(GLuint texture, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height);
 void GL_BindNullFramebuffers(void);
 void GL_BindFramebuffer(GLenum target, GLuint framebuffer);
 void GL_BindRenderbuffer(GLuint renderbuffer);

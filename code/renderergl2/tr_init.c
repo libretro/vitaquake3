@@ -1665,12 +1665,13 @@ void RE_Shutdown( qboolean destroyWindow ) {
 		R_ShutDownQueries();
 		if (glRefConfig.framebufferObject)
 			FBO_Shutdown();
-		R_DeleteTextures();
+		R_DeleteTextures( !destroyWindow );
 		R_ShutdownVaos();
 		GLSL_ShutdownGPUShaders(!destroyWindow);
 	}
 	if ( destroyWindow ) {
 		GLSL_EmptyPool();
+		R_EmptyImagePool();
 	}
 
 	R_DoneFreeType();
@@ -1705,6 +1706,8 @@ void RE_EndRegistration( void ) {
 	if (!ri.Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
+	/* the level has all that it takes from the one before */
+	R_EmptyImagePool();
 }
 
 

@@ -264,9 +264,17 @@ extern void (APIENTRYP qglUnlockArraysEXT) (void);
 	GLE(void *, MapBufferRange, GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) \
 	GLE(GLboolean, UnmapBuffer, GLenum target) \
 
+// built-in to OpenGL ES 3.0
+#define QGL_ES_texture_storage_PROCS \
+	GLE(void, TexStorage2D, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height) \
+
 // built-in to OpenGL ES 3.0; GL_EXT_discard_framebuffer before
 #define QGL_ES_invalidate_framebuffer_PROCS \
 	GLE(void, InvalidateFramebuffer, GLenum target, GLsizei numAttachments, const GLenum *attachments) \
+
+#ifndef GL_RGB565
+#define GL_RGB565                                  0x8D62
+#endif
 
 #ifndef GL_DEPTH
 #define GL_DEPTH                                   0x1801
@@ -345,6 +353,7 @@ QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
 QGL_ARB_map_buffer_range_PROCS;
 QGL_ES_invalidate_framebuffer_PROCS;
+QGL_ES_texture_storage_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 

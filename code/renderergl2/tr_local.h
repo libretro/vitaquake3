@@ -48,6 +48,7 @@ QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
 QGL_ARB_map_buffer_range_PROCS;
 QGL_ES_invalidate_framebuffer_PROCS;
+QGL_ES_texture_storage_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 
@@ -2196,7 +2197,8 @@ void    R_ScreenShotJPEG_f( void );
 void	R_InitFogTable( void );
 float	R_FogFactor( float s, float t );
 void	R_InitImages( void );
-void	R_DeleteTextures( void );
+void	R_DeleteTextures( qboolean keep );
+void	R_EmptyImagePool( void );
 int		R_SumOfUsedImages( void );
 void	R_InitSkins( void );
 skin_t	*R_GetSkinByHandle( qhandle_t hSkin );

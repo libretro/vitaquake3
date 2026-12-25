@@ -992,6 +992,7 @@
 #define FS_FOpenFileWrite wolf_FS_FOpenFileWrite
 #define FS_FTell wolf_FS_FTell
 #define FS_FileExists wolf_FS_FileExists
+#define FS_FileIdentity wolf_FS_FileIdentity
 #define FS_FileInPathExists wolf_FS_FileInPathExists
 #define FS_FileIsInPAK wolf_FS_FileIsInPAK
 #define FS_FilenameCompare wolf_FS_FilenameCompare
@@ -1143,6 +1144,7 @@
 #define GL_State wolf_GL_State
 #define GL_TexEnv wolf_GL_TexEnv
 #define GL_TextureMode wolf_GL_TextureMode
+#define GL_TextureStorage2D wolf_GL_TextureStorage2D
 #define GL_UseProgram wolf_GL_UseProgram
 #define GLimp_BindDefaultFramebuffer wolf_GLimp_BindDefaultFramebuffer
 #define GLimp_DefaultFramebuffer wolf_GLimp_DefaultFramebuffer
@@ -2180,6 +2182,7 @@
 #define R_DlightBmodel wolf_R_DlightBmodel
 #define R_DoneFreeType wolf_R_DoneFreeType
 #define R_DrawElements wolf_R_DrawElements
+#define R_EmptyImagePool wolf_R_EmptyImagePool
 #define R_ExportCubemaps wolf_R_ExportCubemaps
 #define R_ExportCubemaps_f wolf_R_ExportCubemaps_f
 #define R_FBOList_f wolf_R_FBOList_f
@@ -3271,6 +3274,7 @@
 #define qglTexImage2D wolf_qglTexImage2D
 #define qglTexParameterf wolf_qglTexParameterf
 #define qglTexParameteri wolf_qglTexParameteri
+#define qglTexStorage2D wolf_qglTexStorage2D
 #define qglTexSubImage2D wolf_qglTexSubImage2D
 #define qglTextureImage2DEXT wolf_qglTextureImage2DEXT
 #define qglTextureParameterfEXT wolf_qglTextureParameterfEXT

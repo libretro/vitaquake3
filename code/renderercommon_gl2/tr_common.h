@@ -63,6 +63,11 @@ typedef struct image_s {
 	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
 #endif
 
+	/* of an image from a file: its texture, which others may have as well, and
+	 * what it was made from (R_TakePooledImage); fileKey 0 if that may change */
+	struct imageTexture_s	*texture;
+	uint64_t	fileKey[2];
+
 	struct image_s*	next;
 } image_t;
 

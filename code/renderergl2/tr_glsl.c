@@ -670,7 +670,7 @@ void GLSL_DeleteGPUShader(shaderProgram_t *program)
 
 		if (program->uniformBuffer)
 		{
-			ri.Free(program->uniformBuffer);
+			free(program->uniformBuffer);
 		}
 
 		Com_Memset(program, 0, sizeof(*program));
@@ -717,8 +717,8 @@ void GLSL_EmptyPool(void)
 		if (glslPool.context == glimp_context_count)
 			GLSL_DeleteGPUShader(&entry->program);
 		else if (entry->program.uniformBuffer)
-			ri.Free(entry->program.uniformBuffer);
-		ri.Free(entry);
+			free(entry->program.uniformBuffer);
+		free(entry);
 	}
 	glslPool.count = 0;
 }
@@ -735,7 +735,7 @@ static qboolean GLSL_TakeFromPool(shaderProgram_t *program, const uint64_t sourc
 		{
 			*program = entry->program;
 			*link = entry->next;
-			ri.Free(entry);
+			free(entry);
 			glslPool.count--;
 			return qtrue;
 		}
@@ -754,16 +754,15 @@ static void GLSL_RetireGPUShader(shaderProgram_t *program, qboolean keep)
 	{
 		/* its context is gone, and it with it */
 		if (program->uniformBuffer)
-			ri.Free(program->uniformBuffer);
+			free(program->uniformBuffer);
 		Com_Memset(program, 0, sizeof(*program));
 		return;
 	}
-	if (!keep || !program->uniformBuffer || glslPool.count >= GLSL_POOL_MAX)
+	if (!keep || !program->uniformBuffer || glslPool.count >= GLSL_POOL_MAX || !(entry = malloc(sizeof(*entry))))
 	{
 		GLSL_DeleteGPUShader(program);
 		return;
 	}
-	entry = ri.Malloc(sizeof(*entry));
 	entry->program = *program;
 	entry->next = glslPool.first;
 	glslPool.first = entry;
@@ -889,7 +888,11 @@ void GLSL_InitUniforms(shaderProgram_t *program)
 		}
 	}
 
-	program->uniformBuffer = ri.Malloc(size);
+	/* (not of the zone, which has to have room for whole pictures: this can
+	 * outlive the level, and would cut it up) */
+	program->uniformBuffer = calloc(1, size ? size : 1);
+	if (!program->uniformBuffer)
+		ri.Error(ERR_DROP, "GLSL_InitUniforms: out of memory");
 }
 
 void GLSL_FinishGPUShader(shaderProgram_t *program)

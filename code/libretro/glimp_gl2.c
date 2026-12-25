@@ -67,6 +67,7 @@ QGL_ARB_framebuffer_object_PROCS;
 QGL_ARB_vertex_array_object_PROCS;
 QGL_ARB_map_buffer_range_PROCS;
 QGL_ES_invalidate_framebuffer_PROCS;
+QGL_ES_texture_storage_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 
