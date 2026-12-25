@@ -373,6 +373,8 @@
 #define R_FixSharedVertexLodError_r wolf_hwr_R_FixSharedVertexLodError_r
 #undef R_FogFactor
 #define R_FogFactor wolf_hwr_R_FogFactor
+#undef R_FreeShaderText
+#define R_FreeShaderText wolf_hwr_R_FreeShaderText
 #undef R_FreeSurfaceGridMesh
 #define R_FreeSurfaceGridMesh wolf_hwr_R_FreeSurfaceGridMesh
 #undef R_FreeWorldVbo
@@ -409,6 +411,8 @@
 #define R_GridInsertColumn wolf_hwr_R_GridInsertColumn
 #undef R_GridInsertRow
 #define R_GridInsertRow wolf_hwr_R_GridInsertRow
+#undef R_HashBytes
+#define R_HashBytes wolf_hwr_R_HashBytes
 #undef R_IQMLerpTag
 #define R_IQMLerpTag wolf_hwr_R_IQMLerpTag
 #undef R_ImageList_f
@@ -1199,6 +1203,7 @@
 #define R_FixSharedVertexLodError hwr_R_FixSharedVertexLodError
 #define R_FixSharedVertexLodError_r hwr_R_FixSharedVertexLodError_r
 #define R_FogFactor hwr_R_FogFactor
+#define R_FreeShaderText hwr_R_FreeShaderText
 #define R_FreeSurfaceGridMesh hwr_R_FreeSurfaceGridMesh
 #define R_FreeWorldVbo hwr_R_FreeWorldVbo
 #define R_GammaCorrect hwr_R_GammaCorrect
@@ -1217,6 +1222,7 @@
 #define R_GlFogImage hwr_R_GlFogImage
 #define R_GridInsertColumn hwr_R_GridInsertColumn
 #define R_GridInsertRow hwr_R_GridInsertRow
+#define R_HashBytes hwr_R_HashBytes
 #define R_IQMLerpTag hwr_R_IQMLerpTag
 #define R_ImageList_f hwr_R_ImageList_f
 #define R_Init hwr_R_Init

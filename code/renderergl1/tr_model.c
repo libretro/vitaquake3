@@ -78,14 +78,14 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 		/* its own compressed kind goes first */
 		if ( !Q_stricmp( fext, "md3" ) ) {
 			namebuf[strlen( namebuf ) - 1] = 'c';
-			ri.FS_ReadFile( namebuf, &buf.v );
+			ri.FS_ReadFileLent( namebuf, &buf.v );
 			if ( !buf.u ) {
 				namebuf[strlen( namebuf ) - 1] = '3';
-				ri.FS_ReadFile( namebuf, &buf.v );
+				ri.FS_ReadFileLent( namebuf, &buf.v );
 			}
 		} else
 #endif
-		ri.FS_ReadFile( namebuf, &buf.v );
+		ri.FS_ReadFileLent( namebuf, &buf.v );
 		if(!buf.u)
 			continue;
 		
@@ -144,7 +144,7 @@ qhandle_t R_RegisterMDS(const char *name, model_t *mod)
 	int	ident;
 	qboolean loaded = qfalse;
 
-	ri.FS_ReadFile(name, (void **) &buf.v);
+	ri.FS_ReadFileLent(name, (void **) &buf.v);
 	if(!buf.u)
 	{
 		mod->type = MOD_BAD;
@@ -183,7 +183,7 @@ qhandle_t R_RegisterMDR(const char *name, model_t *mod)
 	qboolean loaded = qfalse;
 	int filesize;
 
-	filesize = ri.FS_ReadFile(name, (void **) &buf.v);
+	filesize = ri.FS_ReadFileLent(name, (void **) &buf.v);
 	if(!buf.u)
 	{
 		mod->type = MOD_BAD;
@@ -220,7 +220,7 @@ qhandle_t R_RegisterIQM(const char *name, model_t *mod)
 	qboolean loaded = qfalse;
 	int filesize;
 
-	filesize = ri.FS_ReadFile(name, (void **) &buf.v);
+	filesize = ri.FS_ReadFileLent(name, (void **) &buf.v);
 	if(!buf.u)
 	{
 		mod->type = MOD_BAD;

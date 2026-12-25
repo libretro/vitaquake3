@@ -770,6 +770,10 @@ void	FS_FCloseFile( fileHandle_t f );
 /* FS_ReadFile for a file that is to be read once more: the next FS_ReadFile of
  * it gets the same memory. In between it is only to be read. */
 long	FS_ReadFileKeep( const char *qpath, void **buffer );
+/* FS_ReadFile for a file of which every level has use: it is kept in between,
+ * and only to be read. FS_LevelLoaded lets go of what this level did not want. */
+long	FS_ReadFileLent( const char *qpath, void **buffer );
+void	FS_LevelLoaded( void );
 long	FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer);
 long	FS_ReadFile(const char *qpath, void **buffer);
 void	*FS_AllocateFile( long len );

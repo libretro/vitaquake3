@@ -1900,6 +1900,99 @@ static void FS_DropKept( void ) {
 	fs_kept.buffer = NULL;
 }
 
+/* Files of paks that every level reads, as they were inflated: FS_ReadFileLent
+ * gives them out as they lie here. One that a level had no use for goes with
+ * FS_LevelLoaded. They are malloc's: what outlives a level would cut up the
+ * zone. */
+#define FS_LENT_BYTES	( 16 * 1024 * 1024 )
+
+typedef struct lentFile_s {
+	struct lentFile_s	*next;
+	unsigned			identity[3];
+	long				len;
+	qboolean			wanted;		/* since the last FS_LevelLoaded */
+} lentFile_t;				/* the file follows, at FS_LENT_START */
+
+#define FS_LENT_START	( ( sizeof( lentFile_t ) + 15 ) & ~(size_t)15 )
+
+static lentFile_t	*fs_lent;
+static long			fs_lentBytes;
+
+static void FS_DropLent( qboolean all ) {
+	lentFile_t	**link = &fs_lent;
+
+	while ( *link ) {
+		lentFile_t	*file = *link;
+
+		if ( file->wanted && !all ) {
+			file->wanted = qfalse;
+			link = &file->next;
+			continue;
+		}
+		*link = file->next;
+		fs_lentBytes -= file->len;
+		free( file );
+	}
+}
+
+static qboolean FS_IsLent( const void *buffer ) {
+	const lentFile_t	*file;
+
+	for ( file = fs_lent ; file ; file = file->next ) {
+		if ( (const byte *)file + FS_LENT_START == buffer ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+void FS_LevelLoaded( void ) {
+	FS_DropLent( qfalse );
+}
+
+long FS_ReadFileLent( const char *qpath, void **buffer ) {
+#ifndef Q3_BIG_ENDIAN		/* (what is read there is turned around in place) */
+	unsigned		identity[3];
+	fileHandle_t	h;
+	lentFile_t		*file;
+	long			len = FS_FOpenFileRead( qpath, &h, qfalse );
+
+	if ( !h ) {
+		*buffer = NULL;
+		return -1;
+	}
+	if ( FS_HandleIdentity( h, identity ) > 0 ) {
+		for ( file = fs_lent ; file ; file = file->next ) {
+			if ( !memcmp( file->identity, identity, sizeof( identity ) ) ) {
+				break;
+			}
+		}
+		if ( !file && len <= FS_LENT_BYTES - fs_lentBytes &&
+			( file = (lentFile_t *)malloc( FS_LENT_START + len + 1 ) ) != NULL ) {
+			byte	*start = (byte *)file + FS_LENT_START;
+
+			FS_Read( start, len, h );
+			start[len] = 0;
+			Com_Memcpy( file->identity, identity, sizeof( identity ) );
+			file->len = len;
+			file->next = fs_lent;
+			fs_lent = file;
+			fs_lentBytes += len;
+		}
+		if ( file ) {
+			FS_FCloseFile( h );
+			fs_loadCount++;
+			fs_loadStack++;
+			file->wanted = qtrue;
+			*buffer = (byte *)file + FS_LENT_START;
+			return len;
+		}
+	}
+	FS_FCloseFile( h );
+#endif
+	return FS_ReadFile( qpath, buffer );
+}
+
 long FS_ReadFileKeep( const char *qpath, void **buffer ) {
 	unsigned	identity[3];
 	fileHandle_t	h;
@@ -2194,7 +2287,7 @@ void FS_FreeFile( void *buffer ) {
 		if ( fs_kept.last ) {
 			FS_DropKept();
 		}
-	} else {
+	} else if ( !FS_IsLent( buffer ) ) {
 		Hunk_FreeTempMemory( buffer );
 	}
 
@@ -3500,6 +3593,7 @@ void FS_Shutdown( qboolean closemfp ) {
 
 	if ( closemfp ) {
 		FS_DropKept();
+		FS_DropLent( qtrue );
 	}
 
 	// free everything

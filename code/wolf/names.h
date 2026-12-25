@@ -1015,6 +1015,7 @@
 #define FS_InvalidGameDir wolf_FS_InvalidGameDir
 #define FS_IsDemoExt wolf_FS_IsDemoExt
 #define FS_IsExt wolf_FS_IsExt
+#define FS_LevelLoaded wolf_FS_LevelLoaded
 #define FS_ListFiles wolf_FS_ListFiles
 #define FS_ListFilteredFiles wolf_FS_ListFilteredFiles
 #define FS_LoadStack wolf_FS_LoadStack
@@ -1034,6 +1035,7 @@
 #define FS_ReadFile wolf_FS_ReadFile
 #define FS_ReadFileDir wolf_FS_ReadFileDir
 #define FS_ReadFileKeep wolf_FS_ReadFileKeep
+#define FS_ReadFileLent wolf_FS_ReadFileLent
 #define FS_ReferencedPakChecksums wolf_FS_ReferencedPakChecksums
 #define FS_ReferencedPakNames wolf_FS_ReferencedPakNames
 #define FS_ReferencedPakPureChecksums wolf_FS_ReferencedPakPureChecksums
@@ -2201,6 +2203,7 @@
 #define R_FixSharedVertexLodError_r wolf_R_FixSharedVertexLodError_r
 #define R_FogFactor wolf_R_FogFactor
 #define R_FreeMDCToMD3 wolf_R_FreeMDCToMD3
+#define R_FreeShaderText wolf_R_FreeShaderText
 #define R_FreeSurfaceGridMesh wolf_R_FreeSurfaceGridMesh
 #define R_FreeWorldVbo wolf_R_FreeWorldVbo
 #define R_GammaCorrect wolf_R_GammaCorrect
@@ -2218,6 +2221,7 @@
 #define R_GlFogImage wolf_R_GlFogImage
 #define R_GridInsertColumn wolf_R_GridInsertColumn
 #define R_GridInsertRow wolf_R_GridInsertRow
+#define R_HashBytes wolf_R_HashBytes
 #define R_IQMLerpTag wolf_R_IQMLerpTag
 #define R_ImageList_f wolf_R_ImageList_f
 #define R_Init wolf_R_Init

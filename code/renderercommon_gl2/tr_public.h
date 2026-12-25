@@ -200,6 +200,7 @@ typedef struct {
 #endif
 	int		(*FS_FileIdentity)( const char *name, unsigned identity[3] );
 	long		(*FS_ReadFile)( const char *name, void **buf );
+	long		(*FS_ReadFileLent)( const char *name, void **buf );	/* only to be read */
 	void	(*FS_FreeFile)( void *buf );
 	char **	(*FS_ListFiles)( const char *name, const char *extension, int *numfilesfound );
 	void	(*FS_FreeFileList)( char **filelist );
