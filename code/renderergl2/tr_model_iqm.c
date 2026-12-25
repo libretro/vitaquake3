@@ -966,6 +966,9 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 		srfVaoIQModel_t *vaoSurf;
 		srfIQModel_t *surf;
 
+		if ( iqmData->num_joints )
+			GLSL_NeedBones();
+
 		iqmData->numVaoSurfaces = iqmData->num_surfaces;
 		iqmData->vaoSurfaces = ri.Hunk_Alloc(sizeof(*iqmData->vaoSurfaces) * iqmData->numVaoSurfaces, h_low);
 

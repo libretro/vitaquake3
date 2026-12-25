@@ -1667,7 +1667,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
 			FBO_Shutdown();
 		R_DeleteTextures();
 		R_ShutdownVaos();
-		GLSL_ShutdownGPUShaders();
+		GLSL_ShutdownGPUShaders(!destroyWindow);
+	}
+	if ( destroyWindow ) {
+		GLSL_EmptyPool();
 	}
 
 	R_DoneFreeType();

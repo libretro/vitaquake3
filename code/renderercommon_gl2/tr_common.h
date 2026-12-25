@@ -171,6 +171,7 @@ void		GLimp_EndFrame( void );
 #ifdef __LIBRETRO__
 /* the core draws in the frontend's own context, not a shared one */
 extern qboolean glimp_frontend_context;
+extern int glimp_context_count;
 /* the framebuffer the frontend has for the frame */
 GLuint GLimp_DefaultFramebuffer( void );
 #endif

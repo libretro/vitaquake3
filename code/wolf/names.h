@@ -1106,10 +1106,12 @@
 #define GLDSA_TextureSubImage2DEXT wolf_GLDSA_TextureSubImage2DEXT
 #define GLSL_BindProgram wolf_GLSL_BindProgram
 #define GLSL_DeleteGPUShader wolf_GLSL_DeleteGPUShader
+#define GLSL_EmptyPool wolf_GLSL_EmptyPool
 #define GLSL_FinishGPUShader wolf_GLSL_FinishGPUShader
 #define GLSL_GetGenericShaderProgram wolf_GLSL_GetGenericShaderProgram
 #define GLSL_InitGPUShaders wolf_GLSL_InitGPUShaders
 #define GLSL_InitUniforms wolf_GLSL_InitUniforms
+#define GLSL_NeedBones wolf_GLSL_NeedBones
 #define GLSL_PrepareStage wolf_GLSL_PrepareStage
 #define GLSL_SetUniformFloat wolf_GLSL_SetUniformFloat
 #define GLSL_SetUniformFloat5 wolf_GLSL_SetUniformFloat5
@@ -3011,6 +3013,7 @@
 #define gl_filter_min wolf_gl_filter_min
 #define glfogNum wolf_glfogNum
 #define glfogsettings wolf_glfogsettings
+#define glimp_context_count wolf_glimp_context_count
 #define glimp_frontend_context wolf_glimp_frontend_context
 #define globaldefines wolf_globaldefines
 #define gp_layout_apply wolf_gp_layout_apply

@@ -817,6 +817,8 @@ typedef struct shaderProgram_s
 	GLint uniforms[UNIFORM_COUNT];
 	short uniformBufferOffsets[UNIFORM_COUNT]; // max 32767/64=511 uniforms
 	char  *uniformBuffer;
+
+	uint64_t        sourceHash[2];	/* what it was made of (GLSL_TakeFromPool) */
 } shaderProgram_t;
 
 // trRefdef_t holds everything that comes in refdef_t,
@@ -1755,6 +1757,7 @@ typedef struct {
 	shaderProgram_t depthBlurShader[4];
 	shaderProgram_t testcubeShader;
 	shaderProgram_t greyscaleShader;
+	qboolean		glslBones;		/* a model needs the programs with GPU skinning */
 
 
 	// -----------------------------------------
@@ -2455,7 +2458,9 @@ GLSL
 */
 
 void GLSL_InitGPUShaders(void);
-void GLSL_ShutdownGPUShaders(void);
+void GLSL_ShutdownGPUShaders(qboolean keep);
+void GLSL_EmptyPool(void);
+void GLSL_NeedBones(void);
 void GLSL_VertexAttribPointers(uint32_t attribBits);
 void GLSL_BindProgram(shaderProgram_t * program);
 

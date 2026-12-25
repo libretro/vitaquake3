@@ -650,6 +650,127 @@ static int GLSL_InitGPUShader2(shaderProgram_t * program, const char *name, int 
 	return 1;
 }
 
+void GLSL_DeleteGPUShader(shaderProgram_t *program)
+{
+	if(program->program)
+	{
+		if (program->vertexShader)
+		{
+			qglDetachShader(program->program, program->vertexShader);
+			qglDeleteShader(program->vertexShader);
+		}
+
+		if (program->fragmentShader)
+		{
+			qglDetachShader(program->program, program->fragmentShader);
+			qglDeleteShader(program->fragmentShader);
+		}
+
+		qglDeleteProgram(program->program);
+
+		if (program->uniformBuffer)
+		{
+			ri.Free(program->uniformBuffer);
+		}
+
+		Com_Memset(program, 0, sizeof(*program));
+	}
+}
+
+/*
+ * The programs of the level before. Everything of the renderer goes at the end
+ * of a level, but a program made of the same source is the same in the next:
+ * they wait here, whole, and are taken out again instead of being compiled.
+ */
+#define GLSL_POOL_MAX   256
+
+typedef struct glslPoolEntry_s
+{
+	struct glslPoolEntry_s *next;
+	shaderProgram_t         program;
+} glslPoolEntry_t;
+
+static struct
+{
+	glslPoolEntry_t *first;
+	int              count;
+	int              context;   /* glimp_context_count they are of */
+	int              usedContext;
+} glslPool;
+
+static uint64_t GLSL_Hash(uint64_t hash, const char *text)
+{
+	for (; *text; text++)
+		hash = (hash ^ (byte)*text) * (((uint64_t)0x100 << 32) | 0x1b3);
+	/* (where one text ends and the next starts) */
+	return (hash ^ 0xff) * (((uint64_t)0x100 << 32) | 0x1b3);
+}
+
+void GLSL_EmptyPool(void)
+{
+	while (glslPool.first)
+	{
+		glslPoolEntry_t *entry = glslPool.first;
+
+		glslPool.first = entry->next;
+		/* (names of a context that is gone may be another's in this one) */
+		if (glslPool.context == glimp_context_count)
+			GLSL_DeleteGPUShader(&entry->program);
+		else if (entry->program.uniformBuffer)
+			ri.Free(entry->program.uniformBuffer);
+		ri.Free(entry);
+	}
+	glslPool.count = 0;
+}
+
+static qboolean GLSL_TakeFromPool(shaderProgram_t *program, const uint64_t sourceHash[2])
+{
+	glslPoolEntry_t **link;
+
+	for (link = &glslPool.first; *link; link = &(*link)->next)
+	{
+		glslPoolEntry_t *entry = *link;
+
+		if (entry->program.sourceHash[0] == sourceHash[0] && entry->program.sourceHash[1] == sourceHash[1])
+		{
+			*program = entry->program;
+			*link = entry->next;
+			ri.Free(entry);
+			glslPool.count--;
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/* the program goes, into the pool if it can be of use again */
+static void GLSL_RetireGPUShader(shaderProgram_t *program, qboolean keep)
+{
+	glslPoolEntry_t *entry;
+
+	if (!program->program)
+		return;
+	if (glslPool.usedContext != glimp_context_count)
+	{
+		/* its context is gone, and it with it */
+		if (program->uniformBuffer)
+			ri.Free(program->uniformBuffer);
+		Com_Memset(program, 0, sizeof(*program));
+		return;
+	}
+	if (!keep || !program->uniformBuffer || glslPool.count >= GLSL_POOL_MAX)
+	{
+		GLSL_DeleteGPUShader(program);
+		return;
+	}
+	entry = ri.Malloc(sizeof(*entry));
+	entry->program = *program;
+	entry->next = glslPool.first;
+	glslPool.first = entry;
+	glslPool.count++;
+	Com_Memset(program, 0, sizeof(*program));
+}
+
 static int GLSL_InitGPUShader(shaderProgram_t * program, const char *name,
 	int attribs, qboolean fragmentShader, const GLchar *extra, qboolean addHeader,
 	const char *fallback_vp, const char *fallback_fp)
@@ -658,7 +779,8 @@ static int GLSL_InitGPUShader(shaderProgram_t * program, const char *name,
 	char fpCode[32000];
 	char *postHeader;
 	int size;
-	int result;
+	int result, i;
+	uint64_t sourceHash[2];
 
 	size = sizeof(vpCode);
 	if (addHeader)
@@ -697,7 +819,21 @@ static int GLSL_InitGPUShader(shaderProgram_t * program, const char *name,
 		}
 	}
 
+	for (i = 0; i < 2; i++)
+	{
+		sourceHash[i] = (((uint64_t)0xcbf29ce4 << 32) | 0x84222325) + (uint64_t)i * 0x9e3779b9;
+		sourceHash[i] = GLSL_Hash(sourceHash[i], va("%s %x", name, attribs));
+		sourceHash[i] = GLSL_Hash(sourceHash[i], vpCode);
+		if (fragmentShader)
+			sourceHash[i] = GLSL_Hash(sourceHash[i], fpCode);
+	}
+	if (GLSL_TakeFromPool(program, sourceHash))
+		return 1;
+
 	result = GLSL_InitGPUShader2(program, name, attribs, vpCode, fragmentShader ? fpCode : NULL);
+
+	program->sourceHash[0] = sourceHash[0];
+	program->sourceHash[1] = sourceHash[1];
 
 	return result;
 }
@@ -707,6 +843,10 @@ void GLSL_InitUniforms(shaderProgram_t *program)
 	int i, size;
 
 	GLint *uniforms = program->uniforms;
+
+	/* one out of the pool has them, with their values */
+	if (program->uniformBuffer)
+		return;
 
 	size = 0;
 	for (i = 0; i < UNIFORM_COUNT; i++)
@@ -959,33 +1099,6 @@ void GLSL_SetUniformMat4BoneMatrix(shaderProgram_t *program, int uniformNum, /*c
 	qglProgramUniformMatrix4fvEXT(program->program, uniforms[uniformNum], numMatricies, GL_FALSE, &matrix[0][0]);
 }
 
-void GLSL_DeleteGPUShader(shaderProgram_t *program)
-{
-	if(program->program)
-	{
-		if (program->vertexShader)
-		{
-			qglDetachShader(program->program, program->vertexShader);
-			qglDeleteShader(program->vertexShader);
-		}
-
-		if (program->fragmentShader)
-		{
-			qglDetachShader(program->program, program->fragmentShader);
-			qglDeleteShader(program->fragmentShader);
-		}
-
-		qglDeleteProgram(program->program);
-
-		if (program->uniformBuffer)
-		{
-			ri.Free(program->uniformBuffer);
-		}
-
-		Com_Memset(program, 0, sizeof(*program));
-	}
-}
-
 /* The program of these GENERICDEF bits, if there is such a combination. A solid one
  * has no alpha test: a shader that can discard keeps many GPUs, those of phones
  * above all, from leaving out what is hidden. */
@@ -997,7 +1110,7 @@ static qboolean GLSL_InitGenericShader(shaderProgram_t *program, int i, qboolean
 	if ((i & GENERICDEF_USE_VERTEX_ANIMATION) && (i & GENERICDEF_USE_BONE_ANIMATION))
 		return qfalse;
 
-	if ((i & GENERICDEF_USE_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
+	if ((i & GENERICDEF_USE_BONE_ANIMATION) && !tr.glslBones)
 		return qfalse;
 
 	attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_NORMAL | ATTR_COLOR;
@@ -1062,13 +1175,13 @@ static qboolean GLSL_InitLightallShader(shaderProgram_t *program, int i, qboolea
 	if ((i & LIGHTDEF_USE_PARALLAXMAP) && !r_parallaxMapping->integer)
 		return qfalse;
 
-	if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !r_sunlightMode->integer))
+	if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !r_sunlightMode->integer || !glRefConfig.framebufferObject))
 		return qfalse;
 
 	if ((i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && (i & LIGHTDEF_ENTITY_BONE_ANIMATION))
 		return qfalse;
 
-	if ((i & LIGHTDEF_ENTITY_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
+	if ((i & LIGHTDEF_ENTITY_BONE_ANIMATION) && !tr.glslBones)
 		return qfalse;
 
 	attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_COLOR | ATTR_NORMAL;
@@ -1219,6 +1332,93 @@ static qboolean GLSL_InitLightallShader(shaderProgram_t *program, int i, qboolea
 	return qtrue;
 }
 
+static qboolean GLSL_InitFogShader(shaderProgram_t *program, int i)
+{
+	char extradefines[1024];
+	int attribs;
+
+	if ((i & FOGDEF_USE_VERTEX_ANIMATION) && (i & FOGDEF_USE_BONE_ANIMATION))
+		return qfalse;
+
+	if ((i & FOGDEF_USE_VERTEX_ANIMATION) && !glRefConfig.gpuVertexAnimation)
+		return qfalse;
+
+	if ((i & FOGDEF_USE_BONE_ANIMATION) && !tr.glslBones)
+		return qfalse;
+
+	attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
+	extradefines[0] = '\0';
+
+	if (i & FOGDEF_USE_DEFORM_VERTEXES)
+		Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
+
+	if (i & FOGDEF_USE_VERTEX_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+		attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+	}
+	else if (i & FOGDEF_USE_BONE_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+		attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+	}
+
+	if (!GLSL_InitGPUShader(program, "fogpass", attribs, qtrue, extradefines, qtrue, fallbackShader_fogpass_vp, fallbackShader_fogpass_fp))
+	{
+		ri.Error(ERR_FATAL, "Could not load fogpass shader!");
+	}
+
+	GLSL_InitUniforms(program);
+	GLSL_FinishGPUShader(program);
+
+	return qtrue;
+}
+
+static qboolean GLSL_InitShadowmapShader(shaderProgram_t *program, int i)
+{
+	char extradefines[1024];
+	int attribs;
+
+	/* (drawn to framebuffers alone) */
+	if (!glRefConfig.framebufferObject)
+		return qfalse;
+
+	if ((i & SHADOWMAPDEF_USE_VERTEX_ANIMATION) && (i & SHADOWMAPDEF_USE_BONE_ANIMATION))
+		return qfalse;
+
+	if ((i & SHADOWMAPDEF_USE_VERTEX_ANIMATION) && !glRefConfig.gpuVertexAnimation)
+		return qfalse;
+
+	if ((i & SHADOWMAPDEF_USE_BONE_ANIMATION) && !tr.glslBones)
+		return qfalse;
+
+	attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
+
+	extradefines[0] = '\0';
+
+	if (i & SHADOWMAPDEF_USE_VERTEX_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+		attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+	}
+
+	if (i & SHADOWMAPDEF_USE_BONE_ANIMATION)
+	{
+		Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+		attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+	}
+
+	if (!GLSL_InitGPUShader(program, "shadowfill", attribs, qtrue, extradefines, qtrue, fallbackShader_shadowfill_vp, fallbackShader_shadowfill_fp))
+	{
+		ri.Error(ERR_FATAL, "Could not load shadowfill shader!");
+	}
+
+	GLSL_InitUniforms(program);
+	GLSL_FinishGPUShader(program);
+
+	return qtrue;
+}
+
 /* What the shader alone decides of a generic program */
 static int GLSL_GenericShaderBits(const shader_t *shader, const shaderStage_t *pStage)
 {
@@ -1298,7 +1498,7 @@ void GLSL_PrepareStage(const shader_t *shader, const shaderStage_t *pStage)
 		if ((index & LIGHTDEF_LIGHTTYPE_MASK) != LIGHTDEF_USE_LIGHT_VECTOR)
 			GLSL_PrepareSolid(qtrue, index);
 		GLSL_PrepareSolid(qtrue, index | LIGHTDEF_ENTITY_VERTEX_ANIMATION);
-		if (glRefConfig.glslMaxAnimatedBones)
+		if (tr.glslBones)
 			GLSL_PrepareSolid(qtrue, index | LIGHTDEF_ENTITY_BONE_ANIMATION);
 	}
 	else
@@ -1308,9 +1508,48 @@ void GLSL_PrepareStage(const shader_t *shader, const shaderStage_t *pStage)
 		GLSL_PrepareSolid(qfalse, index);
 		if (glRefConfig.gpuVertexAnimation)
 			GLSL_PrepareSolid(qfalse, index | GENERICDEF_USE_VERTEX_ANIMATION);
-		if (glRefConfig.glslMaxAnimatedBones)
+		if (tr.glslBones)
 			GLSL_PrepareSolid(qfalse, index | GENERICDEF_USE_BONE_ANIMATION);
 	}
+}
+
+/* The programs with GPU skinning, for a model being loaded that has bones it can
+ * do: none of the games' own has. */
+void GLSL_NeedBones(void)
+{
+	int i;
+
+	if (tr.glslBones || !glRefConfig.glslMaxAnimatedBones)
+		return;
+	tr.glslBones = qtrue;
+	R_IssuePendingRenderCommands();
+
+	for (i = 0; i < GENERICDEF_COUNT; i++)
+	{
+		const int plain = i & ~GENERICDEF_USE_BONE_ANIMATION;
+
+		if (plain == i)
+			continue;
+		GLSL_InitGenericShader(&tr.genericShader[i], i, qfalse);
+		if (tr.genericSolidShader[plain].program)
+			GLSL_InitGenericShader(&tr.genericSolidShader[i], i, qtrue);
+	}
+	for (i = 0; i < LIGHTDEF_COUNT; i++)
+	{
+		const int plain = i & ~LIGHTDEF_ENTITY_BONE_ANIMATION;
+
+		if (plain == i)
+			continue;
+		GLSL_InitLightallShader(&tr.lightallShader[i], i, qfalse);
+		if (tr.lightallSolidShader[plain].program || tr.lightallSolidShader[plain | LIGHTDEF_ENTITY_VERTEX_ANIMATION].program)
+			GLSL_InitLightallShader(&tr.lightallSolidShader[i], i, qtrue);
+	}
+	for (i = 0; i < FOGDEF_COUNT; i++)
+		if (i & FOGDEF_USE_BONE_ANIMATION)
+			GLSL_InitFogShader(&tr.fogShader[i], i);
+	for (i = 0; i < SHADOWMAPDEF_COUNT; i++)
+		if (i & SHADOWMAPDEF_USE_BONE_ANIMATION)
+			GLSL_InitShadowmapShader(&tr.shadowmapShader[i], i);
 }
 
 /* The program to draw with in this state: the solid one of sp where it applies
@@ -1330,160 +1569,12 @@ shaderProgram_t *GLSL_SolidProgram(shaderProgram_t *sp, unsigned int stateBits)
 	return solid->program ? solid : sp;
 }
 
-void GLSL_InitGPUShaders(void)
+/* What draws to framebuffers of the renderer's own, or from them */
+static int GLSL_InitScreenShaders(void)
 {
-	int             startTime, endTime;
-	int i;
 	char extradefines[1024];
-	int attribs;
-	int numGenShaders = 0, numLightShaders = 0, numEtcShaders = 0;
-
-	ri.Printf(PRINT_ALL, "------- GLSL_InitGPUShaders -------\n");
-
-	R_IssuePendingRenderCommands();
-
-	startTime = ri.Milliseconds();
-	extradefines[0] = '\0';
-
-	// OpenGL ES may not have enough attributes to fit ones used for vertex animation
-	if ( glRefConfig.maxVertexAttribs > ATTR_INDEX_NORMAL2 ) {
-		ri.Printf(PRINT_ALL, "Using GPU vertex animation\n");
-		glRefConfig.gpuVertexAnimation = qtrue;
-	} else {
-		ri.Printf(PRINT_ALL, "Using CPU vertex animation\n");
-		glRefConfig.gpuVertexAnimation = qfalse;
-	}
-
-	for (i = 0; i < GENERICDEF_COUNT; i++)
-	{
-		if (GLSL_InitGenericShader(&tr.genericShader[i], i, qfalse))
-			numGenShaders++;
-	}
-
-
-	attribs = ATTR_POSITION | ATTR_TEXCOORD;
-
-	if (!GLSL_InitGPUShader(&tr.textureColorShader, "texturecolor", attribs, qtrue, extradefines, qtrue, fallbackShader_texturecolor_vp, fallbackShader_texturecolor_fp))
-	{
-		ri.Error(ERR_FATAL, "Could not load texturecolor shader!");
-	}
-	
-	GLSL_InitUniforms(&tr.textureColorShader);
-
-	GLSL_SetUniformInt(&tr.textureColorShader, UNIFORM_TEXTUREMAP, TB_DIFFUSEMAP);
-
-	GLSL_FinishGPUShader(&tr.textureColorShader);
-
-	numEtcShaders++;
-
-	for (i = 0; i < FOGDEF_COUNT; i++)
-	{
-		if ((i & FOGDEF_USE_VERTEX_ANIMATION) && (i & FOGDEF_USE_BONE_ANIMATION))
-			continue;
-
-		if ((i & FOGDEF_USE_VERTEX_ANIMATION) && !glRefConfig.gpuVertexAnimation)
-			continue;
-
-		if ((i & FOGDEF_USE_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
-			continue;
-
-		attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
-		extradefines[0] = '\0';
-
-		if (i & FOGDEF_USE_DEFORM_VERTEXES)
-			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
-
-		if (i & FOGDEF_USE_VERTEX_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
-			attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
-		}
-		else if (i & FOGDEF_USE_BONE_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
-			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
-		}
-
-		if (!GLSL_InitGPUShader(&tr.fogShader[i], "fogpass", attribs, qtrue, extradefines, qtrue, fallbackShader_fogpass_vp, fallbackShader_fogpass_fp))
-		{
-			ri.Error(ERR_FATAL, "Could not load fogpass shader!");
-		}
-
-		GLSL_InitUniforms(&tr.fogShader[i]);
-		GLSL_FinishGPUShader(&tr.fogShader[i]);
-
-		numEtcShaders++;
-	}
-
-
-	for (i = 0; i < DLIGHTDEF_COUNT; i++)
-	{
-		attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
-		extradefines[0] = '\0';
-
-		if (i & DLIGHTDEF_USE_DEFORM_VERTEXES)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
-		}
-
-		if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp))
-		{
-			ri.Error(ERR_FATAL, "Could not load dlight shader!");
-		}
-
-		GLSL_InitUniforms(&tr.dlightShader[i]);
-		
-		GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
-
-		GLSL_FinishGPUShader(&tr.dlightShader[i]);
-
-		numEtcShaders++;
-	}
-
-
-	for (i = 0; i < LIGHTDEF_COUNT; i++)
-	{
-		if (GLSL_InitLightallShader(&tr.lightallShader[i], i, qfalse))
-			numLightShaders++;
-	}
-
-	for (i = 0; i < SHADOWMAPDEF_COUNT; i++)
-	{
-		if ((i & SHADOWMAPDEF_USE_VERTEX_ANIMATION) && (i & SHADOWMAPDEF_USE_BONE_ANIMATION))
-			continue;
-
-		if ((i & SHADOWMAPDEF_USE_VERTEX_ANIMATION) && !glRefConfig.gpuVertexAnimation)
-			continue;
-
-		if ((i & SHADOWMAPDEF_USE_BONE_ANIMATION) && !glRefConfig.glslMaxAnimatedBones)
-			continue;
-
-		attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
-
-		extradefines[0] = '\0';
-
-		if (i & SHADOWMAPDEF_USE_VERTEX_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
-			attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
-		}
-
-		if (i & SHADOWMAPDEF_USE_BONE_ANIMATION)
-		{
-			Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
-			attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
-		}
-
-		if (!GLSL_InitGPUShader(&tr.shadowmapShader[i], "shadowfill", attribs, qtrue, extradefines, qtrue, fallbackShader_shadowfill_vp, fallbackShader_shadowfill_fp))
-		{
-			ri.Error(ERR_FATAL, "Could not load shadowfill shader!");
-		}
-
-		GLSL_InitUniforms(&tr.shadowmapShader[i]);
-		GLSL_FinishGPUShader(&tr.shadowmapShader[i]);
-
-		numEtcShaders++;
-	}
+	int attribs, i;
+	int numEtcShaders = 0;
 
 	attribs = ATTR_POSITION | ATTR_NORMAL;
 	extradefines[0] = '\0';
@@ -1695,6 +1786,108 @@ void GLSL_InitGPUShaders(void)
 		}
 	}
 
+	return numEtcShaders;
+}
+
+void GLSL_InitGPUShaders(void)
+{
+	int             startTime, endTime;
+	int i;
+	char extradefines[1024];
+	int attribs;
+	int numGenShaders = 0, numLightShaders = 0, numEtcShaders = 0;
+
+	ri.Printf(PRINT_ALL, "------- GLSL_InitGPUShaders -------\n");
+
+	R_IssuePendingRenderCommands();
+
+	startTime = ri.Milliseconds();
+	if (glslPool.context != glimp_context_count)
+	{
+		GLSL_EmptyPool();
+		glslPool.context = glimp_context_count;
+	}
+	glslPool.usedContext = glimp_context_count;
+	extradefines[0] = '\0';
+
+	// OpenGL ES may not have enough attributes to fit ones used for vertex animation
+	if ( glRefConfig.maxVertexAttribs > ATTR_INDEX_NORMAL2 ) {
+		ri.Printf(PRINT_ALL, "Using GPU vertex animation\n");
+		glRefConfig.gpuVertexAnimation = qtrue;
+	} else {
+		ri.Printf(PRINT_ALL, "Using CPU vertex animation\n");
+		glRefConfig.gpuVertexAnimation = qfalse;
+	}
+
+	for (i = 0; i < GENERICDEF_COUNT; i++)
+	{
+		if (GLSL_InitGenericShader(&tr.genericShader[i], i, qfalse))
+			numGenShaders++;
+	}
+
+
+	attribs = ATTR_POSITION | ATTR_TEXCOORD;
+
+	if (!GLSL_InitGPUShader(&tr.textureColorShader, "texturecolor", attribs, qtrue, extradefines, qtrue, fallbackShader_texturecolor_vp, fallbackShader_texturecolor_fp))
+	{
+		ri.Error(ERR_FATAL, "Could not load texturecolor shader!");
+	}
+	
+	GLSL_InitUniforms(&tr.textureColorShader);
+
+	GLSL_SetUniformInt(&tr.textureColorShader, UNIFORM_TEXTUREMAP, TB_DIFFUSEMAP);
+
+	GLSL_FinishGPUShader(&tr.textureColorShader);
+
+	numEtcShaders++;
+
+	for (i = 0; i < FOGDEF_COUNT; i++)
+	{
+		if (GLSL_InitFogShader(&tr.fogShader[i], i))
+			numEtcShaders++;
+	}
+
+
+	for (i = 0; i < DLIGHTDEF_COUNT; i++)
+	{
+		attribs = ATTR_POSITION | ATTR_NORMAL | ATTR_TEXCOORD;
+		extradefines[0] = '\0';
+
+		if (i & DLIGHTDEF_USE_DEFORM_VERTEXES)
+		{
+			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
+		}
+
+		if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp))
+		{
+			ri.Error(ERR_FATAL, "Could not load dlight shader!");
+		}
+
+		GLSL_InitUniforms(&tr.dlightShader[i]);
+		
+		GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+
+		GLSL_FinishGPUShader(&tr.dlightShader[i]);
+
+		numEtcShaders++;
+	}
+
+
+	for (i = 0; i < LIGHTDEF_COUNT; i++)
+	{
+		if (GLSL_InitLightallShader(&tr.lightallShader[i], i, qfalse))
+			numLightShaders++;
+	}
+
+	for (i = 0; i < SHADOWMAPDEF_COUNT; i++)
+	{
+		if (GLSL_InitShadowmapShader(&tr.shadowmapShader[i], i))
+			numEtcShaders++;
+	}
+
+	if (glRefConfig.framebufferObject)
+		numEtcShaders += GLSL_InitScreenShaders();
+
 #if 0
 	attribs = ATTR_POSITION | ATTR_TEXCOORD;
 	extradefines[0] = '\0';
@@ -1721,7 +1914,7 @@ void GLSL_InitGPUShaders(void)
 		numEtcShaders, (endTime - startTime) / 1000.0);
 }
 
-void GLSL_ShutdownGPUShaders(void)
+void GLSL_ShutdownGPUShaders(qboolean keep)
 {
 	int i;
 
@@ -1734,40 +1927,41 @@ void GLSL_ShutdownGPUShaders(void)
 
 	for ( i = 0; i < GENERICDEF_COUNT; i++)
 	{
-		GLSL_DeleteGPUShader(&tr.genericShader[i]);
-		GLSL_DeleteGPUShader(&tr.genericSolidShader[i]);
+		GLSL_RetireGPUShader(&tr.genericShader[i], keep);
+		GLSL_RetireGPUShader(&tr.genericSolidShader[i], keep);
 	}
 
-	GLSL_DeleteGPUShader(&tr.textureColorShader);
+	GLSL_RetireGPUShader(&tr.textureColorShader, keep);
 
 	for ( i = 0; i < FOGDEF_COUNT; i++)
-		GLSL_DeleteGPUShader(&tr.fogShader[i]);
+		GLSL_RetireGPUShader(&tr.fogShader[i], keep);
 
 	for ( i = 0; i < DLIGHTDEF_COUNT; i++)
-		GLSL_DeleteGPUShader(&tr.dlightShader[i]);
+		GLSL_RetireGPUShader(&tr.dlightShader[i], keep);
 
 	for ( i = 0; i < LIGHTDEF_COUNT; i++)
 	{
-		GLSL_DeleteGPUShader(&tr.lightallShader[i]);
-		GLSL_DeleteGPUShader(&tr.lightallSolidShader[i]);
+		GLSL_RetireGPUShader(&tr.lightallShader[i], keep);
+		GLSL_RetireGPUShader(&tr.lightallSolidShader[i], keep);
 	}
 
 	for ( i = 0; i < SHADOWMAPDEF_COUNT; i++)
-		GLSL_DeleteGPUShader(&tr.shadowmapShader[i]);
+		GLSL_RetireGPUShader(&tr.shadowmapShader[i], keep);
 
-	GLSL_DeleteGPUShader(&tr.pshadowShader);
-	GLSL_DeleteGPUShader(&tr.down4xShader);
-	GLSL_DeleteGPUShader(&tr.bokehShader);
-	GLSL_DeleteGPUShader(&tr.tonemapShader);
+	GLSL_RetireGPUShader(&tr.pshadowShader, keep);
+	GLSL_RetireGPUShader(&tr.down4xShader, keep);
+	GLSL_RetireGPUShader(&tr.bokehShader, keep);
+	GLSL_RetireGPUShader(&tr.tonemapShader, keep);
 
 	for ( i = 0; i < 2; i++)
-		GLSL_DeleteGPUShader(&tr.calclevels4xShader[i]);
+		GLSL_RetireGPUShader(&tr.calclevels4xShader[i], keep);
 
-	GLSL_DeleteGPUShader(&tr.shadowmaskShader);
-	GLSL_DeleteGPUShader(&tr.ssaoShader);
+	GLSL_RetireGPUShader(&tr.shadowmaskShader, keep);
+	GLSL_RetireGPUShader(&tr.ssaoShader, keep);
 
 	for ( i = 0; i < 4; i++)
-		GLSL_DeleteGPUShader(&tr.depthBlurShader[i]);
+		GLSL_RetireGPUShader(&tr.depthBlurShader[i], keep);
+	GLSL_RetireGPUShader(&tr.greyscaleShader, keep);
 }
 
 

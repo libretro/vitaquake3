@@ -1035,6 +1035,8 @@ static bool initialize_hwr(bool fallback)
  * context, where it keeps its state apart from the core's. */
 struct retro_hw_render_callback hw_render;
 qboolean glimp_frontend_context = qfalse;
+/* counts the contexts there have been: what was made in one is gone in the next */
+int glimp_context_count = 0;
 
 GLuint GLimp_DefaultFramebuffer(void)
 {
@@ -1045,6 +1047,7 @@ static void context_reset() {
 	if (!context_needs_reinit)
 		return;
 
+	glimp_context_count++;
 	if (!first_reset)
 		CL_Vid_Restart_f();
 	first_reset = false;
