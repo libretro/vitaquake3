@@ -93,7 +93,7 @@ libretro session: glimp_context_count context_needs_reinit core_initialized firs
 net_link io: s_netlink s_netlinkInRun s_netlinkPort
 snd_main cvar: s_doppler s_musicVolume s_volume
 snd_main config: s_disabled s_limitRise s_outputRate s_registration s_started s_stepDecay
-snd_main alloc: s_knownSfx s_numSfx s_sfxHash
+snd_main alloc: s_numWalks s_walks s_knownSfx s_numSfx s_sfxHash
 snd_main heard: s_heard
 snd_main scratch: frame
 snd_mem alloc: s_pcmBytes

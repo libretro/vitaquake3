@@ -94,6 +94,7 @@ typedef struct {
 static struct {
 	sndVoice_t	voices[SND_VOICES];
 	sndVoice_t	loops[SND_LOOPS];
+	int			numVoices, numLoops;		/* past these all are free */
 	sndEntity_t	entities[MAX_GENTITIES];
 	int			looping[MAX_GENTITIES];		/* the entities that are listed */
 	int			numLooping;
@@ -124,6 +125,10 @@ static sfx_t		s_knownSfx[MAX_SFX];
 static int			s_numSfx;
 static sfx_t		*s_sfxHash[SFX_HASH];
 static int			s_registration;
+
+#define SND_WALKS		8
+static sndkWalk_t	s_walks[SND_WALKS];
+static int			s_numWalks;
 
 static cvar_t		*s_volume;
 static cvar_t		*s_musicVolume;
@@ -270,6 +275,30 @@ static void S_ValueAt( const sfx_t *sfx, uint64_t where, qboolean loop, float *l
 		: sndk_cubic( a[1], b[1], c[1], d[1], t ) * ( 1.0f / 32768.0f );
 }
 
+/* The tables for the rates that the sounds of a game come in, few as they are.
+ * NULL where there is none. */
+static const sndkWalk_t *S_Walk( int rate )
+{
+	size_t	size;
+	int		i;
+
+	for ( i = 0; i < s_numWalks; i++ )
+		if ( s_walks[i].rate == rate )
+			return s_walks[i].weights ? &s_walks[i] : NULL;
+	if ( i == SND_WALKS )
+		return NULL;
+	size = sndk_walk_size( rate, s_outputRate );
+	if ( size ) {
+		void *memory = malloc( size );
+
+		if ( memory )
+			sndk_walk_set( &s_walks[i], memory, rate, s_outputRate );
+	}
+	s_walks[i].rate = rate;
+	s_numWalks++;
+	return s_walks[i].weights ? &s_walks[i] : NULL;
+}
+
 static uint64_t S_VoiceStep( const sndVoice_t *v, const sfx_t *sfx )
 {
 	return v->pitch == 1.0f ? sfx->step : (uint64_t)( (double)sfx->step * v->pitch );
@@ -343,7 +372,12 @@ static qboolean S_MixVoice( sndVoice_t *v, const sfx_t *sfx, qboolean loop, floa
 	const uint64_t	end = (uint64_t)sfx->frames << 32;
 	/* from the second frame up to here, all four that it takes are there */
 	const uint64_t	inner = sfx->frames > 2 ? (uint64_t)( sfx->frames - 2 ) << 32 : 0;
+	const sndkWalk_t	*walk = v->pitch == 1.0f && sfx->channels == 1 && step != (uint64_t)1 << 32 ? S_Walk( sfx->rate ) : NULL;
 	sndkGain_t		g;
+
+	if ( v->at < end )
+		sndk_fetch( sfx->pcm + (size_t)( v->at >> 32 ) * sfx->channels,
+			(size_t)( ( ( end - v->at < step * frames ? end - v->at : step * frames ) >> 32 ) + 4 ) * sfx->channels * sizeof( short ) );
 
 	if ( v->fresh ) {
 		v->fresh = qfalse;
@@ -397,6 +431,18 @@ static qboolean S_MixVoice( sndVoice_t *v, const sfx_t *sfx, qboolean loop, floa
 			} else if ( step == (uint64_t)1 << 32 && !frac ) {
 				sndk_mono_direct( sfx->pcm + at, out, n, &g );
 				at += n;
+			} else if ( walk && v->at + ( (uint64_t)2 << 32 ) < inner ) {
+				/* (two samples short of it: the table is exact, the
+				 * step not quite, and may be the one behind) */
+				const uint64_t	most = ( inner - v->at - ( (uint64_t)1 << 32 ) - 1 ) / step;
+				int				next, row = sndk_walk_row( walk, frac, &next );
+
+				if ( (uint64_t)n > most )
+					n = (int)most;
+				sndk_mono_walk( sfx->pcm + at + next, walk, row, out, n, &g );
+				v->at += step * n;
+				at = (uint32_t)( v->at >> 32 );
+				frac = (uint32_t)v->at;
 			} else {
 				sndk_mono( sfx->pcm, &at, &frac, (uint32_t)( step >> 32 ), (uint32_t)step, out, n, &g );
 			}
@@ -529,7 +575,7 @@ static sndVoice_t *S_OldestVoice( int entityNum, int time )
 	for ( pass = 0; pass < 3 && !oldest; pass++ ) {
 		if ( pass == 2 && s_state.voices[0].entnum != s_state.listener )
 			break;
-		for ( v = s_state.voices; v < s_state.voices + SND_VOICES; v++ ) {
+		for ( v = s_state.voices; v < s_state.voices + s_state.numVoices; v++ ) {
 			if ( v->allocTime >= ( oldest ? oldest->allocTime : time ) )
 				continue;
 			if ( pass < 2 && ( v->entnum == s_state.listener || v->entchannel == CHAN_ANNOUNCER ) )
@@ -548,7 +594,7 @@ static void S_CutChannel( int entityNum, int entchannel, sfxHandle_t handle, int
 {
 	sndVoice_t *v;
 
-	for ( v = s_state.voices; v < s_state.voices + SND_VOICES; v++ ) {
+	for ( v = s_state.voices; v < s_state.voices + s_state.numVoices; v++ ) {
 		if ( v->sfx < 0 || v->entnum != entityNum || v->entchannel != entchannel )
 			continue;
 		if ( !( flags & SND_CUTOFF_ALL ) ) {
@@ -569,7 +615,7 @@ int S_GetVoiceAmplitude( int entityNum )
 {
 	const sndVoice_t *v;
 
-	for ( v = s_state.voices; v < s_state.voices + SND_VOICES; v++ ) {
+	for ( v = s_state.voices; v < s_state.voices + s_state.numVoices; v++ ) {
 		const sfx_t	*sfx = &s_knownSfx[v->sfx < 0 ? 0 : v->sfx];
 		int			sum = 0, i, at;
 
@@ -616,7 +662,7 @@ static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHand
 	if ( !sfx )
 		return;
 
-	for ( v = s_state.voices; v < s_state.voices + SND_VOICES; v++ ) {
+	for ( v = s_state.voices; v < s_state.voices + s_state.numVoices; v++ ) {
 		if ( v->sfx < 0 ) {
 			if ( !use )
 				use = v;
@@ -640,10 +686,12 @@ static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHand
 
 #ifdef WOLF
 	S_CutChannel( entityNum, entchannel, handle, flags );
-	for ( v = s_state.voices; !use && v < s_state.voices + SND_VOICES; v++ )
+	for ( v = s_state.voices; !use && v < s_state.voices + s_state.numVoices; v++ )
 		if ( v->sfx < 0 )
 			use = v;
 #endif
+	if ( !use && s_state.numVoices < SND_VOICES )
+		use = &s_state.voices[s_state.numVoices++];
 	if ( !use ) {
 		use = S_OldestVoice( entityNum, time );
 		if ( !use ) {
@@ -841,7 +889,7 @@ static void S_AddLoops( void )
 	}
 
 	/* to the voices that are there already */
-	for ( v = s_state.loops; v < s_state.loops + SND_LOOPS; v++ ) {
+	for ( v = s_state.loops; v < s_state.loops + s_state.numLoops; v++ ) {
 		if ( v->sfx < 0 )
 			continue;
 		v->volumeL = v->volumeR = 0.0f;
@@ -862,7 +910,7 @@ static void S_AddLoops( void )
 
 		if ( wanted[i].sfx < 0 )
 			continue;
-		for ( k = 0, v = NULL; k < SND_LOOPS; k++ ) {
+		for ( k = 0, v = NULL; k < s_state.numLoops; k++ ) {
 			if ( s_state.loops[k].sfx < 0 ) {
 				if ( !v )
 					v = &s_state.loops[k];
@@ -870,6 +918,8 @@ static void S_AddLoops( void )
 				from = k;
 			}
 		}
+		if ( !v && s_state.numLoops < SND_LOOPS )
+			v = &s_state.loops[s_state.numLoops++];
 		if ( !v )
 			break;		/* the ones that fade out leave room for the next frame */
 		sfx = &s_knownSfx[wanted[i].sfx];
@@ -913,7 +963,7 @@ void S_Respatialize( int entityNum, const vec3_t head, vec3_t axis[3], int inwat
 	VectorCopy( head, s_state.listenerOrigin );
 	AxisCopy( axis, s_state.listenerAxis );
 
-	for ( v = s_state.voices; v < s_state.voices + SND_VOICES; v++ ) {
+	for ( v = s_state.voices; v < s_state.voices + s_state.numVoices; v++ ) {
 		if ( v->sfx < 0 )
 			continue;
 		if ( v->fullVolume )
@@ -962,9 +1012,13 @@ static float S_CvarVolume( const cvar_t *cv )
 	return cv->value > 0.0f ? ( cv->value < 4.0f ? cv->value : 4.0f ) : 0.0f;	/* (or no number) */
 }
 
-static void S_MixVoices( sndVoice_t *v, int count, qboolean loop, float *out, int frames, float volume )
+/* Returns how many there are up to the last that goes on. */
+static int S_MixVoices( sndVoice_t *voices, int count, qboolean loop, float *out, int frames, float volume )
 {
-	for ( ; count > 0; count--, v++ ) {
+	int			i, used = 0;
+
+	for ( i = 0; i < count; i++ ) {
+		sndVoice_t	*v = &voices[i];
 		const sfx_t	*sfx;
 		float		gainL, gainR;
 		qboolean	on;
@@ -991,7 +1045,10 @@ static void S_MixVoices( sndVoice_t *v, int count, qboolean loop, float *out, in
 		v->gainR = gainR;
 		if ( !on || ( loop && v->volumeL == 0.0f && v->volumeR == 0.0f ) )
 			v->sfx = -1;
+		else
+			used = i + 1;
 	}
+	return used;
 }
 
 int S_Render( float *out, short *out16, int room, int fps )
@@ -1031,14 +1088,14 @@ int S_Render( float *out, short *out16, int room, int fps )
 
 		s_state.stepL = l * decay;
 		s_state.stepR = r * decay;
-		S_MixVoices( s_state.voices, SND_VOICES, qfalse, NULL, frames, volume / 256.0f );
-		S_MixVoices( s_state.loops, SND_LOOPS, qtrue, NULL, frames, volume / 256.0f );
+		s_state.numVoices = S_MixVoices( s_state.voices, s_state.numVoices, qfalse, NULL, frames, volume / 256.0f );
+		s_state.numLoops = S_MixVoices( s_state.loops, s_state.numLoops, qtrue, NULL, frames, volume / 256.0f );
 		return frames;
 	}
 
 	S_AddStep( out, frames, l, r );
-	S_MixVoices( s_state.voices, SND_VOICES, qfalse, out, frames, volume / 256.0f );
-	S_MixVoices( s_state.loops, SND_LOOPS, qtrue, out, frames, volume / 256.0f );
+	s_state.numVoices = S_MixVoices( s_state.voices, s_state.numVoices, qfalse, out, frames, volume / 256.0f );
+	s_state.numLoops = S_MixVoices( s_state.loops, s_state.numLoops, qtrue, out, frames, volume / 256.0f );
 	/* another time than follows what was heard: a savestate */
 	if ( clock != s_heard.clock )
 		S_AddStep( out, frames, s_heard.l - out[0], s_heard.r - out[1] );
@@ -1203,6 +1260,10 @@ void S_Shutdown( void )
 	for ( i = 0; i < s_numSfx; i++ )
 		S_PcmFree( s_knownSfx[i].pcm );
 	s_numSfx = 0;
+	for ( i = 0; i < s_numWalks; i++ )
+		free( s_walks[i].weights );
+	Com_Memset( s_walks, 0, sizeof( s_walks ) );
+	s_numWalks = 0;
 	Com_Memset( s_sfxHash, 0, sizeof( s_sfxHash ) );
 
 	Cmd_RemoveCommand( "play" );

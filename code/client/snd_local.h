@@ -37,6 +37,7 @@ typedef struct sfx_s {
 	int				frames;
 	int				channels;		/* 1 or 2 */
 	uint64_t		step;			/* frames to an output frame, in 2^-32 */
+	int				rate;
 	qboolean		missing;
 	int				registration;	/* the last one that asked for it */
 	int				loopFrame;		/* S_AddLoops' own */

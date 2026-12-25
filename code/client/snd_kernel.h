@@ -268,6 +268,186 @@ static INLINE void sndk_mono_direct( const short *pcm, float *out, int n, sndkGa
 	g->r = r;
 }
 
+/*
+ * From one rate to another a sound is read at only so many places between two
+ * of its samples, in the same order over and over: 160 for 44100 to 48000. A
+ * table of that round has for each output sample where it is read and what the
+ * four samples there count, which is sndk_cubic's curve. The weights are
+ * turned over, of -32768, as the 1 there is in them has no other place in 16
+ * bits, and add up to all of it: a level stays that level.
+ */
+#define SNDK_WALK_MOST	1024
+
+typedef struct {
+	int				rate;			/* that it comes from */
+	int				round;			/* output samples to a round, */
+	int				inputs;			/* which takes so many of the sound */
+	unsigned short	*first;			/* of the output samples: the one it is after, */
+	unsigned short	*where;			/* and of the places, which output sample has it */
+	short			*weights;		/* four to an output sample */
+} sndkWalk_t;
+
+static INLINE int sndk_gcd( int a, int b )
+{
+	while ( b ) {
+		const int c = a % b;
+
+		a = b;
+		b = c;
+	}
+	return a;
+}
+
+/* The bytes that it takes, 0 for rates that have no such table */
+static INLINE size_t sndk_walk_size( int from, int to )
+{
+	const int round = from > 0 && to > 0 ? to / sndk_gcd( from, to ) : 0;
+
+	/* (three more than there are: four at a time may begin with the last) */
+	return round < 1 || round > SNDK_WALK_MOST || from > to ? 0 : (size_t)( round + 3 ) * 12;
+}
+
+static INLINE void sndk_walk_set( sndkWalk_t *w, void *memory, int from, int to )
+{
+	const int	part = sndk_gcd( from, to );
+	int			i, k;
+
+	w->rate = from;
+	w->round = to / part;
+	w->inputs = from / part;
+	w->weights = (short *)memory;
+	w->first = (unsigned short *)( w->weights + ( w->round + 3 ) * 4 );
+	w->where = w->first + w->round + 3;
+	for ( i = 0; i < w->round + 3; i++ ) {
+		const int		place = (int)( (int64_t)i * w->inputs % w->round );
+		const double	t = (double)place / w->round;
+		double			c[4];
+		short			*out = w->weights + i * 4;
+		int				sum = 0;
+
+		c[0] = 0.5 * t * ( -1.0 + t * ( 2.0 - t ) );
+		c[1] = 1.0 + 0.5 * t * t * ( -5.0 + 3.0 * t );
+		c[2] = 0.5 * t * ( 1.0 + t * ( 4.0 - 3.0 * t ) );
+		c[3] = 0.5 * t * t * ( t - 1.0 );
+		for ( k = 0; k < 4; k++ ) {
+			const double	v = c[k] * -32768.0;
+
+			out[k] = (short)( v < 0.0 ? (int)( v - 0.5 ) : (int)( v + 0.5 ) );
+			sum += out[k];
+		}
+		/* the larger one of the middle two has room for what is amiss */
+		out[place * 2 > w->round ? 2 : 1] += (short)( -32768 - sum );
+		w->first[i] = (unsigned short)( (int64_t)i * w->inputs / w->round );
+		if ( i < w->round )
+			w->where[place] = (unsigned short)i;
+	}
+}
+
+/* Which output sample of the round it is that is read at frac (of 2^32).
+ * *next: it is so close to the next sample that it is that one's. */
+static INLINE int sndk_walk_row( const sndkWalk_t *w, uint32_t frac, int *next )
+{
+	const int place = (int)( ( (uint64_t)frac * (unsigned)w->round + 0x80000000u ) >> 32 );
+
+	*next = place == w->round;
+	return *next ? 0 : w->where[place];
+}
+
+static INLINE void sndk_mono_walk_plain( const short *pcm, const sndkWalk_t *w, int row, float *out, int n, sndkGain_t *g )
+{
+	const float	unit = -1.0f / 32768.0f;
+	float		l = g->l * unit, r = g->r * unit;
+	const float	dl = g->dl * unit, dr = g->dr * unit;
+	int			i;
+
+	pcm -= w->first[row] + 1;
+	for ( i = 0; i < n; i++ ) {
+		const short	*p = pcm + w->first[row], *c = w->weights + row * 4;
+		const float	s = (float)( p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] * c[3] );
+
+		out[i * 2] += s * l;
+		out[i * 2 + 1] += s * r;
+		l += dl;
+		r += dr;
+		if ( ++row == w->round ) {
+			row = 0;
+			pcm += w->inputs;
+		}
+	}
+	g->l += g->dl * n;
+	g->r += g->dr * n;
+}
+
+/* A mono sound that is at pcm[0], by the table, in which it is at row */
+static INLINE void sndk_mono_walk( const short *pcm, const sndkWalk_t *w, int row, float *out, int n, sndkGain_t *g )
+{
+#ifdef SNDK_SIMD
+	int i = 0;
+
+	if ( n >= 4 ) {
+		const float	unit = -1.0f / 32768.0f;
+		const short	*from = pcm - w->first[row] - 1;
+		sndk_v4		vl, vr, dl, dr;
+
+		SNDK_RAMP( vl, dl, g->l * unit, g->dl * unit );
+		SNDK_RAMP( vr, dr, g->r * unit, g->dr * unit );
+		for ( ; i + 4 <= n; i += 4 ) {
+			const unsigned short	*at = w->first + row;
+			const short				*c = w->weights + row * 4;
+			sndk_v4					s;
+#ifdef SNDK_SSE2
+			const __m128i a = _mm_madd_epi16( _mm_loadu_si128( (const __m128i *)c ), _mm_unpacklo_epi64(
+				_mm_loadl_epi64( (const __m128i *)( from + at[0] ) ), _mm_loadl_epi64( (const __m128i *)( from + at[1] ) ) ) );
+			const __m128i b = _mm_madd_epi16( _mm_loadu_si128( (const __m128i *)( c + 8 ) ), _mm_unpacklo_epi64(
+				_mm_loadl_epi64( (const __m128i *)( from + at[2] ) ), _mm_loadl_epi64( (const __m128i *)( from + at[3] ) ) ) );
+			const __m128 x = _mm_castsi128_ps( a ), y = _mm_castsi128_ps( b );
+
+			s = _mm_cvtepi32_ps( _mm_add_epi32( _mm_castps_si128( _mm_shuffle_ps( x, y, _MM_SHUFFLE( 2, 0, 2, 0 ) ) ),
+				_mm_castps_si128( _mm_shuffle_ps( x, y, _MM_SHUFFLE( 3, 1, 3, 1 ) ) ) ) );
+#else
+			const int32x4_t	p0 = vmull_s16( vld1_s16( from + at[0] ), vld1_s16( c ) );
+			const int32x4_t	p1 = vmull_s16( vld1_s16( from + at[1] ), vld1_s16( c + 4 ) );
+			const int32x4_t	p2 = vmull_s16( vld1_s16( from + at[2] ), vld1_s16( c + 8 ) );
+			const int32x4_t	p3 = vmull_s16( vld1_s16( from + at[3] ), vld1_s16( c + 12 ) );
+
+			s = vcvtq_f32_s32( vcombine_s32(
+				vpadd_s32( vadd_s32( vget_low_s32( p0 ), vget_high_s32( p0 ) ), vadd_s32( vget_low_s32( p1 ), vget_high_s32( p1 ) ) ),
+				vpadd_s32( vadd_s32( vget_low_s32( p2 ), vget_high_s32( p2 ) ), vadd_s32( vget_low_s32( p3 ), vget_high_s32( p3 ) ) ) ) );
+#endif
+			SNDK_EMIT4( out + i * 2, s, vl, vr );
+			vl = SNDK_ADD( vl, dl );
+			vr = SNDK_ADD( vr, dr );
+			for ( row += 4; row >= w->round; row -= w->round )
+				from += w->inputs;
+		}
+		g->l += g->dl * i;
+		g->r += g->dr * i;
+		pcm = from + w->first[row] + 1;
+	}
+	sndk_mono_walk_plain( pcm, w, row, out + i * 2, n - i, g );
+#else
+	sndk_mono_walk_plain( pcm, w, row, out, n, g );
+#endif
+}
+
+/* Asks for memory that is read next: lines asked for together come side by
+ * side, and not each when the loop gets there. */
+#if defined( __GNUC__ ) || defined( __clang__ )
+#define SNDK_FETCH( p )		__builtin_prefetch( p )
+#elif defined( SNDK_SSE2 )
+#define SNDK_FETCH( p )		_mm_prefetch( (const char *)( p ), _MM_HINT_T0 )
+#else
+#define SNDK_FETCH( p )		( (void)0 )
+#endif
+
+static INLINE void sndk_fetch( const void *from, size_t bytes )
+{
+	const char	*p = (const char *)from, *end = p + bytes;
+
+	for ( ; p < end; p += 64 )
+		SNDK_FETCH( p );
+}
+
 /* One stereo frame of the stream: taps frames of in, weighted. taps is a
  * multiple of four. */
 static INLINE void sndk_fir( const float *in, const float *coef, int taps, float *l, float *r )

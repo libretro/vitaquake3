@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "../code/client/snd_kernel.h"
 
 static int fails;
@@ -24,7 +25,93 @@ static int near_all( const float *a, const float *b, int n, float by )
 	return 1;
 }
 
-int main( void )
+/* A sound read by the table of its rates against the curve itself, from every
+ * place of the round, and four at a time against one */
+static void walks( const short *pcm )
+{
+	static const int rates[][2] = { { 44100, 48000 }, { 22050, 48000 }, { 11025, 48000 }, { 32000, 48000 },
+		{ 22050, 44100 }, { 16000, 48000 }, { 8000, 48000 }, { 32075, 48000 } };
+	static float	a[1200], b[1200], c[1200];
+	sndkWalk_t		w;
+	int				k, n, row, i, next;
+
+	check( !sndk_walk_size( 22254, 48000 ) && !sndk_walk_size( 48000, 44100 ), "rates without a table", 0 );
+	for ( k = 0; k < 8; k++ ) {
+		const uint64_t	step = ( (uint64_t)rates[k][0] << 32 ) / (unsigned)rates[k][1];
+		const size_t	size = sndk_walk_size( rates[k][0], rates[k][1] );
+		void			*memory = malloc( size + 1 );
+		double			apart = 0.0;
+
+		if ( !size ) {
+			check( rates[k][0] == 32075, "a table", rates[k][0] );
+			free( memory );
+			continue;
+		}
+		( (unsigned char *)memory )[size] = 0x5A;
+		sndk_walk_set( &w, memory, rates[k][0], rates[k][1] );
+		check( ( (unsigned char *)memory )[size] == 0x5A, "size of a table", rates[k][0] );
+		for ( i = 0; i < w.round + 3; i++ )
+			check( w.weights[i * 4] + w.weights[i * 4 + 1] + w.weights[i * 4 + 2] + w.weights[i * 4 + 3] == -32768,
+				"a level", rates[k][0] );
+		for ( row = 0; row < w.round; row++ ) {
+			const uint64_t	from = ( (uint64_t)10 << 32 ) + step * row;
+			/* (a volume on its way is rounded at each step of it) */
+			const int		steady = row & 1;
+			sndkGain_t		ga = { 1.0f / 32768, 0.5f / 32768, steady ? 0 : 3e-8f, steady ? 0 : -2e-8f }, gb = ga, gc = ga;
+			uint32_t		at = (uint32_t)( from >> 32 ), frac = (uint32_t)from;
+			int				found;
+
+			n = 1 + ( row * 7 + k ) % 500;
+			memset( a, 0, sizeof( a ) );
+			memset( b, 0, sizeof( b ) );
+			memset( c, 0, sizeof( c ) );
+			found = sndk_walk_row( &w, frac, &next );
+			check( found == row, "place in a table", row );
+			sndk_mono_walk( pcm + at + next, &w, found, a, n, &ga );
+			sndk_mono_walk_plain( pcm + at + next, &w, found, b, n, &gb );
+			sndk_mono_plain( pcm, &at, &frac, (uint32_t)( step >> 32 ), (uint32_t)step, c, n, &gc );
+			check( near_all( a, b, 1200, steady ? 2e-7f : 4e-5f ), "a voice by a table, four at a time", n );
+			check( near_all( b, c, 1200, 4.0f / 32768 ), "a voice by a table", n );
+			check( fabsf( ga.l - gc.l ) < 1e-9f && fabsf( ga.r - gc.r ) < 1e-9f, "gain of a voice by a table", n );
+			for ( i = 0; i < n; i++ )
+				apart += ( b[i * 2] - c[i * 2] ) * ( b[i * 2] - c[i * 2] ) / n;
+		}
+		/* (these are samples at random, up to full scale) */
+		check( sqrt( apart / w.round ) < 0.7 / 32768, "noise of a table", rates[k][0] );
+		free( memory );
+	}
+}
+
+static double ns( clock_t start, double count )
+{
+	return (double)( clock() - start ) / CLOCKS_PER_SEC / count * 1e9;
+}
+
+static void times( const short *pcm )
+{
+	static float	out[1600];
+	static short	table[( 160 + 3 ) * 6];
+	sndkGain_t		g = { 1e-5f, 1e-5f, 0, 0 };
+	sndkWalk_t		w;
+	clock_t			start;
+	int				i;
+
+	sndk_walk_set( &w, table, 44100, 48000 );
+	for ( start = clock(), i = 0; i < 100000; i++ ) {
+		uint32_t	at = 1, frac = 0;
+
+		sndk_mono( pcm, &at, &frac, 0, 3945950315u, out, 800, &g );
+	}
+	printf( "a voice, 44100 to 48000: %.2f ns a frame\n", ns( start, 8e7 ) );
+	for ( start = clock(), i = 0; i < 100000; i++ )
+		sndk_mono_walk( pcm + 1, &w, 0, out, 800, &g );
+	printf( "the same by a table: %.2f ns a frame\n", ns( start, 8e7 ) );
+	for ( start = clock(), i = 0; i < 100000; i++ )
+		sndk_mono_direct( pcm + 1, out, 800, &g );
+	printf( "at the output's rate: %.2f ns a frame\n", ns( start, 8e7 ) );
+}
+
+int main( int argc, char **argv )
 {
 	static short	pcm[4096], s[600];
 	static float	in[1200], a[1200], b[1200], coef[256];
@@ -34,6 +121,10 @@ int main( void )
 	srand( 5 );
 	for ( i = 0; i < 4096; i++ )
 		pcm[i] = (short)( rand() >> 7 );
+	(void)argv;
+	walks( pcm );
+	if ( argc > 1 )
+		times( pcm );
 	for ( i = 0; i < 1200; i++ )
 		in[i] = (float)( rand() / (double)RAND_MAX * 1.9 - 0.95 );
 	for ( i = 0; i < 256; i++ )

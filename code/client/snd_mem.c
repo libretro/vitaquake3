@@ -81,6 +81,7 @@ qboolean S_LoadSound( sfx_t *sfx )
 	sfx->pcm = pcm.pcm;
 	sfx->frames = pcm.frames;
 	sfx->channels = pcm.channels;
+	sfx->rate = pcm.rate;
 	sfx->step = ( (uint64_t)pcm.rate << 32 ) / (unsigned)s_outputRate;
 	return qtrue;
 }
