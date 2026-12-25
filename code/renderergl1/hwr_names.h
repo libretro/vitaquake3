@@ -137,6 +137,8 @@
 #define RB_DrawAnimGpu wolf_hwr_RB_DrawAnimGpu
 #undef RB_DrawBuffer
 #define RB_DrawBuffer wolf_hwr_RB_DrawBuffer
+#undef RB_DrawMdrGpu
+#define RB_DrawMdrGpu wolf_hwr_RB_DrawMdrGpu
 #undef RB_DrawModelGpu
 #define RB_DrawModelGpu wolf_hwr_RB_DrawModelGpu
 #undef RB_DrawSun
@@ -1106,6 +1108,7 @@
 #define RB_DeformTessGeometry hwr_RB_DeformTessGeometry
 #define RB_DrawAnimGpu hwr_RB_DrawAnimGpu
 #define RB_DrawBuffer hwr_RB_DrawBuffer
+#define RB_DrawMdrGpu hwr_RB_DrawMdrGpu
 #define RB_DrawModelGpu hwr_RB_DrawModelGpu
 #define RB_DrawSun hwr_RB_DrawSun
 #define RB_DrawSurfs hwr_RB_DrawSurfs

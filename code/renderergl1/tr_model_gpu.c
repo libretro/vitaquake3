@@ -10,7 +10,7 @@ Public License, version 2 or later.
  * loaded them all (R_BuildModelVbo), as the files have them: short positions
  * and a normal in two angles. Wolfenstein's compressed models (.mdc), most of
  * whose frames are what they differ from another in, are made into the same
- * then, and those that bones move (.mds) are there as what each vertex is in
+ * then, and those that bones move (.mds, .mdr) are there as what each vertex is in
  * its bones: the CPU still puts the skeleton together, and the vertex shader
  * moves the vertexes by it. Models that come later, those of players who
  * join, go into room kept for them (R_AddToModelVbo). What RB_SurfaceMesh, RB_DeformTessGeometry and
@@ -127,6 +127,8 @@ are how fine its positions are.
 =================
 */
 #define MODEL_SCALE_SHIFT	26
+/* what is unpacked at a time, or a surface of more */
+#define UNPACK_SIZE			( 1024 * 1024 )
 #define MODEL_AT( flags )	( ( ( (flags) & ( ( 1 << MODEL_SCALE_SHIFT ) - 1 ) ) - 1 ) * 8 )
 
 /* What of a surface is needed here, of any kind */
@@ -155,7 +157,7 @@ static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 	} else if ( *(surfaceType_t *)surface == SF_MDS ) {
 		mdsSurface_t	*mds = (mdsSurface_t *)surface;
 
-		s->flags = MDS_GPU( mds );
+		s->flags = ANIM_GPU( mds );
 		s->numVerts = mds->numVerts;
 		s->numTriangles = mds->numTriangles;
 		s->ofsEnd = mds->ofsEnd;
@@ -163,7 +165,16 @@ static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 		s->triangles = (const md3Triangle_t *)( base + mds->ofsTriangles );
 	} else
 #endif
-	{
+	if ( *(surfaceType_t *)surface == SF_MDR ) {
+		mdrSurface_t	*mdr = (mdrSurface_t *)surface;
+
+		s->flags = ANIM_GPU( mdr );
+		s->numVerts = mdr->numVerts;
+		s->numTriangles = mdr->numTriangles;
+		s->ofsEnd = mdr->ofsEnd;
+		s->st = NULL;
+		s->triangles = (const md3Triangle_t *)( base + mdr->ofsTriangles );
+	} else {
 		md3Surface_t	*md3 = (md3Surface_t *)surface;
 
 		s->flags = &md3->flags;
@@ -208,7 +219,7 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 		if ( walk->model >= tr.numModels )
 			return qfalse;
 		mod = tr.models[walk->model];
-		if ( walk->lod >= MD3_MAX_LODS ) {
+		if ( walk->lod >= ( mod->type == MOD_MDR ? ( (mdrHeader_t *)mod->modelData )->numLODs : MD3_MAX_LODS ) ) {
 			walk->model++;
 			walk->lod = 0;
 			continue;
@@ -221,6 +232,17 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 				walk->numFrames = md3->numFrames;
 				walk->surf = (byte *)md3 + md3->ofsSurfaces;
 			}
+		}
+		else if ( mod->type == MOD_MDR ) {
+			mdrHeader_t	*mdr = (mdrHeader_t *)mod->modelData;
+			mdrLOD_t	*lod = (mdrLOD_t *)( (byte *)mdr + mdr->ofsLODs );
+			int			i;
+
+			for ( i = 0; i < walk->lod; i++ )
+				lod = (mdrLOD_t *)( (byte *)lod + lod->ofsEnd );
+			walk->left = lod->numSurfaces;
+			walk->numFrames = 1;
+			walk->surf = (byte *)lod + lod->ofsSurfaces;
 		}
 #ifdef WOLF
 		else if ( mod->type == MOD_MDC ) {
@@ -253,16 +275,69 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 	return qtrue;
 }
 
-static int R_ModelFramesSize( const modelWalk_t *walk ) {
+/* Whether bones move it: its vertexes are hwr_skin_t */
+static qboolean R_SurfaceAnimated( const void *surf ) {
 #ifdef WOLF
-	if ( *(surfaceType_t *)walk->surf == SF_MDS )
-		return walk->s.numVerts * (int)sizeof( hwr_skin_t );
+	if ( *(const surfaceType_t *)surf == SF_MDS )
+		return qtrue;
 #endif
+	return *(const surfaceType_t *)surf == SF_MDR;
+}
+
+static int R_ModelFramesSize( const modelWalk_t *walk ) {
+	if ( R_SurfaceAnimated( walk->surf ) )
+		return walk->s.numVerts * (int)sizeof( hwr_skin_t );
 	return walk->s.numVerts * walk->numFrames * (int)sizeof( md3XyzNormal_t );
 }
 
 static int R_ModelSize( const modelWalk_t *walk ) {
 	return R_ModelFramesAt( &walk->s ) + R_ModelFramesSize( walk );
+}
+
+static void R_SkinVertex( hwr_skin_t *out, const vec3_t normal, const vec2_t st ) {
+	Com_Memset( out, 0, sizeof( *out ) );
+	VectorCopy( normal, out->normal );
+	out->st[0] = st[0];
+	out->st[1] = st[1];
+}
+
+static void R_SkinWeight( hwr_skin_t *out, int which, const vec3_t offset, float weight, int bone ) {
+	VectorScale( offset, weight, out->weights[which] );
+	out->weights[which][3] = weight;
+	out->bones[which] = bone;
+}
+
+/* A .mdr's vertexes with what each is in its bones, and those as places in a
+ * list of them that is made here; qfalse for one with more of either than there
+ * is room for */
+static qboolean R_UnpackMdr( mdrSurface_t *surf, hwr_skin_t *out ) {
+	const mdrHeader_t	*header = (const mdrHeader_t *)( (const byte *)surf + surf->ofsHeader );
+	const mdrVertex_t	*v = (const mdrVertex_t *)( (const byte *)surf + surf->ofsVerts );
+	byte				*refs = ANIM_REFS( surf );
+	int					i, j, k;
+
+	surf->numBoneReferences = 0;
+	for ( i = 0; i < surf->numVerts; i++, out++ ) {
+		if ( v->numWeights < 1 || v->numWeights > 4 )
+			return qfalse;
+		R_SkinVertex( out, v->normal, v->texCoords );
+		for ( j = 0; j < v->numWeights; j++ ) {
+			const mdrWeight_t	*w = &v->weights[j];
+
+			if ( w->boneIndex < 0 || w->boneIndex >= header->numBones || w->boneIndex > 255 )
+				return qfalse;
+			for ( k = 0; k < surf->numBoneReferences && refs[k] != w->boneIndex; k++ )
+				;
+			if ( k == surf->numBoneReferences ) {
+				if ( k == ANIM_MAX_REFS )
+					return qfalse;
+				refs[surf->numBoneReferences++] = w->boneIndex;
+			}
+			R_SkinWeight( out, j, w->offset, w->boneWeight, k );
+		}
+		v = (const mdrVertex_t *)&v->weights[v->numWeights];
+	}
+	return qtrue;
 }
 
 #ifdef WOLF
@@ -271,9 +346,6 @@ static int R_ModelSize( const modelWalk_t *walk ) {
  * that, and so on, and what is cut off is as little of it. */
 #define MDC_FINEST			320.0f
 #define MODEL_SCALE( flags )	( (float)( 1 << ( (flags) >> MODEL_SCALE_SHIFT ) ) / MDC_FINEST )
-/* what is unpacked at a time, or a surface of more */
-#define MDC_UNPACK_SIZE		( 1024 * 1024 )
-
 /* the table's normals as an md3's: two angles */
 static void R_MdcNormals( short normals[NUMMDCVERTEXNORMALS] ) {
 	int		i;
@@ -355,7 +427,7 @@ static qboolean R_UnpackMds( const mdsSurface_t *surf, hwr_skin_t *out ) {
 	for ( i = 0; i < surf->numVerts; i++, out++ ) {
 		if ( v->numWeights < 1 || v->numWeights > 4 )
 			return qfalse;
-		Com_Memset( out, 0, sizeof( *out ) );
+		R_SkinVertex( out, v->normal, v->texCoords );
 		for ( j = 0; j < v->numWeights; j++ ) {
 			const mdsWeight_t	*w = &v->weights[j];
 
@@ -363,13 +435,8 @@ static qboolean R_UnpackMds( const mdsSurface_t *surf, hwr_skin_t *out ) {
 				;
 			if ( k == surf->numBoneReferences )
 				return qfalse;
-			VectorScale( w->offset, w->boneWeight, out->weights[j] );
-			out->weights[j][3] = w->boneWeight;
-			out->bones[j] = k;
+			R_SkinWeight( out, j, w->offset, w->boneWeight, k );
 		}
-		VectorCopy( v->normal, out->normal );
-		out->st[0] = v->texCoords[0];
-		out->st[1] = v->texCoords[1];
 		v = (const mdsVertex_t *)&v->weights[v->numWeights];
 	}
 	return qtrue;
@@ -433,9 +500,9 @@ static qboolean R_MakeModelPrograms( void ) {
 		"RSQ n.w, n.w;\n"
 		"MUL n.xyz, n, n.w;\n"
 		MODEL_PLACE;
-#ifdef WOLF
 	/* env 9 on are the bones, three rows each; a vertex's four are bytes in the
-	 * colour's place, and where it is in them in the coordinates' */
+	 * colour's place, and where it is in them in the coordinates'. The normal is
+	 * the first's, or with m[0].x 1 all of them's. */
 	static const char	headBones[] =
 		MODEL_HEAD
 		"PARAM bone[192] = { program.env[9..200] };\n"
@@ -449,18 +516,25 @@ static qboolean R_MakeModelPrograms( void ) {
 		"DP3 n.x, bone[A.x], vertex.texcoord[4];\n"
 		"DP3 n.y, bone[A.x + 1], vertex.texcoord[4];\n"
 		"DP3 n.z, bone[A.x + 2], vertex.texcoord[4];\n"
+		"ADD t.x, vertex.position.w, -c.z;\n"
+		"MAD t.x, t.x, m[0].x, c.z;\n"
+		"MUL n.xyz, n, t.x;\n"
 #define MODEL_WEIGHT( index, in ) \
 		"ARL A.x, l." index ";\n" \
 		"DP4 t.x, bone[A.x], " in ";\n" \
 		"DP4 t.y, bone[A.x + 1], " in ";\n" \
 		"DP4 t.z, bone[A.x + 2], " in ";\n" \
-		"ADD p.xyz, p, t;\n"
+		"ADD p.xyz, p, t;\n" \
+		"DP3 t.x, bone[A.x], vertex.texcoord[4];\n" \
+		"DP3 t.y, bone[A.x + 1], vertex.texcoord[4];\n" \
+		"DP3 t.z, bone[A.x + 2], vertex.texcoord[4];\n" \
+		"MUL t.w, " in ".w, m[0].x;\n" \
+		"MAD n.xyz, t, t.w, n;\n"
 		MODEL_WEIGHT( "y", "vertex.texcoord[1]" )
 		MODEL_WEIGHT( "z", "vertex.texcoord[2]" )
 		MODEL_WEIGHT( "w", "vertex.texcoord[3]" )
 		"MOV p.w, c.z;\n"
 		MODEL_PLACE;
-#endif
 	static const char	shade[] =
 		/* to the eye */
 		"ADD e.xyz, m[4], -p;\n"
@@ -519,7 +593,7 @@ static qboolean R_MakeModelPrograms( void ) {
 		"MOV result.texcoord[0].zw, f.xxxw;\n"
 		"MOV result.color, m[1];\n"
 		"END\n";
-	char				program[sizeof( head ) + sizeof( shade )];
+	char				program[sizeof( headBones ) + sizeof( head ) + sizeof( shade )];
 
 	Q_strncpyz( program, head, sizeof( program ) );
 	Q_strcat( program, sizeof( program ), shade );
@@ -527,7 +601,6 @@ static qboolean R_MakeModelPrograms( void ) {
 	Q_strncpyz( program, head, sizeof( program ) );
 	Q_strcat( program, sizeof( program ), fog );
 	tr.modelFogProgram = R_MakeVertexProgram( program, "models in fog" );
-#ifdef WOLF
 	/* (a driver can have too few constants for them: those are drawn from tess) */
 	Q_strncpyz( program, headBones, sizeof( program ) );
 	Q_strcat( program, sizeof( program ), shade );
@@ -535,7 +608,6 @@ static qboolean R_MakeModelPrograms( void ) {
 	Q_strncpyz( program, headBones, sizeof( program ) );
 	Q_strcat( program, sizeof( program ), fog );
 	tr.animFogProgram = R_MakeVertexProgram( program, "models that bones move in fog" );
-#endif
 	return tr.modelProgram && tr.modelFogProgram;
 }
 #endif
@@ -579,9 +651,9 @@ static void R_FillModelVbo( void ) {
 	int				numParts = 0;
 #ifdef WOLF
 	short			normals[NUMMDCVERTEXNORMALS];
+#endif
 	byte			*unpacked = NULL;
 	int				unpackedSize = 0, unpackedUsed = 0;
-#endif
 
 	Com_Memset( &walk, 0, sizeof( walk ) );
 	walk.model = tr.modelVboModels;
@@ -598,11 +670,8 @@ static void R_FillModelVbo( void ) {
 		if ( numParts > MODEL_PARTS - 3 ) {
 			R_WriteModelVbo( parts, numParts );
 			numParts = 0;
-#ifdef WOLF
 			unpackedUsed = 0;
-#endif
 		}
-#ifdef WOLF
 		if ( *(surfaceType_t *)walk.surf != SF_MD3 ) {
 			if ( framesSize > unpackedSize - unpackedUsed ) {
 				R_WriteModelVbo( parts, numParts );
@@ -611,21 +680,28 @@ static void R_FillModelVbo( void ) {
 				if ( framesSize > unpackedSize ) {
 					if ( unpacked )
 						ri.Free( unpacked );
+#ifdef WOLF
 					else
 						R_MdcNormals( normals );
-					unpackedSize = framesSize > MDC_UNPACK_SIZE ? framesSize : MDC_UNPACK_SIZE;
+#endif
+					unpackedSize = framesSize > UNPACK_SIZE ? framesSize : UNPACK_SIZE;
 					unpacked = ri.Malloc( unpackedSize );
 				}
 			}
 			frames = unpacked + unpackedUsed;
+#ifdef WOLF
 			if ( *(surfaceType_t *)walk.surf == SF_MDC )
 				*s->flags = R_UnpackMdc( (const mdcSurface_t *)walk.surf, walk.numFrames, normals,
 					(md3XyzNormal_t *)frames ) << MODEL_SCALE_SHIFT;
-			else if ( !R_UnpackMds( (const mdsSurface_t *)walk.surf, (hwr_skin_t *)frames ) )
+			else if ( *(surfaceType_t *)walk.surf == SF_MDS ) {
+				if ( !R_UnpackMds( (const mdsSurface_t *)walk.surf, (hwr_skin_t *)frames ) )
+					continue;
+			} else
+#endif
+			if ( !R_UnpackMdr( (mdrSurface_t *)walk.surf, (hwr_skin_t *)frames ) )
 				continue;
 			unpackedUsed += framesSize;
 		} else
-#endif
 			frames = (const byte *)walk.surf + ( (const md3Surface_t *)walk.surf )->ofsXyzNormals;
 		*s->flags |= at / 8 + 1;
 		tr.modelVboUsed += R_ModelSize( &walk );
@@ -639,10 +715,8 @@ static void R_FillModelVbo( void ) {
 		R_ModelPart( &parts[numParts++], at + R_ModelFramesAt( s ), frames, framesSize );
 	}
 	R_WriteModelVbo( parts, numParts );
-#ifdef WOLF
 	if ( unpacked )
 		ri.Free( unpacked );
-#endif
 }
 
 void R_BuildModelVbo( void ) {
@@ -712,13 +786,11 @@ void R_FreeModelVbo( void ) {
 	if ( tr.modelFogProgram )
 		qglDeleteProgramsARB( 1, &tr.modelFogProgram );
 	tr.modelProgram = tr.modelFogProgram = 0;
-#ifdef WOLF
 	if ( tr.animProgram )
 		qglDeleteProgramsARB( 1, &tr.animProgram );
 	if ( tr.animFogProgram )
 		qglDeleteProgramsARB( 1, &tr.animFogProgram );
 	tr.animProgram = tr.animFogProgram = 0;
-#endif
 }
 
 /*
@@ -795,11 +867,9 @@ static void RB_DrawModelPass( modelDraw_t *d, qboolean fog ) {
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-#ifdef WOLF
 		if ( d->anim )
 			HWR_ArrayAnim( d->v[0], MODEL_VECTORS, d->newer, fog );
 		else
-#endif
 		HWR_ArrayModel( d->v[0], MODEL_VECTORS, d->newer, d->older, d->st, fog );
 		HWR_DrawElements( numIndexes, d->indexes );
 	} else
@@ -807,11 +877,9 @@ static void RB_DrawModelPass( modelDraw_t *d, qboolean fog ) {
 	{
 		int		i;
 
-#ifdef WOLF
 		if ( d->anim )
 			qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, fog ? tr.animFogProgram : tr.animProgram );
 		else
-#endif
 		qglBindProgramARB( GL_VERTEX_PROGRAM_ARB, fog ? tr.modelFogProgram : tr.modelProgram );
 		for ( i = 0; i < MODEL_VECTORS; i++ )
 			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, i, d->v[i] );
@@ -1016,24 +1084,19 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 	return qtrue;
 }
 
-#ifdef WOLF
 /*
 =================
-RB_DrawAnimGpu
+RB_DrawAnimGpu, RB_DrawMdrGpu
 
-The same for a surface of a .mds: "bones" are its skeleton's, for the entity,
-and of its vertexes only the first renderCount are left at the distance it is.
+The same for a surface that bones move. RB_BonesBegin asks whether it can be,
+then rb_boneRows are filled, and RB_BonesDraw draws it.
 =================
 */
-qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount ) {
-	static float	rows[HWR_MAX_BONES][3][4];
-	const int		*refs = (const int *)( (const byte *)surface + surface->ofsBoneReferences );
-	modelSurface_t	s;
-	modelDraw_t		d;
-	int				i, j;
+static float	rb_boneRows[HWR_MAX_BONES][3][4];
 
-	R_ModelSurface( &s, surface );
-	if ( !RB_ModelOnGpu( &s ) )
+static qboolean RB_BonesBegin( modelDraw_t *d, modelSurface_t *s, void *surface ) {
+	R_ModelSurface( s, surface );
+	if ( !RB_ModelOnGpu( s ) )
 		return qfalse;
 #ifdef HAVE_HWR
 	if ( !hwr_active )
@@ -1041,45 +1104,53 @@ qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int
 		if ( !tr.animProgram || !tr.animFogProgram )
 			return qfalse;
 
-	RB_ModelBegin( &d );
-	d.anim = qtrue;
-	d.newer = MODEL_AT( *s.flags ) + R_ModelFramesAt( &s );
-	for ( i = 0; i < surface->numBoneReferences; i++ ) {
-		const mdsBoneFrame_t	*bone = &bones[refs[i]];
+	RB_ModelBegin( d );
+	d->anim = qtrue;
+	d->newer = MODEL_AT( *s->flags ) + R_ModelFramesAt( s );
+	return qtrue;
+}
 
-		for ( j = 0; j < 3; j++ ) {
-			VectorCopy( bone->matrix[j], rows[i][j] );
-			rows[i][j][3] = bone->translation[j];
-		}
-	}
+/* Its triangles, and how many indexes they are: all of them, or
+ * those that are left with renderCount vertexes */
+static int RB_BonesIndexes( const modelSurface_t *s, const void *surface, int renderCount, glIndex_t *out ) {
+#ifdef WOLF
+	if ( renderCount != s->numVerts )
+		return RB_AnimIndexes( (const mdsSurface_t *)surface, renderCount, 0, out );
+#endif
+	Com_Memcpy( out, s->triangles, s->numTriangles * sizeof( md3Triangle_t ) );
+	return s->numTriangles * 3;
+}
+
+static void RB_BonesDraw( modelDraw_t *d, const modelSurface_t *s, const void *surface, int numBones, int renderCount ) {
+	int		i;
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		glIndex_t	*room = HWR_ScratchIndexes( s.numTriangles * 3 );
+		glIndex_t	*room = HWR_ScratchIndexes( s->numTriangles * 3 );
 
-		if ( room && HWR_ModelBones( rows[0][0], surface->numBoneReferences ) ) {
-			d.indexes = room;
-			d.numIndexes = RB_AnimIndexes( surface, renderCount, 0, room );
+		if ( room && HWR_ModelBones( rb_boneRows[0][0], numBones ) ) {
+			d->indexes = room;
+			d->numIndexes = RB_BonesIndexes( s, surface, renderCount, room );
 			if ( UPS_Active() )
-				UPS_ModelBones( surface, rows[0][0], surface->numBoneReferences );
-			RB_ModelStages( &d, renderCount );
+				UPS_ModelBones( surface, rb_boneRows[0][0], numBones );
+			RB_ModelStages( d, renderCount );
 		}
 	} else
 #endif
 	{
-#define SKIN_AT( member )	( d.newer + (int)offsetof( hwr_skin_t, member ) )
+#define SKIN_AT( member )	( d->newer + (int)offsetof( hwr_skin_t, member ) )
 		const int	stride = sizeof( hwr_skin_t );
 
-		for ( i = 0; i < surface->numBoneReferences * 3; i++ )
-			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, MODEL_VECTORS + i, rows[i / 3][i % 3] );
-		if ( renderCount == s.numVerts ) {
-			d.numIndexes = s.numTriangles * 3;
-			d.indexes = (const glIndex_t *)(intptr_t)( MODEL_AT( *s.flags ) + R_ModelTrianglesAt( &s ) );
+		for ( i = 0; i < numBones * 3; i++ )
+			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, MODEL_VECTORS + i, rb_boneRows[i / 3][i % 3] );
+		if ( renderCount == s->numVerts ) {
+			d->numIndexes = s->numTriangles * 3;
+			d->indexes = (const glIndex_t *)(intptr_t)( MODEL_AT( *s->flags ) + R_ModelTrianglesAt( s ) );
 			qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, tr.modelVbo );
 		} else {
 			/* (tess has nothing in it) */
-			d.numIndexes = RB_AnimIndexes( surface, renderCount, 0, tess.indexes );
-			d.indexes = tess.indexes;
+			d->numIndexes = RB_BonesIndexes( s, surface, renderCount, tess.indexes );
+			d->indexes = tess.indexes;
 		}
 		qglVertexPointer( 4, GL_FLOAT, stride, (const void *)(intptr_t)SKIN_AT( weights[0] ) );
 		qglTexCoordPointer( 2, GL_FLOAT, stride, (const void *)(intptr_t)SKIN_AT( st ) );
@@ -1087,11 +1158,60 @@ qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int
 		for ( i = 1; i < 4; i++ )
 			RB_ModelTexCoords( i, 4, GL_FLOAT, stride, SKIN_AT( weights[0] ) + i * 16 );
 		RB_ModelTexCoords( 4, 3, GL_FLOAT, stride, SKIN_AT( normal ) );
-		RB_ModelStages( &d, renderCount );
+		RB_ModelStages( d, renderCount );
 		for ( i = 1; i < 5; i++ )
 			RB_ModelTexCoords( i, 0, 0, 0, 0 );
 	}
 	RB_ModelEnd();
+}
+
+/* A .mdr's: between two frames of its bones */
+qboolean RB_DrawMdrGpu( mdrSurface_t *surface, const mdrBone_t *bones, const mdrBone_t *oldBones, float backlerp ) {
+	const byte		*refs = ANIM_REFS( surface );
+	const float		frontlerp = 1.0f - backlerp;
+	modelSurface_t	s;
+	modelDraw_t		d;
+	int				i, j;
+
+	if ( !RB_BonesBegin( &d, &s, surface ) )
+		return qfalse;
+	for ( i = 0; i < surface->numBoneReferences; i++ ) {
+		const float	*newer = bones[refs[i]].matrix[0];
+		const float	*older = oldBones[refs[i]].matrix[0];
+		float		*out = rb_boneRows[i][0];
+
+		if ( !backlerp ) {
+			Com_Memcpy( out, newer, sizeof( mdrBone_t ) );
+			continue;
+		}
+		for ( j = 0; j < 12; j++ )
+			out[j] = frontlerp * newer[j] + backlerp * older[j];
+	}
+	d.v[MV_LERP][0] = 1;	/* its normals go with all of a vertex's bones */
+	RB_BonesDraw( &d, &s, surface, surface->numBoneReferences, s.numVerts );
+	return qtrue;
+}
+
+#ifdef WOLF
+/* A .mds's: "bones" are its skeleton's, for the entity, and of its vertexes only
+ * the first renderCount are left at the distance it is */
+qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount ) {
+	const int		*refs = (const int *)( (const byte *)surface + surface->ofsBoneReferences );
+	modelSurface_t	s;
+	modelDraw_t		d;
+	int				i, j;
+
+	if ( !RB_BonesBegin( &d, &s, surface ) )
+		return qfalse;
+	for ( i = 0; i < surface->numBoneReferences; i++ ) {
+		const mdsBoneFrame_t	*bone = &bones[refs[i]];
+
+		for ( j = 0; j < 3; j++ ) {
+			VectorCopy( bone->matrix[j], rb_boneRows[i][j] );
+			rb_boneRows[i][j][3] = bone->translation[j];
+		}
+	}
+	RB_BonesDraw( &d, &s, surface, surface->numBoneReferences, renderCount );
 	return qtrue;
 }
 #endif

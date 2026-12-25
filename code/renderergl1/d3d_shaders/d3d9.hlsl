@@ -165,8 +165,13 @@ float4 d9_bones_position(float4 weight0, float4 weight1, float4 weight2, float4 
 d9_vs_out vs_bones(float4 weight0 : POSITION0, float4 weight1 : TEXCOORD1, float4 weight2 : TEXCOORD2,
 	float4 weight3 : TEXCOORD3, float3 normal : NORMAL0, float2 texcoord : TEXCOORD0, float4 bones : COLOR0)
 {
-	return d9_model_shade(d9_bones_position(weight0, weight1, weight2, weight3, bones),
-		d9_bone(bones.z, float4(normal, 0.0)), texcoord);
+	/* the first bone's, or with d9_model[0].x 1 all of them's */
+	float4 facing = float4(normal, 0.0);
+	float3 turned = d9_bone(bones.z, facing) * lerp(1.0, weight0.w, d9_model[0].x) +
+		(d9_bone(bones.y, facing) * weight1.w + d9_bone(bones.x, facing) * weight2.w +
+		d9_bone(bones.w, facing) * weight3.w) * d9_model[0].x;
+
+	return d9_model_shade(d9_bones_position(weight0, weight1, weight2, weight3, bones), turned, texcoord);
 }
 
 d9_vs_out vs_bones_fog(float4 weight0 : POSITION0, float4 weight1 : TEXCOORD1, float4 weight2 : TEXCOORD2,

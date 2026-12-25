@@ -166,7 +166,7 @@ struct hwr_vs_bones_in
 	float3 normal       : NORMAL0;
 	float2 texcoord     : TEXCOORD0;
 	uint4  bones        : BONES0;
-	float4 lerps        : MODEL0;   /* (not for these) */
+	float4 lerps        : MODEL0;   /* x 1 for the normals to go with all four bones */
 	float4 color        : MODEL1;
 	float4 directed     : MODEL2;
 	float4 light_dir    : MODEL3;
@@ -195,7 +195,11 @@ hwr_vs_out vs_bones(hwr_vs_bones_in v)
 	hwr_vs_out o;
 	precise float4 position = hwr_bones_position(v);
 	precise float4 place    = mul(hwr_mvp, position);
-	float3 normal = hwr_bone(v.bones.x, float4(v.normal, 0.0));
+	/* the first bone's, or with lerps.x 1 all of them's */
+	float4 facing = float4(v.normal, 0.0);
+	float3 normal = hwr_bone(v.bones.x, facing) * lerp(1.0, v.weight0.w, v.lerps.x) +
+		(hwr_bone(v.bones.y, facing) * v.weight1.w + hwr_bone(v.bones.z, facing) * v.weight2.w +
+		hwr_bone(v.bones.w, facing) * v.weight3.w) * v.lerps.x;
 	float3 eye    = normalize(v.eye.xyz - position.xyz);
 	float3 light  = normalize(v.shine.xyz - position.xyz * (1.0 - v.shine.w));
 	float  shine  = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);

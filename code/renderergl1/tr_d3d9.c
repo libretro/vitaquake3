@@ -1123,8 +1123,11 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 		/* the positions are not read as -1..1 here */
 		memcpy( v, hwr.modelVectors, sizeof( v ) );
-		v[0][0] *= 1.0f / 32767.0f;
-		v[0][1] *= 1.0f / 32767.0f;
+		if ( !( hwr.layout & HWR_LAYOUT_BONES ) )
+		{
+			v[0][0] *= 1.0f / 32767.0f;
+			v[0][1] *= 1.0f / 32767.0f;
+		}
 		IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 9, v[0], HWR_MODEL_VECTORS );
 		decl = d9.declModel;
 		if ( hwr.layout & HWR_LAYOUT_BONES )

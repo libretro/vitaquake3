@@ -53,7 +53,6 @@ typedef struct
 	float     backlerp;
 } upsEntity_t;
 
-#ifdef WOLF
 #define UPS_MAX_SKINS      512
 #define UPS_MAX_BONES      4096
 
@@ -64,7 +63,6 @@ typedef struct
 	const void *surface;
 	int         first;            /* of its frame's bones */
 } upsSkin_t;
-#endif
 
 static struct
 {
@@ -105,12 +103,10 @@ static struct
 	/* the model from the GPU's memory that is being drawn */
 	qboolean   posed;
 	hwr_motion_draw_t pose;
-#ifdef WOLF
 	upsSkin_t  skins[2][UPS_MAX_SKINS];
 	int        numSkins[2];
 	float      bones[2][UPS_MAX_BONES][12];
 	int        numBones[2];
-#endif
 
 	hwr_motion_draw_t draws[UPS_MAX_DRAWS];
 	hwr_motion_t motion;
@@ -157,9 +153,7 @@ void UPS_Reset( void )
 	ups.jitterIndex  = 0;
 	ups.havePrev     = qfalse;
 	ups.numEntities[0] = ups.numEntities[1] = 0;
-#ifdef WOLF
 	ups.numSkins[0] = ups.numSkins[1] = 0;
-#endif
 }
 
 qboolean UPS_Active( void )
@@ -354,9 +348,7 @@ static void UPS_MatchEntities( qboolean reset )
 		UPS_MatMul( ups.prevView, model, ups.prevModelview[i] );
 	}
 	ups.numEntities[ups.current] = num;
-#ifdef WOLF
 	ups.numSkins[ups.current] = ups.numBones[ups.current] = 0;
-#endif
 }
 
 void UPS_BeginView( void )
@@ -460,7 +452,6 @@ void UPS_ModelPose( int framesAt, int frameSize, float scale )
 	ups.posed = qtrue;
 }
 
-#ifdef WOLF
 void UPS_ModelBones( const void *surface, const float *bones, int numBones )
 {
 	const int entity = UPS_CurrentEntity();
@@ -502,7 +493,6 @@ void UPS_ModelBones( const void *surface, const float *bones, int numBones )
 			return;
 		}
 }
-#endif
 
 void UPS_RecordDraw( size_t indexOffset, int numIndexes )
 {

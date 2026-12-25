@@ -354,6 +354,10 @@ void RB_MDRSurfaceAnim( mdrSurface_t *surface )
 	oldFrame = (mdrFrame_t *)((byte *)header + header->ofsFrames +
 		backEnd.currentEntity->e.oldframe * frameSize );
 
+	if ( tess.modelGpu && RB_DrawMdrGpu( surface, frame->bones, oldFrame->bones, backlerp ) ) {
+		return;
+	}
+
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles * 3 );
 
 	triangles	= (int *) ((byte *)surface + surface->ofsTriangles);

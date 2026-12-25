@@ -87,7 +87,11 @@ void main()
 	v_texcoord = vec2(dot(m_s, position), 1.0 / 32.0 + 30.0 / 32.0 * part);
 #else
 #ifdef BONES
-	vec3 normal = bone(in_bones.x, vec4(in_normal, 0.0));
+	/* the first bone's, or with m_lerp.x 1 all of them's */
+	vec4 facing = vec4(in_normal, 0.0);
+	vec3 normal = bone(in_bones.x, facing) * mix(1.0, in_weights[0].w, m_lerp.x) +
+		(bone(in_bones.y, facing) * in_weights[1].w + bone(in_bones.z, facing) * in_weights[2].w +
+		bone(in_bones.w, facing) * in_weights[3].w) * m_lerp.x;
 #else
 	vec3 normal = normalize(unpack_normal(in_newer_angles) * m_lerp.z + unpack_normal(in_older_angles) * m_lerp.w);
 #endif

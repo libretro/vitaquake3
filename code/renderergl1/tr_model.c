@@ -1085,6 +1085,7 @@ static qboolean R_LoadMDR( model_t *mod, void *buffer, int filesize, const char 
 			} else {
 				surf->shaderIndex = sh->index;
 			}
+			*ANIM_GPU( surf ) = 0;
 			
 			// now copy the vertexes.
 			v = (mdrVertex_t *) (surf + 1);
@@ -1328,7 +1329,7 @@ static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *mod_name ) {
 		} else {
 			surf->shaderIndex = 0;
 		}
-		*MDS_GPU( surf ) = 0;
+		*ANIM_GPU( surf ) = 0;
 
 		if ( LittleLong( 1 ) != 1 ) {
 			// swap all the triangles

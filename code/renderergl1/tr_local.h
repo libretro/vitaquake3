@@ -1038,10 +1038,8 @@ typedef struct {
 	int						modelVboSize, modelVboUsed;
 	GLuint					modelProgram;	/* OpenGL's vertex programs for it */
 	GLuint					modelFogProgram;
-#ifdef WOLF
 	GLuint					animProgram;	/* and those that bones move */
 	GLuint					animFogProgram;
-#endif
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
@@ -1532,10 +1530,14 @@ void R_AddToModelVbo( void );
 void R_FreeModelVbo( void );
 qboolean RB_BeginModels( const shader_t *shader, int fogNum );
 qboolean RB_DrawModelGpu( void *surface, float backlerp );
+/* Where a surface that bones move is on the GPU (R_BuildModelVbo), in the name
+ * of its shader, which is not needed any more once that is known; and for a
+ * .mdr, whose own list is not to be relied on, which bones it has */
+#define ANIM_GPU( surf )	( (int *)(void *)(surf)->shader )
+#define ANIM_REFS( surf )	( (byte *)(surf)->shader + sizeof( int ) )
+#define ANIM_MAX_REFS		( MAX_QPATH - (int)sizeof( int ) )
+qboolean RB_DrawMdrGpu( mdrSurface_t *surface, const mdrBone_t *bones, const mdrBone_t *oldBones, float backlerp );
 #ifdef WOLF
-/* Where a surface of a .mds is on the GPU (R_BuildModelVbo), in the name of its
- * shader, which is not needed any more once that is known */
-#define MDS_GPU( surf )		( (int *)(void *)(surf)->shader )
 qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount );
 int RB_AnimIndexes( const mdsSurface_t *surface, int renderCount, int base, glIndex_t *out );
 #endif

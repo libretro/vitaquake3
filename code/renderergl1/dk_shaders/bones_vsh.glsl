@@ -49,7 +49,11 @@ void main()
 		bone(in_bones.z, in_weights[2]) + bone(in_bones.w, in_weights[3]), 1.0);
 
 	gl_Position = u.mvp * position;
-	vec3 normal = bone(in_bones.x, vec4(in_normal, 0.0));
+	/* the first bone's, or with lerps.x 1 all of them's */
+	vec4 facing = vec4(in_normal, 0.0);
+	vec3 normal = bone(in_bones.x, facing) * mix(1.0, in_weights[0].w, u.lerps.x) +
+		(bone(in_bones.y, facing) * in_weights[1].w + bone(in_bones.z, facing) * in_weights[2].w +
+		bone(in_bones.w, facing) * in_weights[3].w) * u.lerps.x;
 	vec3 eye    = normalize(u.eye.xyz - position.xyz);
 	vec3 light  = normalize(u.shine.xyz - position.xyz * (1.0 - u.shine.w));
 	float shine = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);
