@@ -1267,7 +1267,7 @@ void R_DeleteTextures( void ) {
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		HWR_DestroyImages();
+		HWR_DestroyImages( NULL );
 		Com_Memset( tr.images, 0, sizeof( tr.images ) );
 		tr.numImages = 0;
 		Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );

@@ -357,6 +357,8 @@
 #define R_DlightBmodel wolf_hwr_R_DlightBmodel
 #undef R_DoneFreeType
 #define R_DoneFreeType wolf_hwr_R_DoneFreeType
+#undef R_EmptyImagePool
+#define R_EmptyImagePool wolf_hwr_R_EmptyImagePool
 #undef R_FindImageFile
 #define R_FindImageFile wolf_hwr_R_FindImageFile
 #undef R_FindLightGridBounds
@@ -1189,6 +1191,7 @@
 #define R_DeleteTextures hwr_R_DeleteTextures
 #define R_DlightBmodel hwr_R_DlightBmodel
 #define R_DoneFreeType hwr_R_DoneFreeType
+#define R_EmptyImagePool hwr_R_EmptyImagePool
 #define R_FindImageFile hwr_R_FindImageFile
 #define R_FindLightGridBounds hwr_R_FindLightGridBounds
 #define R_FindShader hwr_R_FindShader

@@ -680,7 +680,7 @@ static void D3D9R_UpdateImage( int texnum, const byte *rgba, int width, int heig
 	D3D9R_FillImage( img, rgba );
 }
 
-static void D3D9R_DestroyImages( void )
+static void D3D9R_DestroyImages( const byte *keep )
 {
 	int i;
 
@@ -688,8 +688,12 @@ static void D3D9R_DestroyImages( void )
 	IDirect3DDevice9_SetTexture( d9.device, 0, NULL );
 	IDirect3DDevice9_SetTexture( d9.device, 1, NULL );
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
+	{
+		if ( keep && keep[i] )
+			continue;
 		D3D9R_FreeImage( &d9.images[i] );
-	memset( d9.images, 0, sizeof( d9.images ) );
+		memset( &d9.images[i], 0, sizeof( d9.images[i] ) );
+	}
 	d9.boundTexture = NULL;
 	d9.boundLightmap = NULL;
 }
@@ -1333,7 +1337,7 @@ static void D3D9R_Destroy( void )
 	}
 	IDirect3DDevice9_SetDepthStencilSurface( d9.device, NULL );
 	D3D9R_DestroySlots();
-	D3D9R_DestroyImages();
+	D3D9R_DestroyImages( NULL );
 	D3D9R_RELEASE( d9.worldVbo );
 	D3D9R_FreeRings();
 	D3D9R_RELEASE( d9.vs );

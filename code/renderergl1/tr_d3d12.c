@@ -1036,7 +1036,7 @@ static void D3D12R_ResetSrvFree( void )
 		d3d.srvFree[d3d.numSrvFree++] = i;
 }
 
-static void D3D12R_DestroyImages( void )
+static void D3D12R_DestroyImages( const byte *keep )
 {
 	int i;
 
@@ -1044,9 +1044,13 @@ static void D3D12R_DestroyImages( void )
 	D3D12R_WaitIdle();
 	D3D12R_RunDeferred( qtrue );
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
+	{
+		if ( !d3d.images[i].texture || ( keep && keep[i] ) )
+			continue;
 		D3D12R_RELEASE( d3d.images[i].texture );
-	memset( d3d.images, 0, sizeof( d3d.images ) );
-	D3D12R_ResetSrvFree();
+		d3d.srvFree[d3d.numSrvFree++] = d3d.images[i].srv;
+		memset( &d3d.images[i], 0, sizeof( d3d.images[i] ) );
+	}
 	d3d.boundSrv = d3d.boundLightmap = -1;
 }
 

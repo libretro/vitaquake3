@@ -691,14 +691,18 @@ static void D3D11R_UpdateImage( int texnum, const byte *rgba, int width, int hei
 	D3D11R_FillImage( img, rgba );
 }
 
-static void D3D11R_DestroyImages( void )
+static void D3D11R_DestroyImages( const byte *keep )
 {
 	int i;
 
 	D3D11R_Lock();
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
+	{
+		if ( keep && keep[i] )
+			continue;
 		D3D11R_FreeImage( &d3d.images[i] );
-	memset( d3d.images, 0, sizeof( d3d.images ) );
+		memset( &d3d.images[i], 0, sizeof( d3d.images[i] ) );
+	}
 	d3d.boundSrv = NULL;
 	d3d.boundLightmap = NULL;
 }
@@ -1409,7 +1413,7 @@ static void D3D11R_Destroy( void )
 		ID3D11DeviceContext_Flush( d3d.ctx );
 	}
 	D3D11R_DestroySlots();
-	D3D11R_DestroyImages();
+	D3D11R_DestroyImages( NULL );
 	D3D11R_RELEASE( d3d.worldVbo );
 	D3D11R_FreeRings();
 	free( d3d.draws );

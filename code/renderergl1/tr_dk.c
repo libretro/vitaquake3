@@ -157,6 +157,13 @@ typedef struct
 	dkr_ring_t      iring;
 } dkr_slot_t;
 
+/* Where an image is in one of the blocks */
+typedef struct
+{
+	DkMemBlock      block;
+	unsigned        at, size;
+} dkr_room_t;
+
 typedef struct
 {
 	DkImage         image;
@@ -166,13 +173,13 @@ typedef struct
 	int             components;
 	qboolean        mipmap;
 	qboolean        filled;         /* one of dk.filled */
-	DkMemBlock      ownMemory;      /* an image made again has its own */
+	dkr_room_t      room;
 } dkr_image_t;
 
 typedef struct
 {
 	DkMemBlock      block;
-	uint32_t        used;
+	hwr_heap_t      heap;
 } dkr_image_block_t;
 
 /* What is uploaded between two frames: commands, and the part of the staging
@@ -188,7 +195,7 @@ typedef struct
 typedef struct
 {
 	unsigned        frame;
-	DkMemBlock      memory;
+	dkr_room_t      room;
 } dkr_deferred_t;
 
 typedef struct
@@ -363,20 +370,18 @@ static void DKR_RunLeaving( qboolean all )
 }
 
 /* Room for an image in one of the big image blocks */
-static qboolean DKR_ImageAlloc( uint32_t size, uint32_t align, DkMemBlock *block, uint32_t *offset )
+static qboolean DKR_ImageAlloc( uint32_t size, uint32_t align, dkr_room_t *room )
 {
 	unsigned i;
 
 	for ( i = 0; i < dk.numImageBlocks; i++ )
 	{
 		dkr_image_block_t *b = &dk.imageBlocks[i];
-		uint32_t at = DKR_ALIGN( b->used, align );
 
-		if ( at + size <= DKR_IMAGE_BLOCK_SIZE )
+		if ( HWR_HeapTake( &b->heap, size, align, &room->at ) )
 		{
-			b->used = at + size;
-			*block  = b->block;
-			*offset = at;
+			room->block = b->block;
+			room->size  = size;
 			return qtrue;
 		}
 	}
@@ -385,11 +390,23 @@ static qboolean DKR_ImageAlloc( uint32_t size, uint32_t align, DkMemBlock *block
 	dk.imageBlocks[i].block = DKR_MakeBlock( DKR_IMAGE_BLOCK_SIZE, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
 	if ( !dk.imageBlocks[i].block )
 		return qfalse;
-	dk.imageBlocks[i].used = size;
 	dk.numImageBlocks++;
-	*block  = dk.imageBlocks[i].block;
-	*offset = 0;
-	return qtrue;
+	HWR_HeapInit( &dk.imageBlocks[i].heap, DKR_IMAGE_BLOCK_SIZE );
+	room->block = dk.imageBlocks[i].block;
+	room->size  = size;
+	return HWR_HeapTake( &dk.imageBlocks[i].heap, size, align, &room->at );
+}
+
+static void DKR_ImageFree( const dkr_room_t *room )
+{
+	unsigned i;
+
+	for ( i = 0; i < dk.numImageBlocks; i++ )
+		if ( dk.imageBlocks[i].block == room->block )
+		{
+			HWR_HeapGive( &dk.imageBlocks[i].heap, room->at, room->size );
+			return;
+		}
 }
 
 /*
@@ -549,23 +566,21 @@ images
 ===============================================================================
 */
 
-static void DKR_Defer( DkMemBlock memory )
+static void DKR_Defer( const dkr_room_t *room )
 {
 	dkr_deferred_t *d;
 
-	if ( !memory )
-		return;
 	if ( dk.numDeferred == DKR_MAX_DEFERRED )
 	{
 		/* never at the rates images are remade; better a stall than a leak */
 		DKR_FlushUploads();
 		dkQueueWaitIdle( dk.queue );
 		while ( dk.numDeferred )
-			dkMemBlockDestroy( dk.deferred[--dk.numDeferred].memory );
+			DKR_ImageFree( &dk.deferred[--dk.numDeferred].room );
 	}
 	d = &dk.deferred[dk.numDeferred++];
-	d->frame  = dk.frameCount + DKR_MAX_SLOTS + 1;
-	d->memory = memory;
+	d->frame = dk.frameCount + DKR_MAX_SLOTS + 1;
+	d->room  = *room;
 }
 
 static void DKR_RunDeferred( void )
@@ -579,7 +594,7 @@ static void DKR_RunDeferred( void )
 			i++;
 			continue;
 		}
-		dkMemBlockDestroy( dk.deferred[i].memory );
+		DKR_ImageFree( &dk.deferred[i].room );
 		dk.deferred[i] = dk.deferred[--dk.numDeferred];
 	}
 }
@@ -638,12 +653,11 @@ static void DKR_FillImage( dkr_image_t *img, const byte *rgba )
 	img->filled = qtrue;
 }
 
-static qboolean DKR_MakeImage( dkr_image_t *img, qboolean ownMemory )
+static qboolean DKR_MakeImage( dkr_image_t *img )
 {
 	DkImageLayoutMaker maker;
 	DkImageLayout layout;
-	DkMemBlock block;
-	uint32_t size, align, offset = 0;
+	uint32_t size, align;
 
 	dkImageLayoutMakerDefaults( &maker, dk.device );
 	maker.flags         = DkImageFlags_Usage2DEngine;
@@ -654,22 +668,12 @@ static qboolean DKR_MakeImage( dkr_image_t *img, qboolean ownMemory )
 	dkImageLayoutInitialize( &layout, &maker );
 	size  = (uint32_t)dkImageLayoutGetSize( &layout );
 	align = dkImageLayoutGetAlignment( &layout );
-	img->ownMemory = NULL;
-	if ( ownMemory )
-	{
-		/* an image made again is one that changes size, a cinematic's:
-		 * its memory is its own so that it can go */
-		img->ownMemory = DKR_MakeBlock( size, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image );
-		if ( !img->ownMemory )
-			return qfalse;
-		block = img->ownMemory;
-	}
-	else if ( !DKR_ImageAlloc( size, align, &block, &offset ) )
+	if ( !DKR_ImageAlloc( size, align, &img->room ) )
 	{
 		ri.Printf( PRINT_WARNING, "deko3d: out of image memory\n" );
 		return qfalse;
 	}
-	dkImageInitialize( &img->image, &layout, block, offset );
+	dkImageInitialize( &img->image, &layout, img->room.block, img->room.at );
 	img->valid = qtrue;
 	return qtrue;
 }
@@ -678,7 +682,6 @@ static void DKR_UploadImage( int texnum, const byte *rgba, int width, int height
 		qboolean mipmap, int components )
 {
 	dkr_image_t *img = &dk.images[texnum];
-	qboolean remade;
 	int levels = 1;
 
 	if ( mipmap )
@@ -690,25 +693,24 @@ static void DKR_UploadImage( int texnum, const byte *rgba, int width, int height
 			levels++;
 		}
 	}
-	remade = img->valid;
-	if ( remade && img->width == width && img->height == height && img->levels == levels &&
+	if ( img->valid && img->width == width && img->height == height && img->levels == levels &&
 		img->components == components )
 	{
 		DKR_FillImage( img, rgba );
 		return;
 	}
-	if ( remade )
+	if ( img->valid )
 	{
 		if ( img->filled )
 			DKR_FinishImages();
-		DKR_Defer( img->ownMemory );
+		DKR_Defer( &img->room );
 	}
 	img->width      = width;
 	img->height     = height;
 	img->levels     = levels;
 	img->components = components;
 	img->mipmap     = mipmap;
-	if ( !DKR_MakeImage( img, remade ) )
+	if ( !DKR_MakeImage( img ) )
 	{
 		memset( img, 0, sizeof( *img ) );
 		return;
@@ -729,26 +731,38 @@ static void DKR_UpdateImage( int texnum, const byte *rgba, int width, int height
 	DKR_FillImage( img, rgba );
 }
 
-static void DKR_FreeImages( void )
+/* With the queue idle */
+static void DKR_FreeImages( const byte *keep )
 {
 	unsigned i;
 
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
-		if ( dk.images[i].ownMemory )
-			dkMemBlockDestroy( dk.images[i].ownMemory );
-	memset( dk.images, 0, sizeof( dk.images ) );
+	{
+		if ( !dk.images[i].valid || ( keep && keep[i] ) )
+			continue;
+		DKR_ImageFree( &dk.images[i].room );
+		memset( &dk.images[i], 0, sizeof( dk.images[i] ) );
+	}
 	while ( dk.numDeferred )
-		dkMemBlockDestroy( dk.deferred[--dk.numDeferred].memory );
-	for ( i = 0; i < dk.numImageBlocks; i++ )
+		DKR_ImageFree( &dk.deferred[--dk.numDeferred].room );
+	i = 0;
+	while ( i < dk.numImageBlocks )
+	{
+		if ( dk.imageBlocks[i].heap.numUsed )
+		{
+			i++;
+			continue;
+		}
 		dkMemBlockDestroy( dk.imageBlocks[i].block );
-	dk.numImageBlocks = 0;
+		dk.imageBlocks[i] = dk.imageBlocks[--dk.numImageBlocks];
+	}
 }
 
-static void DKR_DestroyImages( void )
+static void DKR_DestroyImages( const byte *keep )
 {
 	DKR_FlushUploads();
 	dkQueueWaitIdle( dk.queue );
-	DKR_FreeImages();
+	DKR_FreeImages( keep );
 	dk.boundTexture = dk.boundLightmap = ~(DkResHandle)0;
 }
 
@@ -1444,7 +1458,7 @@ static void DKR_Destroy( void )
 		dkQueueWaitIdle( dk.queue );
 	}
 	DKR_DestroySlots();
-	DKR_FreeImages();
+	DKR_FreeImages( NULL );
 	if ( dk.worldVbo )
 		dkMemBlockDestroy( dk.worldVbo );
 	for ( i = 0; i < DKR_UPLOADS; i++ )

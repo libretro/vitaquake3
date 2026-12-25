@@ -1195,6 +1195,9 @@
 #define HWR_GetModelview wolf_HWR_GetModelview
 #define HWR_GetProjection wolf_HWR_GetProjection
 #define HWR_HaveInterface wolf_HWR_HaveInterface
+#define HWR_HeapGive wolf_HWR_HeapGive
+#define HWR_HeapInit wolf_HWR_HeapInit
+#define HWR_HeapTake wolf_HWR_HeapTake
 #define HWR_Init wolf_HWR_Init
 #define HWR_Key wolf_HWR_Key
 #define HWR_Lost wolf_HWR_Lost

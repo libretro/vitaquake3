@@ -1109,13 +1109,98 @@ void HWR_UpdateImage( int texnum, const byte *rgba, int width, int height )
 		hwr_backend->UpdateImage( texnum, rgba, width, height );
 }
 
-void HWR_DestroyImages( void )
+void HWR_DestroyImages( const byte *keep )
 {
 	if ( !hwr_active || !hwr_backend )
 		return;
 	HWR_DiscardFrame();
-	hwr_backend->DestroyImages();
-	memset( hwr.clamp, 0, sizeof( hwr.clamp ) );
+	hwr_backend->DestroyImages( keep );
+}
+
+void HWR_HeapInit( hwr_heap_t *heap, unsigned size )
+{
+	heap->numUsed      = 0;
+	heap->numRanges      = 1;
+	heap->ranges[0].at   = 0;
+	heap->ranges[0].size = size;
+}
+
+qboolean HWR_HeapTake( hwr_heap_t *heap, unsigned size, unsigned align, unsigned *at )
+{
+	unsigned i;
+
+	/* there can be one range free after each that is taken, and one before
+	 * them all: with this there is always room to note them */
+	if ( heap->numUsed == HWR_HEAP_RANGES - 1 )
+		return qfalse;
+	for ( i = 0; i < heap->numRanges; i++ )
+	{
+		hwr_range_t *range = &heap->ranges[i];
+		unsigned before    = ( 0u - range->at ) & ( align - 1 );
+		unsigned after;
+
+		if ( range->size < before || range->size - before < size )
+			continue;
+		*at   = range->at + before;
+		after = range->size - before - size;
+		if ( before && after )
+		{
+			memmove( range + 2, range + 1, ( heap->numRanges - i - 1 ) * sizeof( *range ) );
+			heap->numRanges++;
+			range[0].size = before;
+			range[1].at   = *at + size;
+			range[1].size = after;
+		}
+		else if ( before )
+			range->size = before;
+		else if ( after )
+		{
+			range->at  += size;
+			range->size = after;
+		}
+		else
+		{
+			heap->numRanges--;
+			memmove( range, range + 1, ( heap->numRanges - i ) * sizeof( *range ) );
+		}
+		heap->numUsed++;
+		return qtrue;
+	}
+	return qfalse;
+}
+
+void HWR_HeapGive( hwr_heap_t *heap, unsigned at, unsigned size )
+{
+	hwr_range_t *range;
+	unsigned i = 0;
+	qboolean before, after;
+
+	while ( i < heap->numRanges && heap->ranges[i].at < at )
+		i++;
+	range  = &heap->ranges[i];
+	before = i > 0 && range[-1].at + range[-1].size == at;
+	after  = i < heap->numRanges && at + size == range->at;
+	if ( before && after )
+	{
+		range[-1].size += size + range->size;
+		heap->numRanges--;
+		memmove( range, range + 1, ( heap->numRanges - i ) * sizeof( *range ) );
+	}
+	else if ( before )
+		range[-1].size += size;
+	else if ( after )
+	{
+		range->at    = at;
+		range->size += size;
+	}
+	else
+	{
+		memmove( range + 1, range, ( heap->numRanges - i ) * sizeof( *range ) );
+		heap->numRanges++;
+		range->at   = at;
+		range->size = size;
+	}
+	heap->numUsed--;
 }
 
 qboolean HWR_CreateWorldVbo( const void *data, int size )

@@ -222,7 +222,7 @@ typedef struct
 	void     (*UploadImage)( int texnum, const byte *rgba, int width, int height,
 	                         qboolean mipmap, int components );
 	void     (*UpdateImage)( int texnum, const byte *rgba, int width, int height );
-	void     (*DestroyImages)( void );
+	void     (*DestroyImages)( const byte *keep );
 	qboolean (*CreateWorldVbo)( const void *data, int size );
 	void     (*DestroyWorldVbo)( void );
 	qboolean (*HaveWorldVbo)( void );
@@ -434,7 +434,32 @@ void     HWR_UploadImage( int texnum, const byte *rgba, int width, int height,
 /* Replaces the pixels of an image of the same size. */
 void     HWR_UpdateImage( int texnum, const byte *rgba, int width, int height );
 void     HWR_SetImageClamp( int texnum, qboolean clamp );
-void     HWR_DestroyImages( void );
+/* All of them but those with keep[texnum] set. The GPU is waited for: for
+ * when levels change. */
+void     HWR_DestroyImages( const byte *keep );
+
+/*
+ * Room in one block of memory: ranges are taken and given back one at a time,
+ * in any order.
+ */
+#define HWR_HEAP_RANGES      1024
+
+typedef struct
+{
+	unsigned        at, size;
+} hwr_range_t;
+
+typedef struct
+{
+	unsigned        numUsed;                     /* ranges taken */
+	unsigned        numRanges;
+	hwr_range_t     ranges[HWR_HEAP_RANGES];     /* free ones, in order, none next to another */
+} hwr_heap_t;
+
+void     HWR_HeapInit( hwr_heap_t *heap, unsigned size );
+/* align is a power of two; qfalse with no room */
+qboolean HWR_HeapTake( hwr_heap_t *heap, unsigned size, unsigned align, unsigned *at );
+void     HWR_HeapGive( hwr_heap_t *heap, unsigned at, unsigned size );
 /* GL_TextureMode's filter, 0..5 as GL_NEAREST..GL_LINEAR_MIPMAP_LINEAR. */
 void     HWR_TextureMode( int mode );
 

@@ -72,12 +72,19 @@ typedef struct
 	VkDescriptorSet depthSet;
 } vkr_slot_t;
 
+/* Where an image is in one of the blocks */
+typedef struct
+{
+	VkDeviceMemory   memory;
+	unsigned         at, size;
+} vkr_room_t;
+
 typedef struct
 {
 	VkImage          image;
 	VkImageView      view;
 	VkDescriptorSet  set;
-	VkDeviceMemory   ownMemory;    /* remade images have their own */
+	vkr_room_t       room;
 	int              width, height;
 	int              levels;
 	int              components;
@@ -88,9 +95,9 @@ typedef struct
 typedef struct
 {
 	VkDeviceMemory   memory;
-	VkDeviceSize     size;
-	VkDeviceSize     used;
+	unsigned         size;
 	uint32_t         type;
+	hwr_heap_t       heap;
 } vkr_block_t;
 
 typedef struct
@@ -108,7 +115,7 @@ typedef struct
 	VkImage          image;
 	VkImageView      view;
 	VkDescriptorSet  set;
-	VkDeviceMemory   memory;
+	vkr_room_t       room;
 } vkr_deferred_t;
 
 typedef struct
@@ -311,14 +318,11 @@ static void VKR_DestroyBuffer( VkBuffer *buffer, VkDeviceMemory *memory )
 	*memory = VK_NULL_HANDLE;
 }
 
-/* Device memory for images, from big blocks: images live until the
- * renderer shuts down, which frees the blocks whole. */
-static qboolean VKR_BlockAlloc( const VkMemoryRequirements *req, VkDeviceMemory *memory,
-		VkDeviceSize *offset )
+/* Device memory for images, from big blocks */
+static qboolean VKR_BlockAlloc( const VkMemoryRequirements *req, vkr_room_t *room )
 {
 	int type = VKR_MemoryType( req->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT );
 	unsigned i;
-	VkDeviceSize at;
 	vkr_block_t *b;
 	VkMemoryRequirements blockReq;
 
@@ -330,16 +334,15 @@ static qboolean VKR_BlockAlloc( const VkMemoryRequirements *req, VkDeviceMemory 
 	for ( i = 0; i < vkr.numBlocks; i++ )
 	{
 		b = &vkr.blocks[i];
-		at = ( b->used + req->alignment - 1 ) & ~( req->alignment - 1 );
-		if ( b->type == (uint32_t)type && at + req->size <= b->size )
+		if ( b->type == (uint32_t)type && req->size <= b->size &&
+			HWR_HeapTake( &b->heap, (unsigned)req->size, (unsigned)req->alignment, &room->at ) )
 		{
-			b->used = at + req->size;
-			*memory = b->memory;
-			*offset = at;
+			room->memory = b->memory;
+			room->size   = (unsigned)req->size;
 			return qtrue;
 		}
 	}
-	if ( vkr.numBlocks == VKR_MAX_BLOCKS )
+	if ( vkr.numBlocks == VKR_MAX_BLOCKS || req->size > 0x80000000u )
 		return qfalse;
 
 	b = &vkr.blocks[vkr.numBlocks];
@@ -348,13 +351,37 @@ static qboolean VKR_BlockAlloc( const VkMemoryRequirements *req, VkDeviceMemory 
 	blockReq.memoryTypeBits = 1u << type;
 	if ( !VKR_AllocMemory( &blockReq, 0, &b->memory ) )
 		return qfalse;
-	b->size = blockReq.size;
-	b->used = req->size;
+	b->size = (unsigned)blockReq.size;
 	b->type = (uint32_t)type;
 	vkr.numBlocks++;
-	*memory = b->memory;
-	*offset = 0;
-	return qtrue;
+	HWR_HeapInit( &b->heap, b->size );
+	room->memory = b->memory;
+	room->size   = (unsigned)req->size;
+	return HWR_HeapTake( &b->heap, room->size, (unsigned)req->alignment, &room->at );
+}
+
+static void VKR_BlockFree( const vkr_room_t *room )
+{
+	unsigned i;
+
+	for ( i = 0; i < vkr.numBlocks; i++ )
+		if ( vkr.blocks[i].memory == room->memory )
+		{
+			HWR_HeapGive( &vkr.blocks[i].heap, room->at, room->size );
+			return;
+		}
+}
+
+static void VKR_FreeImage( VkImage image, VkImageView view, VkDescriptorSet set, const vkr_room_t *room )
+{
+	if ( set )
+		vkFreeDescriptorSets( vkr.device, vkr.descPool, 1, &set );
+	if ( view )
+		vkDestroyImageView( vkr.device, view, NULL );
+	if ( image )
+		vkDestroyImage( vkr.device, image, NULL );
+	if ( room->memory )
+		VKR_BlockFree( room );
 }
 
 /*
@@ -845,7 +872,7 @@ images
 ===============================================================================
 */
 
-static void VKR_Defer( VkImage image, VkImageView view, VkDescriptorSet set, VkDeviceMemory memory )
+static void VKR_Defer( const vkr_image_t *img )
 {
 	vkr_deferred_t *d;
 
@@ -856,22 +883,18 @@ static void VKR_Defer( VkImage image, VkImageView view, VkDescriptorSet set, VkD
 		while ( vkr.numDeferred )
 		{
 			d = &vkr.deferred[--vkr.numDeferred];
-			vkDestroyImageView( vkr.device, d->view, NULL );
-			vkDestroyImage( vkr.device, d->image, NULL );
-			vkFreeDescriptorSets( vkr.device, vkr.descPool, 1, &d->set );
-			if ( d->memory )
-				vkFreeMemory( vkr.device, d->memory, NULL );
+			VKR_FreeImage( d->image, d->view, d->set, &d->room );
 		}
 	}
 	d = &vkr.deferred[vkr.numDeferred++];
-	d->frame  = vkr.frameCount + vkr.numSlots + 1;
-	d->image  = image;
-	d->view   = view;
-	d->set    = set;
-	d->memory = memory;
+	d->frame = vkr.frameCount + vkr.numSlots + 1;
+	d->image = img->image;
+	d->view  = img->view;
+	d->set   = img->set;
+	d->room  = img->room;
 }
 
-static void VKR_RunDeferred( void )
+static void VKR_RunDeferred( qboolean all )
 {
 	unsigned i = 0;
 
@@ -879,21 +902,17 @@ static void VKR_RunDeferred( void )
 	{
 		vkr_deferred_t *d = &vkr.deferred[i];
 
-		if ( (int)( vkr.frameCount - d->frame ) < 0 )
+		if ( !all && (int)( vkr.frameCount - d->frame ) < 0 )
 		{
 			i++;
 			continue;
 		}
-		vkDestroyImageView( vkr.device, d->view, NULL );
-		vkDestroyImage( vkr.device, d->image, NULL );
-		vkFreeDescriptorSets( vkr.device, vkr.descPool, 1, &d->set );
-		if ( d->memory )
-			vkFreeMemory( vkr.device, d->memory, NULL );
+		VKR_FreeImage( d->image, d->view, d->set, &d->room );
 		*d = vkr.deferred[--vkr.numDeferred];
 	}
 }
 
-static qboolean VKR_MakeImage( vkr_image_t *img, qboolean ownMemory )
+static qboolean VKR_MakeImage( vkr_image_t *img )
 {
 	VkImageCreateInfo info;
 	VkImageViewCreateInfo view;
@@ -901,8 +920,6 @@ static qboolean VKR_MakeImage( vkr_image_t *img, qboolean ownMemory )
 	VkDescriptorSetAllocateInfo alloc;
 	VkDescriptorImageInfo desc;
 	VkWriteDescriptorSet write;
-	VkDeviceMemory memory;
-	VkDeviceSize offset = 0;
 	VkResult res;
 
 	memset( &info, 0, sizeof( info ) );
@@ -927,20 +944,12 @@ static qboolean VKR_MakeImage( vkr_image_t *img, qboolean ownMemory )
 		return qfalse;
 	}
 	vkGetImageMemoryRequirements( vkr.device, img->image, &req );
-	img->ownMemory = VK_NULL_HANDLE;
-	if ( ownMemory )
-	{
-		if ( !VKR_AllocMemory( &req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &img->ownMemory ) &&
-			!VKR_AllocMemory( &req, 0, &img->ownMemory ) )
-			return qfalse;
-		memory = img->ownMemory;
-	}
-	else if ( !VKR_BlockAlloc( &req, &memory, &offset ) )
+	if ( !VKR_BlockAlloc( &req, &img->room ) )
 	{
 		ri.Printf( PRINT_WARNING, "Vulkan: out of image memory\n" );
 		return qfalse;
 	}
-	vkBindImageMemory( vkr.device, img->image, memory, offset );
+	vkBindImageMemory( vkr.device, img->image, img->room.memory, img->room.at );
 
 	memset( &view, 0, sizeof( view ) );
 	view.sType    = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -992,7 +1001,6 @@ static void VKR_UploadImage( int texnum, const byte *rgba, int width, int height
 {
 	vkr_image_t *img;
 	int levels = 1;
-	qboolean remade;
 
 	img = &vkr.images[texnum];
 	if ( mipmap )
@@ -1005,25 +1013,24 @@ static void VKR_UploadImage( int texnum, const byte *rgba, int width, int height
 		}
 	}
 
-	remade = img->image != VK_NULL_HANDLE;
-	if ( remade && img->width == width && img->height == height && img->levels == levels &&
+	if ( img->image && img->width == width && img->height == height && img->levels == levels &&
 		img->components == components )
 	{
 		VKR_FillImage( img, rgba );
 		return;
 	}
-	if ( remade )
-		VKR_Defer( img->image, img->view, img->set, img->ownMemory );
+	if ( img->image )
+		VKR_Defer( img );
 
+	memset( img, 0, sizeof( *img ) );
 	img->width      = width;
 	img->height     = height;
 	img->levels     = levels;
 	img->components = components;
 	img->mipmap     = mipmap;
-	/* an image made again is one that changes size, a cinematic's: its
-	 * memory is its own so that it can go */
-	if ( !VKR_MakeImage( img, remade ) )
+	if ( !VKR_MakeImage( img ) )
 	{
+		VKR_FreeImage( img->image, img->view, img->set, &img->room );
 		memset( img, 0, sizeof( *img ) );
 		return;
 	}
@@ -1043,41 +1050,34 @@ static void VKR_UpdateImage( int texnum, const byte *rgba, int width, int height
 	VKR_FillImage( img, rgba );
 }
 
-static void VKR_FreeImages( void )
+/* With the device idle */
+static void VKR_FreeImages( const byte *keep )
 {
 	int i;
-	unsigned b;
+	unsigned b = 0;
 
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
 	{
 		vkr_image_t *img = &vkr.images[i];
 
-		if ( img->view )
-			vkDestroyImageView( vkr.device, img->view, NULL );
-		if ( img->image )
-			vkDestroyImage( vkr.device, img->image, NULL );
-		if ( img->ownMemory )
-			vkFreeMemory( vkr.device, img->ownMemory, NULL );
+		if ( !img->image || ( keep && keep[i] ) )
+			continue;
+		VKR_FreeImage( img->image, img->view, img->set, &img->room );
+		memset( img, 0, sizeof( *img ) );
 	}
-	memset( vkr.images, 0, sizeof( vkr.images ) );
-	while ( vkr.numDeferred )
+	VKR_RunDeferred( qtrue );
+	while ( b < vkr.numBlocks )
 	{
-		vkr_deferred_t *d = &vkr.deferred[--vkr.numDeferred];
-
-		vkDestroyImageView( vkr.device, d->view, NULL );
-		vkDestroyImage( vkr.device, d->image, NULL );
-		if ( d->memory )
-			vkFreeMemory( vkr.device, d->memory, NULL );
-	}
-	for ( b = 0; b < vkr.numBlocks; b++ )
+		if ( vkr.blocks[b].heap.numUsed )
+		{
+			b++;
+			continue;
+		}
 		vkFreeMemory( vkr.device, vkr.blocks[b].memory, NULL );
-	vkr.numBlocks = 0;
-	/* the sets go with the pool's reset */
-	if ( vkr.descPool )
-		vkResetDescriptorPool( vkr.device, vkr.descPool, 0 );
+		vkr.blocks[b] = vkr.blocks[--vkr.numBlocks];
+	}
 }
 
-static qboolean VKR_AllocSamplerSets( void );
 static qboolean VKR_MakeSamplersFor( float bias, VkSampler *samplers );
 static qboolean VKR_AllocSamplerSetsFor( const VkSampler *samplers, VkDescriptorSet *sets );
 
@@ -1092,33 +1092,12 @@ static void VKR_DiscardFrame( void )
 	vkr.recording = qfalse;
 }
 
-static void VKR_DestroyImages( void )
+static void VKR_DestroyImages( const byte *keep )
 {
 	VKR_DiscardFrame();
 	VKR_FlushUploads();
 	VKR_WaitDevice();
-	VKR_FreeImages();
-	VKR_AllocSamplerSets();
-	/* the pool's reset took the biased samplers' sets too: the device is
-	 * idle, the ones replaced go and the others get sets again */
-	if ( vkr.haveOldBias )
-	{
-		int i;
-		for ( i = 0; i < HWR_SAMPLERS; i++ )
-			if ( vkr.oldBiasSamplers[i] )
-				vkDestroySampler( vkr.device, vkr.oldBiasSamplers[i], NULL );
-		memset( vkr.oldBiasSamplers, 0, sizeof( vkr.oldBiasSamplers ) );
-		vkr.haveOldBias = qfalse;
-	}
-	if ( vkr.haveBias && !VKR_AllocSamplerSetsFor( vkr.biasSamplers, vkr.biasSets ) )
-	{
-		int i;
-		for ( i = 0; i < HWR_SAMPLERS; i++ )
-			if ( vkr.biasSamplers[i] )
-				vkDestroySampler( vkr.device, vkr.biasSamplers[i], NULL );
-		memset( vkr.biasSamplers, 0, sizeof( vkr.biasSamplers ) );
-		vkr.haveBias = qfalse;
-	}
+	VKR_FreeImages( keep );
 	vkr.boundTex = vkr.boundSampler = VK_NULL_HANDLE;
 	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
 }
@@ -1451,7 +1430,7 @@ static void VKR_BeginFrame( void )
 	 * buffer are free again. Usually long since. */
 	vkr.vi->wait_sync_index( vkr.vi->handle );
 	vkr.frameCount++;
-	VKR_RunDeferred();
+	VKR_RunDeferred( qfalse );
 
 	s = &vkr.slots[index];
 	VKR_RenewRing( &s->ring, VKR_RING_SIZE );
@@ -2652,7 +2631,7 @@ static void VKR_Destroy( void )
 	VKR_WaitDevice();
 	VKR_DestroySlots();
 	VKR_DestroyMotion();
-	VKR_FreeImages();
+	VKR_FreeImages( NULL );
 	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
 	for ( i = 0; i < VKR_PIPELINE_TABLE; i++ )
 		if ( vkr.pipelines[i].pipeline )
