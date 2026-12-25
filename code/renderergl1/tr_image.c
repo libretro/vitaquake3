@@ -32,11 +32,11 @@ int		gl_filter_max = GL_LINEAR;
 static	image_t*		hashTable[FILE_HASH_SIZE];
 
 /*
- * Textures of images from files. Images whose pictures are the same have one
+ * Textures of images from files. Images whose files are the same have one
  * between them (the sides of a sky can be), and those of a level wait here while
  * the next one is loaded, which has many of them too: weapons, players, items,
- * the menu. An image is taken for the same if it is of the same file of the same
- * pak, by the pak's checksum, and went through the same settings.
+ * the menu. An image is taken for the same if its file is, by what the pak has
+ * of it (FS_FileIdentity), and it went through the same settings.
  * (The records are malloc's: what outlives a level would cut up the zone, which
  * has to have room for whole pictures.)
  */
@@ -45,7 +45,6 @@ static	image_t*		hashTable[FILE_HASH_SIZE];
 typedef struct imageTexture_s {
 	GLuint		texnum;
 	int			refs;
-	uint64_t	pictureKey[2];
 } imageTexture_t;
 
 typedef struct pooledImage_s {
@@ -1100,15 +1099,16 @@ static image_t *R_TakePooledImage( const char *name, const uint64_t key[2] ) {
 	return NULL;
 }
 
-/* The image of this level that has this very picture, if there is one */
-static const image_t *R_FindPicture( const uint64_t key[2] ) {
+/* The image of this level that is of the same file, under another name or in
+ * another pak too, if there is one */
+static const image_t *R_FindSameFile( const uint64_t key[2] ) {
 	int i;
 
 	for ( i = 0; i < tr.numImages; i++ ) {
-		const imageTexture_t *texture = tr.images[i]->texture;
+		const image_t *image = tr.images[i];
 
-		if ( texture && texture->pictureKey[0] == key[0] && texture->pictureKey[1] == key[1] ) {
-			return tr.images[i];
+		if ( image->texture && image->fileKey[0] == key[0] && image->fileKey[1] == key[1] ) {
+			return image;
 		}
 	}
 	return NULL;
@@ -1130,10 +1130,8 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	long	hash;
 	const image_t	*same;
 	imageTexture_t	*texture;
-	uint64_t	fileKey[2], pictureKey[2];
+	uint64_t	fileKey[2];
 	qboolean	keyed;
-	int		what[4];
-	int		i;
 
 	if (!name) {
 		return NULL;
@@ -1158,6 +1156,12 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 
 	keyed = R_ImageFileKey( name, type, flags, fileKey );
 	if ( keyed ) {
+		same = R_FindSameFile( fileKey );
+		if ( same ) {
+			image = R_CopyImage( name, same );
+			image->texture->refs++;
+			return image;
+		}
 		image = R_TakePooledImage( name, fileKey );
 		if ( image ) {
 			return image;
@@ -1172,29 +1176,12 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 		return NULL;
 	}
 
-	/* (before it is made into a texture, which is done in place) */
-	what[0] = width;
-	what[1] = height;
-	what[2] = type;
-	what[3] = flags;
-	for ( i = 0; i < 2; i++ ) {
-		pictureKey[i] = R_HashBytes( imagePool.settings[i], what, sizeof( what ) );
-		pictureKey[i] = R_HashBytes( pictureKey[i], pic, width * height * 4 );
-	}
-	same = R_FindPicture( pictureKey );
-	if ( same ) {
-		image = R_CopyImage( name, same );
-		image->texture->refs++;
-	} else {
-		image = R_CreateImage( ( char * ) name, pic, width, height, type, flags, 0 );
-		texture = malloc( sizeof( *texture ) );
-		if ( texture ) {
-			texture->texnum = image->texnum;
-			texture->refs = 1;
-			texture->pictureKey[0] = pictureKey[0];
-			texture->pictureKey[1] = pictureKey[1];
-			image->texture = texture;
-		}
+	image = R_CreateImage( ( char * ) name, pic, width, height, type, flags, 0 );
+	texture = malloc( sizeof( *texture ) );
+	if ( texture ) {
+		texture->texnum = image->texnum;
+		texture->refs = 1;
+		image->texture = texture;
 	}
 	image->fileKey[0] = keyed ? fileKey[0] : 0;
 	image->fileKey[1] = keyed ? fileKey[1] : 0;

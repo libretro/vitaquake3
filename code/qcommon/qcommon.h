@@ -752,6 +752,7 @@ long		FS_FOpenFileRead( const char *qpath, fileHandle_t *file, qboolean uniqueFI
 
 int		FS_FileIsInPAK(const char *filename, int *pChecksum );
 int		FS_FileIdentity( const char *filename, unsigned identity[3] );
+int		FS_FileIdentityDir( const char *filename, void *searchPath, qboolean unpure, unsigned identity[3] );
 #ifdef WOLF
 int     FS_Delete( char *filename );    // only works inside the 'save' directory (for deleting savegames/images)
 #endif
@@ -765,6 +766,9 @@ int		FS_Read( void *buffer, int len, fileHandle_t f );
 void	FS_FCloseFile( fileHandle_t f );
 // note: you can't just fclose from another DLL, due to MS libc issues
 
+/* FS_ReadFile for a file that is to be read once more: the next FS_ReadFile of
+ * it gets the same memory. In between it is only to be read. */
+long	FS_ReadFileKeep( const char *qpath, void **buffer );
 long	FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer);
 long	FS_ReadFile(const char *qpath, void **buffer);
 long	FS_ReadEmbeddedFile( const void *data, long len, void **buffer );

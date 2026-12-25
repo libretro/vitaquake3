@@ -293,6 +293,9 @@ extern int unzCloseCurrentFile UNZ_OF((unzFile file));
   Return UNZ_CRCERROR if all the file was read but the CRC is not good
 */
 
+/* What unzGetCurrentFileInfo gives of the current file, without reading it anew */
+extern const unz_file_info *unzCurrentFileInfo (unzFile file);
+
 extern int unzReadCurrentFile UNZ_OF((unzFile file,
                       void* buf,
                       unsigned len));

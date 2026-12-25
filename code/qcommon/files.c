@@ -1829,37 +1829,101 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 }
 
 
+/* FS_FileIdentity for a file that is open */
+static int FS_HandleIdentity( fileHandle_t f, unsigned identity[3] ) {
+	const unz_file_info	*info;
+	searchpath_t		*search;
+
+	if ( !fsh[f].zipFile ) {
+		return -1;
+	}
+	info = unzCurrentFileInfo( fsh[f].handleFiles.file.z );
+	if ( info->compression_method ) {
+		identity[0] = info->crc;
+		identity[1] = info->compressed_size;
+		identity[2] = info->uncompressed_size;
+		return 1;
+	}
+	/* (files that are only stored often are of one size) */
+	for ( search = fs_searchpaths ; search ; search = search->next ) {
+		if ( search->pack && search->pack->handle == fsh[f].handleFiles.file.z ) {
+			identity[0] = search->pack->checksum;
+			identity[1] = fsh[f].zipFilePos;
+			identity[2] = fsh[f].zipFileLen;
+			return 1;
+		}
+	}
+	return -1;
+}
+
 /*
 ===========
 FS_FileIdentity
 
 What a file that would be read now is: 1 and three numbers that no other content
 has if it is in a pak, -1 if it is a file of its own, which can change, and 0 if
-there is none. The pak counts as referenced, as if it were read.
+there is none. The pak counts as referenced, as if it were read. As with
+FS_ReadFileDir, a searchPath that is not NULL is the only one looked in.
 ===========
 */
 int FS_FileIdentity( const char *filename, unsigned identity[3] ) {
-	searchpath_t	*search;
-	fileHandle_t	f;
-	int				found = -1;
+	return FS_FileIdentityDir( filename, NULL, qfalse, identity );
+}
 
-	FS_FOpenFileRead( filename, &f, qfalse );
+int FS_FileIdentityDir( const char *filename, void *searchPath, qboolean unpure, unsigned identity[3] ) {
+	fileHandle_t	f = 0;
+	int				found;
+
+	if ( searchPath ) {
+		FS_FOpenFileReadDir( filename, searchPath, &f, qfalse, unpure );
+	} else {
+		FS_FOpenFileRead( filename, &f, qfalse );
+	}
 	if ( !f ) {
 		return 0;
 	}
-	if ( fsh[f].zipFile ) {
-		for ( search = fs_searchpaths ; search ; search = search->next ) {
-			if ( search->pack && search->pack->handle == fsh[f].handleFiles.file.z ) {
-				identity[0] = search->pack->checksum;
-				identity[1] = fsh[f].zipFilePos;
-				identity[2] = fsh[f].zipFileLen;
-				found = 1;
-				break;
-			}
-		}
-	}
+	found = FS_HandleIdentity( f, identity );
 	FS_FCloseFile( f );
 	return found;
+}
+
+/* A file of a pak that is read twice in a row is read once: FS_ReadFileKeep
+ * leaves it here when it is given back, and FS_ReadFile then lends it out. */
+static struct {
+	byte		*buffer;
+	unsigned	identity[3];
+	qboolean	last;		/* it goes when given back */
+} fs_kept;
+
+static void FS_DropKept( void ) {
+	free( fs_kept.buffer );
+	fs_kept.buffer = NULL;
+}
+
+long FS_ReadFileKeep( const char *qpath, void **buffer ) {
+	unsigned	identity[3];
+	fileHandle_t	h;
+	long		len;
+	byte		*buf;
+
+	FS_DropKept();
+	len = FS_FOpenFileRead( qpath, &h, qfalse );
+	if ( !h || FS_HandleIdentity( h, identity ) <= 0 || !( buf = malloc( len + 1 ) ) ) {
+		if ( h ) {
+			FS_FCloseFile( h );
+		}
+		return FS_ReadFile( qpath, buffer );
+	}
+	fs_loadCount++;
+	fs_loadStack++;
+	FS_Read( buf, len, h );
+	buf[len] = 0;
+	FS_FCloseFile( h );
+	fs_kept.buffer = buf;
+	fs_kept.last = qfalse;
+	Com_Memcpy( fs_kept.identity, identity, sizeof( identity ) );
+	*buffer = buf;
+	return len;
 }
 
 /*
@@ -2042,6 +2106,17 @@ long FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void *
 	fs_loadCount++;
 	fs_loadStack++;
 
+	if ( fs_kept.buffer && !fs_kept.last ) {
+		unsigned	identity[3];
+
+		if ( FS_HandleIdentity( h, identity ) > 0 && !memcmp( identity, fs_kept.identity, sizeof( identity ) ) ) {
+			FS_FCloseFile( h );
+			fs_kept.last = qtrue;
+			*buffer = fs_kept.buffer;
+			return len;
+		}
+	}
+
 	buf = Hunk_AllocateTempMemory(len+1);
 	*buffer = buf;
 
@@ -2129,7 +2204,13 @@ void FS_FreeFile( void *buffer ) {
 	}
 	fs_loadStack--;
 
-	Hunk_FreeTempMemory( buffer );
+	if ( buffer == fs_kept.buffer ) {
+		if ( fs_kept.last ) {
+			FS_DropKept();
+		}
+	} else {
+		Hunk_FreeTempMemory( buffer );
+	}
 
 	// if all of our temp files are free, clear all of our space
 	if ( fs_loadStack == 0 ) {
@@ -3429,6 +3510,10 @@ void FS_Shutdown( qboolean closemfp ) {
 		if (fsh[i].fileSize) {
 			FS_FCloseFile(i);
 		}
+	}
+
+	if ( closemfp ) {
+		FS_DropKept();
 	}
 
 	// free everything

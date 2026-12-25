@@ -972,6 +972,7 @@
 #define FBO_Init wolf_FBO_Init
 #define FBO_Shutdown wolf_FBO_Shutdown
 #define FS_AddGameDirectory wolf_FS_AddGameDirectory
+#define FS_AllocateFile wolf_FS_AllocateFile
 #define FS_BuildOSPath wolf_FS_BuildOSPath
 #define FS_CheckDirTraversal wolf_FS_CheckDirTraversal
 #define FS_ClearPakReferences wolf_FS_ClearPakReferences
@@ -993,6 +994,7 @@
 #define FS_FTell wolf_FS_FTell
 #define FS_FileExists wolf_FS_FileExists
 #define FS_FileIdentity wolf_FS_FileIdentity
+#define FS_FileIdentityDir wolf_FS_FileIdentityDir
 #define FS_FileInPathExists wolf_FS_FileInPathExists
 #define FS_FileIsInPAK wolf_FS_FileIsInPAK
 #define FS_FilenameCompare wolf_FS_FilenameCompare
@@ -1031,6 +1033,7 @@
 #define FS_ReadEmbeddedFile wolf_FS_ReadEmbeddedFile
 #define FS_ReadFile wolf_FS_ReadFile
 #define FS_ReadFileDir wolf_FS_ReadFileDir
+#define FS_ReadFileKeep wolf_FS_ReadFileKeep
 #define FS_ReferencedPakChecksums wolf_FS_ReferencedPakChecksums
 #define FS_ReferencedPakNames wolf_FS_ReferencedPakNames
 #define FS_ReferencedPakPureChecksums wolf_FS_ReferencedPakPureChecksums
@@ -2667,6 +2670,7 @@
 #define VM_Forced_Unload_Done wolf_VM_Forced_Unload_Done
 #define VM_Forced_Unload_Start wolf_VM_Forced_Unload_Start
 #define VM_Free wolf_VM_Free
+#define VM_FreeImages wolf_VM_FreeImages
 #define VM_FreeTempMemory wolf_VM_FreeTempMemory
 #define VM_GetTempMemory wolf_VM_GetTempMemory
 #define VM_Indent wolf_VM_Indent
@@ -3613,6 +3617,7 @@
 #define uivm wolf_uivm
 #define unzClose wolf_unzClose
 #define unzCloseCurrentFile wolf_unzCloseCurrentFile
+#define unzCurrentFileInfo wolf_unzCurrentFileInfo
 #define unzDropCentralDir wolf_unzDropCentralDir
 #define unzGetCurrentFileInfo wolf_unzGetCurrentFileInfo
 #define unzGetFilePos wolf_unzGetFilePos

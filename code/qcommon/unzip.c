@@ -650,6 +650,12 @@ local int unzlocal_GetCurrentFileInfoInternal (file,
   No preparation of the structure is needed
   return UNZ_OK if there is no problem.
 */
+extern const unz_file_info *unzCurrentFileInfo (file)
+    unzFile file;
+{
+    return &((unz_s*)file)->cur_file_info;
+}
+
 extern int unzGetCurrentFileInfo (file,
                                           pfile_info,
                                           szFileName, fileNameBufferSize,
