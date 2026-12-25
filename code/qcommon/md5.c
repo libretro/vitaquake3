@@ -184,17 +184,10 @@ static void MD5Update(struct MD5Context *ctx, unsigned char const *buf,
 
 	t = 64 - t;
 	if (len < t) {
-#ifdef WOLF
 	    Com_Memcpy(p, buf, len);
 	    return;
 	}
 	Com_Memcpy(p, buf, t);
-#else
-	    memcpy(p, buf, len);
-	    return;
-	}
-	memcpy(p, buf, t);
-#endif
 	byteReverse(ctx->in, 16);
 	MD5Transform(ctx->buf, (uint32_t *) ctx->in);
 	buf += t;
@@ -203,11 +196,7 @@ static void MD5Update(struct MD5Context *ctx, unsigned char const *buf,
     /* Process data in 64-byte chunks */
 
     while (len >= 64) {
-#ifdef WOLF
 	Com_Memcpy(ctx->in, buf, 64);
-#else
-	memcpy(ctx->in, buf, 64);
-#endif
 	byteReverse(ctx->in, 16);
 	MD5Transform(ctx->buf, (uint32_t *) ctx->in);
 	buf += 64;
@@ -216,11 +205,7 @@ static void MD5Update(struct MD5Context *ctx, unsigned char const *buf,
 
     /* Handle any remaining bytes of data. */
 
-#ifdef WOLF
     Com_Memcpy(ctx->in, buf, len);
-#else
-    memcpy(ctx->in, buf, len);
-#endif
 }
 
 
@@ -247,26 +232,15 @@ static void MD5Final(struct MD5Context *ctx, unsigned char *digest)
     /* Pad out to 56 mod 64 */
     if (count < 8) {
 	/* Two lots of padding:  Pad the first block to 64 bytes */
-#ifdef WOLF
 	Com_Memset(p, 0, count);
-#else
-	memset(p, 0, count);
-#endif
 	byteReverse(ctx->in, 16);
 	MD5Transform(ctx->buf, (uint32_t *) ctx->in);
 
 	/* Now fill the next block with 56 bytes */
-#ifdef WOLF
 	Com_Memset(ctx->in, 0, 56);
     } else {
 	/* Pad block to 56 bytes */
 	Com_Memset(p, 0, count - 8);
-#else
-	memset(ctx->in, 0, 56);
-    } else {
-	/* Pad block to 56 bytes */
-	memset(p, 0, count - 8);
-#endif
     }
     byteReverse(ctx->in, 14);
 
@@ -278,13 +252,8 @@ static void MD5Final(struct MD5Context *ctx, unsigned char *digest)
     byteReverse((unsigned char *) ctx->buf, 4);
     
     if (digest!=NULL)
-#ifdef WOLF
 	    Com_Memcpy(digest, ctx->buf, 16);
     Com_Memset(ctx, 0, sizeof(*ctx));	/* In case it's sensitive */
-#else
-	    memcpy(digest, ctx->buf, 16);
-    memset(ctx, 0, sizeof(*ctx));	/* In case it's sensitive */
-#endif
 }
 
 

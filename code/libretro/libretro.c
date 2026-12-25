@@ -26,6 +26,8 @@
 #include "../client/client.h"
 #include "../client/snd_public.h"
 #include "net_link.h"
+#define ENGINE_NO_NAMES
+#include "../qcommon/engine.h"
 #include "wolf_core.h"
 
 #ifndef RENDERER_GL2
@@ -158,7 +160,6 @@ static bool core_initialized = false;
 
 int scr_width = 960, scr_height = 544;
 
-char *BASEGAME;
 
 /* The OpenGL 1 renderer (code/renderergl1) gets its functions and its
  * immediate-mode batch buffers from here. The OpenGL 2 one (RENDERER_GL2)
@@ -1517,9 +1518,9 @@ void Sys_ParseArgs(int argc, char **argv) {
             !strcmp(argv[1], "-v")) {
             const char *date = PRODUCT_DATE;
 #ifdef DEDICATED
-            fprintf( stdout, Q3_VERSION " dedicated server (%s)\n", date );
+            fprintf( stdout, "%s dedicated server (%s)\n", Q3_VERSION, date );
 #else
-            fprintf(stdout, Q3_VERSION " client (%s)\n", date);
+            fprintf(stdout, "%s client (%s)\n", Q3_VERSION, date);
 #endif
             Sys_Exit(0);
         }
@@ -1574,7 +1575,7 @@ void retro_deinit(void)
 {
 #ifndef WOLF
    wolf_retro_deinit();
-   com_wolf = 0;
+   Engine_Select( qfalse );
 #endif
    /* core_teardown() is idempotent; ensures cleanup even if the frontend calls
     * retro_deinit without a preceding retro_unload_game. */
@@ -2130,7 +2131,7 @@ void retro_unload_game(void)
    if (com_wolf)
    {
       wolf_retro_unload_game();
-      com_wolf = 0;
+      Engine_Select( qfalse );
       return;
    }
 #endif
@@ -2275,20 +2276,21 @@ static void audio_callback(int av_flags)
 
 char is_missionpack = false;
 char is_urt = false;
-char is_standalone = false;
-char is_oa = false;
 char is_rally = false;
 
 bool retro_load_game(const struct retro_game_info *info)
 {
 	enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 #ifndef WOLF
-	com_wolf = info && info->path && wolf_content(info->path);
+	Engine_Select(info && info->path && wolf_content(info->path));
 	if (com_wolf)
 	{
 		com_stef = 0;
-		com_wolf = wolf_retro_load_game(info);
-		return com_wolf != 0;
+		if (wolf_retro_load_game(info))
+			return true;
+		wolf_retro_unload_game();
+		Engine_Select(qfalse);
+		return false;
 	}
 #endif
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))

@@ -104,9 +104,6 @@ void CMod_LoadShaders( lump_t *l ) {
 	cm.numShaders = count;
 
 	Com_Memcpy( cm.shaders, in, count * sizeof( *cm.shaders ) );
-#ifdef WOLF
-	if ( LittleLong( 1 ) != 1 ) {
-#endif
 
 	out = cm.shaders;
 	for ( i=0 ; i<count ; i++, in++, out++ ) {
@@ -114,9 +111,6 @@ void CMod_LoadShaders( lump_t *l ) {
 		out->surfaceFlags = LittleLong( out->surfaceFlags );
 	}
 }
-#ifdef WOLF
-}
-#endif
 
 
 /*
@@ -653,21 +647,10 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	for (i=0 ; i<sizeof(dheader_t)/4 ; i++) {
 		((int *)&header)[i] = LittleLong ( ((int *)&header)[i]);
 	}
-#ifdef WOLF
-#ifndef _SKIP_BSP_CHECK
-
 	if ( header.version != BSP_VERSION ) {
 		Com_Error (ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i)"
 		, name, header.version, BSP_VERSION );
 	}
-#endif
-#else
-
-	if ( header.version != BSP_VERSION ) {
-		Com_Error (ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i)"
-		, name, header.version, BSP_VERSION );
-	}
-#endif
 
 	cmod_base = (byte *)buf.i;
 
@@ -719,11 +702,7 @@ cmodel_t	*CM_ClipHandleToModel( clipHandle_t handle ) {
 	if ( handle < cm.numSubModels ) {
 		return &cm.cmodels[handle];
 	}
-#ifdef WOLF
-	if ( handle == BOX_MODEL_HANDLE || handle == CAPSULE_MODEL_HANDLE ) {
-#else
-	if ( handle == BOX_MODEL_HANDLE ) {
-#endif
+	if ( handle == BOX_MODEL_HANDLE || ( com_wolf && handle == CAPSULE_MODEL_HANDLE ) ) {
 		return &box_model;
 	}
 	if ( handle < MAX_SUBMODELS ) {
@@ -844,11 +823,10 @@ clipHandle_t CM_TempBoxModel( const vec3_t mins, const vec3_t maxs, int capsule 
 	VectorCopy( mins, box_model.mins );
 	VectorCopy( maxs, box_model.maxs );
 
-#ifndef WOLF
-	if ( capsule ) {
+	// (Wolfenstein's has planes for it too)
+	if ( capsule && !com_wolf ) {
 		return CAPSULE_MODEL_HANDLE;
 	}
-#endif
 
 	box_planes[0].dist = maxs[0];
 	box_planes[1].dist = -maxs[0];
@@ -865,11 +843,9 @@ clipHandle_t CM_TempBoxModel( const vec3_t mins, const vec3_t maxs, int capsule 
 
 	VectorCopy( mins, box_brush->bounds[0] );
 	VectorCopy( maxs, box_brush->bounds[1] );
-#ifdef WOLF
 	if ( capsule ) {
 		return CAPSULE_MODEL_HANDLE;
 	}
-#endif
 
 	return BOX_MODEL_HANDLE;
 }

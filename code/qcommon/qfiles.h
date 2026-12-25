@@ -541,11 +541,7 @@ typedef struct {
 #define BSP_IDENT	(('P'<<24)+('S'<<16)+('B'<<8)+'I')
 		// little-endian "IBSP"
 
-#ifdef WOLF
-#define BSP_VERSION         47  // updated (9/12/2001) to sync everything up pre-beta
-#else
-#define BSP_VERSION			46
-#endif
+#define BSP_VERSION			( com_wolf ? 47 : 46 )
 
 
 // there shouldn't be any problem with increasing these values at the

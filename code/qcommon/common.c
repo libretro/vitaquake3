@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "engine.h"
 #include <setjmp.h>
 #ifndef _WIN32
 #include <netinet/in.h>
@@ -31,26 +32,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <winsock.h>
 #endif
 
-#ifdef WOLF
-int demo_protocols[] = { 50, 49, 0 };
-#else
-int demo_protocols[] =
-{ 67, 66, 0 };
-#endif
+int demo_protocols[3];	// Com_Init: up to two, then 0
 
 #define MAX_NUM_ARGVS	50
 
 #define MIN_DEDICATED_COMHUNKMEGS 1
-#ifdef WOLF
-#define MIN_COMHUNKMEGS		128
-#define DEF_COMHUNKMEGS 	256
-#define DEF_COMZONEMEGS		48
-#else
-#define MIN_COMHUNKMEGS		56
-#define DEF_COMHUNKMEGS 	128
-#define DEF_COMZONEMEGS		( com_stef ? 32 : 24 )
-#endif
-#define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
+#define MIN_COMHUNKMEGS		( com_wolf ? 128 : 56 )
+#define DEF_COMHUNKMEGS_S	( com_wolf ? "256" : "128" )
+#define DEF_COMZONEMEGS		( com_wolf ? 48 : com_stef ? 32 : 24 )
 
 int		com_argc;
 char	*com_argv[MAX_NUM_ARGVS+1];
@@ -81,13 +70,9 @@ cvar_t	*com_showtrace;
 cvar_t	*com_version;
 cvar_t	*com_blood;
 cvar_t	*com_buildScript;	// for automated data building scripts
-#ifdef WOLF
 cvar_t	*cl_notebook;
 cvar_t	*com_hunkused;		// for the bar that shows how far a map has loaded
-#endif
-#ifdef CINEMATICS_INTRO
 cvar_t	*com_introPlayed;
-#endif
 cvar_t	*cl_paused;
 cvar_t	*sv_paused;
 cvar_t  *cl_packetdelay;
@@ -136,7 +121,6 @@ qboolean	com_gameClientRestarting = qfalse;
 char	com_errorMessage[MAXPRINTMSG];
 
 void Com_WriteConfig_f( void );
-void CIN_CloseAllVideos( void );
 
 //============================================================================
 
@@ -176,12 +160,6 @@ to the appropriate place.
 A raw string should NEVER be passed as fmt, because of "%f" type crashers.
 =============
 */
-#ifndef WOLF
-/* The files that both of the engines in the core have in common call this one's:
- * while the other runs, it is told. */
-void QDECL wolf_Com_Printf( const char *fmt, ... ) __attribute__ ((format (printf, 1, 2)));
-void QDECL wolf_Com_Error( int code, const char *fmt, ... ) __attribute__ ((noreturn, format(printf, 2, 3)));
-#endif
 
 void QDECL Com_Printf( const char *fmt, ... ) {
 	va_list		argptr;
@@ -193,12 +171,6 @@ void QDECL Com_Printf( const char *fmt, ... ) {
 	Q_vsnprintf (msg, sizeof(msg), fmt, argptr);
 	va_end (argptr);
 
-#ifndef WOLF
-	if ( com_wolf ) {
-		wolf_Com_Printf( "%s", msg );
-		return;
-	}
-#endif
 
 	if ( rd_buffer ) {
 		if ((strlen (msg) + strlen(rd_buffer)) > (rd_buffersize - 1)) {
@@ -292,16 +264,6 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	int			currentTime;
 	qboolean	restartClient;
 
-#ifndef WOLF
-	if ( com_wolf ) {
-		char	msg[MAXPRINTMSG];
-
-		va_start( argptr, fmt );
-		Q_vsnprintf( msg, sizeof( msg ), fmt, argptr );
-		va_end( argptr );
-		wolf_Com_Error( code, "%s", msg );
-	}
-#endif
 
 	Com_AheadHold();
 
@@ -314,11 +276,7 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 
 	// when we are running automated scripts, make sure we
 	// know if anything failed
-#ifdef WOLF
 	if ( com_buildScript && com_buildScript->integer && code != ERR_ENDGAME ) {
-#else
-	if ( com_buildScript && com_buildScript->integer ) {
-#endif
 		code = ERR_FATAL;
 	}
 
@@ -337,11 +295,7 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	Q_vsnprintf (com_errorMessage, sizeof(com_errorMessage),fmt,argptr);
 	va_end (argptr);
 
-#ifdef WOLF
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME)
-#else
-	if (code != ERR_DISCONNECT && code != ERR_NEED_CD)
-#endif
 		Cvar_Set("com_errorMessage", com_errorMessage);
 
 	restartClient = com_gameClientRestarting && !( com_cl_running && com_cl_running->integer );
@@ -375,7 +329,6 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 		FS_PureServerSetLoadedPaks("", "");
 		com_errorEntered = qfalse;
 		longjmp (abortframe, -1);
-#ifdef WOLF
 	} else if ( code == ERR_ENDGAME ) {
 		VM_Forced_Unload_Start();
 		SV_Shutdown( "endgame" );
@@ -391,7 +344,6 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 		FS_PureServerSetLoadedPaks( "", "" );
 		com_errorEntered = qfalse;
 		longjmp( abortframe, -1 );
-#endif
 	} else if ( code == ERR_NEED_CD ) {
 		VM_Forced_Unload_Start();
 		SV_Shutdown( "Server didn't have CD" );
@@ -1948,9 +1900,6 @@ qboolean Hunk_CheckMark( void ) {
 	return qfalse;
 }
 
-void CL_ShutdownCGame( void );
-void CL_ShutdownUI( void );
-void SV_ShutdownGameProgs( void );
 
 /*
 =================
@@ -1981,10 +1930,8 @@ void Hunk_Clear( void ) {
 	hunk_high.tempHighwater = 0;
 
 	hunk_permanent = &hunk_low;
-#ifdef WOLF
 	if ( com_hunkused )
 		Cvar_Set( "com_hunkused", "0" );
-#endif
 	hunk_temp = &hunk_high;
 
 	Com_Printf( "Hunk_Clear: reset the hunk ok\n" );
@@ -2070,13 +2017,11 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
 
 	hunk_permanent->temp = hunk_permanent->permanent;
 
-#ifdef WOLF
 	// not for each: it takes long
 	if ( com_hunkused && hunk_low.permanent + hunk_high.permanent > com_hunkused->integer + 10000 ) {
 		Cvar_Set( "com_hunkused", va( "%i", hunk_low.permanent + hunk_high.permanent ) );
 	}
 
-#endif
 	Com_Memset( buf, 0, size );
 
 #ifdef HUNK_DEBUG
@@ -2506,10 +2451,10 @@ Returns last event time
 int Com_EventLoop( void ) {
 	sysEvent_t	ev;
 	netadr_t	evFrom;
-	byte		bufData[MAX_MSGLEN];
+	byte		bufData[32768];	// the larger of the two engines' MAX_MSGLEN
 	msg_t		buf;
 
-	MSG_Init( &buf, bufData, sizeof( bufData ) );
+	MSG_Init( &buf, bufData, engine->maxMsgLen );
 
 	while ( 1 ) {
 		ev = Com_GetEvent();
@@ -2653,7 +2598,6 @@ For controlling environment variables
 ==================
 */
 
-void gp_layout_apply(void);
 
 void Com_ExecuteCfg(void)
 {
@@ -2665,10 +2609,8 @@ void Com_ExecuteCfg(void)
 		// skip the q3config.cfg and autoexec.cfg if "safe" is on the command line
 		Cbuf_ExecuteText(EXEC_NOW, va("exec %s\n", Q3CONFIG_CFG));
 		Cbuf_Execute();
-#ifdef WOLF
-		if ( FS_ReadFile( "language.cfg", NULL ) > 0 )
+		if ( com_wolf && FS_ReadFile( "language.cfg", NULL ) > 0 )
 			Cbuf_ExecuteText( EXEC_NOW, "exec language.cfg\n" );
-#endif
 		Cbuf_ExecuteText(EXEC_NOW, "exec autoexec.cfg\n");
 		Cbuf_Execute();
 	}
@@ -2761,7 +2703,6 @@ char	cl_cdkey[34] = "123456789";
 Com_ReadCDKey
 =================
 */
-qboolean CL_CDKeyValidate( const char *key, const char *checksum );
 void Com_ReadCDKey( const char *filename ) {
 	fileHandle_t	f;
 	char			buffer[33];
@@ -2972,6 +2913,9 @@ void Com_Init( char *commandLine ) {
 		Sys_Error ("Error during initialization");
 	}
 
+	// Wolfenstein's alone
+	cl_notebook = com_hunkused = NULL;
+
 	// Clear queues
 	Com_Memset( &eventQueue[ 0 ], 0, MAX_QUEUED_EVENTS * sizeof( sysEvent_t ) );
 
@@ -3025,9 +2969,8 @@ void Com_Init( char *commandLine ) {
 		Cmd_AddCommand ("crash", Com_Crash_f);
 	}
 	Cmd_AddCommand ("quit", Com_Quit_f);
-#ifndef WOLF
-	Cmd_AddCommand ("changeVectors", MSG_ReportChangeVectors_f );
-#endif
+	if ( !com_wolf )
+		Cmd_AddCommand ("changeVectors", MSG_ReportChangeVectors_f );
 	Cmd_AddCommand ("writeconfig", Com_WriteConfig_f );
 	Cmd_SetCommandCompletionFunc( "writeconfig", Cmd_CompleteCfgName );
 	Cmd_AddCommand("game_restart", Com_GameRestart_f);
@@ -3056,11 +2999,11 @@ void Com_Init( char *commandLine ) {
 	// init commands and vars
 	//
 	com_altivec = Cvar_Get ("com_altivec", "1", CVAR_ARCHIVE);
-#ifdef WOLF
-	cl_notebook = Cvar_Get( "cl_notebook", "", CVAR_ROM );
-	Cvar_Get( "savegame_loading", "0", CVAR_ROM );
-	com_hunkused = Cvar_Get( "com_hunkused", "0", 0 );
-#endif
+	if ( com_wolf ) {
+		cl_notebook = Cvar_Get( "cl_notebook", "", CVAR_ROM );
+		Cvar_Get( "savegame_loading", "0", CVAR_ROM );
+		com_hunkused = Cvar_Get( "com_hunkused", "0", 0 );
+	}
 	com_maxfps = Cvar_Get ("com_maxfps", "240", CVAR_ARCHIVE);
 	com_blood = Cvar_Get ("com_blood", "1", CVAR_ARCHIVE);
 
@@ -3089,16 +3032,14 @@ void Com_Init( char *commandLine ) {
 	com_abnormalExit = Cvar_Get( "com_abnormalExit", "0", CVAR_ROM );
 	Cvar_Get("com_errorMessage", "", CVAR_ROM | CVAR_NORESTART);
 
-#ifdef CINEMATICS_INTRO
 	com_introPlayed = Cvar_Get( "com_introplayed", "0", CVAR_ARCHIVE);
-#endif
 
 	s = va("%s %s %s", Q3_VERSION, PLATFORM_STRING, PRODUCT_DATE );
 	com_version = Cvar_Get ("version", s, CVAR_ROM | CVAR_SERVERINFO );
+	// (none for Elite Force that are not its own two)
+	demo_protocols[0] = com_wolf ? 50 : com_stef ? 0 : 67;
+	demo_protocols[1] = com_wolf ? 49 : 66;
 	com_gamename = Cvar_Get("com_gamename", GAMENAME_FOR_MASTER, CVAR_SERVERINFO | CVAR_INIT);
-	if ( com_stef ) {
-		demo_protocols[0] = 0;	// none that are not its two
-	}
 	com_protocol = Cvar_Get("com_protocol", va("%i", PROTOCOL_VERSION), CVAR_SERVERINFO | CVAR_INIT);
 #ifdef LEGACY_PROTOCOL
 	com_legacyprotocol = Cvar_Get("com_legacyprotocol", va("%i", PROTOCOL_LEGACY_VERSION), CVAR_INIT);
@@ -3139,17 +3080,17 @@ void Com_Init( char *commandLine ) {
 	if ( !Com_AddStartupCommands() ) {
 		// if the user didn't give any commands, run default action
 		if ( !com_dedicated->integer ) {
-#ifdef WOLF
-			if ( !com_introPlayed->integer ) {
-				Cvar_Set( com_introPlayed->name, "1" );
-				Cbuf_AddText( "cinematic " CINEMATICS_INTRO " 3\n" );
-#else
-			if (!is_oa && !com_stef)
-				Cbuf_AddText ("cinematic " CINEMATICS_LOGO "\n");
-			if(!is_oa && !com_stef && !com_introPlayed->integer ) {
-				Cvar_Set( com_introPlayed->name, "1" );
-				Cvar_Set( "nextmap", "cinematic " CINEMATICS_INTRO );
-#endif
+			if ( com_wolf ) {
+				if ( !com_introPlayed->integer ) {
+					Cvar_Set( com_introPlayed->name, "1" );
+					Cbuf_AddText( "cinematic wolfintro.RoQ 3\n" );
+				}
+			} else if (!is_oa && !com_stef) {
+				Cbuf_AddText ("cinematic idlogo.RoQ\n");
+				if( !com_introPlayed->integer ) {
+					Cvar_Set( com_introPlayed->name, "1" );
+					Cvar_Set( "nextmap", "cinematic intro.RoQ" );
+				}
 			}
 		}
 	}

@@ -30,26 +30,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // the core have in common (Makefile.common's WOLF_COMMON)
 extern int com_wolf;
 
-#ifdef WOLF
-
 extern char *BASEGAME;
 extern char is_oa;
 extern char is_standalone;
+
+#ifdef WOLF
 #define com_stef	0
 
-#define PRODUCT_NAME				"iortcw"
 #define CLIENT_WINDOW_TITLE		"Return To Castle Wolfenstein"
 #define CLIENT_WINDOW_MIN_TITLE	"iowolfsp"
 #define HOMEPATH_NAME_UNIX		".wolf"
 #define HOMEPATH_NAME_WIN			"RTCW"
 #else
-extern char *BASEGAME;
-
-extern char is_oa;
-extern char is_standalone;
 extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 
-#define PRODUCT_NAME				"ioq3"
 #define CLIENT_WINDOW_TITLE		"ioquake3"
 #define CLIENT_WINDOW_MIN_TITLE	"ioq3"
 #define HOMEPATH_NAME_UNIX		".q3a"
@@ -60,17 +54,12 @@ extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 #define STEAMPATH_NAME			"Return To Castle Wolfenstein"
 #define STEAMPATH_APPID			"9010"
 #define GOGPATH_ID				"1441704976"
-#define GAMENAME_FOR_MASTER		"wolfsp"
-#define CINEMATICS_INTRO		"wolfintro.RoQ"
-
 #else
 #define STEAMPATH_NAME			"Quake 3 Arena"
 #define STEAMPATH_APPID			"2200"
 #define GOGPATH_ID				"1441704920"
-#define GAMENAME_FOR_MASTER		( com_stef ? "EliteForce" : "Quake3Arena" )
-#define CINEMATICS_LOGO		"idlogo.RoQ"
-#define CINEMATICS_INTRO		"intro.RoQ"
 #endif
+#define GAMENAME_FOR_MASTER		( com_wolf ? "wolfsp" : com_stef ? "EliteForce" : "Quake3Arena" )
 #define LEGACY_PROTOCOL
 
 // Heartbeat for dpmaster protocol. You shouldn't change this unless you know what you're doing
@@ -78,30 +67,20 @@ extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 
 // When com_gamename is LEGACY_MASTER_GAMENAME, use quake3 master protocol.
 // You shouldn't change this unless you know what you're doing
-#ifdef WOLF
-
-#define LEGACY_MASTER_GAMENAME		"wolfsp"
-#define LEGACY_HEARTBEAT_FOR_MASTER	"Wolfenstein-1"
-#else
-#define LEGACY_MASTER_GAMENAME		( com_stef ? "EliteForce" : "Quake3Arena" )
-#define LEGACY_HEARTBEAT_FOR_MASTER	( com_stef ? "STEF1" : "QuakeArena-1" )
-#endif
+#define LEGACY_MASTER_GAMENAME		GAMENAME_FOR_MASTER
+#define LEGACY_HEARTBEAT_FOR_MASTER	( com_wolf ? "Wolfenstein-1" : com_stef ? "STEF1" : "QuakeArena-1" )
 
 #define BASETA				"missionpack"
 
 #ifndef PRODUCT_VERSION
-#ifdef WOLF
-  #define PRODUCT_VERSION "1.51d-SP"
-#else
   #define PRODUCT_VERSION "1.36"
-#endif
 #endif
 
 #ifndef PRODUCT_DATE
 #  define PRODUCT_DATE __DATE__
 #endif
 
-#define Q3_VERSION PRODUCT_NAME " " PRODUCT_VERSION
+#define Q3_VERSION	( com_wolf ? "iortcw " PRODUCT_VERSION : "ioq3 " PRODUCT_VERSION )
 
 #define MAX_TEAMNAME		32
 #define MAX_MASTER_SERVERS      5	// number of supported master servers
@@ -342,16 +321,10 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 
 
 #define	MAX_QPATH			64		// max length of a quake game pathname
-#ifdef WOLF
-
-#define	MAX_OSPATH			256		// max length of a filesystem pathname
-
-#else
 #ifdef PATH_MAX
 #define MAX_OSPATH			PATH_MAX
 #else
 #define	MAX_OSPATH			256		// max length of a filesystem pathname
-#endif
 #endif
 
 #define	MAX_NAME_LENGTH		32		// max length of a client name
@@ -392,12 +365,8 @@ typedef enum {
 	ERR_DROP,					// print to console and disconnect from game
 	ERR_SERVERDISCONNECT,		// don't kill server
 	ERR_DISCONNECT,				// client disconnected from the server
-#ifdef WOLF
 	ERR_NEED_CD,                // pop up the need-cd dialog
 	ERR_ENDGAME                 // not an error.  just clean up properly, exit to the menu, and start up the "endgame" menu  //----(SA)	added
-#else
-	ERR_NEED_CD					// pop up the need-cd dialog
-#endif
 } errorParm_t;
 
 
@@ -446,9 +415,6 @@ typedef enum {
 #define Hunk_Alloc( size, preference )				Hunk_AllocDebug(size, preference, #size, __FILE__, __LINE__)
 void *Hunk_AllocDebug( int size, ha_pref preference, char *label, char *file, int line );
 #else
-#ifdef WOLF
-#define Hunk_Alloc		wolf_Hunk_Alloc		/* names.h has the other */
-#endif
 void *Hunk_Alloc( int size, ha_pref preference );
 #endif
 

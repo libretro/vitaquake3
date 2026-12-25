@@ -37,11 +37,7 @@ typedef struct
 
 #define	CLIP_EPSILON	0.1f
 
-#ifdef WOLF
-#define MAX_MAP_BOUNDS      ( 128*1024 )    // (SA) (9/19/01) new map dimensions (from Q3TA)
-#else
-#define MAX_MAP_BOUNDS			65535
-#endif
+#define MAX_MAP_BOUNDS		( com_wolf ? 128*1024 : 65535 )
 
 // you can define on_epsilon in the makefile as tighter
 #ifndef	ON_EPSILON

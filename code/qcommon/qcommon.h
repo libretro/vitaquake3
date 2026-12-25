@@ -303,15 +303,8 @@ PROTOCOL
 ==============================================================
 */
 
-#ifdef WOLF
-
-#define	PROTOCOL_VERSION	50
-#define PROTOCOL_LEGACY_VERSION	49
-
-#else
-#define	PROTOCOL_VERSION	( com_stef ? STEF_PROTOCOL_VERSION : 71 )
-#define PROTOCOL_LEGACY_VERSION	( com_stef ? STEF_PROTOCOL_LEGACY_VERSION : 68 )
-#endif
+#define	PROTOCOL_VERSION	( com_wolf ? 50 : com_stef ? STEF_PROTOCOL_VERSION : 71 )
+#define PROTOCOL_LEGACY_VERSION	( com_wolf ? 49 : com_stef ? STEF_PROTOCOL_LEGACY_VERSION : 68 )
 // 1.31 - 67
 
 // maintain a list of compatible protocols for demo playing
@@ -323,19 +316,11 @@ extern int demo_protocols[];
 #endif
 // override on command line, config files etc.
 #ifndef MASTER_SERVER_NAME
-#ifdef WOLF
-#define MASTER_SERVER_NAME	"master.gmistudios.com"
-#else
-#define MASTER_SERVER_NAME	( com_stef ? STEF_MASTER_SERVER_NAME : "master.quake3arena.com" )
-#endif
+#define MASTER_SERVER_NAME	( com_wolf ? "master.gmistudios.com" : com_stef ? STEF_MASTER_SERVER_NAME : "master.quake3arena.com" )
 #endif
 
 #ifndef AUTHORIZE_SERVER_NAME
-#ifdef WOLF
-#define	AUTHORIZE_SERVER_NAME	"wolfauthorize.idsoftware.com"
-#else
-#define	AUTHORIZE_SERVER_NAME	"authorize.quake3arena.com"
-#endif
+#define	AUTHORIZE_SERVER_NAME	( com_wolf ? "wolfauthorize.idsoftware.com" : "authorize.quake3arena.com" )
 #endif
 #ifndef PORT_AUTHORIZE
 #define	PORT_AUTHORIZE		27952
@@ -672,29 +657,15 @@ issues.
 #define FS_UI_REF		0x02
 #define FS_CGAME_REF	0x04
 // number of id paks that will never be autodownloaded from baseq3/missionpack
-#ifdef WOLF
-#define NUM_ID_PAKS	6
-#define NUM_SP_PAKS	4
-#define NUM_TA_PAKS	0
-#else
-#define NUM_ID_PAKS		9
-#define NUM_TA_PAKS		4
-#endif
+#define NUM_ID_PAKS		( com_wolf ? 6 : 9 )
+#define NUM_TA_PAKS		( com_wolf ? 0 : 4 )
 
 #define	MAX_FILE_HANDLES	64
 
 #ifdef DEDICATED
-#ifdef WOLF
-#	define Q3CONFIG_CFG "wolfconfig_server.cfg"
+#	define Q3CONFIG_CFG ( com_wolf ? "wolfconfig_server.cfg" : "q3config_server.cfg" )
 #else
-#	define Q3CONFIG_CFG "q3config_server.cfg"
-#endif
-#else
-#ifdef WOLF
-#	define Q3CONFIG_CFG "wolfconfig.cfg"
-#else
-#	define Q3CONFIG_CFG ( com_stef ? STEF_CONFIG_CFG : "q3config.cfg" )
-#endif
+#	define Q3CONFIG_CFG ( com_wolf ? "wolfconfig.cfg" : com_stef ? STEF_CONFIG_CFG : "q3config.cfg" )
 #endif
 
 qboolean FS_Initialized( void );
@@ -754,9 +725,7 @@ long		FS_FOpenFileRead( const char *qpath, fileHandle_t *file, qboolean uniqueFI
 int		FS_FileIsInPAK(const char *filename, int *pChecksum );
 int		FS_FileIdentity( const char *filename, unsigned identity[3] );
 int		FS_FileIdentityDir( const char *filename, void *searchPath, qboolean unpure, unsigned identity[3] );
-#ifdef WOLF
 int     FS_Delete( char *filename );    // only works inside the 'save' directory (for deleting savegames/images)
-#endif
 // returns 1 if a file is in the PAK file, otherwise -1
 
 int		FS_Write( const void *buffer, int len, fileHandle_t f );
@@ -850,9 +819,7 @@ void	FS_FilenameCompletion( const char *dir, const char *ext,
 
 const char *FS_GetCurrentGameDir(void);
 qboolean FS_Which(const char *filename, void *searchPath);
-#ifdef WOLF
 void    FS_CopyFileOS(  char *from, char *to ); //DAJ
-#endif
 
 /*
 ==============================================================
@@ -872,17 +839,12 @@ typedef struct {
 
 void Field_Clear( field_t *edit );
 void Field_AutoComplete( field_t *edit );
-#ifdef WOLF
 void Field_CompletePlayerName( const char **names, int count );
-#endif
 void Field_CompleteKeyname( void );
 void Field_CompleteFilename( const char *dir,
 		const char *ext, qboolean stripExt, qboolean allowNonPureFilesOnDisk );
 void Field_CompleteCommand( char *cmd,
 		qboolean doCommands, qboolean doCvars );
-#ifndef WOLF
-void Field_CompletePlayerName( const char **names, int count );
-#endif
 
 /*
 ==============================================================
@@ -1058,11 +1020,6 @@ void *Z_TagMallocDebug( int size, int tag, char *label, char *file, int line );	
 void *Z_MallocDebug( int size, char *label, char *file, int line );			// returns 0 filled memory
 void *S_MallocDebug( int size, char *label, char *file, int line );			// returns 0 filled memory
 #else
-#ifdef WOLF
-#define Z_TagMalloc		wolf_Z_TagMalloc	/* names.h has the others */
-#define Z_Malloc		wolf_Z_Malloc
-#define S_Malloc		wolf_S_Malloc
-#endif
 void *Z_TagMalloc( int size, int tag );	// NOT 0 filled memory
 void *Z_Malloc( int size );			// returns 0 filled memory
 void *S_Malloc( int size );			// NOT 0 filled memory only for small allocations
@@ -1083,9 +1040,7 @@ void Hunk_ClearTempMemory( void );
 void *Hunk_AllocateTempMemory( int size );
 void Hunk_FreeTempMemory( void *buf );
 int	Hunk_MemoryRemaining( void );
-#ifdef WOLF
 void Hunk_SmallLog( void );
-#endif
 void Hunk_Log( void);
 
 /* savestates (savestate.c); the zone half lives with the zone in common.c */
@@ -1181,9 +1136,7 @@ void	CL_ForwardCommandToServer( const char *string );
 // so when they are typed in at the console, they will need to be forwarded.
 
 void CL_CDDialog( void );
-#ifdef WOLF
-void CL_EndgameMenu( void );
-#endif
+void CL_EndgameMenu( void );	// Wolfenstein's
 // bring up the "need a cd to play" dialog
 
 void CL_FlushMemory( void );
