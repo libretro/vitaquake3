@@ -96,6 +96,7 @@ WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
 # to be run after.
 WOLF_COMMON := $(CORE_DIR)/code/botlib/l_crc.c \
 					$(CORE_DIR)/code/sys/con_log.c \
+					$(wildcard $(CORE_DIR)/code/client/snd_*.c) \
 					$(foreach f,cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar engine files huffman ioapi md4 md5 puff q_math q_shared unzip \
 						vm_aarch64 vm_armv7 vm_common vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
 # and these are for one of them, or have to do with neither

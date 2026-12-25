@@ -259,7 +259,6 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 #define QALIGN(x)
 #endif
 
-#ifdef WOLF
 #ifndef ID_INLINE
 #ifdef _WIN32
 #define ID_INLINE __inline
@@ -276,7 +275,6 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 #define     SND_NOCUT           0x010   // Don't cut off.  Always let finish (overridden by SND_CUTOFF_ALL)
 
 
-#endif
 #ifndef NULL
 #define NULL ((void *)0)
 #endif

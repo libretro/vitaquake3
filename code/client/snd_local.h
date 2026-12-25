@@ -46,7 +46,6 @@ typedef struct sfx_s {
 	char			name[MAX_QPATH];
 } sfx_t;
 
-#ifdef WOLF
 typedef struct {
 	float	now, to;
 	int		left;		/* output frames */
@@ -56,7 +55,6 @@ typedef struct {
 void	S_FadeStart( sndFade_t *fade, float to, int time );
 float	S_FadeRun( sndFade_t *fade, int frames );		/* the volume so many frames on */
 
-#endif
 /* snd_mem.c */
 extern int	s_pcmBytes;
 qboolean	S_LoadSound( sfx_t *sfx );

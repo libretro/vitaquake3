@@ -648,7 +648,8 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 #ifdef WOLF
 	case CG_S_STARTSOUNDEX:
-		S_StartSoundEx( VMA( 1 ), args[2], args[3], args[4], args[5] );
+		if ( clc.state == CA_ACTIVE || clc.state == CA_DISCONNECTED )
+			S_StartSoundEx( VMA( 1 ), args[2], args[3], args[4], args[5] );
 		return 0;
 #endif
 	case CG_S_STARTLOCALSOUND:
@@ -659,7 +660,8 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 	case CG_S_ADDLOOPINGSOUND:
 #ifdef WOLF
-		S_AddLoopingSound( args[1], VMA( 2 ), VMA( 3 ), args[4], args[5], args[6] );
+		if ( clc.state == CA_ACTIVE )
+			S_AddLoopingSound( args[1], VMA( 2 ), VMA( 3 ), args[4], args[5], args[6] );
 		return 0;
 	case CG_S_STOPSTREAMINGSOUND:
 		// nothing starts one
@@ -667,10 +669,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_S_STOPLOOPINGSOUND:
 
 #else
-		S_AddLoopingSound( args[1], VMA(2), VMA(3), args[4] );
+		S_AddLoopingSound( args[1], VMA(2), VMA(3), 0, args[4], 255 );
 		return 0;
 	case CG_S_ADDREALLOOPINGSOUND:
-		S_AddRealLoopingSound( args[1], VMA(2), VMA(3), args[4] );
+		S_AddRealLoopingSound( args[1], VMA(2), VMA(3), 0, args[4] );
 		return 0;
 	case CG_S_STOPLOOPINGSOUND:
 		S_StopLoopingSound( args[1] );

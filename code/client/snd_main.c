@@ -47,8 +47,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define SND_VOICES		96
 #define SND_LOOPS		96
 
-#define SOUND_FULLVOLUME	80		/* up to here there is no attenuation */
-#define SOUND_ATTENUATE		0.0008f
+#define SOUND_RANGE			1250	/* a sound is heard for so far, but for some of Wolfenstein's */
+#define SOUND_FULLVOLUME	0.064f	/* and up to here, of that, there is no attenuation */
 #define SOUND_INAUDIBLE		0.25f	/* of 255 */
 #define MAX_DOPPLER_SCALE	50.0f	/* arbitrary */
 #define THIRD_PERSON_THRESHOLD_SQ	( 48.0f * 48.0f )
@@ -71,9 +71,7 @@ typedef struct {
 	float		gainL, gainR;		/* what it is mixed with, on its way there */
 	float		pitch;
 	uint64_t	at;					/* the frame that is next, in 2^-32 */
-#ifdef WOLF
 	int			flags;				/* SND_* */
-#endif
 } sndVoice_t;
 
 typedef struct {
@@ -83,12 +81,8 @@ typedef struct {
 	byte		active;
 	byte		kill;				/* until the next S_ClearLoopingSounds */
 	byte		listed;
-#ifdef WOLF
 	byte		volume;				/* of 255 */
 	int			range;
-#else
-	byte		unused;
-#endif
 } sndEntity_t;
 
 static struct {
@@ -104,9 +98,7 @@ static struct {
 	float		stepL, stepR;				/* what voices left since the last frame */
 	int			owed;						/* output frames, in 1/fps */
 	uint64_t	clock;						/* output frames so far */
-#ifdef WOLF
-	sndFade_t	fade;						/* of all the sound */
-#endif
+	sndFade_t	fade;						/* of all the sound; Wolfenstein's */
 } s_state;
 
 static struct {
@@ -481,9 +473,6 @@ starting sounds
 =============================================================================
 */
 
-#ifdef WOLF
-#define SOUND_RANGE		1250	/* SOUND_ATTENUATE, and SOUND_FULLVOLUME is 0.064 of it */
-
 void S_FadeStart( sndFade_t *fade, float to, int time )
 {
 	const int frames = (int)( (int64_t)time * s_outputRate / 1000 );
@@ -515,31 +504,17 @@ void S_FadeAllSounds( float volume, int time )
 	S_FadeStart( &s_state.fade, volume > 0.0f ? volume < 1.0f ? volume : 1.0f : 0.0f, time );
 }
 
-static void S_SpatializeRange( const vec3_t origin, float volume, int range, float *left, float *right );
-
-static void S_Spatialize( const vec3_t origin, float volume, float *left, float *right )
-{
-	S_SpatializeRange( origin, volume, SOUND_RANGE, left, right );
-}
-
-static void S_SpatializeRange( const vec3_t origin, float volume, int range, float *left, float *right )
-#undef SOUND_FULLVOLUME
-#undef SOUND_ATTENUATE
-#define SOUND_FULLVOLUME	( range * 0.064f )
-#define SOUND_ATTENUATE		( 1.0f / range )
-#else
 /* How loud something there is on each side, of what it would be close by */
-static void S_Spatialize( const vec3_t origin, float volume, float *left, float *right )
-#endif
+static void S_SpatializeRange( const vec3_t origin, float volume, int range, float *left, float *right )
 {
 	vec3_t	source, dir;
 	float	dist, scale;
 
 	VectorSubtract( origin, s_state.listenerOrigin, source );
-	dist = VectorNormalize( source ) - SOUND_FULLVOLUME;
+	dist = VectorNormalize( source ) - range * SOUND_FULLVOLUME;
 	if ( dist < 0 )
 		dist = 0;			/* close enough to be at full volume */
-	scale = 1.0f - dist * SOUND_ATTENUATE;
+	scale = 1.0f - dist * ( 1.0f / range );
 	if ( !( scale > 0.0f ) ) {
 		*left = *right = 0.0f;
 		return;
@@ -552,6 +527,11 @@ static void S_Spatialize( const vec3_t origin, float volume, float *left, float 
 		*right = 0.0f;
 	if ( *left < 0.0f )
 		*left = 0.0f;
+}
+
+static void S_Spatialize( const vec3_t origin, float volume, float *left, float *right )
+{
+	S_SpatializeRange( origin, volume, SOUND_RANGE, left, right );
 }
 
 /* The listener's own sounds are at full volume, unless they are watched from
@@ -588,7 +568,6 @@ static sndVoice_t *S_OldestVoice( int entityNum, int time )
 	return oldest;
 }
 
-#ifdef WOLF
 /* What a new sound with those flags cuts off on its channel */
 static void S_CutChannel( int entityNum, int entchannel, sfxHandle_t handle, int flags )
 {
@@ -601,7 +580,7 @@ static void S_CutChannel( int entityNum, int entchannel, sfxHandle_t handle, int
 			if ( v->flags & SND_NOCUT )
 				continue;
 			/* a voice is for one thing at a time, and the same sound starts over */
-			if ( !( entityNum < MAX_CLIENTS && entchannel != CHAN_AUTO && entchannel != CHAN_WEAPON )
+			if ( !( entityNum < 128 /* its MAX_CLIENTS */ && entchannel != CHAN_AUTO && entchannel != CHAN_WEAPON )
 				&& !( v->flags & SND_OKTOCUT )
 				&& !( ( flags & SND_CUTOFF ) && ( v->flags & SND_REQUESTCUT ) )
 				&& !( entchannel != CHAN_AUTO && v->sfx == handle ) )
@@ -641,9 +620,6 @@ static void S_StartFlags( const vec3_t origin, int entityNum, int entchannel, sf
 	qboolean local, int flags )
 #define S_Start( origin, entityNum, entchannel, handle, local ) \
 	S_StartFlags( origin, entityNum, entchannel, handle, local, 0 )
-#else
-static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHandle_t handle, qboolean local )
-#endif
 {
 	const int	time = Com_Milliseconds();
 	sndVoice_t	*v, *use = NULL;
@@ -654,10 +630,8 @@ static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHand
 		return;
 	if ( !origin && ( entityNum < 0 || entityNum >= MAX_GENTITIES ) )
 		Com_Error( ERR_DROP, "S_StartSound: bad entitynum %i", entityNum );
-#ifdef WOLF
-	if ( !handle && entchannel == CHAN_WEAPON )
+	if ( com_wolf && !handle && entchannel == CHAN_WEAPON )
 		S_CutChannel( entityNum, entchannel, handle, flags );	/* nothing takes its place */
-#endif
 	sfx = S_ByHandle( handle, "S_StartSound" );
 	if ( !sfx )
 		return;
@@ -684,12 +658,12 @@ static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHand
 	if ( playing > ( entityNum == s_state.listener ? 8 : 4 ) )
 		return;
 
-#ifdef WOLF
-	S_CutChannel( entityNum, entchannel, handle, flags );
-	for ( v = s_state.voices; !use && v < s_state.voices + s_state.numVoices; v++ )
-		if ( v->sfx < 0 )
-			use = v;
-#endif
+	if ( com_wolf ) {
+		S_CutChannel( entityNum, entchannel, handle, flags );
+		for ( v = s_state.voices; !use && v < s_state.voices + s_state.numVoices; v++ )
+			if ( v->sfx < 0 )
+				use = v;
+	}
 	if ( !use && s_state.numVoices < SND_VOICES )
 		use = &s_state.voices[s_state.numVoices++];
 	if ( !use ) {
@@ -714,9 +688,7 @@ static void S_Start( const vec3_t origin, int entityNum, int entchannel, sfxHand
 	use->fresh = qtrue;
 	use->volumeL = use->volumeR = 127.0f;	/* until the next S_Respatialize */
 	use->pitch = 1.0f;
-#ifdef WOLF
 	use->flags = flags;
-#endif
 }
 
 void S_StartSound( const vec3_t origin, int entityNum, int entchannel, sfxHandle_t sfx )
@@ -724,14 +696,11 @@ void S_StartSound( const vec3_t origin, int entityNum, int entchannel, sfxHandle
 	S_Start( origin, entityNum, entchannel, sfx, qfalse );
 }
 
-#ifdef WOLF
 void S_StartSoundEx( const vec3_t origin, int entityNum, int entchannel, sfxHandle_t sfx, int flags )
 {
-	if ( clc.state == CA_ACTIVE || clc.state == CA_DISCONNECTED )
-		S_StartFlags( origin, entityNum, entchannel, sfx, qfalse, flags );
+	S_StartFlags( origin, entityNum, entchannel, sfx, qfalse, flags );
 }
 
-#endif
 void S_StartLocalSound( sfxHandle_t sfx, int channelNum )
 {
 	S_Start( NULL, s_state.listener, channelNum, sfx, qtrue );
@@ -784,10 +753,8 @@ static sndEntity_t *S_AddLoop( int entityNum, const vec3_t origin, sfxHandle_t h
 	ent->pitch = 1.0f;
 	ent->active = 1;
 	ent->kill = kill;
-#ifdef WOLF
 	ent->volume = 255;
 	ent->range = SOUND_RANGE;
-#endif
 	if ( !ent->listed ) {
 		ent->listed = 1;
 		s_state.looping[s_state.numLooping++] = entityNum;
@@ -795,21 +762,15 @@ static sndEntity_t *S_AddLoop( int entityNum, const vec3_t origin, sfxHandle_t h
 	return ent;
 }
 
-#ifdef WOLF
 void S_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, int range, sfxHandle_t sfx, int volume )
 {
-	sndEntity_t *ent = volume > 0 && clc.state == CA_ACTIVE ? S_AddLoop( entityNum, origin, sfx, qtrue ) : NULL;
+	sndEntity_t *ent = volume > 0 ? S_AddLoop( entityNum, origin, sfx, qtrue ) : NULL;
 
 	if ( ent ) {
 		ent->volume = volume < 255 ? volume : 255;
 		if ( range > 0 )
 			ent->range = range;
 	}
-#else
-void S_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, sfxHandle_t sfx )
-{
-	sndEntity_t *ent = S_AddLoop( entityNum, origin, sfx, qtrue );
-#endif
 
 	/* one that comes by close and fast sounds higher */
 	if ( ent && s_doppler->integer && VectorLengthSquared( velocity ) > 0.0f ) {
@@ -826,18 +787,12 @@ void S_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocit
 	}
 }
 
-#ifdef WOLF
 void S_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, int range, sfxHandle_t sfx )
 {
 	sndEntity_t *ent = S_AddLoop( entityNum, origin, sfx, qfalse );
 
 	if ( ent && range > 0 )
 		ent->range = range;
-#else
-void S_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_t velocity, sfxHandle_t sfx )
-{
-	S_AddLoop( entityNum, origin, sfx, qfalse );
-#endif
 }
 
 /* All that loop the same sound are one voice, as loud as they are together;
@@ -862,11 +817,9 @@ static void S_AddLoops( void )
 
 		if ( !ent->active )
 			continue;
-#ifdef WOLF
-		S_SpatializeRange( ent->origin, 90.0f * ent->volume / 256.0f, ent->range, &l, &r );
-#else
-		S_Spatialize( ent->origin, ent->kill ? 127.0f : 90.0f, &l, &r );	/* 3d or a sphere */
-#endif
+		/* 3d or a sphere, which only Wolfenstein's go by the volume and range of */
+		S_SpatializeRange( ent->origin, com_wolf ? 90.0f * ent->volume / 256.0f : ent->kill ? 127.0f : 90.0f,
+			ent->range, &l, &r );
 		if ( l < SOUND_INAUDIBLE && r < SOUND_INAUDIBLE )
 			continue;
 		if ( shared && sfx->loopFrame == frame ) {
@@ -1075,9 +1028,8 @@ int S_Render( float *out, short *out16, int room, int fps )
 	}
 
 	volume = S_CvarVolume( s_volume );
-#ifdef WOLF
-	volume *= S_FadeRun( &s_state.fade, frames );
-#endif
+	if ( com_wolf )
+		volume *= S_FadeRun( &s_state.fade, frames );
 	s_state.clock += frames;
 	l = s_state.stepL;
 	r = s_state.stepR;
@@ -1232,9 +1184,7 @@ void S_Init( void )
 			s_state.voices[i].sfx = -1;
 		for ( i = 0; i < SND_LOOPS; i++ )
 			s_state.loops[i].sfx = -1;
-#ifdef WOLF
 		s_state.fade.now = s_state.fade.to = 1.0f;
-#endif
 		s_heard.clock = 0;
 		s_heard.limit = 1.0f;
 		s_stepDecay = (float)exp( -1.0 / ( STEP_SECONDS * s_outputRate ) );

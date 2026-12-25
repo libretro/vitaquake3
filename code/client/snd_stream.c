@@ -64,11 +64,10 @@ static qboolean			s_musicLooping;	/* s_musicStream is of s_musicLoop */
 static int				s_musicStart;	/* when it was asked for */
 static int				s_musicPadding;	/* silence behind its end so far */
 static qboolean			s_rawPlaying;
-#ifdef WOLF
+/* Wolfenstein's */
 static sndFade_t		s_musicFade;
 static char				s_musicNext[MAX_QPATH];	/* for when this one is over */
 static int				s_musicNextType;		/* -1: once, -2: as the one that loops */
-#endif
 
 /*
 =============================================================================
@@ -302,7 +301,6 @@ void S_StartBackgroundTrack( const char *intro, const char *loop )
 	S_StreamReset( &s_music, s_musicStream->rate );
 }
 
-#ifdef WOLF
 void S_FadeInBackgroundTrack( const char *intro, const char *loop, int fadeTime )
 {
 	char	same[MAX_QPATH];
@@ -348,7 +346,6 @@ static void S_MusicNext( void )
 		S_FadeInBackgroundTrack( name, type == -1 ? "onetimeonly" : name, 0 );
 }
 
-#endif
 /* Decodes until there are so many frames; qfalse when the track is over. */
 static qboolean S_MusicFill( int need )
 {
@@ -368,11 +365,7 @@ static qboolean S_MusicFill( int need )
 			continue;
 		}
 
-#ifdef WOLF
 		if ( !s_musicPadding && !s_musicNext[0] && s_musicLoop[0] && !restarted ) {
-#else
-		if ( !s_musicPadding && s_musicLoop[0] && !restarted ) {
-#endif
 			restarted = qtrue;	/* nothing right after this: it has no sound */
 			if ( s_musicLooping ) {
 				/* the file is not opened again in the middle of the game */
@@ -460,6 +453,8 @@ void S_RawCommit( int frames )
 
 void S_StreamInit( void )
 {
+	s_musicNext[0] = 0;
+	s_musicNextType = 0;
 	S_StreamReset( &s_raw, 0 );
 	s_rawPlaying = qfalse;
 	s_music.gain = s_raw.gain = 0.0f;
@@ -470,23 +465,17 @@ void S_StreamMix( float *out, int frames, float musicGain, float rawGain )
 {
 	int need;
 
-#ifdef WOLF
-	if ( s_musicStream ) {
+	if ( com_wolf && s_musicStream ) {
 		musicGain *= S_FadeRun( &s_musicFade, frames );
 		if ( s_musicFade.to <= 0.0f && !s_musicFade.left && s_music.gain <= 0.0f )
 			S_MusicNext();
 	}
-#endif
 	/* a track that is turned off waits */
 	if ( s_musicStream && ( musicGain > 0.0f || s_music.gain > 0.0f ) ) {
 		if ( S_MusicFill( S_StreamNeed( &s_music, frames ) ) )
 			S_StreamPull( &s_music, out, frames, musicGain );
 		else
-#ifdef WOLF
 			S_MusicNext();
-#else
-			S_StopBackgroundTrack();
-#endif
 	}
 
 	if ( s_rawPlaying ) {
