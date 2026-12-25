@@ -436,14 +436,14 @@ static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIn
 =============
 RB_TakeWorldVao
 
-Whether a world surface is drawn out of tr.worldVao; then room for numIndexes
-more is in tess.worldIndexes
+Whether a world surface is drawn out of tr.worldVao; then there is room for
+numIndexes more, at the return value
 =============
 */
-static qboolean RB_TakeWorldVao( const srfBspSurface_t *srf, int numIndexes )
+static unsigned int *RB_TakeWorldVao( const srfBspSurface_t *srf, int numIndexes )
 {
 	if ( !tess.worldVaoAllowed || numIndexes >= SHADER_MAX_INDEXES )
-		return qfalse;
+		return NULL;
 
 	if ( !tess.useWorldVao || tess.numIndexes + numIndexes >= SHADER_MAX_INDEXES )
 	{
@@ -458,23 +458,36 @@ static qboolean RB_TakeWorldVao( const srfBspSurface_t *srf, int numIndexes )
 	}
 	tess.dlightBits |= srf->dlightBits;
 	tess.pshadowBits |= srf->pshadowBits;
-	return qtrue;
+	if ( backEnd.currentEntity != &tr.worldEntity )
+		tess.dlightsListed = tess.passesWait = qfalse;	/* a door */
+	if ( srf->sharesPlane )
+		return tess.sharedIndexes + tess.numSharedIndexes;
+	return tess.worldIndexes + tess.numIndexes - tess.numSharedIndexes;
+}
+
+/* They are there */
+static void RB_TookWorldIndexes( const srfBspSurface_t *srf, const unsigned int *indexes, int numIndexes, int numVerts )
+{
+	if ( srf->dlightBits )
+		RB_AddDlightTriangles( srf, indexes, numIndexes );
+	if ( srf->sharesPlane )
+		tess.numSharedIndexes += numIndexes;
+	tess.numIndexes += numIndexes;
+	tess.numVertexes += numVerts;
 }
 
 static qboolean RB_SurfaceWorldVao( const srfBspSurface_t *srf )
 {
 	const unsigned int first = srf->worldFirstVert;
-	unsigned int *out;
+	unsigned int *out = RB_TakeWorldVao( srf, srf->numIndexes );
 	int i;
 
-	if ( !RB_TakeWorldVao( srf, srf->numIndexes ) )
+	if ( !out )
 		return qfalse;
 
-	out = tess.worldIndexes + tess.numIndexes;
 	for ( i = 0 ; i < srf->numIndexes ; i++ )
 		out[i] = first + srf->indexes[i];
-	tess.numIndexes += srf->numIndexes;
-	tess.numVertexes += srf->numVerts;
+	RB_TookWorldIndexes( srf, out, srf->numIndexes, srf->numVerts );
 	return qtrue;
 }
 
@@ -1035,10 +1048,9 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 		for ( i = 0 ; i < lodHeight - 1 ; i++ ) {
 			const unsigned int	top = srf->worldFirstVert + heightTable[i] * srf->width;
 			const unsigned int	bottom = srf->worldFirstVert + heightTable[i + 1] * srf->width;
-			unsigned int		*out;
+			unsigned int		*indexes = RB_TakeWorldVao( srf, w * 6 );
+			unsigned int		*out = indexes;
 
-			RB_TakeWorldVao( srf, w * 6 );
-			out = tess.worldIndexes + tess.numIndexes;
 			for ( j = 0 ; j < w ; j++, out += 6 ) {
 				out[0] = top + widthTable[j];
 				out[1] = bottom + widthTable[j];
@@ -1047,8 +1059,7 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 				out[4] = bottom + widthTable[j];
 				out[5] = bottom + widthTable[j + 1];
 			}
-			tess.numIndexes += w * 6;
-			tess.numVertexes += lodWidth;
+			RB_TookWorldIndexes( srf, indexes, w * 6, lodWidth );
 		}
 		return;
 	}

@@ -1067,6 +1067,7 @@ typedef struct srfBspSurface_s
 	int             numVerts;
 	srfVert_t      *verts;
 	int             worldFirstVert;	/* where they are in tr.worldVao, if there is one */
+	qboolean        sharesPlane;	/* R_MarkSharedPlanes */
 	
 	// SF_GRID specific variables after here
 
@@ -2277,6 +2278,11 @@ typedef struct shaderCommands_s
 	int         cubemapIndex;
 
 	int			dlightBits;	// or together of all vertexDlightBits
+	/* where it is of the world: */
+	qboolean	dlightsListed;	/* RB_AddDlightTriangles has what they reach */
+	qboolean	passesWait;		/* for RB_DrawWorldPasses */
+	int			numSharedIndexes;	/* the last ones of it, of what shares its plane: */
+	unsigned int	sharedIndexes[SHADER_MAX_INDEXES];
 	int         pshadowBits;
 
 	int			firstIndex;
@@ -2296,6 +2302,10 @@ extern	shaderCommands_t	tess;
 
 void RB_BeginSurface(shader_t *shader, int fogNum, int cubemapIndex );
 void RB_EndSurface(void);
+void RB_AddDlightTriangles( const srfBspSurface_t *srf, const unsigned int *indexes, int numIndexes );
+void RB_ForgetWorldPasses( void );
+qboolean RB_WorldPassesBefore( const shader_t *shader );
+void RB_DrawWorldPasses( qboolean depthHack );
 void RB_CheckOverflow( int verts, int indexes );
 #define RB_CHECKOVERFLOW(v,i) if (tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
@@ -2451,7 +2461,7 @@ void            R_VaoList_f(void);
 void            RB_UpdateTessVao(unsigned int attribBits);
 
 void            R_CreateWorldVao(srfVert_t *verts, int numVerts);
-void            RB_UpdateWorldVao(void);
+void            RB_UpdateWorldVao(const unsigned int *indexes, int numIndexes);
 
 /*
 ============================================================

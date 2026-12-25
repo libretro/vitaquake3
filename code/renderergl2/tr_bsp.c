@@ -2696,6 +2696,144 @@ void R_CalcVertexLightDirs( void )
 }
 
 
+typedef struct {
+	srfBspSurface_t	*srf;
+	vec3_t			normal;
+	float			dist;
+	vec3_t			bounds[2];
+	int				side;	/* the axis that it faces most, and which way */
+} flatSurface_t;
+
+static int R_CompareFlatSurfaces( const void *a, const void *b ) {
+	const flatSurface_t *l = a, *r = b;
+
+	if ( l->side != r->side )
+		return l->side - r->side;
+	return l->dist < r->dist ? -1 : l->dist > r->dist;
+}
+
+/* Whether one of the edges of a, as seen along axis, has all of b on its other
+ * side. More than touching counts as being on one another. */
+static qboolean R_EdgeSeparates( const float *const a[3], const float *const b[3], int axis ) {
+	const int	s = ( axis + 1 ) % 3, t = ( axis + 2 ) % 3;
+	int			i, j;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		const float	*p = a[i], *q = a[( i + 1 ) % 3], *r = a[( i + 2 ) % 3];
+		float		ds = q[s] - p[s], dt = q[t] - p[t];
+		float		length = sqrt( ds * ds + dt * dt );
+		float		in = ds * ( r[t] - p[t] ) - dt * ( r[s] - p[s] );
+
+		if ( length < 0.01f )
+			continue;
+		if ( in < 0 )
+			length = -length;
+		ds /= length;
+		dt /= length;
+		for ( j = 0 ; j < 3 ; j++ ) {
+			if ( ds * ( b[j][t] - p[t] ) - dt * ( b[j][s] - p[s] ) > 0.1f )
+				break;
+		}
+		if ( j == 3 )
+			return qtrue;
+	}
+	return qfalse;
+}
+
+static qboolean R_FlatSurfacesOverlap( const srfBspSurface_t *a, const srfBspSurface_t *b, int axis ) {
+	const float	*l[3], *r[3];
+	int			i, j, k;
+
+	for ( i = 0 ; i + 2 < a->numIndexes ; i += 3 ) {
+		for ( k = 0 ; k < 3 ; k++ )
+			l[k] = a->verts[a->indexes[i + k]].xyz;
+		for ( j = 0 ; j + 2 < b->numIndexes ; j += 3 ) {
+			for ( k = 0 ; k < 3 ; k++ )
+				r[k] = b->verts[b->indexes[j + k]].xyz;
+			if ( !R_EdgeSeparates( l, r, axis ) && !R_EdgeSeparates( r, l, axis ) )
+				return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/* Of the world's flat surfaces, marks those that lie on one another in the
+ * same plane: the one drawn last is the one that is seen, and only its light is
+ * to be there (RB_DrawWorldPasses). */
+static void R_MarkSharedPlanes( void ) {
+	const float		nearby = 0.1f;
+	const world_t	*w = &s_worldData;
+	flatSurface_t	*flats;
+	int				numFlats = 0;
+	int				i, j, k;
+
+	if ( !w->numWorldSurfaces )
+		return;
+	flats = ri.Malloc( w->numWorldSurfaces * sizeof( *flats ) );
+	for ( i = 0 ; i < w->numWorldSurfaces ; i++ ) {
+		const msurface_t	*surf = &w->surfaces[i];
+		srfBspSurface_t		*srf = (srfBspSurface_t *)surf->data;
+		flatSurface_t		*flat = &flats[numFlats];
+		vec3_t				d1, d2;
+
+		if ( ( *surf->data != SF_FACE && *surf->data != SF_GRID && *surf->data != SF_TRIANGLES )
+			|| surf->shader->sort > SS_OPAQUE || ( surf->shader->surfaceFlags & SURF_SKY ) )
+			continue;
+
+		VectorClear( flat->normal );
+		for ( j = 0 ; j + 2 < srf->numIndexes ; j += 3 ) {
+			VectorSubtract( srf->verts[srf->indexes[j + 1]].xyz, srf->verts[srf->indexes[j]].xyz, d1 );
+			VectorSubtract( srf->verts[srf->indexes[j + 2]].xyz, srf->verts[srf->indexes[j]].xyz, d2 );
+			CrossProduct( d2, d1, flat->normal );
+			if ( VectorNormalize( flat->normal ) > 1.0f )
+				break;
+		}
+		if ( j + 2 >= srf->numIndexes )
+			continue;
+		flat->dist = DotProduct( srf->verts[srf->indexes[j]].xyz, flat->normal );
+
+		ClearBounds( flat->bounds[0], flat->bounds[1] );
+		for ( j = 0 ; j < srf->numVerts ; j++ ) {
+			if ( fabs( DotProduct( srf->verts[j].xyz, flat->normal ) - flat->dist ) > nearby )
+				break;
+			AddPointToBounds( srf->verts[j].xyz, flat->bounds[0], flat->bounds[1] );
+		}
+		if ( j < srf->numVerts )
+			continue;
+
+		k = 0;
+		for ( j = 1 ; j < 3 ; j++ ) {
+			if ( fabs( flat->normal[j] ) > fabs( flat->normal[k] ) + 0.001f )
+				k = j;
+		}
+		flat->side = k * 2 + ( flat->normal[k] < 0 );
+		flat->srf = srf;
+		numFlats++;
+	}
+
+	qsort( flats, numFlats, sizeof( *flats ), R_CompareFlatSurfaces );
+	for ( i = 0 ; i < numFlats ; i++ ) {
+		const flatSurface_t *a = &flats[i];
+
+		for ( j = i + 1 ; j < numFlats ; j++ ) {
+			const flatSurface_t *b = &flats[j];
+
+			if ( b->side != a->side || b->dist - a->dist > nearby )
+				break;
+			if ( DotProduct( a->normal, b->normal ) < 0.999f )
+				continue;
+			for ( k = 0 ; k < 3 ; k++ ) {
+				if ( k != a->side / 2 && ( a->bounds[0][k] + nearby >= b->bounds[1][k] || b->bounds[0][k] + nearby >= a->bounds[1][k] ) )
+					break;
+			}
+			if ( k == 3 && !( a->srf->sharesPlane && b->srf->sharesPlane )
+				&& R_FlatSurfacesOverlap( a->srf, b->srf, a->side / 2 ) )
+				a->srf->sharesPlane = b->srf->sharesPlane = qtrue;
+		}
+	}
+	ri.Free( flats );
+}
+
 /* Every surface's vertexes in one buffer that stays: the backend then has only
  * indexes to send (RB_TakeWorldVao). */
 static void R_LoadWorldVao( void ) {
@@ -2725,6 +2863,7 @@ static void R_LoadWorldVao( void ) {
 	}
 	R_CreateWorldVao( verts, numVerts );
 	ri.Free( verts );
+	R_MarkSharedPlanes();
 }
 
 /*

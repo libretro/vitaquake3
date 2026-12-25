@@ -1993,6 +1993,7 @@
 #define Q_strupr wolf_Q_strupr
 #define RB_AddCoronaFlares wolf_RB_AddCoronaFlares
 #define RB_AddDlightFlares wolf_RB_AddDlightFlares
+#define RB_AddDlightTriangles wolf_RB_AddDlightTriangles
 #define RB_AddFlare wolf_RB_AddFlare
 #define RB_AddQuadStamp wolf_RB_AddQuadStamp
 #define RB_AddQuadStampExt wolf_RB_AddQuadStampExt
@@ -2050,9 +2051,11 @@
 #define RB_DrawBuffer wolf_RB_DrawBuffer
 #define RB_DrawSun wolf_RB_DrawSun
 #define RB_DrawSurfs wolf_RB_DrawSurfs
+#define RB_DrawWorldPasses wolf_RB_DrawWorldPasses
 #define RB_EndSurface wolf_RB_EndSurface
 #define RB_ExecuteRenderCommands wolf_RB_ExecuteRenderCommands
 #define RB_ExportCubemaps wolf_RB_ExportCubemaps
+#define RB_ForgetWorldPasses wolf_RB_ForgetWorldPasses
 #define RB_FreeStreamBuffers wolf_RB_FreeStreamBuffers
 #define RB_GaussianBlur wolf_RB_GaussianBlur
 #define RB_GlFogBegin wolf_RB_GlFogBegin
@@ -2104,6 +2107,7 @@
 #define RB_ToneMap wolf_RB_ToneMap
 #define RB_UpdateTessVao wolf_RB_UpdateTessVao
 #define RB_UpdateWorldVao wolf_RB_UpdateWorldVao
+#define RB_WorldPassesBefore wolf_RB_WorldPassesBefore
 #define RB_ZombieFX wolf_RB_ZombieFX
 #define RB_ZombieFXAddNewHit wolf_RB_ZombieFXAddNewHit
 #define RB_ZombieFXInit wolf_RB_ZombieFXInit

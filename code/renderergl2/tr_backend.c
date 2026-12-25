@@ -517,6 +517,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	oldSort = -1;
 
 	backEnd.pc.c_surfaces += numDrawSurfs;
+	RB_ForgetWorldPasses();
 
 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
 		if ( drawSurf->sort == (unsigned)oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
@@ -552,6 +553,8 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			if (oldShader != NULL) {
 				RB_EndSurface();
 			}
+			if ( RB_WorldPassesBefore( shader ) )
+				RB_DrawWorldPasses( oldDepthRange );
 			RB_BeginSurface( shader, fogNum, cubemapIndex );
 			backEnd.pc.c_surfBatches++;
 			oldShader = shader;
@@ -674,6 +677,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (oldShader != NULL) {
 		RB_EndSurface();
 	}
+	RB_DrawWorldPasses( oldDepthRange );
 
 	if (glRefConfig.framebufferObject)
 		FBO_Bind(fbo);

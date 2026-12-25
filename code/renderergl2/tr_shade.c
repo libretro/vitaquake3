@@ -284,6 +284,87 @@ static void DrawNormals (shaderCommands_t *input) {
 }
 
 /*
+ * What goes over the opaque parts of the world itself after they are drawn: the
+ * dynamic lights and the fog. That is not done batch by batch but once, when all
+ * that is opaque is there (RB_DrawWorldPasses): each light on all the triangles
+ * that it can reach, and each fog on all that is in it. So it does not cost a
+ * draw or more for each texture that is in sight, with the state changes there
+ * and back, and nothing is spent on what is behind something else.
+ *
+ * Surfaces that lie on one another in the same plane cannot wait, for the next
+ * one is to cover the light and the fog too: they are the last of their batch,
+ * and get theirs with it. The triangles to light of them are kept from the end
+ * of the arrays.
+ */
+#define MAX_DLIGHT_TRIANGLES	4096
+#define MAX_DLIGHT_INDEXES		( SHADER_MAX_INDEXES * 2 )
+
+static unsigned int	dlightTriangles[MAX_DLIGHT_TRIANGLES][3];	/* vertexes of tr.worldVao */
+static unsigned int	dlightTriangleBits[MAX_DLIGHT_TRIANGLES];	/* the lights of each */
+static int			numDlightTriangles;			/* with those of this batch */
+static int			numDlightTrianglesDrawn;	/* of the batches before it */
+static int			numDlightTrianglesNow;		/* from the end, of this batch */
+static int			numDlightIndexes;			/* no more are needed for all of these and their lights */
+static int			numDlightIndexesDrawn;
+
+#define MAX_FOG_RANGES	256
+
+/* Of the index buffer of tr.worldVao, what waits for its fog */
+static struct {
+	int			first, count;
+	int			fogNum;		/* the volume, if it is in one */
+	qboolean	glFog;		/* Wolfenstein's, that is everywhere */
+} fogRanges[MAX_FOG_RANGES];
+static int			numFogRanges;
+
+/* Which passes of fog this batch gets when it is drawn */
+static qboolean RB_InFogVolume( const shader_t *shader, int fogNum ) {
+#ifdef WOLF
+	if ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		return qfalse;
+#endif
+	return fogNum && shader->fogPass;
+}
+
+static qboolean RB_InGlFog( const shader_t *shader ) {
+#ifdef WOLF
+	return tess.glFogged && shader->fogPass;
+#else
+	return qfalse;
+#endif
+}
+
+/*
+===================
+RB_BeginWorldPasses
+
+What a batch of the world with this shader could do; RB_TakeWorldVao knows
+whether it is one
+===================
+*/
+static void RB_BeginWorldPasses( const shader_t *shader, int fogNum ) {
+	const qboolean opaque = tess.worldVaoAllowed && shader->sort <= SS_OPAQUE
+		&& !shader->numDeforms && !shader->entityMergable && !r_lightmap->integer
+		&& !backEnd.depthFill && !( backEnd.viewParms.flags & VPF_SHADOWMAP );
+
+	tess.numSharedIndexes = 0;
+	tess.dlightsListed = opaque && backEnd.refdef.num_dlights
+		&& !( shader->surfaceFlags & ( SURF_NODLIGHT | SURF_SKY ) )
+#ifdef WOLF
+		&& !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+#endif
+		&& !r_dlightMode->integer;
+	tess.passesWait = opaque && shader->cullType == CT_FRONT_SIDED && !shader->polygonOffset
+		&& shader->stages[0] && ( shader->stages[0]->stateBits & GLS_DEPTHMASK_TRUE )
+		&& ( ( !RB_InFogVolume( shader, fogNum ) && !RB_InGlFog( shader ) )
+			|| ( shader->fogPass == FP_EQUAL && glRefConfig.mapBufferRange ) );
+
+	numDlightTriangles = numDlightTrianglesDrawn;
+	numDlightTrianglesNow = 0;
+	numDlightIndexes = numDlightIndexesDrawn;
+}
+
+/*
 ==============
 RB_BeginSurface
 
@@ -318,6 +399,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum, int cubemapIndex ) {
 	RB_GlFogBegin();
 	tess.glFogged = RB_GlFogOnShader( state );
 #endif
+	RB_BeginWorldPasses( state, fogNum );
 
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
@@ -511,15 +593,97 @@ static void ComputeDeformValues(int *deformGen, vec5_t deformParams)
 }
 
 
-static void ProjectDlightTexture( void ) {
+/*
+===================
+RB_DrawDlight
+
+Adds dynamic light l, which is at origin, to the numIndexes from firstIndex
+===================
+*/
+static void RB_DrawDlight( int l, const vec3_t origin, int deformGen, const vec5_t deformParams, int firstIndex, int numIndexes ) {
+	const dlight_t	*dl = &backEnd.refdef.dlights[l];
+	shaderProgram_t	*sp = &tr.dlightShader[deformGen == DGEN_NONE ? 0 : 1];
+	vec4_t			vector;
 #ifdef WOLF
-	int		l, i;
-#else
-	int		l;
+	int				i;
 #endif
-	vec3_t	origin;
-	float	scale;
-	float	radius;
+
+	backEnd.pc.c_dlightDraws++;
+
+	GLSL_BindProgram(sp);
+
+	GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
+
+	GLSL_SetUniformFloat(sp, UNIFORM_VERTEXLERP, glState.vertexAttribsInterpolation);
+
+	GLSL_SetUniformInt(sp, UNIFORM_DEFORMGEN, deformGen);
+	if (deformGen != DGEN_NONE)
+	{
+		GLSL_SetUniformFloat5(sp, UNIFORM_DEFORMPARAMS, deformParams);
+		GLSL_SetUniformFloat(sp, UNIFORM_TIME, tess.shaderTime);
+	}
+
+	VectorCopy( dl->color, vector );
+	vector[3] = 1.0f;
+	GLSL_SetUniformVec4(sp, UNIFORM_COLOR, vector);
+
+	VectorCopy( origin, vector );
+	vector[3] = 1.0f / dl->radius;
+	GLSL_SetUniformVec4(sp, UNIFORM_DLIGHTINFO, vector);
+
+	// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
+	// where they aren't rendered
+	GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
+
+	backEnd.pc.c_dlightVertexes += tess.numVertexes;
+
+#ifdef WOLF
+	if ( dl->dlshader ) {
+		/* it is not just a light: a negative one, or of a flame */
+		for ( i = 0 ; i < dl->dlshader->numUnfoggedPasses ; i++ ) {
+			shaderStage_t *stage = dl->dlshader->stages[i];
+
+			R_BindAnimatedImageToTMU( &stage->bundle[0], TB_COLORMAP );
+			GL_State( GLS_ATEST_GT_0 | ( stage->stateBits & ~GLS_ATEST_BITS ) | GLS_DEPTHFUNC_EQUAL );
+			R_DrawElements(numIndexes, firstIndex);
+			backEnd.pc.c_totalIndexes += numIndexes;
+			backEnd.pc.c_dlightIndexes += numIndexes;
+		}
+		return;
+	}
+	GL_BindToTMU( tr.dlightImage, TB_COLORMAP );
+	GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+
+	/* the same several times instead of several lights */
+	for ( i = 0 ; i < dl->overdraw ; i++ ) {
+		R_DrawElements(numIndexes, firstIndex);
+		backEnd.pc.c_totalIndexes += numIndexes;
+		backEnd.pc.c_dlightIndexes += numIndexes;
+	}
+#else
+	GL_BindToTMU( tr.dlightImage, TB_COLORMAP );
+	if ( dl->additive ) {
+		GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+	}
+	else {
+		GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
+	}
+#endif
+	R_DrawElements(numIndexes, firstIndex);
+
+	backEnd.pc.c_totalIndexes += numIndexes;
+	backEnd.pc.c_dlightIndexes += numIndexes;
+}
+
+/*
+===================
+ProjectDlightTexture
+
+Perform dynamic lighting with another rendering pass
+===================
+*/
+static void ProjectDlightTexture( void ) {
+	int		l;
 	int deformGen;
 	vec5_t deformParams;
 
@@ -534,94 +698,146 @@ static void ProjectDlightTexture( void ) {
 	ComputeDeformValues(&deformGen, deformParams);
 
 	for ( l = 0 ; l < backEnd.refdef.num_dlights ; l++ ) {
-		dlight_t	*dl;
-		shaderProgram_t *sp;
-		vec4_t vector;
-
-		if ( !( tess.dlightBits & ( 1 << l ) ) ) {
-			continue;	// this surface definitely doesn't have any of this light
-		}
-
-		dl = &backEnd.refdef.dlights[l];
-		VectorCopy( dl->transformed, origin );
-		radius = dl->radius;
-		scale = 1.0f / radius;
-
-		sp = &tr.dlightShader[deformGen == DGEN_NONE ? 0 : 1];
-
-		backEnd.pc.c_dlightDraws++;
-
-		GLSL_BindProgram(sp);
-
-		GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
-
-		GLSL_SetUniformFloat(sp, UNIFORM_VERTEXLERP, glState.vertexAttribsInterpolation);
-		
-		GLSL_SetUniformInt(sp, UNIFORM_DEFORMGEN, deformGen);
-		if (deformGen != DGEN_NONE)
-		{
-			GLSL_SetUniformFloat5(sp, UNIFORM_DEFORMPARAMS, deformParams);
-			GLSL_SetUniformFloat(sp, UNIFORM_TIME, tess.shaderTime);
-		}
-
-		vector[0] = dl->color[0];
-		vector[1] = dl->color[1];
-		vector[2] = dl->color[2];
-		vector[3] = 1.0f;
-		GLSL_SetUniformVec4(sp, UNIFORM_COLOR, vector);
-
-		vector[0] = origin[0];
-		vector[1] = origin[1];
-		vector[2] = origin[2];
-		vector[3] = scale;
-		GLSL_SetUniformVec4(sp, UNIFORM_DLIGHTINFO, vector);
-	  
-		GL_BindToTMU( tr.dlightImage, TB_COLORMAP );
-
-		// include GLS_DEPTHFUNC_EQUAL so alpha tested surfaces don't add light
-		// where they aren't rendered
-#ifdef WOLF
-		GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
-
-		if ( dl->dlshader ) {
-			/* it is not just a light: a negative one, or of a flame */
-			for ( i = 0 ; i < dl->dlshader->numUnfoggedPasses ; i++ ) {
-				shaderStage_t *stage = dl->dlshader->stages[i];
-
-				R_BindAnimatedImageToTMU( &stage->bundle[0], TB_COLORMAP );
-				GL_State( GLS_ATEST_GT_0 | ( stage->stateBits & ~GLS_ATEST_BITS ) | GLS_DEPTHFUNC_EQUAL );
-				R_DrawElements(tess.numIndexes, tess.firstIndex);
-				backEnd.pc.c_totalIndexes += tess.numIndexes;
-				backEnd.pc.c_dlightIndexes += tess.numIndexes;
-			}
-			continue;
-		}
-		GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
-
-		/* the same several times instead of several lights */
-		for ( i = 0 ; i < dl->overdraw ; i++ ) {
-			R_DrawElements(tess.numIndexes, tess.firstIndex);
-			backEnd.pc.c_totalIndexes += tess.numIndexes;
-			backEnd.pc.c_dlightIndexes += tess.numIndexes;
-		}
-
-#else
-		if ( dl->additive ) {
-			GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
-		}
-		else {
-			GL_State( GLS_ATEST_GT_0 | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL );
-		}
-
-		GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
-
-#endif
-		R_DrawElements(tess.numIndexes, tess.firstIndex);
-
-		backEnd.pc.c_totalIndexes += tess.numIndexes;
-		backEnd.pc.c_dlightIndexes += tess.numIndexes;
-		backEnd.pc.c_dlightVertexes += tess.numVertexes;
+		if ( tess.dlightBits & ( 1 << l ) )
+			RB_DrawDlight( l, backEnd.refdef.dlights[l].transformed, deformGen, deformParams, tess.firstIndex, tess.numIndexes );
 	}
+}
+
+/*
+===================
+RB_AddDlightTriangles
+
+Of the triangles of srf that were just added to the batch, keeps the ones that
+its lights can reach
+===================
+*/
+void RB_AddDlightTriangles( const srfBspSurface_t *srf, const unsigned int *indexes, int numIndexes ) {
+	const srfVert_t	*verts = srf->verts;
+	const unsigned int first = srf->worldFirstVert;
+	vec3_t			mins[32], maxs[32];
+	unsigned int	lights[32];
+	int				numLights = 0;
+	int				i, j, l;
+
+	if ( !tess.dlightsListed )
+		return;
+
+	for ( l = 0 ; l < backEnd.refdef.num_dlights ; l++ ) {
+		const dlight_t *dl = &backEnd.refdef.dlights[l];
+
+		if ( !( srf->dlightBits & ( 1 << l ) ) )
+			continue;
+		for ( j = 0 ; j < 3 ; j++ ) {
+			mins[numLights][j] = dl->origin[j] - dl->radius;
+			maxs[numLights][j] = dl->origin[j] + dl->radius;
+		}
+#ifdef WOLF
+		if ( dl->dlshader ) {
+			/* whose image may go on past its edges */
+			mins[numLights][0] = mins[numLights][1] = -1e30f;
+			maxs[numLights][0] = maxs[numLights][1] = 1e30f;
+		}
+#endif
+		lights[numLights++] = 1u << l;
+	}
+
+	if ( numDlightTriangles + numDlightTrianglesNow + numIndexes / 3 > MAX_DLIGHT_TRIANGLES
+		|| numDlightIndexes + numIndexes * numLights > MAX_DLIGHT_INDEXES ) {
+		/* no room: all of the batch gets its lights, as if it was not the world */
+		tess.dlightsListed = qfalse;
+		return;
+	}
+
+	for ( i = 0 ; i < numIndexes ; i += 3, indexes += 3 ) {
+		const float		*a = verts[indexes[0] - first].xyz;
+		const float		*b = verts[indexes[1] - first].xyz;
+		const float		*c = verts[indexes[2] - first].xyz;
+		unsigned int	bits = 0;
+
+		for ( l = 0 ; l < numLights ; l++ ) {
+			for ( j = 0 ; j < 3 ; j++ ) {
+				if ( ( a[j] > maxs[l][j] && b[j] > maxs[l][j] && c[j] > maxs[l][j] )
+					|| ( a[j] < mins[l][j] && b[j] < mins[l][j] && c[j] < mins[l][j] ) )
+					break;
+			}
+			if ( j == 3 ) {
+				bits |= lights[l];
+				numDlightIndexes += 3;
+			}
+		}
+		if ( bits ) {
+			const int		n = srf->sharesPlane ? MAX_DLIGHT_TRIANGLES - ++numDlightTrianglesNow : numDlightTriangles++;
+			unsigned int	*out = dlightTriangles[n];
+
+			out[0] = indexes[0];
+			out[1] = indexes[1];
+			out[2] = indexes[2];
+			dlightTriangleBits[n] = bits;
+		}
+	}
+}
+
+/* The lights on so many triangles of the arrays */
+static void RB_DrawDlightTriangles( int first, int count ) {
+	static unsigned int	indexes[SHADER_MAX_INDEXES];
+	const vec5_t	deformParams = {0, 0, 0, 0, 0};
+	int				l, i, n;
+
+	if ( !count )
+		return;
+	for ( l = 0 ; l < backEnd.refdef.num_dlights ; l++ ) {
+		const float	*origin = backEnd.refdef.dlights[l].origin;
+
+		n = 0;
+		for ( i = first ; i < first + count ; i++ ) {
+			if ( !( dlightTriangleBits[i] & ( 1u << l ) ) )
+				continue;
+			if ( n + 3 > SHADER_MAX_INDEXES ) {
+				RB_UpdateWorldVao( indexes, n );
+				RB_DrawDlight( l, origin, DGEN_NONE, deformParams, 0, n );
+				n = 0;
+			}
+			indexes[n++] = dlightTriangles[i][0];
+			indexes[n++] = dlightTriangles[i][1];
+			indexes[n++] = dlightTriangles[i][2];
+		}
+		if ( n ) {
+			RB_UpdateWorldVao( indexes, n );
+			RB_DrawDlight( l, origin, DGEN_NONE, deformParams, 0, n );
+		}
+	}
+}
+
+/*
+===================
+RB_ForgetWorldPasses
+===================
+*/
+void RB_ForgetWorldPasses( void ) {
+	numDlightTriangles = numDlightTrianglesDrawn = numDlightTrianglesNow = 0;
+	numDlightIndexes = numDlightIndexesDrawn = 0;
+	numFogRanges = 0;
+}
+
+static qboolean RB_WorldPassesWait( void ) {
+	return numDlightTrianglesDrawn || numFogRanges;
+}
+
+/*
+===================
+RB_WorldPassesBefore
+
+Whether what waits has to be drawn before this shader is: one that does not
+hide what it covers has the light and the fog under it
+===================
+*/
+qboolean RB_WorldPassesBefore( const shader_t *shader ) {
+	if ( !RB_WorldPassesWait() )
+		return qfalse;
+	if ( shader->remappedShader )
+		shader = shader->remappedShader;
+	return shader->sort > SS_OPAQUE || !shader->stages[0]
+		|| !( shader->stages[0]->stateBits & GLS_DEPTHMASK_TRUE );
 }
 
 
@@ -1155,7 +1371,44 @@ RB_FogPass
 Blends a fog texture on top of everything else
 ===================
 */
-static void RB_FogPass( void ) {
+/* What a pass of fog is put on: so many indexes of the batch, or if there are
+ * none all that waits for this one */
+static void RB_DrawFogged( shaderProgram_t *sp, int firstIndex, int numIndexes, int fogNum, qboolean glFog ) {
+	vao_t	*vao = tr.worldVao;
+	int		first, i;
+
+	if ( !numIndexes || tess.shader->fogPass == FP_EQUAL ) {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
+	} else {
+		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+	}
+	GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
+
+	if ( numIndexes ) {
+		R_DrawElements( numIndexes, firstIndex );
+		return;
+	}
+	first = vao->streamFirstIndex;
+	vao->streamFirstIndex = 0;
+	firstIndex = 0;
+	for ( i = 0 ; i < numFogRanges ; i++ ) {
+		if ( glFog ? !fogRanges[i].glFog : fogRanges[i].fogNum != fogNum )
+			continue;
+		/* one draw, as far as they follow each other in the buffer */
+		if ( numIndexes && firstIndex + numIndexes != fogRanges[i].first ) {
+			R_DrawElements( numIndexes, firstIndex );
+			numIndexes = 0;
+		}
+		if ( !numIndexes )
+			firstIndex = fogRanges[i].first;
+		numIndexes += fogRanges[i].count;
+	}
+	if ( numIndexes )
+		R_DrawElements( numIndexes, firstIndex );
+	vao->streamFirstIndex = first;
+}
+
+static void RB_FogPass( int fogNum, int firstIndex, int numIndexes ) {
 	fog_t		*fog;
 	vec4_t  color;
 	vec4_t	fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
@@ -1165,7 +1418,10 @@ static void RB_FogPass( void ) {
 	int deformGen;
 	vec5_t deformParams;
 
-	ComputeDeformValues(&deformGen, deformParams);
+	if ( numIndexes )
+		ComputeDeformValues(&deformGen, deformParams);
+	else
+		deformGen = DGEN_NONE;
 
 	{
 		int index = 0;
@@ -1185,7 +1441,7 @@ static void RB_FogPass( void ) {
 
 	GLSL_BindProgram(sp);
 
-	fog = tr.world->fogs + tess.fogNum;
+	fog = tr.world->fogs + fogNum;
 
 	GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
 
@@ -1209,23 +1465,24 @@ static void RB_FogPass( void ) {
 	color[3] = ((unsigned char *)(&fog->colorInt))[3] / 255.0f;
 	GLSL_SetUniformVec4(sp, UNIFORM_COLOR, color);
 
-	ComputeFogValues(fogDistanceVector, fogDepthVector, &eyeT);
+	{
+		const int batchFogNum = tess.fogNum;
+
+		tess.fogNum = fogNum;
+		ComputeFogValues(fogDistanceVector, fogDepthVector, &eyeT);
+		tess.fogNum = batchFogNum;
+	}
 
 	GLSL_SetUniformVec4(sp, UNIFORM_FOGDISTANCE, fogDistanceVector);
 	GLSL_SetUniformVec4(sp, UNIFORM_FOGDEPTH, fogDepthVector);
 	GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
 #ifdef WOLF
 	RB_GlFogUniforms( sp, qfalse );
-
-	if ( tess.shader->fogPass == FP_EQUAL ) {
-		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
-	} else {
-		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
-	}
-	GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
-
-	R_DrawElements(tess.numIndexes, tess.firstIndex);
+#endif
+	RB_DrawFogged( sp, firstIndex, numIndexes, fogNum, qfalse );
 }
+
+#ifdef WOLF
 
 
 /*
@@ -1235,7 +1492,7 @@ RB_GlFogPass
 The same for the fog that is everywhere: tr_glfog.c
 ===================
 */
-static void RB_GlFogPass( void ) {
+static void RB_GlFogPass( int firstIndex, int numIndexes ) {
 	vec4_t  color;
 	const vec4_t none = { 0, 0, 0, 0 };
 	shaderProgram_t *sp;
@@ -1243,7 +1500,10 @@ static void RB_GlFogPass( void ) {
 	int deformGen;
 	vec5_t deformParams;
 
-	ComputeDeformValues(&deformGen, deformParams);
+	if ( numIndexes )
+		ComputeDeformValues(&deformGen, deformParams);
+	else
+		deformGen = DGEN_NONE;
 
 	{
 		int index = 0;
@@ -1287,16 +1547,141 @@ static void RB_GlFogPass( void ) {
 	GLSL_SetUniformVec4(sp, UNIFORM_FOGDEPTH, none);
 	GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, 1.0f);
 	RB_GlFogUniforms( sp, qtrue );
+	RB_DrawFogged( sp, firstIndex, numIndexes, 0, qtrue );
+}
 #endif
 
-	if ( tess.shader->fogPass == FP_EQUAL ) {
-		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
-	} else {
-		GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
-	}
-	GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 
-	R_DrawElements(tess.numIndexes, tess.firstIndex);
+/*
+===================
+RB_DrawWorldPasses
+
+What waits, but for that of the batch that is on its way. depthHack: what was
+drawn last was in the front part of the depth range
+===================
+*/
+void RB_DrawWorldPasses( qboolean depthHack ) {
+	mat4_t			projection, modelview;
+	orientationr_t	or;
+	qboolean		glFog = qfalse;
+	int				i, j;
+
+	if ( !RB_WorldPassesWait() )
+		return;
+
+	or = backEnd.or;
+	Mat4Copy( glState.projection, projection );
+	Mat4Copy( glState.modelview, modelview );
+	backEnd.or = backEnd.viewParms.world;
+	GL_SetProjectionMatrix( backEnd.viewParms.projectionMatrix );
+	GL_SetModelviewMatrix( backEnd.or.modelMatrix );
+	if ( depthHack )
+		qglDepthRange( 0, 1 );
+	GL_Cull( backEnd.viewParms.isMirror ? CT_BACK_SIDED : CT_FRONT_SIDED );
+	R_BindVao( tr.worldVao );
+
+	RB_DrawDlightTriangles( 0, numDlightTrianglesDrawn );
+	for ( i = 0 ; i < numFogRanges ; i++ ) {
+		glFog |= fogRanges[i].glFog;
+		for ( j = 0 ; j < i && fogRanges[j].fogNum != fogRanges[i].fogNum ; j++ )
+			;
+		if ( fogRanges[i].fogNum && j == i )
+			RB_FogPass( fogRanges[i].fogNum, 0, 0 );
+	}
+#ifdef WOLF
+	if ( glFog )
+		RB_GlFogPass( 0, 0 );
+#endif
+	numFogRanges = 0;
+
+	/* those of the batch are the first now */
+	for ( i = 0 ; i < numDlightTriangles - numDlightTrianglesDrawn ; i++ ) {
+		VectorCopy( dlightTriangles[numDlightTrianglesDrawn + i], dlightTriangles[i] );
+		dlightTriangleBits[i] = dlightTriangleBits[numDlightTrianglesDrawn + i];
+	}
+	numDlightTriangles = i;
+	numDlightTrianglesDrawn = 0;
+	numDlightIndexes -= numDlightIndexesDrawn;
+	numDlightIndexesDrawn = 0;
+
+	if ( depthHack )
+		qglDepthRange( 0, 0.3 );
+	backEnd.or = or;
+	GL_SetProjectionMatrix( projection );
+	GL_SetModelviewMatrix( modelview );
+}
+
+/* The indexes of a batch of the world. What waits is drawn while the ones that
+ * it needs are still in the buffer, and there is room for those of the lights. */
+static void RB_SendWorldBatch( void ) {
+	const vao_t	*vao = tr.worldVao;
+
+	Com_Memcpy( tess.worldIndexes + tess.numIndexes - tess.numSharedIndexes, tess.sharedIndexes,
+		tess.numSharedIndexes * sizeof( tess.sharedIndexes[0] ) );
+	if ( numFogRanges && vao->indexesUsed + ( tess.numIndexes + numDlightIndexes ) * (int)glRefConfig.worldIndexSize > vao->indexesSize )
+		RB_DrawWorldPasses( qfalse );
+	RB_UpdateWorldVao( tess.worldIndexes, tess.numIndexes );
+}
+
+/*
+===================
+RB_WorldBatchPasses
+
+The lights and the fog of a batch of the world that has just been drawn: puts
+down what can wait, and draws the rest
+===================
+*/
+static void RB_WorldBatchPasses( void ) {
+	const qboolean	inVolume = RB_InFogVolume( tess.shader, tess.fogNum );
+	const qboolean	glFog = RB_InGlFog( tess.shader );
+	const qboolean	fog = inVolume || glFog;
+	const qboolean	wait = tess.passesWait && !( fog && numFogRanges == MAX_FOG_RANGES );
+	const int		numWait = wait ? tess.numIndexes - tess.numSharedIndexes : 0;
+	vao_t			*vao = tr.worldVao;
+
+	if ( tess.dlightsListed ) {
+		const int firstIndex = vao->streamFirstIndex, used = vao->indexesUsed;
+
+		if ( !wait )
+			RB_DrawDlightTriangles( numDlightTrianglesDrawn, numDlightTriangles - numDlightTrianglesDrawn );
+		else {
+			numDlightTrianglesDrawn = numDlightTriangles;
+			numDlightIndexesDrawn = numDlightIndexes;
+		}
+		RB_DrawDlightTriangles( MAX_DLIGHT_TRIANGLES - numDlightTrianglesNow, numDlightTrianglesNow );
+		if ( vao->indexesUsed != used ) {
+			/* the batch's own again, for the passes that follow */
+			if ( glRefConfig.mapBufferRange && vao->indexesUsed > used )
+				vao->streamFirstIndex = firstIndex;
+			else
+				RB_UpdateWorldVao( tess.worldIndexes, tess.numIndexes );
+		}
+	}
+
+	if ( !fog )
+		return;
+	if ( numWait ) {
+		const int	fogNum = inVolume ? tess.fogNum : 0;
+		const int	last = numFogRanges - 1;
+
+		if ( numFogRanges && fogRanges[last].first + fogRanges[last].count == vao->streamFirstIndex
+			&& fogRanges[last].fogNum == fogNum && fogRanges[last].glFog == glFog )
+			fogRanges[last].count += numWait;
+		else {
+			fogRanges[numFogRanges].first = vao->streamFirstIndex;
+			fogRanges[numFogRanges].count = numWait;
+			fogRanges[numFogRanges].fogNum = fogNum;
+			fogRanges[numFogRanges++].glFog = glFog;
+		}
+	}
+	if ( numWait < tess.numIndexes ) {
+		if ( inVolume )
+			RB_FogPass( tess.fogNum, numWait, tess.numIndexes - numWait );
+#ifdef WOLF
+		if ( glFog )
+			RB_GlFogPass( numWait, tess.numIndexes - numWait );
+#endif
+	}
 }
 
 
@@ -2100,7 +2485,8 @@ void RB_StageIteratorGeneric( void )
 	// 
 	// now do any dynamic lighting needed
 	//
-	if ( tess.dlightBits && tess.shader->sort <= SS_OPAQUE && r_lightmap->integer == 0
+	if ( !( tess.useWorldVao && tess.dlightsListed )
+		&& tess.dlightBits && tess.shader->sort <= SS_OPAQUE && r_lightmap->integer == 0
 		&& !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY) ) ) {
 		if (tess.shader->numUnfoggedPasses == 1 && tess.xstages[0]->glslShaderGroup == tr.lightallShader
 			&& (tess.xstages[0]->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) && r_dlightMode->integer)
@@ -2116,18 +2502,16 @@ void RB_StageIteratorGeneric( void )
 	//
 	// now do fog
 	//
+	if ( tess.useWorldVao ) {
+		RB_WorldBatchPasses();
+	} else {
+		if ( RB_InFogVolume( tess.shader, tess.fogNum ) )
+			RB_FogPass( tess.fogNum, tess.firstIndex, tess.numIndexes );
 #ifdef WOLF
-	if ( tess.fogNum && tess.shader->fogPass && !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
-		RB_FogPass();
-	}
-	if ( tess.glFogged && tess.shader->fogPass ) {
-		RB_GlFogPass();
-	}
-#else
-	if ( tess.fogNum && tess.shader->fogPass ) {
-		RB_FogPass();
-	}
+		if ( RB_InGlFog( tess.shader ) )
+			RB_GlFogPass( tess.firstIndex, tess.numIndexes );
 #endif
+	}
 
 	//
 	// reset polygon offset
@@ -2182,7 +2566,7 @@ void RB_EndSurface( void ) {
 
 	if (tess.useWorldVao)
 	{
-		RB_UpdateWorldVao();
+		RB_SendWorldBatch();
 	}
 
 	//

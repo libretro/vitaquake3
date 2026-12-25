@@ -613,13 +613,13 @@ static void R_StreamEnd(GLenum target, int *used, int size, qboolean mapped)
 ==============
 RB_UpdateWorldVao
 
-Sends tess.worldIndexes
+Sends these to be drawn out of tr.worldVao
 ==============
 */
-void RB_UpdateWorldVao(void)
+void RB_UpdateWorldVao(const unsigned int *indexes, int numIndexes)
 {
 	vao_t *vao = tr.worldVao;
-	const int size = tess.numIndexes * glRefConfig.worldIndexSize;
+	const int size = numIndexes * glRefConfig.worldIndexSize;
 	qboolean mapped;
 	void *out;
 	int i;
@@ -631,11 +631,11 @@ void RB_UpdateWorldVao(void)
 	{
 		unsigned short *outShort = out;
 
-		for (i = 0; i < tess.numIndexes; i++)
-			outShort[i] = tess.worldIndexes[i];
+		for (i = 0; i < numIndexes; i++)
+			outShort[i] = indexes[i];
 	}
 	else
-		Com_Memcpy(out, tess.worldIndexes, size);
+		Com_Memcpy(out, indexes, size);
 	vao->streamFirstIndex = vao->indexesUsed / glRefConfig.worldIndexSize;
 	R_StreamEnd(GL_ELEMENT_ARRAY_BUFFER, &vao->indexesUsed, size, mapped);
 }
