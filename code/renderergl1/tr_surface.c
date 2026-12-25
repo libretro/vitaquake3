@@ -1103,6 +1103,10 @@ void RB_SurfaceCMesh( mdcSurface_t *surface ) {
 		backlerp = backEnd.currentEntity->e.backlerp;
 	}
 
+	if ( tess.modelGpu && RB_DrawModelGpu( surface, backlerp ) ) {
+		return;
+	}
+
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles * 3 );
 
 	LerpCMeshVertexes( surface, backlerp );

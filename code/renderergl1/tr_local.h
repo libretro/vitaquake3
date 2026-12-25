@@ -1527,7 +1527,7 @@ void R_BuildModelVbo( void );
 void R_AddToModelVbo( void );
 void R_FreeModelVbo( void );
 qboolean RB_BeginModels( const shader_t *shader, int fogNum );
-qboolean RB_DrawModelGpu( const md3Surface_t *surf, float backlerp );
+qboolean RB_DrawModelGpu( void *surface, float backlerp );
 /* Also flushes a world VBO batch before CPU vertexes are added to it. */
 #define RB_CHECKOVERFLOW(v,i) if (tess.vboMode || tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 

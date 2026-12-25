@@ -574,6 +574,8 @@ static qboolean R_LoadMDC( model_t *mod, int lod, void *buffer, const char *mod_
 		// change to surface identifier
 		surf->ident = SF_MDC;
 
+		surf->flags = 0;	/* where it is on the GPU (R_BuildModelVbo) */
+
 		// lowercase the surface name so skin compares are faster
 		Q_strlwr( surf->name );
 

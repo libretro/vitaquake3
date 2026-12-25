@@ -8,7 +8,9 @@ Public License, version 2 or later.
  *
  * Every frame of every MD3 of a level goes there once, when the level has
  * loaded them all (R_BuildModelVbo), as the files have them: short positions
- * and a normal in two angles. Models that come later, those of players who
+ * and a normal in two angles. Wolfenstein's compressed models (.mdc), most of
+ * whose frames are what they differ from another in, are made into the same
+ * then. Models that come later, those of players who
  * join, go into room kept for them (R_AddToModelVbo). What RB_SurfaceMesh, RB_DeformTessGeometry and
  * the shader stages work out for each vertex each frame - between two frames,
  * lit, shining, mirroring, its texture moved - the vertex shader does
@@ -104,69 +106,207 @@ qboolean R_ShaderModelGpu( const shader_t *shader, const shaderStage_t *stages )
 =================
 R_BuildModelVbo
 
-Every model there is, one surface after another: its frames, its texture
-coordinates and its triangles. md3Surface_t.flags, which nothing else reads,
-is where it is: 1 + the offset / 8, or 0.
+Every model there is, one surface after another: its texture coordinates, its
+triangles (for OpenGL: with the others each frame's indexes are in memory of
+their own) and its frames. The surface's own flags, which nothing else reads,
+are where it is: 1 + the offset / 8, or 0; the bits from MODEL_SCALE_SHIFT on
+are how fine its positions are.
 =================
 */
-static md3Surface_t *R_NextMd3Surface( md3Surface_t *surf ) {
-	return (md3Surface_t *)( (byte *)surf + surf->ofsEnd );
+#define MODEL_SCALE_SHIFT	26
+#define MODEL_AT( flags )	( ( ( (flags) & ( ( 1 << MODEL_SCALE_SHIFT ) - 1 ) ) - 1 ) * 8 )
+
+/* What of a surface is needed here, of either kind */
+typedef struct {
+	int					*flags;
+	int					numVerts, numTriangles;
+	int					ofsEnd;
+	const md3St_t		*st;
+	const md3Triangle_t	*triangles;
+} modelSurface_t;
+
+static void R_ModelSurface( modelSurface_t *s, void *surface ) {
+	byte	*base = (byte *)surface;
+
+#ifdef WOLF
+	if ( *(surfaceType_t *)surface == SF_MDC ) {
+		mdcSurface_t	*mdc = (mdcSurface_t *)surface;
+
+		s->flags = &mdc->flags;
+		s->numVerts = mdc->numVerts;
+		s->numTriangles = mdc->numTriangles;
+		s->ofsEnd = mdc->ofsEnd;
+		s->st = (const md3St_t *)( base + mdc->ofsSt );
+		s->triangles = (const md3Triangle_t *)( base + mdc->ofsTriangles );
+	} else
+#endif
+	{
+		md3Surface_t	*md3 = (md3Surface_t *)surface;
+
+		s->flags = &md3->flags;
+		s->numVerts = md3->numVerts;
+		s->numTriangles = md3->numTriangles;
+		s->ofsEnd = md3->ofsEnd;
+		s->st = (const md3St_t *)( base + md3->ofsSt );
+		s->triangles = (const md3Triangle_t *)( base + md3->ofsTriangles );
+	}
 }
 
-static int R_Md3FramesSize( const md3Surface_t *surf ) {
-	return surf->numVerts * surf->numFrames * (int)sizeof( md3XyzNormal_t );
+/* From where a surface is: its triangles (not there with a backend, which has
+ * its frames there), and its frames */
+static int R_ModelTrianglesAt( const modelSurface_t *s ) {
+	return s->numVerts * (int)sizeof( md3St_t );
 }
 
-static int R_Md3TrianglesSize( const md3Surface_t *surf ) {
-	return surf->numTriangles * (int)sizeof( md3Triangle_t );
-}
-
-static int R_Md3Size( const md3Surface_t *surf ) {
-	int		size = R_Md3FramesSize( surf ) + surf->numVerts * (int)sizeof( md3St_t );
+static int R_ModelFramesAt( const modelSurface_t *s ) {
+	int		at = R_ModelTrianglesAt( s );
 
 #ifdef HAVE_HWR
-	/* (there each frame's indexes are in memory of their own) */
 	if ( !hwr_active )
 #endif
-		size += R_Md3TrianglesSize( surf );
-	return ( size + 7 ) & ~7;
+		at += s->numTriangles * (int)sizeof( md3Triangle_t );
+	return ( at + 7 ) & ~7;
 }
 
 /* The next surface of any of the models. A level of detail can be the one
  * before it again. */
 typedef struct {
 	int				model, lod, left;
-	md3Surface_t	*surf;
-} md3Walk_t;
+	int				numFrames;
+	void			*surf;
+	modelSurface_t	s;
+} modelWalk_t;
 
-static md3Surface_t *R_WalkMd3Surfaces( md3Walk_t *walk ) {
+static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 	while ( !walk->left ) {
 		const model_t	*mod;
-		md3Header_t		*md3;
 
 		if ( walk->model >= tr.numModels )
-			return NULL;
+			return qfalse;
 		mod = tr.models[walk->model];
-		if ( mod->type != MOD_MESH || walk->lod >= MD3_MAX_LODS ) {
+		if ( walk->lod >= MD3_MAX_LODS ) {
 			walk->model++;
 			walk->lod = 0;
 			continue;
 		}
-		md3 = mod->md3[walk->lod];
-		if ( md3 && ( !walk->lod || md3 != mod->md3[walk->lod - 1] ) ) {
-			walk->left = md3->numSurfaces;
-			walk->surf = (md3Surface_t *)( (byte *)md3 + md3->ofsSurfaces );
+		if ( mod->type == MOD_MESH ) {
+			md3Header_t	*md3 = mod->md3[walk->lod];
+
+			if ( md3 && ( !walk->lod || md3 != mod->md3[walk->lod - 1] ) ) {
+				walk->left = md3->numSurfaces;
+				walk->numFrames = md3->numFrames;
+				walk->surf = (byte *)md3 + md3->ofsSurfaces;
+			}
 		}
+#ifdef WOLF
+		else if ( mod->type == MOD_MDC ) {
+			mdcHeader_t	*mdc = mod->mdc[walk->lod];
+
+			if ( mdc && ( !walk->lod || mdc != mod->mdc[walk->lod - 1] ) ) {
+				walk->left = mdc->numSurfaces;
+				walk->numFrames = mdc->numFrames;
+				walk->surf = (byte *)mdc + mdc->ofsSurfaces;
+			}
+		}
+#endif
 		walk->lod++;
 		if ( walk->left ) {
 			walk->left--;
-			return walk->surf;
+			R_ModelSurface( &walk->s, walk->surf );
+			return qtrue;
 		}
 	}
 	walk->left--;
-	walk->surf = R_NextMd3Surface( walk->surf );
-	return walk->surf;
+	walk->surf = (byte *)walk->surf + walk->s.ofsEnd;
+	R_ModelSurface( &walk->s, walk->surf );
+	return qtrue;
 }
+
+static int R_ModelFramesSize( const modelWalk_t *walk ) {
+	return walk->s.numVerts * walk->numFrames * (int)sizeof( md3XyzNormal_t );
+}
+
+static int R_ModelSize( const modelWalk_t *walk ) {
+	return R_ModelFramesAt( &walk->s ) + R_ModelFramesSize( walk );
+}
+
+#ifdef WOLF
+/* A .mdc's positions are 1/64ths and 1/20ths added up: 1/320ths, which are what
+ * its frames are in here, as far as they reach. A larger model's are in twice
+ * that, and so on, and what is cut off is as little of it. */
+#define MDC_FINEST			320.0f
+#define MODEL_SCALE( flags )	( (float)( 1 << ( (flags) >> MODEL_SCALE_SHIFT ) ) / MDC_FINEST )
+/* what is unpacked at a time, or a surface of more */
+#define MDC_UNPACK_SIZE		( 1024 * 1024 )
+
+/* the table's normals as an md3's: two angles */
+static void R_MdcNormals( short normals[NUMMDCVERTEXNORMALS] ) {
+	int		i;
+
+	for ( i = 0; i < NUMMDCVERTEXNORMALS; i++ ) {
+		const float	*n = r_anormals[i];
+		float		z = n[2] < -1.0f ? -1.0f : n[2] > 1.0f ? 1.0f : n[2];
+		int			lng = (int)( acos( z ) * ( 128.0 / M_PI ) + 0.5 );
+		int			lat = (int)floor( atan2( n[1], n[0] ) * ( 128.0 / M_PI ) + 0.5 ) & 255;
+
+		normals[i] = (short)(unsigned short)( ( lat << 8 ) | lng );
+	}
+}
+
+/* a frame's vertexes, and what it differs from them by */
+typedef struct {
+	const md3XyzNormal_t		*xyz;
+	const mdcXyzCompressed_t	*ofs;	/* or NULL */
+} mdcFrame_t;
+
+static void R_MdcFrame( mdcFrame_t *f, const mdcSurface_t *surf, int frame ) {
+	const byte	*base = (const byte *)surf;
+	const int	comp = surf->numCompFrames > 0 ? ( (const short *)( base + surf->ofsFrameCompFrames ) )[frame] : -1;
+
+	f->xyz = (const md3XyzNormal_t *)( base + surf->ofsXyzNormals )
+		+ ( (const short *)( base + surf->ofsFrameBaseFrames ) )[frame] * surf->numVerts;
+	f->ofs = comp >= 0 ? (const mdcXyzCompressed_t *)( base + surf->ofsXyzCompressed ) + comp * surf->numVerts : NULL;
+}
+
+static int R_MdcPosition( const mdcFrame_t *f, int vert, int axis ) {
+	int		at = f->xyz[vert].xyz[axis] * 5;
+
+	if ( f->ofs )
+		at += ( (int)( ( f->ofs[vert].ofsVec >> ( axis * 8 ) ) & 255 ) - 127 ) * 16;
+	return at;
+}
+
+static int R_UnpackMdc( const mdcSurface_t *surf, int numFrames, const short *normals, md3XyzNormal_t *out ) {
+	mdcFrame_t	f;
+	int			i, j, k, largest = 0, scale = 0;
+
+	for ( i = 0; i < numFrames; i++ ) {
+		R_MdcFrame( &f, surf, i );
+		for ( j = 0; j < surf->numVerts; j++ ) {
+			for ( k = 0; k < 3; k++ ) {
+				const int	at = R_MdcPosition( &f, j, k );
+
+				if ( at > largest )
+					largest = at;
+				if ( -at > largest )
+					largest = -at;
+			}
+		}
+	}
+	/* (32766 with the rounding) */
+	while ( largest >> scale > 32766 )
+		scale++;
+	for ( i = 0; i < numFrames; i++ ) {
+		R_MdcFrame( &f, surf, i );
+		for ( j = 0; j < surf->numVerts; j++, out++ ) {
+			for ( k = 0; k < 3; k++ )
+				out->xyz[k] = (short)( ( R_MdcPosition( &f, j, k ) + ( ( 1 << scale ) >> 1 ) ) >> scale );
+			out->normal = f.ofs ? normals[f.ofs[j].ofsVec >> 24] : f.xyz[j].normal;
+		}
+	}
+	return scale;
+}
+#endif
 
 #ifdef Q3_LITTLE_ENDIAN
 static qboolean R_MakeModelPrograms( void ) {
@@ -317,50 +457,84 @@ static void R_WriteModelVbo( const hwr_part_t *parts, int numParts ) {
 	qglBindBuffer( GL_ARRAY_BUFFER, 0 );
 }
 
-static void R_ModelPart( hwr_part_t *part, int *at, const md3Surface_t *surf, int offset, int size ) {
-	part->at = *at;
-	part->data = (const byte *)surf + offset;
+static void R_ModelPart( hwr_part_t *part, int at, const void *data, int size ) {
+	part->at = at;
+	part->data = data;
 	part->size = size;
-	*at += size;
 }
 
 /* The models from tr.modelVboModels on, as far as they fit */
 static void R_FillModelVbo( void ) {
 	hwr_part_t		parts[MODEL_PARTS];
-	md3Walk_t		walk;
-	md3Surface_t	*surf;
+	modelWalk_t		walk;
 	int				numParts = 0;
+#ifdef WOLF
+	short			normals[NUMMDCVERTEXNORMALS];
+	byte			*unpacked = NULL;
+	int				unpackedSize = 0, unpackedUsed = 0;
+#endif
 
 	Com_Memset( &walk, 0, sizeof( walk ) );
 	walk.model = tr.modelVboModels;
 	tr.modelVboModels = tr.numModels;
-	while ( ( surf = R_WalkMd3Surfaces( &walk ) ) != NULL ) {
-		const int	size = R_Md3Size( surf );
-		int			at = tr.modelVboUsed;
+	while ( R_WalkModelSurfaces( &walk ) ) {
+		const modelSurface_t	*s = &walk.s;
+		const int				at = tr.modelVboUsed;
+		const int				framesSize = R_ModelFramesSize( &walk );
+		const void				*frames;
 
-		surf->flags = 0;
-		if ( surf->numVerts <= 0 || surf->numTriangles <= 0 || size > tr.modelVboSize - at )
+		*s->flags = 0;
+		if ( s->numVerts <= 0 || s->numTriangles <= 0 || R_ModelSize( &walk ) > tr.modelVboSize - at )
 			continue;
-		surf->flags = at / 8 + 1;
-		tr.modelVboUsed += size;
+		*s->flags = at / 8 + 1;
+		tr.modelVboUsed += R_ModelSize( &walk );
 		if ( numParts > MODEL_PARTS - 3 ) {
 			R_WriteModelVbo( parts, numParts );
 			numParts = 0;
+#ifdef WOLF
+			unpackedUsed = 0;
+#endif
 		}
-		R_ModelPart( &parts[numParts++], &at, surf, surf->ofsXyzNormals, R_Md3FramesSize( surf ) );
-		R_ModelPart( &parts[numParts++], &at, surf, surf->ofsSt, surf->numVerts * (int)sizeof( md3St_t ) );
+#ifdef WOLF
+		if ( *(surfaceType_t *)walk.surf == SF_MDC ) {
+			if ( framesSize > unpackedSize - unpackedUsed ) {
+				R_WriteModelVbo( parts, numParts );
+				numParts = 0;
+				unpackedUsed = 0;
+				if ( framesSize > unpackedSize ) {
+					if ( unpacked )
+						ri.Free( unpacked );
+					else
+						R_MdcNormals( normals );
+					unpackedSize = framesSize > MDC_UNPACK_SIZE ? framesSize : MDC_UNPACK_SIZE;
+					unpacked = ri.Malloc( unpackedSize );
+				}
+			}
+			frames = unpacked + unpackedUsed;
+			unpackedUsed += framesSize;
+			*s->flags |= R_UnpackMdc( (const mdcSurface_t *)walk.surf, walk.numFrames, normals,
+				(md3XyzNormal_t *)frames ) << MODEL_SCALE_SHIFT;
+		} else
+#endif
+			frames = (const byte *)walk.surf + ( (const md3Surface_t *)walk.surf )->ofsXyzNormals;
+		R_ModelPart( &parts[numParts++], at, s->st, s->numVerts * (int)sizeof( md3St_t ) );
 #ifdef HAVE_HWR
 		if ( !hwr_active )
 #endif
-			R_ModelPart( &parts[numParts++], &at, surf, surf->ofsTriangles, R_Md3TrianglesSize( surf ) );
+			R_ModelPart( &parts[numParts++], at + R_ModelTrianglesAt( s ), s->triangles,
+				s->numTriangles * (int)sizeof( md3Triangle_t ) );
+		R_ModelPart( &parts[numParts++], at + R_ModelFramesAt( s ), frames, framesSize );
 	}
 	R_WriteModelVbo( parts, numParts );
+#ifdef WOLF
+	if ( unpacked )
+		ri.Free( unpacked );
+#endif
 }
 
 void R_BuildModelVbo( void ) {
 #ifdef Q3_LITTLE_ENDIAN
-	md3Walk_t		walk;
-	md3Surface_t	*surf;
+	modelWalk_t		walk;
 	int				size = 0;
 
 	if ( tr.modelVbo && tr.modelVboModels == tr.numModels )
@@ -368,10 +542,10 @@ void R_BuildModelVbo( void ) {
 	R_FreeModelVbo();
 
 	Com_Memset( &walk, 0, sizeof( walk ) );
-	while ( ( surf = R_WalkMd3Surfaces( &walk ) ) != NULL ) {
-		surf->flags = 0;
+	while ( R_WalkModelSurfaces( &walk ) ) {
+		*walk.s.flags = 0;
 		if ( size < MODEL_VBO_MAX )
-			size += R_Md3Size( surf );
+			size += R_ModelSize( &walk );
 	}
 	if ( !size )
 		return;
@@ -438,7 +612,9 @@ with its shader. RB_ModelOnGpu asks the rest, of the entity.
 qboolean RB_BeginModels( const shader_t *shader, int fogNum ) {
 	return tr.modelVbo && ( fogNum ? shader->modelGpuFog : shader->modelGpu ) && shader != tr.shadowShader
 #ifdef WOLF
-		&& ( !tess.glFogged || shader->fogPass ) && !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) && !skyboxportal
+		&& ( !tess.glFogged || shader->fogPass ) && !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
+		/* (a sky that is another place, of which only its sky is drawn) */
+		&& !( skyboxportal && ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) && !drawskyboxportal )
 #endif
 #ifdef HAVE_HWR
 		/* (its motion vectors are drawn from tess's vertexes) */
@@ -448,10 +624,10 @@ qboolean RB_BeginModels( const shader_t *shader, int fogNum ) {
 		&& !r_debugSort->integer;
 }
 
-static qboolean RB_ModelOnGpu( const md3Surface_t *surf ) {
+static qboolean RB_ModelOnGpu( const modelSurface_t *surf ) {
 	const trRefEntity_t	*ent = backEnd.currentEntity;
 
-	if ( !tess.modelGpu || !surf->flags || !ent || ent == &tr.worldEntity )
+	if ( !tess.modelGpu || !*surf->flags || !ent || ent == &tr.worldEntity )
 		return qfalse;
 #ifdef WOLF
 	if ( ent->e.fadeStartTime || ( ent->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) ) )
@@ -472,14 +648,14 @@ static qboolean RB_ModelOnGpu( const md3Surface_t *surf ) {
 =================
 RB_DrawModelGpu
 
-A surface of an MD3, drawn at once and not added to tess; qfalse when it has to
+A surface of an MD3 or a .mdc, drawn at once and not added to tess; qfalse when it has to
 be. Shader stages and fog in RB_StageIteratorGeneric's order.
 =================
 */
 #define MODEL_VECTORS	9
 
 typedef struct {
-	const md3Surface_t	*surf;
+	const modelSurface_t	*surf;
 	const glIndex_t		*indexes;
 	int					newer, older, st;	/* in tr.modelVbo */
 	vec4_t				v[MODEL_VECTORS];
@@ -558,17 +734,23 @@ static void RB_ModelFogState( void ) {
 		( tess.shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ) );
 }
 
-qboolean RB_DrawModelGpu( const md3Surface_t *surf, float backlerp ) {
+qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 	const trRefEntity_t	*ent = backEnd.currentEntity;
 	const shader_t		*shader = tess.shader;
-	const int			frame = surf->numVerts * (int)sizeof( md3XyzNormal_t );
-	const int			at = ( surf->flags - 1 ) * 8;
 	float				scale = MD3_XYZ_SCALE;
+	modelSurface_t		s;
 	modelDraw_t			d;
-	int					i;
+	int					i, at, frame;
 
-	if ( !RB_ModelOnGpu( surf ) )
+	R_ModelSurface( &s, surface );
+	if ( !RB_ModelOnGpu( &s ) )
 		return qfalse;
+#ifdef WOLF
+	if ( *(surfaceType_t *)surface == SF_MDC )
+		scale = MODEL_SCALE( *s.flags );
+#endif
+	at = MODEL_AT( *s.flags );
+	frame = s.numVerts * (int)sizeof( md3XyzNormal_t );
 	/* what is in the batch comes first */
 	if ( tess.numIndexes ) {
 		RB_EndSurface();
@@ -576,29 +758,29 @@ qboolean RB_DrawModelGpu( const md3Surface_t *surf, float backlerp ) {
 	}
 
 	Com_Memset( &d, 0, sizeof( d ) );
-	d.surf = surf;
-	d.newer = at + ent->e.frame * frame;
-	d.older = at + ent->e.oldframe * frame;
-	d.st = at + R_Md3FramesSize( surf );
+	d.surf = &s;
+	d.newer = at + R_ModelFramesAt( &s ) + ent->e.frame * frame;
+	d.older = at + R_ModelFramesAt( &s ) + ent->e.oldframe * frame;
+	d.st = at;
 	GL_Cull( shader->cullType );
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		const int	numIndexes = surf->numTriangles * 3;
+		const int	numIndexes = s.numTriangles * 3;
 		glIndex_t	*room;
 
 		HWR_DropRooms();
 		room = HWR_ScratchIndexes( numIndexes );
 		if ( !room )
 			return qtrue;	/* no frame, or no room in it for anything */
-		Com_Memcpy( room, (const byte *)surf + surf->ofsTriangles, numIndexes * sizeof( glIndex_t ) );
+		Com_Memcpy( room, s.triangles, numIndexes * sizeof( glIndex_t ) );
 		d.indexes = room;
 		scale *= 32767.0f;	/* the GPU reads them as -1..1 */
 		HWR_SetPolygonOffset( shader->polygonOffset, r_offsetFactor->value, r_offsetUnits->value );
 	} else
 #endif
 	{
-		d.indexes = (const glIndex_t *)(intptr_t)( d.st + surf->numVerts * (int)sizeof( md3St_t ) );
+		d.indexes = (const glIndex_t *)(intptr_t)( at + R_ModelTrianglesAt( &s ) );
 		qglBindBuffer( GL_ARRAY_BUFFER, tr.modelVbo );
 		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, tr.modelVbo );
 		qglVertexPointer( 4, GL_SHORT, sizeof( md3XyzNormal_t ), (const void *)(intptr_t)d.newer );
@@ -653,8 +835,8 @@ qboolean RB_DrawModelGpu( const md3Surface_t *surf, float backlerp ) {
 	}
 
 	backEnd.pc.c_shaders++;
-	backEnd.pc.c_vertexes += surf->numVerts;
-	backEnd.pc.c_indexes += surf->numTriangles * 3;
+	backEnd.pc.c_vertexes += s.numVerts;
+	backEnd.pc.c_indexes += s.numTriangles * 3;
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
