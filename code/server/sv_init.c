@@ -468,22 +468,12 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	Com_AheadHold();
 #ifdef WOLF
 	{
-		static cvar_t   *g_gametype, *bot_enable;
+		// (asked for each time: with another game loaded, those of the last are gone)
+		cvar_t	*g_gametype, *bot_enable;
 
-		// Rafael gameskill
-		static cvar_t   *g_gameskill;
-
-		if ( !g_gameskill ) {
-			g_gameskill = Cvar_Get( "g_gameskill", "2", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );     // (SA) new default '2' (was '1')
-		}
-		// done
-
-		if ( !g_gametype ) {
-			g_gametype = Cvar_Get( "g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );
-		}
-		if ( !bot_enable ) {
-			bot_enable = Cvar_Get( "bot_enable", "1", CVAR_LATCH );
-		}
+		Cvar_Get( "g_gameskill", "2", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );     // (SA) new default '2' (was '1')
+		g_gametype = Cvar_Get( "g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH | CVAR_ARCHIVE );
+		bot_enable = Cvar_Get( "bot_enable", "1", CVAR_LATCH );
 		if ( g_gametype->integer == 2 ) {
 			if ( sv_maxclients->latchedString ) {
 				// it's been modified, so grab the new value
