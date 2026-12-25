@@ -682,8 +682,14 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	// in the list which will need to be resorted for the delta compression
 	// to work correctly.  This also catches the error condition
 	// of an entity being included twice.
-	qsort( entityNumbers.snapshotEntities, entityNumbers.numSnapshotEntities, 
-		sizeof( entityNumbers.snapshotEntities[0] ), SV_QsortEntityNumbers );
+	// (without portals they come in order)
+	for ( i = 1 ; i < entityNumbers.numSnapshotEntities ; i++ ) {
+		if ( entityNumbers.snapshotEntities[i] <= entityNumbers.snapshotEntities[i-1] ) {
+			qsort( entityNumbers.snapshotEntities, entityNumbers.numSnapshotEntities, 
+				sizeof( entityNumbers.snapshotEntities[0] ), SV_QsortEntityNumbers );
+			break;
+		}
+	}
 
 	// now that all viewpoint's areabits have been OR'd together, invert
 	// all of them to make it a mask vector, which is what the renderer wants

@@ -31,7 +31,7 @@ cvar scratch: info s
 huffman scratch: bloc
 md4 scratch: m
 md5 scratch: final
-msg const: entityStateFields kbitmask msgHuff msgInit msg_hData playerStateFields
+msg const: msgCodes entityStateFields kbitmask msgHuff msgInit msg_hData playerStateFields
 msg debug: oldsize pcount
 msg scratch: string
 net_chan const: netsrcString

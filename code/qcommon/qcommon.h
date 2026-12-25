@@ -1405,6 +1405,24 @@ int		Huff_getBloc(void);
 void	Huff_setBloc(int _bloc);
 
 
+/* What a tree that no longer changes gives for every symbol, and for any bits
+ * that come next: the same as Huff_offsetTransmit and Huff_offsetReceive, bit
+ * for bit, without going through the tree. */
+#define HUFF_LOOKUP_BITS	11
+
+typedef struct {
+	huff_t			*tree;
+	unsigned		code[HMAX];							/* the first bit lowest */
+	byte			length[HMAX];						/* 0: more bits than there is room for */
+	unsigned short	symbol[1 << HUFF_LOOKUP_BITS];		/* | length << 9; 0: it takes more bits */
+} huffCodes_t;
+
+void	Huff_MakeCodes( huffCodes_t *codes, huff_t *huff );
+void	Huff_putBits( unsigned value, int bits, byte *fout, int *offset );
+unsigned	Huff_getBits( int bits, const byte *fin, int *offset );		/* 16 at most */
+void	Huff_putSymbol( const huffCodes_t *codes, int ch, byte *fout, int *offset, int maxoffset );
+int		Huff_getSymbol( const huffCodes_t *codes, byte *fin, int *offset, int maxoffset );
+
 extern huffman_t clientHuffTables;
 
 #define	SV_ENCODE_START		4

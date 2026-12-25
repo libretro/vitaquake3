@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 static huffman_t		msgHuff;
 
 static qboolean			msgInit = qfalse;
+static huffCodes_t		msgCodes;		/* msgHuff's */
 
 int pcount[256];
 
@@ -156,15 +157,13 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 				msg->overflowed = qtrue;
 				return;
 			}
-			for( i = 0; i < nbits; i++ ) {
-				Huff_putBit( (value & 1), msg->data, &msg->bit );
-				value = (value >> 1);
-			}
+			Huff_putBits( value & ( ( 1 << nbits ) - 1 ), nbits, msg->data, &msg->bit );
+			value = (value >> nbits);
 			bits = bits - nbits;
 		}
 		if ( bits ) {
 			for( i = 0; i < bits; i += 8 ) {
-				Huff_offsetTransmit( &msgHuff.compressor, (value & 0xff), msg->data, &msg->bit, msg->maxsize << 3 );
+				Huff_putSymbol( &msgCodes, (value & 0xff), msg->data, &msg->bit, msg->maxsize << 3 );
 				value = (value >> 8);
 
 				if ( msg->bit > msg->maxsize << 3 ) {
@@ -241,15 +240,13 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 				msg->readcount = msg->cursize + 1;
 				return 0;
 			}
-			for(i=0;i<nbits;i++) {
-				value |= (Huff_getBit(msg->data, &msg->bit)<<i);
-			}
+			value = Huff_getBits( nbits, msg->data, &msg->bit );
 			bits = bits - nbits;
 		}
 		if (bits) {
 //			fp = fopen("c:\\netchan.bin", "a");
 			for(i=0;i<bits;i+=8) {
-				Huff_offsetReceive (msgHuff.decompressor.tree, &get, msg->data, &msg->bit, msg->cursize<<3);
+				get = Huff_getSymbol( &msgCodes, msg->data, &msg->bit, msg->cursize<<3 );
 //				fwrite(&get, 1, 1, fp);
 				value = (unsigned int)value | ((unsigned int)get<<(i+nbits));
 
@@ -3018,6 +3015,7 @@ void MSG_initHuffman( void ) {
 	Huff_LoadTree(&msgHuff.compressor, &msg_huffTable);
 	Huff_CopyTree(&msgHuff.decompressor, &msgHuff.compressor);
 	msgHuff.decompressor.ltail = &msgHuff.decompressor.nodeList[0];
+	Huff_MakeCodes(&msgCodes, &msgHuff.compressor);
 }
 
 /*

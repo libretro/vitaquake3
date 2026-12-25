@@ -123,6 +123,60 @@ int main(int argc, char **argv)
 
 #ifndef HUFFMAN_TEST_NO_TABLE
 	{
+		/* the network messages by their tables: the same bits, the same
+		 * symbols and the same places as by the tree, to the last bit of a
+		 * buffer and over it, and with anything at all to read */
+		static huff_t		tree;
+		static huffCodes_t	codes;
+		static byte			again[8192];
+		int					most, a, b, x, lost = 0;
+
+		Huff_LoadTree(&tree, &msg_huffTable);
+		Huff_MakeCodes(&codes, &tree);
+		for (i = 0; i < 256; i++)
+			lost += !codes.length[i];
+		CHECK(!lost, "a symbol without a code");
+		for (most = 0; most < 400; most++) {
+			memset(packed, 0xA5, sizeof(packed));
+			memset(again, 0xA5, sizeof(again));
+			for (i = 0, a = b = most & 15, ok = 1; i < 100; i++) {
+				const int bits = 1 + (int)(seed >> 9) % 7;
+
+				ch = huffman_test_symbol(&seed);
+				if (i & 1) {
+					Huff_offsetTransmit(&tree, ch, packed, &a, most);
+					Huff_putSymbol(&codes, ch, again, &b, most);
+				} else if (a + bits <= most) {
+					for (x = 0; x < bits; x++)
+						Huff_putBit(ch >> x & 1, packed, &a);
+					Huff_putBits(ch & ((1 << bits) - 1), bits, again, &b);
+				}
+				ok &= a == b;
+			}
+			CHECK(ok && !memcmp(packed, again, sizeof(packed)), "a message written by the tables is another");
+			for (i = 0; i < (int)sizeof(packed); i++)
+				packed[i] = (byte)(huffman_test_symbol(&seed) ^ huffman_test_symbol(&seed) << 4);
+			for (i = 0, a = b = most & 15, ok = 1; i < 100; i++) {
+				const int bits = 1 + (int)(seed >> 9) % 7;
+
+				if (i & 1) {
+					Huff_offsetReceive(tree.tree, &ch, packed, &a, most);
+					x = Huff_getSymbol(&codes, packed, &b, most);
+					ok &= x == ch;
+				} else if (a + bits <= most) {
+					int y = 0;
+
+					for (x = 0; x < bits; x++)
+						y |= Huff_getBit(packed, &a) << x;
+					ok &= y == (int)Huff_getBits(bits, packed, &b);
+				}
+				huffman_test_symbol(&seed);
+				ok &= a == b;
+			}
+			CHECK(ok, "a message read by the tables is another");
+		}
+	}
+	{
 		static huffman_t made;
 
 		/* loaded where the counts made it: the same bytes */

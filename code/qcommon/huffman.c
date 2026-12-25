@@ -340,6 +340,87 @@ void Huff_offsetTransmit (huff_t *huff, int ch, byte *fout, int *offset, int max
 	*offset = bloc;
 }
 
+#define HUFF_CODE_MOST	24		/* so that one fits in 32 bits from any place in a byte */
+
+void Huff_MakeCodes( huffCodes_t *codes, huff_t *huff ) {
+	int		ch, i;
+
+	Com_Memset( codes, 0, sizeof( *codes ) );
+	codes->tree = huff;
+	for ( ch = 0; ch < HMAX; ch++ ) {
+		const node_t	*node = huff->loc[ch];
+		unsigned		code = 0;
+		int				length = 0;
+
+		for ( ; node && node->parent; node = node->parent ) {
+			code = code << 1 | ( node->parent->right == node );
+			length++;
+		}
+		if ( !length || length > HUFF_CODE_MOST )
+			continue;
+		codes->code[ch] = code;
+		codes->length[ch] = (byte)length;
+		if ( length <= HUFF_LOOKUP_BITS )
+			for ( i = code; i < 1 << HUFF_LOOKUP_BITS; i += 1 << length )
+				codes->symbol[i] = (unsigned short)( ch | length << 9 );
+	}
+}
+
+/* 24 at most. A byte that is begun is cleared, as Huff_putBit does it. */
+void Huff_putBits( unsigned value, int bits, byte *fout, int *offset ) {
+	const int	shift = *offset & 7;
+	byte		*out = fout + ( *offset >> 3 );
+	int			left = shift + bits;
+
+	*offset += bits;
+	value <<= shift;
+	if ( shift ) {
+		*out++ |= (byte)value;
+		value >>= 8;
+		left -= 8;
+	}
+	for ( ; left > 0; left -= 8, value >>= 8 )
+		*out++ = (byte)value;
+}
+
+unsigned Huff_getBits( int bits, const byte *fin, int *offset ) {
+	const int	shift = *offset & 7;
+	const byte	*in = fin + ( *offset >> 3 );
+	unsigned	value = in[0];
+
+	if ( shift + bits > 8 )
+		value |= in[1] << 8;
+	if ( shift + bits > 16 )
+		value |= in[2] << 16;
+	*offset += bits;
+	return value >> shift & ( ( 1u << bits ) - 1 );
+}
+
+void Huff_putSymbol( const huffCodes_t *codes, int ch, byte *fout, int *offset, int maxoffset ) {
+	const int	length = codes->length[ch];
+
+	if ( length && *offset + length <= maxoffset )
+		Huff_putBits( codes->code[ch], length, fout, offset );
+	else
+		Huff_offsetTransmit( codes->tree, ch, fout, offset, maxoffset );
+}
+
+int Huff_getSymbol( const huffCodes_t *codes, byte *fin, int *offset, int maxoffset ) {
+	int		ch, at = *offset;
+
+	/* (all of the bits have to be there to look) */
+	if ( at + HUFF_LOOKUP_BITS <= maxoffset ) {
+		const int	found = codes->symbol[Huff_getBits( HUFF_LOOKUP_BITS, fin, &at )];
+
+		if ( found ) {
+			*offset += found >> 9;
+			return found & 511;
+		}
+	}
+	Huff_offsetReceive( codes->tree->tree, &ch, fin, offset, maxoffset );
+	return ch;
+}
+
 void Huff_Decompress(msg_t *mbuf, int offset) {
 	int			ch, cch, i, j, size;
 	byte		seq[65536];
