@@ -3554,8 +3554,56 @@ a single large text block that can be scanned for shader names
 =====================
 */
 #define	MAX_SHADER_FILES	4096
+
+/* The text, and the table of the names in it, stay for the next level while the
+ * files are the same. All of them are in paks then. */
+static struct {
+	uint64_t	key[2];
+	char		*text;
+	char		*table;
+} shaderTextKept;
+
+void R_FreeShaderText( void )
+{
+	free( shaderTextKept.text );
+	free( shaderTextKept.table );
+	Com_Memset( &shaderTextKept, 0, sizeof( shaderTextKept ) );
+	Com_Memset( shaderTextHashTable, 0, sizeof( shaderTextHashTable ) );
+	s_shaderText = NULL;
+}
+
+static void ShaderFileName( char filename[MAX_QPATH], const char *name )
+{
+	Com_sprintf( filename, MAX_QPATH, "scripts/%s", name );
+}
+
+/* Which files there are, qfalse if one of them can change */
+static qboolean ShaderFilesKey( char **names, int count, uint64_t key[2] )
+{
+	char filename[MAX_QPATH];
+	unsigned identity[3];
+	int i, k;
+
+	key[0] = 1;
+	key[1] = 2;
+	for ( i = 0; i < count; i++ )
+	{
+		ShaderFileName( filename, names[i] );
+		if ( ri.FS_FileIdentity( filename, identity ) <= 0 )
+			return qfalse;
+		for ( k = 0; k < 2; k++ )
+		{
+			key[k] = R_HashBytes( key[k], filename, strlen( filename ) );
+			key[k] = R_HashBytes( key[k], identity, sizeof( identity ) );
+		}
+	}
+	return qtrue;
+}
+
 static void ScanAndLoadShaderFiles( void )
 {
+	uint64_t key[2];
+	qboolean keyed;
 	char **shaderFiles;
 	char *buffers[MAX_SHADER_FILES] = {0};
 	char *p;
@@ -3572,6 +3620,7 @@ static void ScanAndLoadShaderFiles( void )
 
 	if ( !shaderFiles || !numShaderFiles )
 	{
+		R_FreeShaderText();
 		ri.Printf( PRINT_WARNING, "WARNING: no shader files found\n" );
 		return;
 	}
@@ -3580,12 +3629,21 @@ static void ScanAndLoadShaderFiles( void )
 		numShaderFiles = MAX_SHADER_FILES;
 	}
 
+	keyed = ShaderFilesKey( shaderFiles, numShaderFiles, key );
+	if ( keyed && shaderTextKept.table && key[0] == shaderTextKept.key[0] && key[1] == shaderTextKept.key[1] )
+	{
+		/* s_shaderText and shaderTextHashTable are still of it */
+		ri.FS_FreeFileList( shaderFiles );
+		return;
+	}
+	R_FreeShaderText();
+
 	// load and parse shader files
 	for ( i = 0; i < numShaderFiles; i++ )
 	{
 		char filename[MAX_QPATH];
 
-		Com_sprintf( filename, sizeof( filename ), "scripts/%s", shaderFiles[i] );
+		ShaderFileName( filename, shaderFiles[i] );
 		ri.Printf( PRINT_DEVELOPER, "...loading '%s'\n", filename );
 		summand = ri.FS_ReadFile( filename, (void **)&buffers[i] );
 		
@@ -3646,7 +3704,10 @@ static void ScanAndLoadShaderFiles( void )
 	}
 
 	// build single large buffer
-	s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles*2, h_low );
+	s_shaderText = keyed ? malloc( sum + numShaderFiles*2 ) : NULL;
+	shaderTextKept.text = s_shaderText;
+	if ( !s_shaderText )
+		s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles*2, h_low );
 	s_shaderText[ 0 ] = '\0';
 	textEnd = s_shaderText;
  
@@ -3691,7 +3752,16 @@ static void ScanAndLoadShaderFiles( void )
 
 	size += MAX_SHADERTEXT_HASH;
 
-	hashMem = ri.Hunk_Alloc( size * sizeof(char *), h_low );
+	/* (it is all zeros: a list of names ends with one) */
+	hashMem = shaderTextKept.text ? calloc( size, sizeof(char *) ) : NULL;
+	shaderTextKept.table = hashMem;
+	if ( hashMem )
+	{
+		shaderTextKept.key[0] = key[0];
+		shaderTextKept.key[1] = key[1];
+	}
+	else
+		hashMem = ri.Hunk_Alloc( size * sizeof(char *), h_low );
 
 	for (i = 0; i < MAX_SHADERTEXT_HASH; i++) {
 		shaderTextHashTable[i] = (char **) hashMem;

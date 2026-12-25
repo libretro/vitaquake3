@@ -1672,6 +1672,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 	if ( destroyWindow ) {
 		GLSL_EmptyPool();
 		R_EmptyImagePool();
+		R_FreeShaderText();
 	}
 
 	R_DoneFreeType();

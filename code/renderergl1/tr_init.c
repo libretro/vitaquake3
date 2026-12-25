@@ -1199,6 +1199,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 	// shut down platform specific OpenGL stuff
 	if ( destroyWindow ) {
 		R_EmptyImagePool();
+		R_FreeShaderText();
 #ifdef HAVE_HWR
 		HWR_Shutdown();
 #endif

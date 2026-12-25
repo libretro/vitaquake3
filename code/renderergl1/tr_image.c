@@ -63,7 +63,7 @@ static struct {
 #endif
 } imagePool;
 
-static uint64_t R_HashBytes( uint64_t hash, const void *data, int size ) {
+uint64_t R_HashBytes( uint64_t hash, const void *data, int size ) {
 	const uint64_t	factor = ( (uint64_t)0x9e3779b9 << 32 ) | 0x7f4a7c15;
 	const byte		*in = data;
 	uint64_t		word;
