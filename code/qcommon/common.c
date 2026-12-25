@@ -176,6 +176,13 @@ to the appropriate place.
 A raw string should NEVER be passed as fmt, because of "%f" type crashers.
 =============
 */
+#ifndef WOLF
+/* The files that both of the engines in the core have in common call this one's:
+ * while the other runs, it is told. */
+void QDECL wolf_Com_Printf( const char *fmt, ... ) __attribute__ ((format (printf, 1, 2)));
+void QDECL wolf_Com_Error( int code, const char *fmt, ... ) __attribute__ ((noreturn, format(printf, 2, 3)));
+#endif
+
 void QDECL Com_Printf( const char *fmt, ... ) {
 	va_list		argptr;
 	char		msg[MAXPRINTMSG];
@@ -185,6 +192,13 @@ void QDECL Com_Printf( const char *fmt, ... ) {
 	va_start (argptr,fmt);
 	Q_vsnprintf (msg, sizeof(msg), fmt, argptr);
 	va_end (argptr);
+
+#ifndef WOLF
+	if ( com_wolf ) {
+		wolf_Com_Printf( "%s", msg );
+		return;
+	}
+#endif
 
 	if ( rd_buffer ) {
 		if ((strlen (msg) + strlen(rd_buffer)) > (rd_buffersize - 1)) {
@@ -277,6 +291,17 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	static int	errorCount;
 	int			currentTime;
 	qboolean	restartClient;
+
+#ifndef WOLF
+	if ( com_wolf ) {
+		char	msg[MAXPRINTMSG];
+
+		va_start( argptr, fmt );
+		Q_vsnprintf( msg, sizeof( msg ), fmt, argptr );
+		va_end( argptr );
+		wolf_Com_Error( code, "%s", msg );
+	}
+#endif
 
 	Com_AheadHold();
 

@@ -3,7 +3,8 @@
 # that are compiled for Return to Castle Wolfenstein gets a name of its own
 # there, so that both engines fit into one core. To be run again when a global
 # is added to one of these files (the linker then says "multiple definition"),
-# for each platform that has it. Names are only ever added.
+# for each platform that has it. Names are only ever added, but for
+# those of files that have become common to both (Makefile.common's WOLF_COMMON).
 #   sh code/wolf/names.sh [make arguments, such as platform=win CC=...]
 set -e
 cd "$(dirname "$0")/../.."
@@ -17,7 +18,9 @@ cp $h "$tmp/old"
 } > "$tmp/head"
 cp "$tmp/head" $h
 objs=$(make -s "$@" print-SOURCES_WOLF | sed 's/^[^=]*=//; s/\.c\b/.wolf.o/g')
-if ! make -s -j"$(nproc)" "$@" $objs > "$tmp/log" 2>&1; then
+# what both have in common is there once, by its own name
+once=$(make -s "$@" print-WOLF_COMMON | sed 's/^[^=]*=//; s/\.c\b/.o/g')
+if ! make -s -j"$(nproc)" "$@" $objs $once > "$tmp/log" 2>&1; then
 	cat "$tmp/log"
 	cp "$tmp/old" $h
 	exit 1
@@ -26,7 +29,9 @@ fi
 {
 	sed -n 's/^#define \([^ ]*\) wolf_.*/\1/p' "$tmp/old"
 	nm $objs | awk 'NF == 3 && $2 ~ /^[ABDGRST-TV-Z]$/ && $3 !~ /^__|^_GLOBAL|\./ { print $3 }'
-} | LC_ALL=C sort -u > "$tmp/names"
+} | LC_ALL=C sort -u > "$tmp/all"
+nm $once | awk 'NF == 3 && $2 ~ /^[ABDGRST-TV-Z]$/ { print $3 }' | LC_ALL=C sort -u > "$tmp/once"
+LC_ALL=C comm -23 "$tmp/all" "$tmp/once" > "$tmp/names"
 cat "$tmp/head" > $h
 sed 's/.*/#define & wolf_&/' "$tmp/names" >> $h
 grep -c define $h

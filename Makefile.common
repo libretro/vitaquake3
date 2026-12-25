@@ -91,8 +91,15 @@ SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
 # all that is global (code/wolf/names.h). Which of the two runs is up to the
 # content, in the one core (code/libretro/wolf_core.h): this is no option.
 WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
-# these are the same in both, or are not for this game
-WOLF_ONCE   := $(CORE_DIR)/code/libretro/glsm.c \
+# What both have in common is there once. A file can be one of these when it has
+# no WOLF and calls nothing that is there twice, but for Com_Printf and Com_Error,
+# which find out who runs; names.sh is to be run after.
+WOLF_COMMON := $(CORE_DIR)/code/botlib/l_crc.c \
+					$(CORE_DIR)/code/sys/con_log.c \
+					$(foreach f,huffman ioapi md4 puff q_math q_shared vm_aarch64 vm_armv7 vm_common vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
+# and these are for one of them, or have to do with neither
+WOLF_ONCE   := $(WOLF_COMMON) \
+					$(CORE_DIR)/code/libretro/glsm.c \
 					$(CORE_DIR)/code/qcommon/stef.c \
 					$(CORE_DIR)/code/qcommon/stef_msg.c \
 					$(CORE_DIR)/code/renderergl1/tr_stef.c \

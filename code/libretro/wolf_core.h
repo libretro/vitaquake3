@@ -1,7 +1,7 @@
 /* wolf_core.h - the engine is in the core twice: as Quake III's, which the
  * frontend talks to, and as Return to Castle Wolfenstein's, whose libretro.c
  * is the same file compiled with WOLF, its functions named wolf_retro_*
- * (code/wolf/names.h). Content of the latter turns wolf_on, and each call is
+ * (code/wolf/names.h). Content of the latter turns com_wolf on, and each call is
  * passed on until it is unloaded. */
 #ifndef WOLF_CORE_H
 #define WOLF_CORE_H
@@ -26,11 +26,11 @@ size_t wolf_retro_serialize_size(void);
 bool wolf_retro_serialize(void *data, size_t size);
 bool wolf_retro_unserialize(const void *data, size_t size);
 
-static bool wolf_on;
+extern int com_wolf;	/* qcommon/stef.c */
 
 #define WOLF_PASS(call) \
    do { \
-      if (wolf_on) \
+      if (com_wolf) \
       { \
          wolf_retro_##call; \
          return; \
@@ -38,7 +38,7 @@ static bool wolf_on;
    } while (0)
 #define WOLF_PASS_RETURN(call) \
    do { \
-      if (wolf_on) \
+      if (com_wolf) \
          return wolf_retro_##call; \
    } while (0)
 

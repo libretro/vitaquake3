@@ -50,8 +50,6 @@ cvar_t	*vm_minQvmHunkMegs;
 #endif
 
 
-vm_t	*currentVM = NULL;
-vm_t	*lastVM    = NULL;
 int		vm_debugLevel;
 
 /* When non-NULL, VM_LoadQVM has the VM from this instead of the filesystem: one
@@ -1461,28 +1459,6 @@ void VM_LogSyscalls( int *args ) {
 	callnum++;
 	fprintf(f, "%i: %p (%i) = %i %i %i %i\n", callnum, (void*)(args - (int *)currentVM->dataBase),
 		args[0], args[1], args[2], args[3], args[4] );
-}
-
-/*
-=================
-VM_BlockCopy
-Executes a block copy operation within currentVM data space
-=================
-*/
-
-void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n)
-{
-	unsigned int dataMask = currentVM->dataMask;
-
-	if ((dest & dataMask) != dest
-	|| (src & dataMask) != src
-	|| ((dest + n) & dataMask) != dest + n
-	|| ((src + n) & dataMask) != src + n)
-	{
-		Com_Error(ERR_DROP, "OP_BLOCK_COPY out of range!");
-	}
-
-	Com_Memcpy(currentVM->dataBase + dest, currentVM->dataBase + src, n);
 }
 
 SS_REGIONS( SS_Vm ) {

@@ -8,9 +8,8 @@ cl_keys const: keynames_d keynames_f keynames_i keynames_s
 cl_keys scratch: chat_limbo
 cl_main cvar: cl_debugTranslation cl_language cl_missionStats cl_waitForFire
 common cvar: cl_notebook com_hunkused
-q_shared scratch: backup_lines backup_text temp_buffer vecs
+q_shared scratch: backup_lines backup_text vecs
 snd_stream heard: s_musicFade s_musicNext s_musicNextType
 sv_main cvar: sv_allowAnonymous sv_gameskill sv_reloading
 sv_world debug: debugNode
 vm cvar: vm_minQvmHunkMegs
-libretro session: on

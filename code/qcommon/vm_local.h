@@ -193,11 +193,10 @@ struct vm_s {
 	byte		*dataBase;
 	int			dataMask;
 	int			dataAlloc;			// actually allocated
-#ifdef WOLF
+	// (Wolfenstein's VMs allocate in there themselves)
 	int			heapLength;			// length of QVMs data
 	int			heapAlloc;			// QVM's current allocate point
 	int			heapAllocTop;		// QVM's current temporary memory allocate point
-#endif
 
 	int			stackBottom;		// if programStack < stackBottom, error
 
@@ -216,6 +215,7 @@ struct vm_s {
 
 
 extern	vm_t	*currentVM;
+extern	vm_t	*lastVM;
 extern	int		vm_debugLevel;
 
 void VM_Compile( vm_t *vm, vmHeader_t *header );

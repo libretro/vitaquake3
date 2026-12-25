@@ -25,6 +25,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // q_shared.h -- included first by ALL program modules.
 // A user mod should never modify this file
+
+// Return to Castle Wolfenstein runs: for the files that both of the engines in
+// the core have in common (Makefile.common's WOLF_COMMON)
+extern int com_wolf;
+
 #ifdef WOLF
 
 extern char *BASEGAME;
@@ -610,9 +615,6 @@ int Q_isnan(float x);
 	(*temp)[2] = round((*temp)[2]);\
 } while(0)
 
-#ifdef WOLF
-
-
 // TTimo
 // handy stuff when tracking isnan problems
 #ifndef NDEBUG
@@ -621,9 +623,6 @@ int Q_isnan(float x);
 #else
 #define CHECK_NAN
 #define CHECK_NAN_VEC
-#endif
-
-
 #endif
 #if idppc
 
@@ -840,14 +839,10 @@ int		Com_Rand( void );	/* 0 .. 0x7fffffff */
 #define crandom()	(2.0 * (random() - 0.5))
 
 void vectoangles( const vec3_t value1, vec3_t angles);
-#ifdef WOLF
 float vectoyaw( const vec3_t vec );
 void AnglesToAxis( const vec3_t angles, vec3_t axis[3] );
 void AxisToAngles( /*const*/ vec3_t axis[3], vec3_t angles );
 float VectorDistance( vec3_t v1, vec3_t v2 );
-#else
-void AnglesToAxis( const vec3_t angles, vec3_t axis[3] );
-#endif
 
 void AxisClear( vec3_t axis[3] );
 void AxisCopy( vec3_t in[3], vec3_t out[3] );
@@ -876,9 +871,7 @@ void ProjectPointOnPlane( vec3_t dst, const vec3_t p, const vec3_t normal );
 void RotatePointAroundVector( vec3_t dst, const vec3_t dir, const vec3_t point, float degrees );
 void RotateAroundDirection( vec3_t axis[3], float yaw );
 void MakeNormalVectors( const vec3_t forward, vec3_t right, vec3_t up );
-#ifdef WOLF
 int PlaneTypeForNormal( vec3_t normal );
-#endif
 // perpendicular vector could be replaced by this
 
 //int	PlaneTypeForNormal (vec3_t normal);
@@ -894,10 +887,8 @@ void PerpendicularVector( vec3_t dst, const vec3_t src );
 #ifndef MIN
 #define MIN(x,y) ((x)<(y)?(x):(y))
 #endif
-#ifdef WOLF
 void GetPerpendicularViewVector( const vec3_t point, const vec3_t p1, const vec3_t p2, vec3_t up );
 void ProjectPointOntoVector( vec3_t point, vec3_t vStart, vec3_t vEnd, vec3_t vProj );
-#endif
 
 //=============================================
 
@@ -907,30 +898,23 @@ char	*COM_SkipPath( char *pathname );
 const char	*COM_GetExtension( const char *name );
 void	COM_StripExtension(const char *in, char *out, int destsize);
 qboolean COM_CompareExtension(const char *in, const char *ext);
-#ifdef WOLF
 void    COM_StripFilename( char *in, char *out );
-#endif
 void	COM_DefaultExtension( char *path, int maxSize, const char *extension );
 
 void	COM_BeginParseSession( const char *name );
-#ifdef WOLF
 void    COM_RestoreParseSession( char **data_p );
 void    COM_SetCurrentParseLine( int line );
-#endif
 int		COM_GetCurrentParseLine( void );
 char	*COM_Parse( char **data_p );
 char	*COM_ParseExt( char **data_p, qboolean allowLineBreak );
 int		COM_Compress( char *data_p );
 void	COM_ParseError( char *format, ... ) __attribute__ ((format (printf, 1, 2)));
 void	COM_ParseWarning( char *format, ... ) __attribute__ ((format (printf, 1, 2)));
-#ifdef WOLF
 
 // TTimo
 qboolean COM_BitCheck( const int array[], int bitNum );
 void COM_BitSet( int array[], int bitNum );
 void COM_BitClear( int array[], int bitNum );
-
-#endif
 //int		COM_ParseInfos( char *buf, int max, char infos[][MAX_INFO_STRING] );
 
 #define MAX_TOKENLENGTH		1024
@@ -994,11 +978,9 @@ int Q_isupper( int c );
 int Q_isalpha( int c );
 qboolean Q_isanumber( const char *s );
 qboolean Q_isintegral( float f );
-#ifdef WOLF
 int Q_isnumeric( int c );       //----(SA)	added
 int Q_isalphanumeric( int c );  //----(SA)	added
 int Q_isforfilename( int c );       //----(SA)	added
-#endif
 
 // portable case insensitive compare
 int		Q_stricmp (const char *s1, const char *s2);
@@ -1025,10 +1007,8 @@ int Q_PrintStrlen( const char *string );
 char *Q_CleanStr( char *string );
 // Count the number of char tocount encountered in string
 int Q_CountChar(const char *string, char tocount);
-#ifdef WOLF
 int Q_strncasecmp( char *s1, char *s2, int n );
 int Q_strcasecmp( char *s1, char *s2 );
-#endif
 
 //=============================================
 
@@ -1063,9 +1043,7 @@ char	* QDECL va(char *format, ...) __attribute__ ((format (printf, 1, 2)));
 
 #define TRUNCATE_LENGTH	64
 void Com_TruncateLongString( char *buffer, const char *s );
-#ifdef WOLF
 float   *tv( float x, float y, float z );
-#endif
 
 //=============================================
 

@@ -1574,7 +1574,7 @@ void retro_deinit(void)
 {
 #ifndef WOLF
    wolf_retro_deinit();
-   wolf_on = false;
+   com_wolf = 0;
 #endif
    /* core_teardown() is idempotent; ensures cleanup even if the frontend calls
     * retro_deinit without a preceding retro_unload_game. */
@@ -1926,7 +1926,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
 #ifndef WOLF
    /* before the content is known as well */
    wolf_retro_set_controller_port_device(port, device);
-   if (wolf_on)
+   if (com_wolf)
       return;
 #endif
    if (port == 0)
@@ -2127,10 +2127,10 @@ static void core_teardown(void)
 void retro_unload_game(void)
 {
 #ifndef WOLF
-   if (wolf_on)
+   if (com_wolf)
    {
       wolf_retro_unload_game();
-      wolf_on = false;
+      com_wolf = 0;
       return;
    }
 #endif
@@ -2283,11 +2283,12 @@ bool retro_load_game(const struct retro_game_info *info)
 {
 	enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 #ifndef WOLF
-	wolf_on = info && info->path && wolf_content(info->path);
-	if (wolf_on)
+	com_wolf = info && info->path && wolf_content(info->path);
+	if (com_wolf)
 	{
-		wolf_on = wolf_retro_load_game(info);
-		return wolf_on;
+		com_stef = 0;
+		com_wolf = wolf_retro_load_game(info);
+		return com_wolf != 0;
 	}
 #endif
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))

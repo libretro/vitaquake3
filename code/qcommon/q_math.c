@@ -1016,7 +1016,6 @@ float Q_acos(float c) {
 	return angle;
 }
 #endif
-#ifdef WOLF
 
 /*
 =================
@@ -1116,4 +1115,3 @@ float VectorDistance( vec3_t v1, vec3_t v2 ) {
 	VectorSubtract( v2, v1, dir );
 	return VectorLength( dir );
 }
-#endif
