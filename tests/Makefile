@@ -63,8 +63,12 @@ vm_jit_test: vm_jit_test.c $(VM_SOURCES)
 snd_kernel_test: snd_kernel_test.c $(CORE_DIR)/code/client/snd_kernel.h
 	$(CC) -O2 -g -Wall -std=gnu99 -I$(CORE_DIR)/code/libretro-common/include $(SANITIZE) -o $@ snd_kernel_test.c -lm
 
-run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test vm_jit_test snd_kernel_test
+tr_kernel_test: tr_kernel_test.c $(CORE_DIR)/code/renderergl1/tr_kernel.h
+	$(CC) -O2 -g -Wall -std=gnu99 -ffp-contract=off -I$(CORE_DIR)/code/libretro-common/include $(SANITIZE) -o $@ tr_kernel_test.c -lm
+
+run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test vm_jit_test snd_kernel_test tr_kernel_test
 	./snd_kernel_test
+	./tr_kernel_test
 	./gl1_draw_test
 	./zone_state_test
 	./vm_call_test
@@ -78,6 +82,6 @@ run: gl1_draw_test zone_state_test vm_call_test jpeg_test huffman_test vm_jit_te
 
 clean:
 	rm -f gl1_draw_test gl1_draw_test.o zone_state_test zone_state_test.o vm_call_test vm_call_test.o \
-		jpeg_test jpeg_test.o huffman_test huffman_test.o vm_jit_test snd_kernel_test
+		jpeg_test jpeg_test.o huffman_test huffman_test.o vm_jit_test snd_kernel_test tr_kernel_test
 
 .PHONY: all core run clean

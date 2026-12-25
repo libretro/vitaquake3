@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_surf.c
 #include "tr_local.h"
+#include "tr_kernel.h"
 
 /*
 
@@ -272,11 +273,7 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	dlightBits = srf->dlightBits;
 
 	if ( RB_TakeVbo( srf->vboFirstVertex, dlightBits, srf->numIndexes ) ) {
-		glIndex_t *out = tess.indexes + tess.numIndexes;
-
-		for ( i = 0 ; i < srf->numIndexes ; i++ ) {
-			out[i] = srf->vboFirstVertex + srf->indexes[i];
-		}
+		trk_indexes( tess.indexes + tess.numIndexes, srf->indexes, srf->numIndexes, srf->vboFirstVertex );
 		tess.numIndexes += srf->numIndexes;
 		return;
 	}
@@ -285,11 +282,7 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 
 	tess.dlightBits |= dlightBits;
 
-	for ( i = 0 ; i < srf->numIndexes ; i += 3 ) {
-		tess.indexes[ tess.numIndexes + i + 0 ] = tess.numVertexes + srf->indexes[ i + 0 ];
-		tess.indexes[ tess.numIndexes + i + 1 ] = tess.numVertexes + srf->indexes[ i + 1 ];
-		tess.indexes[ tess.numIndexes + i + 2 ] = tess.numVertexes + srf->indexes[ i + 2 ];
-	}
+	trk_indexes( tess.indexes + tess.numIndexes, srf->indexes, srf->numIndexes, tess.numVertexes );
 	tess.numIndexes += srf->numIndexes;
 
 	dv = srf->verts;
@@ -622,6 +615,7 @@ static void RB_SurfaceLightningBolt( void ) {
 	}
 }
 
+#if idppc_altivec
 /*
 ** VectorArrayNormalize
 *
@@ -677,6 +671,7 @@ static void VectorArrayNormalize(vec4_t *normals, unsigned int count)
 #endif
 
 }
+#endif
 
 
 
@@ -813,102 +808,44 @@ static void LerpMeshVertexes_altivec(md3Surface_t *surf, float backlerp)
 }
 #endif
 
+/* MD3's packed normals, from tr.sinTable */
+static trkNormals_t	meshNormals;
+
+void R_InitMeshNormals( void )
+{
+	int		i;
+
+	for ( i = 0 ; i < 256 ; i++ ) {
+		const float	sine = tr.sinTable[i * ( FUNCTABLE_SIZE / 256 )];
+		const float	cosine = tr.sinTable[( i * ( FUNCTABLE_SIZE / 256 ) + FUNCTABLE_SIZE / 4 ) & FUNCTABLE_MASK];
+
+		meshNormals.lat[i][0] = cosine;
+		meshNormals.lat[i][1] = sine;
+		meshNormals.lat[i][2] = 1.0f;
+		meshNormals.lat[i][3] = 0.0f;
+		meshNormals.lng[i][0] = sine;
+		meshNormals.lng[i][1] = sine;
+		meshNormals.lng[i][2] = cosine;
+		meshNormals.lng[i][3] = 0.0f;
+	}
+}
+
 static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp)
 {
-	short	*oldXyz, *newXyz, *oldNormals, *newNormals;
-	float	*outXyz, *outNormal;
-	float	oldXyzScale, newXyzScale;
-	float	oldNormalScale, newNormalScale;
-	int		vertNum;
-	unsigned lat, lng;
-	int		numVerts;
-
-	outXyz = tess.xyz[tess.numVertexes];
-	outNormal = tess.normal[tess.numVertexes];
-
-	newXyz = (short *)((byte *)surf + surf->ofsXyzNormals)
-		+ (backEnd.currentEntity->e.frame * surf->numVerts * 4);
-	newNormals = newXyz + 3;
-
-	newXyzScale = MD3_XYZ_SCALE * (1.0 - backlerp);
-	newNormalScale = 1.0 - backlerp;
-
-	numVerts = surf->numVerts;
+	const int	numVerts = surf->numVerts;
+	const short	*verts = (short *)((byte *)surf + surf->ofsXyzNormals);
+	const short	*newer = verts + (backEnd.currentEntity->e.frame * numVerts * 4);
+	const float	newScale = 1.0 - backlerp;
+	const float	newXyzScale = MD3_XYZ_SCALE * (1.0 - backlerp);
+	float		*outXyz = tess.xyz[tess.numVertexes];
+	float		*outNormal = tess.normal[tess.numVertexes];
 
 	if ( backlerp == 0 ) {
-		//
-		// just copy the vertexes
-		//
-		for (vertNum=0 ; vertNum < numVerts ; vertNum++,
-			newXyz += 4, newNormals += 4,
-			outXyz += 4, outNormal += 4) 
-		{
-
-			outXyz[0] = newXyz[0] * newXyzScale;
-			outXyz[1] = newXyz[1] * newXyzScale;
-			outXyz[2] = newXyz[2] * newXyzScale;
-
-			lat = ( newNormals[0] >> 8 ) & 0xff;
-			lng = ( newNormals[0] & 0xff );
-			lat *= (FUNCTABLE_SIZE/256);
-			lng *= (FUNCTABLE_SIZE/256);
-
-			// decode X as cos( lat ) * sin( long )
-			// decode Y as sin( lat ) * sin( long )
-			// decode Z as cos( long )
-
-			outNormal[0] = tr.sinTable[(lat+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK] * tr.sinTable[lng];
-			outNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			outNormal[2] = tr.sinTable[(lng+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK];
-		}
+		trk_copy( newer, numVerts, newXyzScale, &meshNormals, outXyz, outNormal );
 	} else {
-		//
-		// interpolate and copy the vertex and normal
-		//
-		oldXyz = (short *)((byte *)surf + surf->ofsXyzNormals)
-			+ (backEnd.currentEntity->e.oldframe * surf->numVerts * 4);
-		oldNormals = oldXyz + 3;
-
-		oldXyzScale = MD3_XYZ_SCALE * backlerp;
-		oldNormalScale = backlerp;
-
-		for (vertNum=0 ; vertNum < numVerts ; vertNum++,
-			oldXyz += 4, newXyz += 4, oldNormals += 4, newNormals += 4,
-			outXyz += 4, outNormal += 4) 
-		{
-			vec3_t uncompressedOldNormal, uncompressedNewNormal;
-
-			// interpolate the xyz
-			outXyz[0] = oldXyz[0] * oldXyzScale + newXyz[0] * newXyzScale;
-			outXyz[1] = oldXyz[1] * oldXyzScale + newXyz[1] * newXyzScale;
-			outXyz[2] = oldXyz[2] * oldXyzScale + newXyz[2] * newXyzScale;
-
-			// FIXME: interpolate lat/long instead?
-			lat = ( newNormals[0] >> 8 ) & 0xff;
-			lng = ( newNormals[0] & 0xff );
-			lat *= 4;
-			lng *= 4;
-			uncompressedNewNormal[0] = tr.sinTable[(lat+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK] * tr.sinTable[lng];
-			uncompressedNewNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			uncompressedNewNormal[2] = tr.sinTable[(lng+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK];
-
-			lat = ( oldNormals[0] >> 8 ) & 0xff;
-			lng = ( oldNormals[0] & 0xff );
-			lat *= 4;
-			lng *= 4;
-
-			uncompressedOldNormal[0] = tr.sinTable[(lat+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK] * tr.sinTable[lng];
-			uncompressedOldNormal[1] = tr.sinTable[lat] * tr.sinTable[lng];
-			uncompressedOldNormal[2] = tr.sinTable[(lng+(FUNCTABLE_SIZE/4))&FUNCTABLE_MASK];
-
-			outNormal[0] = uncompressedOldNormal[0] * oldNormalScale + uncompressedNewNormal[0] * newNormalScale;
-			outNormal[1] = uncompressedOldNormal[1] * oldNormalScale + uncompressedNewNormal[1] * newNormalScale;
-			outNormal[2] = uncompressedOldNormal[2] * oldNormalScale + uncompressedNewNormal[2] * newNormalScale;
-
-//			VectorNormalize (outNormal);
-		}
-    	VectorArrayNormalize((vec4_t *)tess.normal[tess.numVertexes], numVerts);
-   	}
+		trk_lerp( newer, verts + (backEnd.currentEntity->e.oldframe * numVerts * 4), numVerts,
+			newXyzScale, MD3_XYZ_SCALE * backlerp, newScale, backlerp, &meshNormals, outXyz, outNormal );
+	}
 }
 
 static void LerpMeshVertexes(md3Surface_t *surf, float backlerp)
@@ -932,13 +869,11 @@ RB_SurfaceMesh
 =============
 */
 static void RB_SurfaceMesh(md3Surface_t *surface) {
-	int				j;
 	float			backlerp;
 	int				*triangles;
 	float			*texCoords;
 	int				indexes;
 	int				Bob, Doug;
-	int				numVerts;
 #ifdef WOLF
 	if ( backEnd.currentEntity->e.reFlags & REFLAG_ONLYHAND ) {
 		if ( !strstr( surface->name, "hand" ) ) {
@@ -961,19 +896,11 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 	indexes = surface->numTriangles * 3;
 	Bob = tess.numIndexes;
 	Doug = tess.numVertexes;
-	for (j = 0 ; j < indexes ; j++) {
-		tess.indexes[Bob + j] = Doug + triangles[j];
-	}
+	trk_indexes( tess.indexes + Bob, triangles, indexes, Doug );
 	tess.numIndexes += indexes;
 
 	texCoords = (float *) ((byte *)surface + surface->ofsSt);
-
-	numVerts = surface->numVerts;
-	for ( j = 0; j < numVerts; j++ ) {
-		tess.texCoords[Doug + j][0][0] = texCoords[j*2+0];
-		tess.texCoords[Doug + j][0][1] = texCoords[j*2+1];
-		// FIXME: fill in lightmapST for completeness?
-	}
+	trk_pairsTo4( tess.texCoords[Doug][0], texCoords, surface->numVerts );
 
 	tess.numVertexes += surface->numVerts;
 
@@ -1209,11 +1136,9 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 #endif
 	int			i;
 	unsigned	*indices;
-	glIndex_t	*tessIndexes;
 	float		*v;
 	float		*normal;
 	int			ndx;
-	int			Bob;
 	int			numPoints;
 	int			dlightBits;
 
@@ -1221,10 +1146,7 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 	indices = ( unsigned * ) ( ( ( char  * ) surf ) + surf->ofsIndices );
 
 	if ( RB_TakeVbo( surf->vboFirstVertex, dlightBits, surf->numIndices ) ) {
-		tessIndexes = tess.indexes + tess.numIndexes;
-		for ( i = surf->numIndices-1 ; i >= 0  ; i-- ) {
-			tessIndexes[i] = indices[i] + surf->vboFirstVertex;
-		}
+		trk_indexes( tess.indexes + tess.numIndexes, indices, surf->numIndices, surf->vboFirstVertex );
 		tess.numIndexes += surf->numIndices;
 		return;
 	}
@@ -1233,12 +1155,7 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 
 	tess.dlightBits |= dlightBits;
 
-	Bob = tess.numVertexes;
-	tessIndexes = tess.indexes + tess.numIndexes;
-	for ( i = surf->numIndices-1 ; i >= 0  ; i-- ) {
-		tessIndexes[i] = indices[i] + Bob;
-	}
-
+	trk_indexes( tess.indexes + tess.numIndexes, indices, surf->numIndices, tess.numVertexes );
 	tess.numIndexes += surf->numIndices;
 
 	numPoints = surf->numPoints;

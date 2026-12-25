@@ -425,6 +425,8 @@
 #define R_InitFreeType wolf_hwr_R_InitFreeType
 #undef R_InitImages
 #define R_InitImages wolf_hwr_R_InitImages
+#undef R_InitMeshNormals
+#define R_InitMeshNormals wolf_hwr_R_InitMeshNormals
 #undef R_InitNextFrame
 #define R_InitNextFrame wolf_hwr_R_InitNextFrame
 #undef R_InitShaders
@@ -1229,6 +1231,7 @@
 #define R_InitFogTable hwr_R_InitFogTable
 #define R_InitFreeType hwr_R_InitFreeType
 #define R_InitImages hwr_R_InitImages
+#define R_InitMeshNormals hwr_R_InitMeshNormals
 #define R_InitNextFrame hwr_R_InitNextFrame
 #define R_InitShaders hwr_R_InitShaders
 #define R_InitSkins hwr_R_InitSkins

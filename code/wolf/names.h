@@ -2228,6 +2228,7 @@
 #define R_InitFogTable wolf_R_InitFogTable
 #define R_InitFreeType wolf_R_InitFreeType
 #define R_InitImages wolf_R_InitImages
+#define R_InitMeshNormals wolf_R_InitMeshNormals
 #define R_InitNextFrame wolf_R_InitNextFrame
 #define R_InitQueries wolf_R_InitQueries
 #define R_InitShaders wolf_R_InitShaders

@@ -1127,6 +1127,7 @@ void R_Init( void ) {
 			tr.triangleTable[i] = -tr.triangleTable[i-FUNCTABLE_SIZE/2];
 		}
 	}
+	R_InitMeshNormals();
 
 	R_InitFogTable();
 

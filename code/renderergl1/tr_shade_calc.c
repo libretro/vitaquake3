@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_shade_calc.c
 
 #include "tr_local.h"
+#include "tr_kernel.h"
 
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
@@ -667,19 +668,10 @@ COLORS
 */
 void RB_CalcColorFromEntity( unsigned char *dstColors )
 {
-	int	i;
-	int *pColors = ( int * ) dstColors;
-	int c;
-
 	if ( !backEnd.currentEntity )
 		return;
 
-	c = * ( int * ) backEnd.currentEntity->e.shaderRGBA;
-
-	for ( i = 0; i < tess.numVertexes; i++, pColors++ )
-	{
-		*pColors = c;
-	}
+	trk_colors( dstColors, tess.numVertexes, backEnd.currentEntity->e.shaderRGBA );
 }
 
 /*
@@ -713,17 +705,10 @@ void RB_CalcColorFromOneMinusEntity( unsigned char *dstColors )
 */
 void RB_CalcAlphaFromEntity( unsigned char *dstColors )
 {
-	int	i;
-
 	if ( !backEnd.currentEntity )
 		return;
 
-	dstColors += 3;
-
-	for ( i = 0; i < tess.numVertexes; i++, dstColors += 4 )
-	{
-		*dstColors = backEnd.currentEntity->e.shaderRGBA[3];
-	}
+	trk_alphas( dstColors, tess.numVertexes, backEnd.currentEntity->e.shaderRGBA[3] );
 }
 
 /*
@@ -749,10 +734,8 @@ void RB_CalcAlphaFromOneMinusEntity( unsigned char *dstColors )
 */
 void RB_CalcWaveColor( const waveForm_t *wf, unsigned char *dstColors )
 {
-	int i;
 	int v;
 	float glow;
-	int *colors = ( int * ) dstColors;
 	byte	color[4];
 
 
@@ -772,11 +755,7 @@ void RB_CalcWaveColor( const waveForm_t *wf, unsigned char *dstColors )
 	v = Q_ftol(255 * glow);
 	color[0] = color[1] = color[2] = v;
 	color[3] = 255;
-	v = *(int *)color;
-	
-	for ( i = 0; i < tess.numVertexes; i++, colors++ ) {
-		*colors = v;
-	}
+	trk_colors( dstColors, tess.numVertexes, color );
 }
 
 /*
@@ -784,7 +763,6 @@ void RB_CalcWaveColor( const waveForm_t *wf, unsigned char *dstColors )
 */
 void RB_CalcWaveAlpha( const waveForm_t *wf, unsigned char *dstColors )
 {
-	int i;
 	int v;
 	float glow;
 
@@ -792,10 +770,7 @@ void RB_CalcWaveAlpha( const waveForm_t *wf, unsigned char *dstColors )
 
 	v = 255 * glow;
 
-	for ( i = 0; i < tess.numVertexes; i++, dstColors += 4 )
-	{
-		dstColors[3] = v;
-	}
+	trk_alphas( dstColors, tess.numVertexes, v );
 }
 
 /*
@@ -976,7 +951,7 @@ void RB_CalcEnvironmentTexCoords( float *st )
 {
 	int			i;
 	float		*v, *normal;
-	vec3_t		viewer, reflected;
+	vec3_t		viewer;
 	float		d;
 
 	v = tess.xyz[0];
@@ -1003,20 +978,7 @@ void RB_CalcEnvironmentTexCoords( float *st )
 		return;
 	}
 
-	for (i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 ) 
-	{
-		VectorSubtract (backEnd.or.viewOrigin, v, viewer);
-		VectorNormalizeFast (viewer);
-
-		d = DotProduct (normal, viewer);
-
-		reflected[0] = normal[0]*2*d - viewer[0];
-		reflected[1] = normal[1]*2*d - viewer[1];
-		reflected[2] = normal[2]*2*d - viewer[2];
-
-		st[0] = 0.5 + reflected[1] * 0.5;
-		st[1] = 0.5 - reflected[2] * 0.5;
-	}
+	trk_environment( v, normal, tess.numVertexes, backEnd.or.viewOrigin, st );
 }
 #ifdef WOLF
 void RB_CalcFireRiseEnvTexCoords( float *st ) {
@@ -1173,61 +1135,12 @@ void RB_CalcRotateTexCoords( float degsPerSecond, float *st )
 */
 vec3_t lightOrigin = { -960, 1980, 96 };		// FIXME: track dynamically
 
-void RB_CalcSpecularAlpha( unsigned char *alphas ) {
-	int			i;
-	float		*v, *normal;
-	vec3_t		viewer,  reflected;
-	float		l, d;
-	int			b;
-	vec3_t		lightDir;
-	int			numVertexes;
+void RB_CalcSpecularAlpha( unsigned char *colors ) {
+	/* Elite Force's models shine by the light they are lit with */
+	const qboolean	lit = com_stef && backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity;
 
-	v = tess.xyz[0];
-	normal = tess.normal[0];
-
-	alphas += 3;
-
-	numVertexes = tess.numVertexes;
-	for (i = 0 ; i < numVertexes ; i++, v += 4, normal += 4, alphas += 4) {
-		float ilength;
-
-		if ( com_stef && backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity ) {
-			// Elite Force's models shine by the light they are lit with
-			VectorCopy( backEnd.currentEntity->lightDir, lightDir );
-		} else {
-			VectorSubtract( lightOrigin, v, lightDir );
-		}
-//		ilength = Q_rsqrt( DotProduct( lightDir, lightDir ) );
-		VectorNormalizeFast( lightDir );
-
-		// calculate the specular color
-		d = DotProduct (normal, lightDir);
-//		d *= ilength;
-
-		// we don't optimize for the d < 0 case since this tends to
-		// cause visual artifacts such as faceted "snapping"
-		reflected[0] = normal[0]*2*d - lightDir[0];
-		reflected[1] = normal[1]*2*d - lightDir[1];
-		reflected[2] = normal[2]*2*d - lightDir[2];
-
-		VectorSubtract (backEnd.or.viewOrigin, v, viewer);
-		ilength = Q_rsqrt( DotProduct( viewer, viewer ) );
-		l = DotProduct (reflected, viewer);
-		l *= ilength;
-
-		if (l < 0) {
-			b = 0;
-		} else {
-			l = l*l;
-			l = l*l;
-			b = l * 255;
-			if (b > 255) {
-				b = 255;
-			}
-		}
-
-		*alphas = b;
-	}
+	trk_specular( tess.xyz[0], tess.normal[0], tess.numVertexes, lit ? backEnd.currentEntity->lightDir : lightOrigin,
+		lit, backEnd.or.viewOrigin, colors );
 }
 
 /*
@@ -1308,51 +1221,10 @@ static void RB_CalcDiffuseColor_altivec( unsigned char *colors )
 
 static void RB_CalcDiffuseColor_scalar( unsigned char *colors )
 {
-	int				i, j;
-	float			*v, *normal;
-	float			incoming;
-	trRefEntity_t	*ent;
-	int				ambientLightInt;
-	vec3_t			ambientLight;
-	vec3_t			lightDir;
-	vec3_t			directedLight;
-	int				numVertexes;
-	ent = backEnd.currentEntity;
-	ambientLightInt = ent->ambientLightInt;
-	VectorCopy( ent->ambientLight, ambientLight );
-	VectorCopy( ent->directedLight, directedLight );
-	VectorCopy( ent->lightDir, lightDir );
+	const trRefEntity_t	*ent = backEnd.currentEntity;
 
-	v = tess.xyz[0];
-	normal = tess.normal[0];
-
-	numVertexes = tess.numVertexes;
-	for (i = 0 ; i < numVertexes ; i++, v += 4, normal += 4) {
-		incoming = DotProduct (normal, lightDir);
-		if ( incoming <= 0 ) {
-			*(int *)&colors[i*4] = ambientLightInt;
-			continue;
-		} 
-		j = Q_ftol(ambientLight[0] + incoming * directedLight[0]);
-		if ( j > 255 ) {
-			j = 255;
-		}
-		colors[i*4+0] = j;
-
-		j = Q_ftol(ambientLight[1] + incoming * directedLight[1]);
-		if ( j > 255 ) {
-			j = 255;
-		}
-		colors[i*4+1] = j;
-
-		j = Q_ftol(ambientLight[2] + incoming * directedLight[2]);
-		if ( j > 255 ) {
-			j = 255;
-		}
-		colors[i*4+2] = j;
-
-		colors[i*4+3] = 255;
-	}
+	trk_diffuse( tess.normal[0], tess.numVertexes, ent->ambientLight, ent->directedLight, ent->lightDir,
+		(const unsigned char *)&ent->ambientLightInt, colors );
 }
 
 void RB_CalcDiffuseColor( unsigned char *colors )

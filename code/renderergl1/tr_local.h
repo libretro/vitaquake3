@@ -1400,6 +1400,7 @@ void	R_InitFogTable( void );
 float	R_FogFactor( float s, float t );
 void	R_InitImages( void );
 void	R_DeleteTextures( qboolean keep );
+void	R_InitMeshNormals( void );
 uint64_t	R_HashBytes( uint64_t hash, const void *data, int size );
 void	R_EmptyImagePool( void );
 int		R_SumOfUsedImages( void );

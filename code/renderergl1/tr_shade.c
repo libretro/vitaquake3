@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_shade.c
 
 #include "tr_local.h" 
+#include "tr_kernel.h"
 
 /*
 
@@ -337,11 +338,9 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 		if ( xyz ) {
 			tess.xyz = xyz;
-			tess.xyz[SHADER_MAX_VERTEXES-1][0] = 0;	/* RB_EndSurface's overflow mark */
 		}
 		if ( indexes ) {
 			tess.indexes = indexes;
-			tess.indexes[SHADER_MAX_INDEXES-1] = 0;
 		}
 		HWR_NewBatch();
 	}
@@ -801,9 +800,7 @@ static void ComputeColors( shaderStage_t *pStage )
 			Com_Memcpy( tess.svars.colors, tess.vertexColors, tess.numVertexes * sizeof( tess.vertexColors[0] ) );
 			break;
 		case CGEN_CONST:
-			for ( i = 0; i < tess.numVertexes; i++ ) {
-				*(int *)tess.svars.colors[i] = *(int *)pStage->constantColor;
-			}
+			trk_colors( tess.svars.colors, tess.numVertexes, pStage->constantColor );
 			break;
 		case CGEN_VERTEX:
 			if ( tr.identityLight == 1 )
@@ -847,9 +844,7 @@ static void ComputeColors( shaderStage_t *pStage )
 
 				fog = tr.world->fogs + tess.fogNum;
 
-				for ( i = 0; i < tess.numVertexes; i++ ) {
-					* ( int * )&tess.svars.colors[i] = fog->colorInt;
-				}
+				trk_colors( tess.svars.colors, tess.numVertexes, &fog->colorInt );
 			}
 			break;
 		case CGEN_WAVEFORM:
@@ -874,17 +869,13 @@ static void ComputeColors( shaderStage_t *pStage )
 		if ( pStage->rgbGen != CGEN_IDENTITY ) {
 			if ( ( pStage->rgbGen == CGEN_VERTEX && tr.identityLight != 1 ) ||
 				 pStage->rgbGen != CGEN_VERTEX ) {
-				for ( i = 0; i < tess.numVertexes; i++ ) {
-					tess.svars.colors[i][3] = 0xff;
-				}
+				trk_alphas( tess.svars.colors, tess.numVertexes, 0xff );
 			}
 		}
 		break;
 	case AGEN_CONST:
 		if ( pStage->rgbGen != CGEN_CONST ) {
-			for ( i = 0; i < tess.numVertexes; i++ ) {
-				tess.svars.colors[i][3] = pStage->constantColor[3];
-			}
+			trk_alphas( tess.svars.colors, tess.numVertexes, pStage->constantColor[3] );
 		}
 		break;
 	case AGEN_WAVEFORM:
@@ -1085,16 +1076,10 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 			Com_Memset( tess.svars.texcoords[b], 0, sizeof( float ) * 2 * tess.numVertexes );
 			break;
 		case TCGEN_TEXTURE:
-			for ( i = 0 ; i < tess.numVertexes ; i++ ) {
-				tess.svars.texcoords[b][i][0] = tess.texCoords[i][0][0];
-				tess.svars.texcoords[b][i][1] = tess.texCoords[i][0][1];
-			}
+			trk_pairs4( tess.svars.texcoords[b][0], tess.texCoords[0][0], tess.numVertexes );
 			break;
 		case TCGEN_LIGHTMAP:
-			for ( i = 0 ; i < tess.numVertexes ; i++ ) {
-				tess.svars.texcoords[b][i][0] = tess.texCoords[i][1][0];
-				tess.svars.texcoords[b][i][1] = tess.texCoords[i][1][1];
-			}
+			trk_pairs4( tess.svars.texcoords[b][0], tess.texCoords[0][1], tess.numVertexes );
 			break;
 		case TCGEN_VECTOR:
 			for ( i = 0 ; i < tess.numVertexes ; i++ ) {
@@ -1670,10 +1655,12 @@ void RB_EndSurface( void ) {
 		return;
 	}
 
-	if (input->indexes[SHADER_MAX_INDEXES-1] != 0) {
+	/* (by the counts: what is at the end of the arrays can be memory that
+	 * nothing else has touched yet) */
+	if (input->numIndexes >= SHADER_MAX_INDEXES) {
 		ri.Error (ERR_DROP, "RB_EndSurface() - SHADER_MAX_INDEXES hit");
 	}	
-	if (input->xyz[SHADER_MAX_VERTEXES-1][0] != 0) {
+	if (input->numVertexes >= SHADER_MAX_VERTEXES) {
 		ri.Error (ERR_DROP, "RB_EndSurface() - SHADER_MAX_VERTEXES hit");
 	}
 

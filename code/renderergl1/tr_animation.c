@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "tr_local.h"
+#include "tr_kernel.h"
 
 /*
 
@@ -361,10 +362,7 @@ void RB_MDRSurfaceAnim( mdrSurface_t *surface )
 	baseVertex	= tess.numVertexes;
 	
 	// Set up all triangles.
-	for (j = 0 ; j < indexes ; j++) 
-	{
-		tess.indexes[baseIndex + j] = baseVertex + triangles[j];
-	}
+	trk_indexes( tess.indexes + baseIndex, triangles, indexes, baseVertex );
 	tess.numIndexes += indexes;
 
 	//
