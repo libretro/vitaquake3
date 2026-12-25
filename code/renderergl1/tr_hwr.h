@@ -427,6 +427,9 @@ void     HWR_SavePipelineCache( void );
 /* The pipelines a shader's stages, and the fog and dynamic light passes
  * over it, can be drawn with: made when the shader is, not mid-game. */
 void     HWR_PrecreatePipelines( const shader_t *shader );
+/* A model that bones move is there: those of every shader for such models, and
+ * of each that comes after. Of a game without any there are none. */
+void     HWR_PrecreateBones( void );
 
 /* ---- state, as GL keeps it ---- */
 

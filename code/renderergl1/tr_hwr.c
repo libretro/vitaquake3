@@ -432,6 +432,48 @@ static void HWR_PrecreateBits( unsigned long bits, int cullType, qboolean polygo
 	hwr_backend->Precreate( HWR_Key( bits, HWR_CULL_BACK, polygonOffset, layout, qfalse ) );
 }
 
+/* Whether shaders get the pipelines for models that bones move as well: from
+ * the first such model on (HWR_PrecreateBones) */
+static qboolean hwr_bonesPrecreated;
+
+static unsigned long HWR_FogBits( const shader_t *shader )
+{
+	return GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+		( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 );
+}
+
+static void HWR_PrecreateBonesOf( const shader_t *shader )
+{
+	int i;
+
+	if ( !shader->modelGpu || shader->lightmapIndex != LIGHTMAP_NONE )
+		return;
+	for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
+		HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset,
+			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
+	if ( shader->fogPass )
+	{
+#ifdef WOLF
+		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
+			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
+#endif
+		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
+			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES | HWR_LAYOUT_FOG );
+	}
+}
+
+void HWR_PrecreateBones( void )
+{
+	int i;
+
+	if ( hwr_bonesPrecreated || !hwr_active || !hwr_backend || !hwr_backend->CreateModelVbo )
+		return;
+	hwr_bonesPrecreated = qtrue;
+	/* any of them can be a skin of it */
+	for ( i = 0; i < tr.numShaders; i++ )
+		HWR_PrecreateBonesOf( tr.shaders[i] );
+}
+
 void HWR_PrecreatePipelines( const shader_t *shader )
 {
 	int i;
@@ -480,33 +522,19 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 	/* the models that have it: those of the world have lightmaps */
 	if ( shader->modelGpu && shader->lightmapIndex == LIGHTMAP_NONE && hwr_backend->CreateModelVbo )
 	{
-		/* (Wolfenstein's and Elite Force's have skeletons) */
-#ifdef WOLF
-		const qboolean bones = qtrue;
-#else
-		const qboolean bones = com_stef != 0;
-#endif
-		const unsigned long fogBits = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 );
-
 		for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
-		{
 			HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
-			if ( bones )
-				HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset,
-					HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
-		}
 		if ( shader->fogPass )
 		{
+			const unsigned long fogBits = HWR_FogBits( shader );
+
 #ifdef WOLF
 			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
-			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
 #endif
-			if ( bones )
-				HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset,
-					HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES | HWR_LAYOUT_FOG );
 			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_FOG );
 		}
+		if ( hwr_bonesPrecreated )
+			HWR_PrecreateBonesOf( shader );
 	}
 
 	/* the dynamic light and fog passes drawn over it */
@@ -1450,6 +1478,13 @@ qboolean HWR_Init( int width, int height )
 		return qfalse;
 	hwr_backend = b;
 	hwr_active  = qtrue;
+	/* Wolfenstein's and Elite Force's have skeletons, nearly all; another
+	 * game's when a mod brings one */
+#ifdef WOLF
+	hwr_bonesPrecreated = qtrue;
+#else
+	hwr_bonesPrecreated = com_stef != 0;
+#endif
 	HWR_PrecreateFixedPipelines();
 	return qtrue;
 }

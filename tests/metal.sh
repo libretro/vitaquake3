@@ -64,6 +64,10 @@ for name in one late skip apart; do
 		cmp -s "$p" "$out/$name/$(basename "$p")" || { echo "FAIL $(basename "$core"): Metal, $name: $(basename "$p") is another picture"; exit 1; }
 	done
 done
+# a mod's model that is moved by joints: its pipeline states are made with it
+python3 "$here/metal/iqm_pak.py" "$out/iqm.pk3"
+SMOKE_PAK=$(readlink -f "$out/iqm.pk3") run iqm "a model with joints"
+grep -a -q 'bones_vert [1-9]' "$out/iqm.log" || { echo "FAIL $(basename "$core"): Metal: no model was moved by joints"; exit 1; }
 # the frontend's device lost and made again mid-map
 HEADLESS_CONTEXT_RESET=200 "$out/draw/retro_headless" "$core" "$out/draw/map/baseoa/pak0.pk3" 300 "$out/reset_" 299 > "$out/reset.log" 2>&1 \
 	|| { grep -a -v 'Detected\|good candidate\|^Scanning\|^Found' "$out/reset.log" | tail -40; echo "FAIL $(basename "$core"): Metal, a context lost"; exit 1; }

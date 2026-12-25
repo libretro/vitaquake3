@@ -775,6 +775,10 @@ static void R_FillModelVbo( void ) {
 		} else
 			frames = (const byte *)walk.surf + ( (const md3Surface_t *)walk.surf )->ofsXyzNormals;
 		*s->flags |= at / 8 + 1;
+#ifdef HAVE_HWR
+		if ( hwr_active && R_SurfaceAnimated( walk.surf ) )
+			HWR_PrecreateBones();
+#endif
 		tr.modelVboUsed += R_ModelSize( &walk );
 		if ( s->st )
 			R_ModelPart( &parts[numParts++], at, s->st, s->stSize );

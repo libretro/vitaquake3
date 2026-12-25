@@ -826,6 +826,7 @@
 #define HWR_ModelBones wolf_HWR_ModelBones
 #define HWR_ModelIndexes wolf_HWR_ModelIndexes
 #define HWR_NewBatch wolf_HWR_NewBatch
+#define HWR_PrecreateBones wolf_HWR_PrecreateBones
 #define HWR_PrecreatePipelines wolf_HWR_PrecreatePipelines
 #define HWR_Present wolf_HWR_Present
 #define HWR_ReserveIndexes wolf_HWR_ReserveIndexes

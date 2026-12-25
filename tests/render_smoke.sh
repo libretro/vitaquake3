@@ -4,6 +4,7 @@
 # Fails on a missing or blank frame and, for a sanitized core, on any report.
 #   render_smoke.sh <core.so> <oa-vm.pk3> <out-dir>
 # SMOKE_MENU_FRAMES and SMOKE_MAP_FRAMES shorten the runs for slow drivers.
+# SMOKE_PAK is a pak more, over all others.
 # OA_DATA says where OpenArena's paks are, if not where Debian has them.
 set -e
 menu_frames=${SMOKE_MENU_FRAMES:-120}
@@ -18,6 +19,7 @@ for d in menu map cin; do
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$d/baseoa/"; done
 	# Sorts after pak6-*, whose vm/ entries are Debian's native-module stubs.
 	ln -sf "$vm" "$out/$d/baseoa/zzz-vm.pk3"
+	if [ -n "$SMOKE_PAK" ]; then ln -sf "$SMOKE_PAK" "$out/$d/baseoa/zzzz-more.pk3"; fi
 done
 printf 'set bot_enable 0\nwait 5\nmap aggressor\n' > "$out/map/baseoa/autoexec.cfg"
 printf 'wait 5\ncinematic idlogo.RoQ\n' > "$out/cin/baseoa/autoexec.cfg"
