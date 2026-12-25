@@ -1176,6 +1176,7 @@
 #define GrappleState wolf_GrappleState
 #define HWR_ArrayColorConst wolf_HWR_ArrayColorConst
 #define HWR_ArrayColors wolf_HWR_ArrayColors
+#define HWR_ArrayModel wolf_HWR_ArrayModel
 #define HWR_ArrayTexCoordConst wolf_HWR_ArrayTexCoordConst
 #define HWR_ArrayTexCoords wolf_HWR_ArrayTexCoords
 #define HWR_ArrayWorld wolf_HWR_ArrayWorld
@@ -1187,14 +1188,17 @@
 #define HWR_BlendFactor wolf_HWR_BlendFactor
 #define HWR_Clear wolf_HWR_Clear
 #define HWR_ComputeMvp wolf_HWR_ComputeMvp
+#define HWR_CreateModelVbo wolf_HWR_CreateModelVbo
 #define HWR_CreateWorldVbo wolf_HWR_CreateWorldVbo
 #define HWR_DestroyImages wolf_HWR_DestroyImages
+#define HWR_DestroyModelVbo wolf_HWR_DestroyModelVbo
 #define HWR_DestroyWorldVbo wolf_HWR_DestroyWorldVbo
 #define HWR_DrawElements wolf_HWR_DrawElements
 #define HWR_DrawFan wolf_HWR_DrawFan
 #define HWR_DrawLines wolf_HWR_DrawLines
 #define HWR_DrawStrip wolf_HWR_DrawStrip
 #define HWR_DrawTriangleEdges wolf_HWR_DrawTriangleEdges
+#define HWR_DropRooms wolf_HWR_DropRooms
 #define HWR_EndRun wolf_HWR_EndRun
 #define HWR_FrameSize wolf_HWR_FrameSize
 #define HWR_GetModelview wolf_HWR_GetModelview
@@ -1242,6 +1246,7 @@
 #define HWR_TranslateModelview wolf_HWR_TranslateModelview
 #define HWR_UpdateImage wolf_HWR_UpdateImage
 #define HWR_UploadImage wolf_HWR_UploadImage
+#define HWR_WriteModelVbo wolf_HWR_WriteModelVbo
 #define HalfToFloat wolf_HalfToFloat
 #define Huff_Compress wolf_Huff_Compress
 #define Huff_CopyTree wolf_Huff_CopyTree
@@ -1999,6 +2004,7 @@
 #define RB_AddQuadStampExt wolf_RB_AddQuadStampExt
 #define RB_BakeSprite wolf_RB_BakeSprite
 #define RB_BeginDrawingView wolf_RB_BeginDrawingView
+#define RB_BeginModels wolf_RB_BeginModels
 #define RB_BeginSurface wolf_RB_BeginSurface
 #define RB_BokehBlur wolf_RB_BokehBlur
 #define RB_BrightScreen wolf_RB_BrightScreen
@@ -2015,6 +2021,7 @@
 #define RB_CalcFogTexCoords wolf_RB_CalcFogTexCoords
 #define RB_CalcFogVectors wolf_RB_CalcFogVectors
 #define RB_CalcMDSLod wolf_RB_CalcMDSLod
+#define RB_CalcModelTexCoords wolf_RB_CalcModelTexCoords
 #define RB_CalcModulateAlphasByFog wolf_RB_CalcModulateAlphasByFog
 #define RB_CalcModulateColorsByFog wolf_RB_CalcModulateColorsByFog
 #define RB_CalcModulateRGBAsByFog wolf_RB_CalcModulateRGBAsByFog
@@ -2049,6 +2056,7 @@
 #define RB_ColorMask wolf_RB_ColorMask
 #define RB_DeformTessGeometry wolf_RB_DeformTessGeometry
 #define RB_DrawBuffer wolf_RB_DrawBuffer
+#define RB_DrawModelGpu wolf_RB_DrawModelGpu
 #define RB_DrawSun wolf_RB_DrawSun
 #define RB_DrawSurfs wolf_RB_DrawSurfs
 #define RB_DrawWorldPasses wolf_RB_DrawWorldPasses
@@ -2157,14 +2165,17 @@
 #define R_AddMarkFragments wolf_R_AddMarkFragments
 #define R_AddPolygonSurfaces wolf_R_AddPolygonSurfaces
 #define R_AddPostProcessCmd wolf_R_AddPostProcessCmd
+#define R_AddToModelVbo wolf_R_AddToModelVbo
 #define R_AddWorldSurfaces wolf_R_AddWorldSurfaces
 #define R_AllocModel wolf_R_AllocModel
 #define R_AssignCubemapsToWorldSurfaces wolf_R_AssignCubemapsToWorldSurfaces
+#define R_BindAnimatedImage wolf_R_BindAnimatedImage
 #define R_BindNullVao wolf_R_BindNullVao
 #define R_BindVao wolf_R_BindVao
 #define R_BmodelFogNum wolf_R_BmodelFogNum
 #define R_BoxSurfaces_r wolf_R_BoxSurfaces_r
 #define R_BuildCloudData wolf_R_BuildCloudData
+#define R_BuildModelVbo wolf_R_BuildModelVbo
 #define R_BuildWorldVbo wolf_R_BuildWorldVbo
 #define R_CalcBone wolf_R_CalcBone
 #define R_CalcBoneLerp wolf_R_CalcBoneLerp
@@ -2212,6 +2223,7 @@
 #define R_FixSharedVertexLodError_r wolf_R_FixSharedVertexLodError_r
 #define R_FogFactor wolf_R_FogFactor
 #define R_FreeMDCToMD3 wolf_R_FreeMDCToMD3
+#define R_FreeModelVbo wolf_R_FreeModelVbo
 #define R_FreeShaderText wolf_R_FreeShaderText
 #define R_FreeSurfaceGridMesh wolf_R_FreeSurfaceGridMesh
 #define R_FreeWorldVbo wolf_R_FreeWorldVbo
@@ -2273,6 +2285,7 @@
 #define R_MDC_GetVec wolf_R_MDC_GetVec
 #define R_MDRAddAnimSurfaces wolf_R_MDRAddAnimSurfaces
 #define R_MDRComputeFogNum wolf_R_MDRComputeFogNum
+#define R_MakeVertexProgram wolf_R_MakeVertexProgram
 #define R_MarkFragments wolf_R_MarkFragments
 #define R_MergedHeightPoints wolf_R_MergedHeightPoints
 #define R_MergedWidthPoints wolf_R_MergedWidthPoints
@@ -2321,6 +2334,7 @@
 #define R_SetupProjectionOrtho wolf_R_SetupProjectionOrtho
 #define R_SetupProjectionZ wolf_R_SetupProjectionZ
 #define R_ShaderList_f wolf_R_ShaderList_f
+#define R_ShaderModelGpu wolf_R_ShaderModelGpu
 #define R_ShutDownQueries wolf_R_ShutDownQueries
 #define R_ShutdownJPG wolf_R_ShutdownJPG
 #define R_ShutdownVaos wolf_R_ShutdownVaos

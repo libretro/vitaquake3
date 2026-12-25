@@ -110,6 +110,8 @@ static struct
 	d3d9r_image_t              images[HWR_MAX_IMAGES];
 	IDirect3DVertexBuffer9    *worldVbo;
 	UINT                       worldVboSize;
+	IDirect3DVertexBuffer9    *modelVbo;
+	UINT                       modelVboSize;
 
 	/* what the device has, as far as this knows; forgotten when the
 	 * frontend has had it */
@@ -125,6 +127,9 @@ static struct
 	IDirect3DVertexShader9     *boundVs;
 	IDirect3DVertexShader9     *vsLight;
 	IDirect3DVertexShader9     *vsFog;
+	IDirect3DVertexShader9     *vsModel;
+	IDirect3DVertexShader9     *vsModelFog;
+	IDirect3DVertexDeclaration9 *declModel;
 	IDirect3DVertexShader9     *vsLightmapped;
 	IDirect3DVertexShader9     *vsLightmappedConst;
 	IDirect3DPixelShader9      *psLightmapped;
@@ -704,17 +709,22 @@ world VBO
 ===============================================================================
 */
 
-static void D3D9R_DestroyWorldVbo( void )
+static void D3D9R_UnbindBuffer( const IDirect3DVertexBuffer9 *buffer )
 {
 	int i;
 
 	D3D9R_Lock();
 	for ( i = 0; i < 3; i++ )
-		if ( d9.boundBuffers[i] && d9.boundBuffers[i] == d9.worldVbo )
+		if ( d9.boundBuffers[i] && d9.boundBuffers[i] == buffer )
 		{
 			IDirect3DDevice9_SetStreamSource( d9.device, (UINT)i, NULL, 0, 0 );
 			d9.boundBuffers[i] = NULL;
 		}
+}
+
+static void D3D9R_DestroyWorldVbo( void )
+{
+	D3D9R_UnbindBuffer( d9.worldVbo );
 	D3D9R_RELEASE( d9.worldVbo );
 }
 
@@ -745,6 +755,43 @@ static qboolean D3D9R_CreateWorldVbo( const void *data, int size )
 static qboolean D3D9R_HaveWorldVbo( void )
 {
 	return d9.worldVbo != NULL;
+}
+
+static void D3D9R_DestroyModelVbo( void )
+{
+	D3D9R_UnbindBuffer( d9.modelVbo );
+	D3D9R_RELEASE( d9.modelVbo );
+}
+
+static qboolean D3D9R_CreateModelVbo( int size )
+{
+	HRESULT hr;
+
+	D3D9R_DestroyModelVbo();
+	hr = IDirect3DDevice9_CreateVertexBuffer( d9.device, (UINT)size, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT,
+		&d9.modelVbo, NULL );
+	if ( FAILED( hr ) )
+	{
+		D3D9R_Fail( "CreateVertexBuffer", hr );
+		return qfalse;
+	}
+	d9.modelVboSize = (UINT)size;
+	return qtrue;
+}
+
+static void D3D9R_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	const int from = parts[0].at, to = parts[numParts - 1].at + parts[numParts - 1].size;
+	void *dst = NULL;
+	int i;
+
+	D3D9R_Lock();
+	/* (they come one after another) */
+	if ( FAILED( IDirect3DVertexBuffer9_Lock( d9.modelVbo, (UINT)from, (UINT)( to - from ), &dst, 0 ) ) )
+		return;
+	for ( i = 0; i < numParts; i++ )
+		memcpy( (byte *)dst + ( parts[i].at - from ), parts[i].data, (size_t)parts[i].size );
+	IDirect3DVertexBuffer9_Unlock( d9.modelVbo );
 }
 
 /*
@@ -971,6 +1018,11 @@ static IDirect3DVertexBuffer9 *D3D9R_Source( int src, UINT *size )
 		*size = d9.worldVboSize;
 		return d9.worldVbo;
 	}
+	if ( src == HWR_SRC_MODEL )
+	{
+		*size = d9.modelVboSize;
+		return d9.modelVbo;
+	}
 	*size = (UINT)d9.rings.vring.size;
 	return d9.rings.vbuffer;
 }
@@ -1060,7 +1112,18 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			memcpy( d9.boundColor, color, sizeof( color ) );
 		}
 	}
-	if ( lightmapped )
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+	{
+		float v[HWR_MODEL_VECTORS][4];
+
+		/* the positions are not read as -1..1 here */
+		memcpy( v, hwr.modelVectors, sizeof( v ) );
+		v[0][0] *= 1.0f / 32767.0f;
+		v[0][1] *= 1.0f / 32767.0f;
+		IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 9, v[0], HWR_MODEL_VECTORS );
+		decl = d9.declModel;
+	}
+	else if ( lightmapped )
 		decl = constColor ? d9.declLightmappedConst : d9.declLightmapped;
 	else
 		decl = constColor ? d9.declConst : d9.decl;
@@ -1072,6 +1135,8 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsFog : constColor ? d9.vsConst : HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_WORLD_LIGHT ? d9.vsLight : d9.vs;
 	if ( lightmapped )
 		vs = constColor ? d9.vsLightmappedConst : d9.vsLightmapped;
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+		vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsModelFog : d9.vsModel;
 	if ( vs != d9.boundVs )
 	{
 		IDirect3DDevice9_SetVertexShader( d9.device, vs );
@@ -1085,7 +1150,9 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	}
 	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
 		offsets[2] += (UINT)HWR_TC_LIGHTMAP_SHIFT;
-	if ( hwr.layout == HWR_LAYOUT_STREAM )
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+		strides[0] = strides[1] = strides[2] = 8;
+	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
 		strides[1] = 4;
@@ -1263,6 +1330,15 @@ static qboolean D3D9R_MakeObjects( void )
 		{ 1, 0, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
 		D3DDECL_END()
 	};
+	/* md3XyzNormal_t, its last four bytes again for the normal, and md3St_t */
+	static const D3DVERTEXELEMENT9 modelElements[] = {
+		{ 0, 0, D3DDECLTYPE_SHORT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
+		{ 0, 4, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,    0 },
+		{ 1, 0, D3DDECLTYPE_SHORT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 1 },
+		{ 1, 4, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,    1 },
+		{ 2, 0, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
+		D3DDECL_END()
+	};
 	D3DVERTEXELEMENT9 lightmapped[4];
 	HRESULT hr;
 
@@ -1273,6 +1349,12 @@ static qboolean D3D9R_MakeObjects( void )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_light, &d9.vsLight );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_fog, &d9.vsFog );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_model, &d9.vsModel );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_model_fog, &d9.vsModelFog );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, modelElements, &d9.declModel );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_lightmapped, &d9.vsLightmapped );
 	if ( SUCCEEDED( hr ) )
@@ -1339,10 +1421,14 @@ static void D3D9R_Destroy( void )
 	D3D9R_DestroySlots();
 	D3D9R_DestroyImages( NULL );
 	D3D9R_RELEASE( d9.worldVbo );
+	D3D9R_RELEASE( d9.modelVbo );
 	D3D9R_FreeRings();
 	D3D9R_RELEASE( d9.vs );
 	D3D9R_RELEASE( d9.vsLight );
 	D3D9R_RELEASE( d9.vsFog );
+	D3D9R_RELEASE( d9.vsModel );
+	D3D9R_RELEASE( d9.vsModelFog );
+	D3D9R_RELEASE( d9.declModel );
 	D3D9R_RELEASE( d9.vsLightmapped );
 	D3D9R_RELEASE( d9.vsLightmappedConst );
 	D3D9R_RELEASE( d9.psLightmapped );
@@ -1381,6 +1467,9 @@ static const hwr_backend_t d3d9r_backend = {
 	D3D9R_CreateWorldVbo,
 	D3D9R_DestroyWorldVbo,
 	D3D9R_HaveWorldVbo,
+	D3D9R_CreateModelVbo,
+	D3D9R_WriteModelVbo,
+	D3D9R_DestroyModelVbo,
 	D3D9R_Precreate,
 	D3D9R_SavePipelineCache,
 	D3D9R_Shutdown,

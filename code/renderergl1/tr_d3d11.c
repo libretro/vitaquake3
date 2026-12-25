@@ -106,9 +106,9 @@ typedef struct
 	ID3D11SamplerState       *sampler;
 	ID3D11ShaderResourceView *lightmap;          /* NULL without one */
 	ID3D11SamplerState       *lightmapSampler;
-	ID3D11Buffer             *buffers[3];
-	UINT                      offsets[3];
-	UINT                      strides[3];
+	ID3D11Buffer             *buffers[4];
+	UINT                      offsets[4];
+	UINT                      strides[4];
 	UINT                      firstIndex;
 	UINT                      numIndexes;
 	int                       topology;
@@ -141,6 +141,9 @@ static struct
 	ID3D11VertexShader       *vsLightmapped;
 	ID3D11PixelShader        *psLightmapped[4];
 	ID3D11InputLayout        *layoutLightmapped;
+	ID3D11VertexShader       *vsModel;
+	ID3D11VertexShader       *vsModelFog;
+	ID3D11InputLayout        *layoutModel;
 	ID3D11InputLayout        *layout;
 	ID3D11Buffer             *constants;
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
@@ -157,6 +160,7 @@ static struct
 	d3d11r_image_t            images[HWR_MAX_IMAGES];
 
 	ID3D11Buffer             *worldVbo;
+	ID3D11Buffer             *modelVbo;
 
 	/* the draws that are yet to be made */
 	d3d11r_draw_t            *draws;
@@ -171,9 +175,9 @@ static struct
 	ID3D11SamplerState       *boundSampler;
 	ID3D11ShaderResourceView *boundLightmap;
 	ID3D11SamplerState       *boundLightmapSampler;
-	ID3D11Buffer             *boundBuffers[3];
-	UINT                      boundOffsets[3];
-	UINT                      boundStrides[3];
+	ID3D11Buffer             *boundBuffers[4];
+	UINT                      boundOffsets[4];
+	UINT                      boundStrides[4];
 	int                       boundTopology;
 	d3d11r_setup_t            boundSetup;
 	qboolean                  boundSetupValid;
@@ -509,6 +513,11 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 				s->vs     = d3d.vsLightmapped;
 				s->layout = d3d.layoutLightmapped;
 			}
+			else if ( key & HWR_KEY_MODEL )
+			{
+				s->vs     = ( key & HWR_KEY_FOG ) ? d3d.vsModelFog : d3d.vsModel;
+				s->layout = d3d.layoutModel;
+			}
 			if ( !s->blend || !s->depth || !s->raster || !s->ps )
 				return NULL;
 			s->key  = key;
@@ -731,6 +740,38 @@ static qboolean D3D11R_CreateWorldVbo( const void *data, int size )
 static qboolean D3D11R_HaveWorldVbo( void )
 {
 	return d3d.worldVbo != NULL;
+}
+
+static void D3D11R_DestroyModelVbo( void )
+{
+	D3D11R_Lock();
+	D3D11R_Submit();
+	D3D11R_RELEASE( d3d.modelVbo );
+	memset( d3d.boundBuffers, 0, sizeof( d3d.boundBuffers ) );
+}
+
+static qboolean D3D11R_CreateModelVbo( int size )
+{
+	D3D11R_DestroyModelVbo();
+	d3d.modelVbo = D3D11R_MakeBuffer( (UINT)size, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_DEFAULT, NULL );
+	return d3d.modelVbo != NULL;
+}
+
+static void D3D11R_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	D3D11_BOX box;
+	int i;
+
+	D3D11R_Lock();
+	box.top = box.front = 0;
+	box.bottom = box.back = 1;
+	for ( i = 0; i < numParts; i++ )
+	{
+		box.left  = (UINT)parts[i].at;
+		box.right = (UINT)( parts[i].at + parts[i].size );
+		ID3D11DeviceContext_UpdateSubresource( d3d.ctx, (ID3D11Resource *)d3d.modelVbo, 0, &box,
+			parts[i].data, 0, 0 );
+	}
 }
 
 /*
@@ -1013,7 +1054,7 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 		memcmp( d->offsets, d3d.boundOffsets, sizeof( d->offsets ) ) ||
 		memcmp( d->strides, d3d.boundStrides, sizeof( d->strides ) ) )
 	{
-		ID3D11DeviceContext_IASetVertexBuffers( d3d.ctx, 0, 3, d->buffers, d->strides, d->offsets );
+		ID3D11DeviceContext_IASetVertexBuffers( d3d.ctx, 0, 4, d->buffers, d->strides, d->offsets );
 		memcpy( d3d.boundBuffers, d->buffers, sizeof( d->buffers ) );
 		memcpy( d3d.boundOffsets, d->offsets, sizeof( d->offsets ) );
 		memcpy( d3d.boundStrides, d->strides, sizeof( d->strides ) );
@@ -1111,12 +1152,22 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	d->setup      = D3D11R_Setup();
 	for ( i = 0; i < 3; i++ )
 	{
-		d->buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? d3d.worldVbo : d3d.rings.buffer;
+		d->buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? d3d.worldVbo : hwr.src[i] == HWR_SRC_MODEL ? d3d.modelVbo
+			: d3d.rings.buffer;
 		d->offsets[i] = (UINT)hwr.offset[i];
 	}
+	/* the fourth is a model's: the ring's to the others, whatever is there */
+	d->buffers[3] = d3d.rings.buffer;
+	d->offsets[3] = 0;
+	d->strides[3] = 0;
 	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
 		d->offsets[2] += (UINT)HWR_TC_LIGHTMAP_SHIFT;
-	if ( hwr.layout == HWR_LAYOUT_STREAM )
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+	{
+		d->strides[0] = d->strides[1] = d->strides[2] = 8;
+		d->offsets[3] = (UINT)hwr.offset[3];
+	}
+	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		d->strides[0] = 16;
 		d->strides[1] = 4;
@@ -1174,8 +1225,8 @@ static void D3D11R_Clear( qboolean color, qboolean depth, float r, float g, floa
 	static const float quad[4][4] = { { -1, -1, 1, 0 }, { 1, -1, 1, 0 }, { 1, 1, 1, 0 }, { -1, 1, 1, 0 } };
 	static const glIndex_t quadIndexes[6] = { 0, 1, 2, 0, 2, 3 };
 	float proj[16], view[16];
-	int x, y, w, h, viewport[4], src[3], layout, texnum;
-	size_t offset[3];
+	int x, y, w, h, viewport[4], src[4], layout, texnum;
+	size_t offset[4];
 	qboolean clip;
 	float depthRange[2];
 	glIndex_t *idx;
@@ -1310,6 +1361,14 @@ static qboolean D3D11R_MakeShaders( void )
 		{ d3d_dxbc_ps_lightmapped_atest2, sizeof( d3d_dxbc_ps_lightmapped_atest2 ) },
 		{ d3d_dxbc_ps_lightmapped_atest3, sizeof( d3d_dxbc_ps_lightmapped_atest3 ) }
 	};
+	/* md3XyzNormal_t, md3St_t, and a model draw's vectors */
+	D3D11_INPUT_ELEMENT_DESC elementsModel[5 + HWR_MODEL_VECTORS] = {
+		{ "POSITION", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   0, DXGI_FORMAT_R8G8B8A8_UNORM,     0, 4, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       2, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "POSITION", 1, DXGI_FORMAT_R16G16B16A16_SNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   1, DXGI_FORMAT_R8G8B8A8_UNORM,     1, 4, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+	};
 	/* the last with the lightmap's coordinates */
 	D3D11_INPUT_ELEMENT_DESC elementsLightmapped[3];
 	HRESULT hr;
@@ -1324,6 +1383,12 @@ static qboolean D3D11R_MakeShaders( void )
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_lightmapped, sizeof( d3d_dxbc_vs_lightmapped ),
 			NULL, &d3d.vsLightmapped );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_model, sizeof( d3d_dxbc_vs_model ), NULL,
+			&d3d.vsModel );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_model_fog, sizeof( d3d_dxbc_vs_model_fog ), NULL,
+			&d3d.vsModelFog );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateVertexShader", hr );
@@ -1348,6 +1413,23 @@ static qboolean D3D11R_MakeShaders( void )
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateInputLayout( d3d.device, elementsLightmapped, 3, d3d_dxbc_vs_lightmapped,
 			sizeof( d3d_dxbc_vs_lightmapped ), &d3d.layoutLightmapped );
+	for ( i = 0; i < HWR_MODEL_VECTORS; i++ )
+	{
+		D3D11_INPUT_ELEMENT_DESC *e = &elementsModel[5 + i];
+
+		memset( e, 0, sizeof( *e ) );
+		e->SemanticName         = "MODEL";
+		e->SemanticIndex        = (UINT)i;
+		e->Format               = DXGI_FORMAT_R32G32B32A32_FLOAT;
+		e->InputSlot            = 3;
+		e->AlignedByteOffset    = (UINT)( i * 16 );
+		e->InputSlotClass       = D3D11_INPUT_PER_INSTANCE_DATA;
+		e->InstanceDataStepRate = 1;
+	}
+	/* (vs_model_fog has the same input) */
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateInputLayout( d3d.device, elementsModel, 5 + HWR_MODEL_VECTORS, d3d_dxbc_vs_model,
+			sizeof( d3d_dxbc_vs_model ), &d3d.layoutModel );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateInputLayout", hr );
@@ -1415,6 +1497,7 @@ static void D3D11R_Destroy( void )
 	D3D11R_DestroySlots();
 	D3D11R_DestroyImages( NULL );
 	D3D11R_RELEASE( d3d.worldVbo );
+	D3D11R_RELEASE( d3d.modelVbo );
 	D3D11R_FreeRings();
 	free( d3d.draws );
 	free( d3d.setups );
@@ -1439,6 +1522,9 @@ static void D3D11R_Destroy( void )
 	D3D11R_RELEASE( d3d.vsFog );
 	D3D11R_RELEASE( d3d.vsLightmapped );
 	D3D11R_RELEASE( d3d.layoutLightmapped );
+	D3D11R_RELEASE( d3d.vsModel );
+	D3D11R_RELEASE( d3d.vsModelFog );
+	D3D11R_RELEASE( d3d.layoutModel );
 	for ( i = 0; i < 4; i++ )
 		D3D11R_RELEASE( d3d.psLightmapped[i] );
 	D3D11R_RELEASE( d3d.layout );
@@ -1472,6 +1558,9 @@ static const hwr_backend_t d3d11r_backend = {
 	D3D11R_CreateWorldVbo,
 	D3D11R_DestroyWorldVbo,
 	D3D11R_HaveWorldVbo,
+	D3D11R_CreateModelVbo,
+	D3D11R_WriteModelVbo,
+	D3D11R_DestroyModelVbo,
 	D3D11R_Precreate,
 	D3D11R_SavePipelineCache,
 	D3D11R_Shutdown,

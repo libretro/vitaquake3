@@ -198,12 +198,16 @@ typedef struct
 	dkr_room_t      room;
 } dkr_deferred_t;
 
+/* dk.shaders: vertex shaders but for the second and the sixth */
+#define DKR_SHADERS 8
+
 typedef struct
 {
 	float mvp[16];
 	float tcScale[4];
 	float tcPlane[4];
 	float fogEye[4];
+	float model[HWR_MODEL_VECTORS][4];
 } dkr_constants_t;
 
 static struct
@@ -225,7 +229,7 @@ static struct
 	DkMemBlock                codeMemory;
 	/* vertex, fragment; the light's and the fog's vertex shaders; the texture
 	 * with its lightmap's two */
-	DkShader                  shaders[6];
+	DkShader                  shaders[DKR_SHADERS];
 	DkMemBlock                dataMemory;      /* constants, descriptors */
 	DkGpuAddr                 uboAddress;
 	DkGpuAddr                 imageDescriptorAddress;
@@ -254,6 +258,8 @@ static struct
 
 	DkMemBlock                worldVbo;
 	uint32_t                  worldVboSize;
+	DkMemBlock                modelVbo;
+	uint32_t                  modelVboSize;
 
 	/* what the command buffer has bound */
 	DkResHandle               boundTexture;
@@ -800,6 +806,37 @@ static qboolean DKR_HaveWorldVbo( void )
 	return dk.worldVbo != NULL;
 }
 
+static void DKR_DestroyModelVbo( void )
+{
+	if ( !dk.modelVbo )
+		return;
+	/* only at a map change or shutdown, the frame dropped first */
+	DKR_FlushUploads();
+	dkQueueWaitIdle( dk.queue );
+	dkMemBlockDestroy( dk.modelVbo );
+	dk.modelVbo = NULL;
+}
+
+static qboolean DKR_CreateModelVbo( int size )
+{
+	DKR_DestroyModelVbo();
+	dk.modelVbo     = DKR_MakeBlock( (uint32_t)size, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached );
+	dk.modelVboSize = (uint32_t)size;
+	return dk.modelVbo != NULL;
+}
+
+static void DKR_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	byte *dst = (byte *)dkMemBlockGetCpuAddr( dk.modelVbo );
+	int i;
+
+	for ( i = 0; i < numParts; i++ )
+		memcpy( dst + parts[i].at, parts[i].data, (size_t)parts[i].size );
+	/* the GPU may have what lay next to it, and with that the start of this */
+	DKR_UploadBegin();
+	dkCmdBufBarrier( dk.uploadCmd, DkBarrier_Full, DkInvalidateFlags_L2Cache );
+}
+
 /*
 ===============================================================================
 frames
@@ -896,12 +933,29 @@ static qboolean DKR_MakeSlots( uint32_t mask )
 }
 
 /* Position, colour, texture coordinates: one buffer each. With the lightmap's
- * coordinates the last has four. */
-static void DKR_BindAttribs( DkCmdBuf cmd, qboolean lightmapped )
+ * coordinates the last has four. A model's are md3XyzNormal_t of two frames and
+ * md3St_t. "of" is what of a pipeline key they are for. */
+#define DKR_KEY_ATTRIBS ( HWR_KEY_LIGHTMAPPED | HWR_KEY_MODEL )
+
+static void DKR_BindAttribs( DkCmdBuf cmd, uint32_t of )
 {
-	DkVtxAttribState attribs[3];
+	const qboolean lightmapped = ( of & HWR_KEY_LIGHTMAPPED ) != 0;
+	DkVtxAttribState attribs[5];
 
 	memset( attribs, 0, sizeof( attribs ) );
+	if ( of & HWR_KEY_MODEL )
+	{
+		attribs[0].bufferId = attribs[1].bufferId = 0;
+		attribs[3].bufferId = attribs[4].bufferId = 1;
+		attribs[0].size = attribs[3].size = DkVtxAttribSize_4x16;
+		attribs[0].type = attribs[3].type = DkVtxAttribType_Snorm;
+		attribs[1].size = attribs[4].size = DkVtxAttribSize_4x8;
+		attribs[1].type = attribs[4].type = DkVtxAttribType_Unorm;
+		attribs[1].offset = attribs[4].offset = 4;
+		attribs[2].bufferId = 2; attribs[2].size = DkVtxAttribSize_2x32; attribs[2].type = DkVtxAttribType_Float;
+		dkCmdBufBindVtxAttribState( cmd, attribs, 5 );
+		return;
+	}
 	attribs[0].bufferId = 0; attribs[0].size = DkVtxAttribSize_3x32; attribs[0].type = DkVtxAttribType_Float;
 	attribs[1].bufferId = 1; attribs[1].size = DkVtxAttribSize_4x8;  attribs[1].type = DkVtxAttribType_Unorm;
 	attribs[2].bufferId = 2; attribs[2].size = lightmapped ? DkVtxAttribSize_4x32 : DkVtxAttribSize_2x32;
@@ -971,7 +1025,7 @@ static void DKR_BeginFrame( void )
 	dkCmdBufBindSamplerDescriptorSet( s->cmd, dk.samplerDescriptorAddress, HWR_SAMPLERS );
 	dkMultisampleStateDefaults( &ms );
 	dkCmdBufBindMultisampleState( s->cmd, &ms );
-	DKR_BindAttribs( s->cmd, qfalse );
+	DKR_BindAttribs( s->cmd, 0 );
 	/* every draw's indexes are in this one buffer */
 	dkCmdBufBindIdxBuffer( s->cmd, DkIdxFormat_Uint32, s->iring.address );
 
@@ -1102,6 +1156,8 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 /* Which of dk.shaders a pipeline key's vertexes go through */
 static int DKR_VertexShader( uint32_t key )
 {
+	if ( key & HWR_KEY_MODEL )
+		return ( key & HWR_KEY_FOG ) ? 7 : 6;
 	return ( key & HWR_KEY_LIGHTMAPPED ) ? 4 : ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
 }
 
@@ -1148,6 +1204,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		const int shader = DKR_VertexShader( key );
 		const qboolean lightmapped = ( key & HWR_KEY_LIGHTMAPPED ) != 0;
+		const uint32_t bound = dk.boundKeyValid ? dk.boundKey : 0;   /* (a frame starts so) */
 
 		if ( !dk.boundKeyValid || shader != DKR_VertexShader( dk.boundKey ) )
 		{
@@ -1155,14 +1212,14 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 			dkCmdBufBindShaders( cmd, DkStageFlag_Vertex, &vsh, 1 );
 		}
-		if ( lightmapped != ( dk.boundKeyValid && ( dk.boundKey & HWR_KEY_LIGHTMAPPED ) ) )
+		if ( ( key ^ bound ) & HWR_KEY_LIGHTMAPPED )
 		{
-			/* (a frame starts without) */
 			DkShader const *fsh = &dk.shaders[lightmapped ? 5 : 1];
 
 			dkCmdBufBindShaders( cmd, DkStageFlag_Fragment, &fsh, 1 );
-			DKR_BindAttribs( cmd, lightmapped );
 		}
+		if ( ( key ^ bound ) & DKR_KEY_ATTRIBS )
+			DKR_BindAttribs( cmd, key & DKR_KEY_ATTRIBS );
 		DKR_BindKey( cmd, key );
 		dk.boundKey      = key;
 		dk.boundKeyValid = qtrue;
@@ -1221,10 +1278,13 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			memcpy( c.tcPlane, hwr.tcPlane, sizeof( c.tcPlane ) );
 			memcpy( c.fogEye, hwr.fogEye, sizeof( c.fogEye ) );
 			dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( c ), DK_UNIFORM_BUF_ALIGNMENT ),
-				0, sizeof( c ), &c );
+				0, offsetof( dkr_constants_t, model ), &c );
 		}
 		hwr.dirty = 0;
 	}
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+		dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT ),
+			offsetof( dkr_constants_t, model ), HWR_MODEL_VECTORS * 16, hwr.modelVectors );
 
 	for ( i = 0; i < 3; i++ )
 	{
@@ -1232,6 +1292,11 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		{
 			buffers[i].addr = dkMemBlockGetGpuAddr( dk.worldVbo ) + hwr.offset[i];
 			buffers[i].size = dk.worldVboSize - (uint32_t)hwr.offset[i];
+		}
+		else if ( hwr.src[i] == HWR_SRC_MODEL )
+		{
+			buffers[i].addr = dkMemBlockGetGpuAddr( dk.modelVbo ) + hwr.offset[i];
+			buffers[i].size = dk.modelVboSize - (uint32_t)hwr.offset[i];
 		}
 		else
 		{
@@ -1245,7 +1310,9 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		buffers[2].addr += HWR_TC_LIGHTMAP_SHIFT;
 		buffers[2].size -= (uint32_t)HWR_TC_LIGHTMAP_SHIFT;
 	}
-	if ( hwr.layout == HWR_LAYOUT_STREAM )
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+		strides[0] = strides[1] = strides[2] = 8;
+	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
 		strides[1] = 4;
@@ -1329,18 +1396,20 @@ qboolean DKR_HaveInterface( void )
 
 static qboolean DKR_MakeShaders( void )
 {
-	static const struct { const unsigned char *code; uint32_t size; } dksh[6] = {
+	static const struct { const unsigned char *code; uint32_t size; } dksh[DKR_SHADERS] = {
 		{ dkr_dksh_vsh, sizeof( dkr_dksh_vsh ) },
 		{ dkr_dksh_fsh, sizeof( dkr_dksh_fsh ) },
 		{ dkr_dksh_light, sizeof( dkr_dksh_light ) },
 		{ dkr_dksh_fog, sizeof( dkr_dksh_fog ) },
 		{ dkr_dksh_lightmapped_vsh, sizeof( dkr_dksh_lightmapped_vsh ) },
-		{ dkr_dksh_lightmapped_fsh, sizeof( dkr_dksh_lightmapped_fsh ) }
+		{ dkr_dksh_lightmapped_fsh, sizeof( dkr_dksh_lightmapped_fsh ) },
+		{ dkr_dksh_model, sizeof( dkr_dksh_model ) },
+		{ dkr_dksh_model_fog, sizeof( dkr_dksh_model_fog ) }
 	};
-	uint32_t offsets[6], total = 0;
+	uint32_t offsets[DKR_SHADERS], total = 0;
 	int i;
 
-	for ( i = 0; i < 6; i++ )
+	for ( i = 0; i < DKR_SHADERS; i++ )
 	{
 		offsets[i] = total;
 		total = DKR_ALIGN( total + dksh[i].size, DK_SHADER_CODE_ALIGNMENT );
@@ -1350,7 +1419,7 @@ static qboolean DKR_MakeShaders( void )
 		DkMemBlockFlags_Code );
 	if ( !dk.codeMemory )
 		return qfalse;
-	for ( i = 0; i < 6; i++ )
+	for ( i = 0; i < DKR_SHADERS; i++ )
 	{
 		DkShaderMaker maker;
 
@@ -1461,6 +1530,8 @@ static void DKR_Destroy( void )
 	DKR_FreeImages( NULL );
 	if ( dk.worldVbo )
 		dkMemBlockDestroy( dk.worldVbo );
+	if ( dk.modelVbo )
+		dkMemBlockDestroy( dk.modelVbo );
 	for ( i = 0; i < DKR_UPLOADS; i++ )
 		DKR_FreeCommands( &dk.uploads[i].commands );
 	if ( dk.stagingMemory )
@@ -1499,6 +1570,9 @@ static const hwr_backend_t dkr_backend = {
 	DKR_CreateWorldVbo,
 	DKR_DestroyWorldVbo,
 	DKR_HaveWorldVbo,
+	DKR_CreateModelVbo,
+	DKR_WriteModelVbo,
+	DKR_DestroyModelVbo,
 	DKR_Precreate,
 	DKR_SavePipelineCache,
 	DKR_Shutdown,

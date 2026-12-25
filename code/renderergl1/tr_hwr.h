@@ -52,12 +52,18 @@ extern qboolean hwr_active;
  * hwr.lightmapTexnum at once. The texture coordinate stream has four floats,
  * worldVert_t.st and .lightmap, which are next to each other. */
 #define HWR_LAYOUT_LIGHTMAPPED 16
+/* A model: src and offset are its frame, the frame before, its texture
+ * coordinates (md3XyzNormal_t, md3St_t) and nine vectors from the ring, one
+ * set for the whole draw (model.vert). With HWR_LAYOUT_FOG, the fog volume's
+ * vertex shader over it. */
+#define HWR_LAYOUT_MODEL       32
 #define HWR_LAYOUT_BASE( l )   ( (l) & 3 )
 #define HWR_TC_LIGHTMAP_SHIFT  ( offsetof( worldVert_t, lightmap ) - offsetof( worldVert_t, st ) )
 
 /* Where an attribute stream is read from */
 #define HWR_SRC_RING    0
 #define HWR_SRC_WORLD   1
+#define HWR_SRC_MODEL   2
 
 /* Pipeline key: everything a pipeline (or D3D11's state objects) depends on */
 #define HWR_KEY_BLEND_MASK     0x000000ffu
@@ -72,6 +78,7 @@ extern qboolean hwr_active;
 #define HWR_KEY_TC_LIGHTMAP    0x00080000u
 #define HWR_KEY_FOG            0x00100000u
 #define HWR_KEY_LIGHTMAPPED    0x00200000u
+#define HWR_KEY_MODEL          0x00400000u
 
 #define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
 #define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
@@ -104,6 +111,16 @@ extern qboolean hwr_active;
 #define HWR_DIRTY_ALL        31
 
 #define HWR_MAX_IMAGES       ( MAX_DRAWIMAGES + 1 )
+
+#define HWR_MODEL_VECTORS    9
+
+/* What goes to "at" of the models' vertex buffer */
+typedef struct
+{
+	int             at;
+	int             size;
+	const void     *data;
+} hwr_part_t;
 
 /* CPU-visible memory the frame's vertexes or indexes are written to.
  * "mapped" is where the GPU reads them, or for a backend that cannot keep
@@ -172,9 +189,10 @@ typedef struct
 	hwr_ring_t     *iring;
 
 	/* this draw's attribute streams */
-	int             src[3];
-	size_t          offset[3];
+	int             src[4];
+	size_t          offset[4];           /* the fourth with HWR_LAYOUT_MODEL */
 	int             layout;
+	const float    *modelVectors;        /* the same as at the fourth */
 
 	/* in-place memory */
 	hwr_room_t      xyz;
@@ -226,6 +244,11 @@ typedef struct
 	qboolean (*CreateWorldVbo)( const void *data, int size );
 	void     (*DestroyWorldVbo)( void );
 	qboolean (*HaveWorldVbo)( void );
+	/* The models' vertex buffer; NULL for a backend that does not draw them
+	 * so. WriteModelVbo can come at any time, to where no draw reads yet. */
+	qboolean (*CreateModelVbo)( int size );
+	void     (*WriteModelVbo)( const hwr_part_t *parts, int numParts );
+	void     (*DestroyModelVbo)( void );
 	/* Makes the pipeline for a key now rather than when first drawn. */
 	void     (*Precreate)( uint32_t key );
 	void     (*SavePipelineCache)( void );
@@ -388,6 +411,8 @@ void     HWR_ArrayWorldLightmapped( const byte *constColor );
 /* The same of a fog volume: how far a vertex is away is a plane's distance, and
  * so is its depth in the fog; eyeDepth is the eye's (RB_CalcFogTexCoords) */
 void     HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color );
+/* A model's surface, from the models' vertex buffer */
+void     HWR_ArrayModel( const float *vectors, int numVectors, int newer, int older, int st, qboolean fog );
 void     HWR_ArrayWorldLight( const float *origin, float radius, const float *color );
 void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
 
@@ -414,6 +439,10 @@ void     HWR_ArrayTexCoordConst( int count );
 /* Attributes from the world VBO: texture coordinates at tcOffset into a
  * worldVert_t, colours from it or, with constColor, that one colour. */
 void     HWR_ArrayWorld( qboolean lightmapTc, const byte *constColor );
+
+/* The rooms that tess has and has not used go back; it has its own storage
+ * then. For draws of something else in the middle of a batch. */
+void     HWR_DropRooms( void );
 
 /* tess has new contents: what was copied of its indexes is stale */
 void     HWR_NewBatch( void );
@@ -467,6 +496,12 @@ void     HWR_TextureMode( int mode );
 
 qboolean HWR_CreateWorldVbo( const void *data, int size );
 void     HWR_DestroyWorldVbo( void );
+
+/* ---- the models' vertex buffer ---- */
+
+qboolean HWR_CreateModelVbo( int size );
+void     HWR_WriteModelVbo( const hwr_part_t *parts, int numParts );
+void     HWR_DestroyModelVbo( void );
 
 /* ---- the backends ---- */
 

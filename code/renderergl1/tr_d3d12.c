@@ -44,6 +44,8 @@ Public License, version 2 or later.
 #define d3d_dxil_vs_light  d3d_dxbc_vs_light
 #define d3d_dxil_vs_fog    d3d_dxbc_vs_fog
 #define d3d_dxil_vs_lightmapped d3d_dxbc_vs_lightmapped
+#define d3d_dxil_vs_model  d3d_dxbc_vs_model
+#define d3d_dxil_vs_model_fog d3d_dxbc_vs_model_fog
 #define d3d_dxil_ps_lightmapped_atest0 d3d_dxbc_ps_lightmapped_atest0
 #define d3d_dxil_ps_lightmapped_atest1 d3d_dxbc_ps_lightmapped_atest1
 #define d3d_dxil_ps_lightmapped_atest2 d3d_dxbc_ps_lightmapped_atest2
@@ -235,6 +237,9 @@ static struct
 
 	ID3D12Resource           *worldVbo;
 	UINT64                    worldVboSize;
+	ID3D12Resource           *modelVbo;
+	UINT64                    modelVboSize;
+	qboolean                  modelVboRead;      /* its state is the draws', not the copies' */
 
 	/* the samplers this frame draws with (a table, D3D12R_SAMPLER_TABLES)
 	 * and the bias each biased one has, and the last frame that used it */
@@ -255,7 +260,7 @@ static struct
 	int                       boundSampler;
 	int                       boundLightmap;
 	int                       boundLightmapSampler;
-	D3D12_VERTEX_BUFFER_VIEW  boundViews[3];
+	D3D12_VERTEX_BUFFER_VIEW  boundViews[4];
 	int                       boundTopology;
 } d3d;
 
@@ -515,6 +520,14 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		{ "COLOR",    0, DXGI_FORMAT_R8G8B8A8_UNORM,  1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    2, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
 	};
+	/* md3XyzNormal_t, md3St_t, and a model draw's vectors */
+	D3D12_INPUT_ELEMENT_DESC elementsModel[5 + HWR_MODEL_VECTORS] = {
+		{ "POSITION", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   0, DXGI_FORMAT_R8G8B8A8_UNORM,     0, 4, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       2, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "POSITION", 1, DXGI_FORMAT_R16G16B16A16_SNORM, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   1, DXGI_FORMAT_R8G8B8A8_UNORM,     1, 4, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+	};
 	static const struct { const void *code; size_t size; } psLightmapped[4] = {
 		{ d3d_dxil_ps_lightmapped_atest0, sizeof( d3d_dxil_ps_lightmapped_atest0 ) },
 		{ d3d_dxil_ps_lightmapped_atest1, sizeof( d3d_dxil_ps_lightmapped_atest1 ) },
@@ -528,6 +541,7 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		{ d3d_dxil_ps_atest3, sizeof( d3d_dxil_ps_atest3 ) }
 	};
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
+	int i;
 	D3D12_RENDER_TARGET_BLEND_DESC *rt = &desc.BlendState.RenderTarget[0];
 	ID3D12PipelineState *pso = NULL;
 	WCHAR name[16];
@@ -557,6 +571,29 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		desc.PS.pShaderBytecode = psLightmapped[HWR_KEY_ATEST( key )].code;
 		desc.PS.BytecodeLength  = psLightmapped[HWR_KEY_ATEST( key )].size;
 		elements[2].Format      = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	}
+	else if ( key & HWR_KEY_MODEL )
+	{
+		desc.VS.pShaderBytecode = d3d_dxil_vs_model;
+		desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_model );
+		if ( key & HWR_KEY_FOG )
+		{
+			desc.VS.pShaderBytecode = d3d_dxil_vs_model_fog;
+			desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_model_fog );
+		}
+		for ( i = 0; i < HWR_MODEL_VECTORS; i++ )
+		{
+			D3D12_INPUT_ELEMENT_DESC *e = &elementsModel[5 + i];
+
+			memset( e, 0, sizeof( *e ) );
+			e->SemanticName         = "MODEL";
+			e->SemanticIndex        = (UINT)i;
+			e->Format               = DXGI_FORMAT_R32G32B32A32_FLOAT;
+			e->InputSlot            = 3;
+			e->AlignedByteOffset    = (UINT)( i * 16 );
+			e->InputSlotClass       = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+			e->InstanceDataStepRate = 1;
+		}
 	}
 	desc.SampleMask            = 0xffffffffu;
 	rt->RenderTargetWriteMask  = D3D12_COLOR_WRITE_ENABLE_ALL;
@@ -599,8 +636,8 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		: D3D12_COMPARISON_FUNC_LESS_EQUAL;
 	if ( key & HWR_KEY_TC_LIGHTMAP )
 		elements[2].AlignedByteOffset = (UINT)HWR_TC_LIGHTMAP_SHIFT;
-	desc.InputLayout.pInputElementDescs = elements;
-	desc.InputLayout.NumElements        = 3;
+	desc.InputLayout.pInputElementDescs = ( key & HWR_KEY_MODEL ) ? elementsModel : elements;
+	desc.InputLayout.NumElements        = ( key & HWR_KEY_MODEL ) ? 5 + HWR_MODEL_VECTORS : 3;
 	desc.PrimitiveTopologyType = ( key & HWR_KEY_LINES ) ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
 		: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 	desc.NumRenderTargets = 1;
@@ -1070,15 +1107,11 @@ static void D3D12R_DestroyWorldVbo( void )
 	D3D12R_RELEASE( d3d.worldVbo );
 }
 
-static qboolean D3D12R_CreateWorldVbo( const void *data, int size )
+/* What goes into a buffer of the GPU's own, a piece at a time */
+static qboolean D3D12R_FillBuffer( ID3D12Resource *buffer, int at, const void *data, int size )
 {
 	int done, n;
 
-	D3D12R_DestroyWorldVbo();
-	d3d.worldVbo = D3D12R_MakeBuffer( (UINT64)size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, qfalse );
-	if ( !d3d.worldVbo )
-		return qfalse;
-	d3d.worldVboSize = (UINT64)size;
 	for ( done = 0; done < size; done += n )
 	{
 		UINT64 offset;
@@ -1091,9 +1124,21 @@ static qboolean D3D12R_CreateWorldVbo( const void *data, int size )
 		if ( !dst )
 			return qfalse;
 		memcpy( dst, (const byte *)data + done, (size_t)n );
-		ID3D12GraphicsCommandList_CopyBufferRegion( d3d.uploadList, d3d.worldVbo, (UINT64)done,
+		ID3D12GraphicsCommandList_CopyBufferRegion( d3d.uploadList, buffer, (UINT64)( at + done ),
 			d3d.staging, offset, (UINT64)n );
 	}
+	return qtrue;
+}
+
+static qboolean D3D12R_CreateWorldVbo( const void *data, int size )
+{
+	D3D12R_DestroyWorldVbo();
+	d3d.worldVbo = D3D12R_MakeBuffer( (UINT64)size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, qfalse );
+	if ( !d3d.worldVbo )
+		return qfalse;
+	d3d.worldVboSize = (UINT64)size;
+	if ( !D3D12R_FillBuffer( d3d.worldVbo, 0, data, size ) )
+		return qfalse;
 	D3D12R_Barrier( d3d.uploadList, d3d.worldVbo, D3D12_RESOURCE_STATE_COPY_DEST,
 		D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER );
 	return qtrue;
@@ -1102,6 +1147,43 @@ static qboolean D3D12R_CreateWorldVbo( const void *data, int size )
 static qboolean D3D12R_HaveWorldVbo( void )
 {
 	return d3d.worldVbo != NULL;
+}
+
+static void D3D12R_DestroyModelVbo( void )
+{
+	if ( !d3d.modelVbo )
+		return;
+	/* only at a map change or shutdown, the frame dropped first */
+	D3D12R_FlushUploads();
+	D3D12R_WaitIdle();
+	D3D12R_RELEASE( d3d.modelVbo );
+}
+
+static qboolean D3D12R_CreateModelVbo( int size )
+{
+	D3D12R_DestroyModelVbo();
+	d3d.modelVbo     = D3D12R_MakeBuffer( (UINT64)size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, qfalse );
+	d3d.modelVboSize = (UINT64)size;
+	d3d.modelVboRead = qfalse;
+	return d3d.modelVbo != NULL;
+}
+
+static void D3D12R_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	int i;
+
+	if ( !D3D12R_UploadBegin() )
+		return;
+	if ( d3d.modelVboRead )
+		D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+			D3D12_RESOURCE_STATE_COPY_DEST );
+	for ( i = 0; i < numParts; i++ )
+		D3D12R_FillBuffer( d3d.modelVbo, parts[i].at, parts[i].data, parts[i].size );
+	if ( !D3D12R_UploadBegin() )
+		return;
+	D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12_RESOURCE_STATE_COPY_DEST,
+		D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER );
+	d3d.modelVboRead = qtrue;
 }
 
 /*
@@ -1323,7 +1405,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	ID3D12GraphicsCommandList *list;
 	ID3D12PipelineState *pso;
 	d3d12r_image_t *img;
-	D3D12_VERTEX_BUFFER_VIEW views[3];
+	D3D12_VERTEX_BUFFER_VIEW views[4];
 	int i, sampler, topology;
 	unsigned srv;
 
@@ -1433,7 +1515,8 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		hwr.dirty = 0;
 	}
 
-	for ( i = 0; i < 3; i++ )
+	views[3] = d3d.boundViews[3];
+	for ( i = 0; i < ( ( hwr.layout & HWR_LAYOUT_MODEL ) ? 4 : 3 ); i++ )
 	{
 		D3D12_GPU_VIRTUAL_ADDRESS base;
 		UINT64 size;
@@ -1443,6 +1526,11 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 			base = ID3D12Resource_GetGPUVirtualAddress( d3d.worldVbo );
 			size = d3d.worldVboSize;
 		}
+		else if ( hwr.src[i] == HWR_SRC_MODEL )
+		{
+			base = ID3D12Resource_GetGPUVirtualAddress( d3d.modelVbo );
+			size = d3d.modelVboSize;
+		}
 		else
 		{
 			base = d3d.slot->vring.address;
@@ -1451,7 +1539,13 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		views[i].BufferLocation = base + hwr.offset[i];
 		views[i].SizeInBytes    = (UINT)( size - hwr.offset[i] );
 	}
-	if ( hwr.layout == HWR_LAYOUT_STREAM )
+	if ( hwr.layout & HWR_LAYOUT_MODEL )
+	{
+		views[0].StrideInBytes = views[1].StrideInBytes = views[2].StrideInBytes = 8;
+		views[3].SizeInBytes   = HWR_MODEL_VECTORS * 16;
+		views[3].StrideInBytes = HWR_MODEL_VECTORS * 16;
+	}
+	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		views[0].StrideInBytes = 16;
 		views[1].StrideInBytes = 4;
@@ -1465,7 +1559,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	}
 	if ( memcmp( views, d3d.boundViews, sizeof( views ) ) )
 	{
-		ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, 3, views );
+		ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, views[3].SizeInBytes ? 4 : 3, views );
 		memcpy( d3d.boundViews, views, sizeof( views ) );
 	}
 
@@ -2112,6 +2206,7 @@ static void D3D12R_Destroy( void )
 	free( d3d12r_libraryBlob );
 	d3d12r_libraryBlob = NULL;
 	D3D12R_RELEASE( d3d.worldVbo );
+	D3D12R_RELEASE( d3d.modelVbo );
 	D3D12R_RELEASE( d3d.staging );
 	D3D12R_RELEASE( d3d.uploadList );
 	D3D12R_RELEASE( d3d.uploadAllocator );
@@ -2155,6 +2250,9 @@ static const hwr_backend_t d3d12r_backend = {
 	D3D12R_CreateWorldVbo,
 	D3D12R_DestroyWorldVbo,
 	D3D12R_HaveWorldVbo,
+	D3D12R_CreateModelVbo,
+	D3D12R_WriteModelVbo,
+	D3D12R_DestroyModelVbo,
 	D3D12R_Precreate,
 	D3D12R_SavePipelineCache,
 	D3D12R_Shutdown,

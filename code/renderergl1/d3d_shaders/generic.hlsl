@@ -75,6 +75,80 @@ hwr_vs_out vs_fog(hwr_vs_in v)
 	return o;
 }
 
+/* A model where it lies on the GPU (tr_model_gpu.c): what RB_SurfaceMesh and
+ * the shader stages work out for each vertex of the others. The same as
+ * vk_shaders/model.vert; vs_model_fog, the fog volume over it, has its position
+ * from the same sums, so that the depth is the same. */
+struct hwr_vs_model_in
+{
+	/* md3XyzNormal_t of the frame and of the one before; a normal is two
+	 * angles, 0..255 of a turn, in the last two bytes */
+	float4 newer        : POSITION0;
+	float4 newer_angles : NORMAL0;
+	float2 texcoord     : TEXCOORD0;
+	float4 older        : POSITION1;
+	float4 older_angles : NORMAL1;
+	/* one set for the draw */
+	float4 lerps        : MODEL0;   /* of the newer position and the older one, and of the normals */
+	float4 color        : MODEL1;   /* what all have, and the alpha */
+	float4 directed     : MODEL2;   /* the light from one side; w 1 for the alpha to be what shines */
+	float4 light_dir    : MODEL3;   /* where from; w 1 to mirror what is around */
+	float4 eye          : MODEL4;   /* fog: x the eye's own depth, y 1 outside the fog, 0 inside */
+	float4 shine        : MODEL5;   /* the light that shines, w 1 for a direction, 0 for a place */
+	float4 s_row        : MODEL6;   /* of the coordinates and 1; fog: the distance's plane */
+	float4 t_row        : MODEL7;   /* fog: the depth's */
+	float4 s_plane      : MODEL8;   /* s is as much more as this gives for the position */
+};
+
+float4 hwr_model_position(hwr_vs_model_in v)
+{
+	return float4(v.newer.xyz * v.lerps.x + v.older.xyz * v.lerps.y, 1.0);
+}
+
+float3 hwr_model_normal(float4 angles)
+{
+	float2 s, c;
+
+	sincos(angles.zw * (255.0 / 256.0 * 6.2831853), s, c);
+	return float3(c.y * s.x, s.y * s.x, c.x);
+}
+
+hwr_vs_out vs_model(hwr_vs_model_in v)
+{
+	hwr_vs_out o;
+	precise float4 position = hwr_model_position(v);
+	precise float4 place    = mul(hwr_mvp, position);
+	float3 normal = normalize(hwr_model_normal(v.newer_angles) * v.lerps.z +
+		hwr_model_normal(v.older_angles) * v.lerps.w);
+	float3 eye    = normalize(v.eye.xyz - position.xyz);
+	float3 light  = normalize(v.shine.xyz - position.xyz * (1.0 - v.shine.w));
+	float  shine  = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);
+	float3 mirror = normal * (2.0 * dot(normal, eye)) - eye;
+	float3 st     = float3(lerp(v.texcoord, float2(0.5 + 0.5 * mirror.y, 0.5 - 0.5 * mirror.z), v.light_dir.w), 1.0);
+
+	shine *= shine;
+	shine *= shine;
+	o.position = place;
+	o.color    = float4(min(v.color.rgb + v.directed.rgb * max(dot(normal, v.light_dir.xyz), 0.0), 1.0),
+		lerp(v.color.a, min(shine, 1.0), v.directed.w));
+	o.texcoord = float2(dot(v.s_row.xyz, st) + dot(v.s_plane, position), dot(v.t_row.xyz, st));
+	return o;
+}
+
+hwr_vs_out vs_model_fog(hwr_vs_model_in v)
+{
+	hwr_vs_out o;
+	precise float4 position = hwr_model_position(v);
+	precise float4 place    = mul(hwr_mvp, position);
+	float depth = dot(v.t_row, position);
+	float part  = lerp(1.0, depth / max(depth - v.eye.x, 1.0), v.eye.y) * step(v.eye.y, depth);
+
+	o.position = place;
+	o.color    = v.color;
+	o.texcoord = float2(dot(v.s_row, position), 1.0 / 32.0 + 30.0 / 32.0 * part);
+	return o;
+}
+
 float4 ps_main(hwr_vs_out v) : SV_Target
 {
 	float4 c = hwr_texture.Sample(hwr_sampler, v.texcoord) * v.color;

@@ -2330,7 +2330,7 @@ the fixed function, whose other passes have the same depth then. 0 where the
 driver has none.
 =================
 */
-static GLuint R_MakeVertexProgram( const char *program, const char *what ) {
+GLuint R_MakeVertexProgram( const char *program, const char *what ) {
 	GLfloat	errorPos = 0, enabled = 0;
 	GLuint	name = 0;
 

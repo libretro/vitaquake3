@@ -390,6 +390,8 @@ typedef struct shader_s {
 	cullType_t	cullType;				// CT_FRONT_SIDED, CT_BACK_SIDED, or CT_TWO_SIDED
 	qboolean	staticVbo;				/* can draw world surfaces from tr.worldVbo */
 	qboolean	staticVboFog;			/* and those in a fog volume */
+	qboolean	modelGpu;				/* can draw models from tr.modelVbo */
+	qboolean	modelGpuFog;			/* and those in a fog volume */
 	qboolean	lightmappedPair;		/* stages 0 and 1 are a texture and its lightmap,
 										 * which RB_VboLightmapped draws at once */
 	qboolean	spriteBake;				/* sprites of it go into one batch, each with
@@ -1031,6 +1033,11 @@ typedef struct {
 	GLuint					fogProgram;		/* and for a fog volume */
 	qboolean				worldVboFog;	/* the GPU does fog volumes for tr.worldVbo */
 	qboolean				worldVboLightmaps;	/* and a texture and its lightmap at once */
+	GLuint					modelVbo;		/* the models' frames, or 0 (tr_model_gpu.c) */
+	int						modelVboModels;	/* tr.models before this one are in it */
+	int						modelVboSize, modelVboUsed;
+	GLuint					modelProgram;	/* OpenGL's vertex programs for it */
+	GLuint					modelFogProgram;
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
@@ -1489,6 +1496,7 @@ typedef struct shaderCommands_s
 #endif
 	qboolean	vboMode;		/* indexes point into tr.worldVbo; no vertexes */
 	qboolean	vboDlights;		/* and with dynamic lights on it as well */
+	qboolean	modelGpu;		/* models of it need not be added to it (RB_DrawModelGpu) */
 	qboolean	spritesBaked;	/* RB_BakeSprite has been over the vertexes */
 	shaderStage_t	**xstages;
 } shaderCommands_t;
@@ -1508,9 +1516,18 @@ typedef struct {
 	byte	color[4];
 } worldVert_t;
 
+GLuint R_MakeVertexProgram( const char *program, const char *what );
 void R_BuildWorldVbo( void );
 void R_FreeWorldVbo( void );
 void RB_StageIteratorStaticVbo( void );
+void R_BindAnimatedImage( textureBundle_t *bundle );
+
+qboolean R_ShaderModelGpu( const shader_t *shader, const shaderStage_t *stages );
+void R_BuildModelVbo( void );
+void R_AddToModelVbo( void );
+void R_FreeModelVbo( void );
+qboolean RB_BeginModels( const shader_t *shader, int fogNum );
+qboolean RB_DrawModelGpu( const md3Surface_t *surf, float backlerp );
 /* Also flushes a world VBO batch before CPU vertexes are added to it. */
 #define RB_CHECKOVERFLOW(v,i) if (tess.vboMode || tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
@@ -1726,6 +1743,9 @@ void	RB_CalcFogTexCoords( float *dstTexCoords );
 void	RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] );
 void	RB_CalcStageColor( const shaderStage_t *pStage, byte color[4] );
 void	RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float offset[2] );
+extern vec3_t	lightOrigin;
+/* s is the first with a texture coordinate and 1, t the second */
+void	RB_CalcModelTexCoords( const textureBundle_t *bundle, vec4_t s, vec4_t t );
 float	RB_CalcFogVectors( const fog_t *fog, vec4_t fogDistanceVector, vec4_t fogDepthVector );
 void	RB_CalcScrollTexCoords( const float scroll[2], float *dstTexCoords );
 void	RB_CalcRotateTexCoords( float rotSpeed, float *dstTexCoords );

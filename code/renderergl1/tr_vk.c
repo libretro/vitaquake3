@@ -205,6 +205,10 @@ static struct
 	int                       upload;
 
 	/* world VBO */
+	VkShaderModule            modelShader;
+	VkShaderModule            modelFogShader;
+	VkBuffer                  modelVbo;
+	VkDeviceMemory            modelVboMemory;
 	VkBuffer                  worldVbo;
 	VkDeviceMemory            worldVboMemory;
 
@@ -214,8 +218,8 @@ static struct
 	VkDescriptorSet           boundSampler;
 	VkDescriptorSet           boundLightmap;
 	VkDescriptorSet           boundLightmapSampler;
-	VkBuffer                  boundVertexBuffers[3];
-	VkDeviceSize              boundVertexOffsets[3];
+	VkBuffer                  boundVertexBuffers[4];
+	VkDeviceSize              boundVertexOffsets[4];
 
 	/* the motion vector pass, made when a frontend's upscaler first asks */
 	qboolean                  motionReady;
@@ -424,6 +428,38 @@ static VkBlendFactor VKR_BlendFactor( uint32_t key, qboolean src )
 	return vkr_blendFactors[HWR_BlendFactor( key, src )];
 }
 
+/* model.vert's: the frame, the one before, the texture coordinates, and the
+ * nine vectors, of which the whole draw has one set */
+static void VKR_ModelInput( VkPipelineVertexInputStateCreateInfo *input,
+	VkVertexInputBindingDescription *bindings, VkVertexInputAttributeDescription *attribs )
+{
+	int i;
+
+	for ( i = 0; i < 4; i++ )
+	{
+		bindings[i].binding   = (uint32_t)i;
+		bindings[i].stride    = i == 3 ? HWR_MODEL_VECTORS * 16 : 8;
+		bindings[i].inputRate = i == 3 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+	}
+	for ( i = 0; i < 2; i++ )
+	{
+		VkVertexInputAttributeDescription *a = &attribs[i * 3];
+
+		a[0].location = i * 3;     a[0].binding = i; a[0].format = VK_FORMAT_R16G16B16A16_SNORM; a[0].offset = 0;
+		a[1].location = i * 3 + 1; a[1].binding = i; a[1].format = VK_FORMAT_R8G8B8A8_UNORM;     a[1].offset = 4;
+	}
+	attribs[2].location = 2; attribs[2].binding = 2; attribs[2].format = VK_FORMAT_R32G32_SFLOAT; attribs[2].offset = 0;
+	for ( i = 0; i < HWR_MODEL_VECTORS; i++ )
+	{
+		attribs[5 + i].location = (uint32_t)( 5 + i );
+		attribs[5 + i].binding  = 3;
+		attribs[5 + i].format   = VK_FORMAT_R32G32B32A32_SFLOAT;
+		attribs[5 + i].offset   = (uint32_t)( i * 16 );
+	}
+	input->vertexBindingDescriptionCount   = 4;
+	input->vertexAttributeDescriptionCount = 5 + HWR_MODEL_VECTORS;
+}
+
 static VkPipeline VKR_CreatePipeline( uint32_t key )
 {
 	VkPipelineShaderStageCreateInfo        stages[2];
@@ -431,8 +467,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	VkSpecializationInfo                   spec;
 	int                                    alphaTest = HWR_KEY_ATEST( key );
 	int                                    layout    = HWR_KEY_LAYOUT( key );
-	VkVertexInputBindingDescription        bindings[3];
-	VkVertexInputAttributeDescription      attribs[3];
+	VkVertexInputBindingDescription        bindings[4];
+	VkVertexInputAttributeDescription      attribs[5 + HWR_MODEL_VECTORS];
 	VkPipelineVertexInputStateCreateInfo   vertexInput;
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
 	VkPipelineViewportStateCreateInfo      viewportState;
@@ -457,7 +493,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	spec.pData           = &alphaTest;
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = ( key & HWR_KEY_LIGHTMAPPED ) ? vkr.lightmappedVertShader : ( key & HWR_KEY_FOG ) ? vkr.fogShader
+	stages[0].module = ( key & HWR_KEY_MODEL ) ? ( ( key & HWR_KEY_FOG ) ? vkr.modelFogShader : vkr.modelShader )
+		: ( key & HWR_KEY_LIGHTMAPPED ) ? vkr.lightmappedVertShader : ( key & HWR_KEY_FOG ) ? vkr.fogShader
 		: layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
 	stages[0].pName  = "main";
 	stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -494,6 +531,9 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	vertexInput.pVertexBindingDescriptions      = bindings;
 	vertexInput.vertexAttributeDescriptionCount = 3;
 	vertexInput.pVertexAttributeDescriptions    = attribs;
+
+	if ( key & HWR_KEY_MODEL )
+		VKR_ModelInput( &vertexInput, bindings, attribs );
 
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
 	inputAssembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1108,17 +1148,11 @@ world VBO
 ===============================================================================
 */
 
-static void VKR_DestroyWorldVbo( void );
-
-static qboolean VKR_CreateWorldVbo( const void *data, int size )
+/* What goes into a buffer of the GPU's own, a piece at a time */
+static void VKR_FillBuffer( VkBuffer buffer, int at, const void *data, int size )
 {
 	int done, n;
 
-	VKR_DestroyWorldVbo();
-	if ( !VKR_CreateBuffer( (VkDeviceSize)size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-			VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-			&vkr.worldVbo, &vkr.worldVboMemory, NULL ) )
-		return qfalse;
 	for ( done = 0; done < size; done += n )
 	{
 		VkDeviceSize offset;
@@ -1132,35 +1166,78 @@ static qboolean VKR_CreateWorldVbo( const void *data, int size )
 		dst = VKR_StagingAlloc( (VkDeviceSize)n, &offset, &cmd );
 		memcpy( dst, (const byte *)data + done, (size_t)n );
 		copy.srcOffset = offset;
-		copy.dstOffset = (VkDeviceSize)done;
+		copy.dstOffset = (VkDeviceSize)( at + done );
 		copy.size      = (VkDeviceSize)n;
-		vkCmdCopyBuffer( cmd, vkr.staging, vkr.worldVbo, 1, &copy );
+		vkCmdCopyBuffer( cmd, vkr.staging, buffer, 1, &copy );
 	}
-	{
-		VkBufferMemoryBarrier b;
+}
 
-		memset( &b, 0, sizeof( b ) );
-		b.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-		b.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
-		b.dstAccessMask       = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-		b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.buffer              = vkr.worldVbo;
-		b.size                = VK_WHOLE_SIZE;
-		vkCmdPipelineBarrier( VKR_UploadCmd(), VK_PIPELINE_STAGE_TRANSFER_BIT,
-			VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, NULL, 1, &b, 0, NULL );
-	}
-	return qtrue;
+static qboolean VKR_MakeVbo( int size, VkBuffer *buffer, VkDeviceMemory *memory )
+{
+	return VKR_CreateBuffer( (VkDeviceSize)size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+		VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffer, memory, NULL );
+}
+
+/* It is filled: draws read it from now on */
+static void VKR_VboReady( VkBuffer buffer )
+{
+	VkBufferMemoryBarrier b;
+
+	memset( &b, 0, sizeof( b ) );
+	b.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+	b.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.dstAccessMask       = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	b.buffer              = buffer;
+	b.size                = VK_WHOLE_SIZE;
+	vkCmdPipelineBarrier( VKR_UploadCmd(), VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, NULL, 1, &b, 0, NULL );
+}
+
+/* Only at a map change or shutdown, the frame dropped first */
+static void VKR_DestroyVbo( VkBuffer *buffer, VkDeviceMemory *memory )
+{
+	if ( !*buffer )
+		return;
+	VKR_FlushUploads();
+	VKR_WaitDevice();
+	VKR_DestroyBuffer( buffer, memory );
 }
 
 static void VKR_DestroyWorldVbo( void )
 {
-	if ( !vkr.worldVbo )
-		return;
-	/* only at a map change or shutdown, the frame dropped first */
-	VKR_FlushUploads();
-	VKR_WaitDevice();
-	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
+	VKR_DestroyVbo( &vkr.worldVbo, &vkr.worldVboMemory );
+}
+
+static qboolean VKR_CreateWorldVbo( const void *data, int size )
+{
+	VKR_DestroyWorldVbo();
+	if ( !VKR_MakeVbo( size, &vkr.worldVbo, &vkr.worldVboMemory ) )
+		return qfalse;
+	VKR_FillBuffer( vkr.worldVbo, 0, data, size );
+	VKR_VboReady( vkr.worldVbo );
+	return qtrue;
+}
+
+static void VKR_DestroyModelVbo( void )
+{
+	VKR_DestroyVbo( &vkr.modelVbo, &vkr.modelVboMemory );
+}
+
+static qboolean VKR_CreateModelVbo( int size )
+{
+	VKR_DestroyModelVbo();
+	return VKR_MakeVbo( size, &vkr.modelVbo, &vkr.modelVboMemory );
+}
+
+static void VKR_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	int i;
+
+	for ( i = 0; i < numParts; i++ )
+		VKR_FillBuffer( vkr.modelVbo, parts[i].at, parts[i].data, parts[i].size );
+	VKR_VboReady( vkr.modelVbo );
 }
 
 static qboolean VKR_HaveWorldVbo( void )
@@ -1519,8 +1596,9 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	VkDescriptorSet sets[2];
 	int sampler;
 
-	VkBuffer buffers[3];
-	VkDeviceSize offsets[3];
+	VkBuffer buffers[4];
+	VkDeviceSize offsets[4];
+	int n;
 	int i;
 
 	pipeline = VKR_Pipeline( HWR_Key( hwr.stateBits, hwr.cull, hwr.polygonOffset, hwr.layout, lines ) );
@@ -1610,17 +1688,19 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 		hwr.dirty = 0;
 	}
 
-	for ( i = 0; i < 3; i++ )
+	n = ( hwr.layout & HWR_LAYOUT_MODEL ) ? 4 : 3;
+	for ( i = 0; i < n; i++ )
 	{
-		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? vkr.worldVbo : vkr.slot->ring.buffer;
+		buffers[i] = hwr.src[i] == HWR_SRC_WORLD ? vkr.worldVbo : hwr.src[i] == HWR_SRC_MODEL ? vkr.modelVbo
+			: vkr.slot->ring.buffer;
 		offsets[i] = (VkDeviceSize)hwr.offset[i];
 	}
-	if ( memcmp( buffers, vkr.boundVertexBuffers, sizeof( buffers ) ) ||
-		memcmp( offsets, vkr.boundVertexOffsets, sizeof( offsets ) ) )
+	if ( memcmp( buffers, vkr.boundVertexBuffers, n * sizeof( buffers[0] ) ) ||
+		memcmp( offsets, vkr.boundVertexOffsets, n * sizeof( offsets[0] ) ) )
 	{
-		vkCmdBindVertexBuffers( cmd, 0, 3, buffers, offsets );
-		memcpy( vkr.boundVertexBuffers, buffers, sizeof( buffers ) );
-		memcpy( vkr.boundVertexOffsets, offsets, sizeof( offsets ) );
+		vkCmdBindVertexBuffers( cmd, 0, (uint32_t)n, buffers, offsets );
+		memcpy( vkr.boundVertexBuffers, buffers, n * sizeof( buffers[0] ) );
+		memcpy( vkr.boundVertexOffsets, offsets, n * sizeof( offsets[0] ) );
 	}
 	return qtrue;
 }
@@ -2565,6 +2645,14 @@ static qboolean VKR_MakeLayouts( void )
 	shader.pCode    = vkr_spirv_light_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.lightShader ) != VK_SUCCESS )
 		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_model_vert );
+	shader.pCode    = vkr_spirv_model_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.modelShader ) != VK_SUCCESS )
+		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_model_fog_vert );
+	shader.pCode    = vkr_spirv_model_fog_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.modelFogShader ) != VK_SUCCESS )
+		return qfalse;
 	shader.codeSize = sizeof( vkr_spirv_fog_vert );
 	shader.pCode    = vkr_spirv_fog_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.fogShader ) != VK_SUCCESS )
@@ -2632,6 +2720,7 @@ static void VKR_Destroy( void )
 	VKR_DestroySlots();
 	VKR_DestroyMotion();
 	VKR_FreeImages( NULL );
+	VKR_DestroyBuffer( &vkr.modelVbo, &vkr.modelVboMemory );
 	VKR_DestroyBuffer( &vkr.worldVbo, &vkr.worldVboMemory );
 	for ( i = 0; i < VKR_PIPELINE_TABLE; i++ )
 		if ( vkr.pipelines[i].pipeline )
@@ -2671,6 +2760,10 @@ static void VKR_Destroy( void )
 		vkDestroyShaderModule( vkr.device, vkr.lightmappedFragShader, NULL );
 	if ( vkr.fogShader )
 		vkDestroyShaderModule( vkr.device, vkr.fogShader, NULL );
+	if ( vkr.modelShader )
+		vkDestroyShaderModule( vkr.device, vkr.modelShader, NULL );
+	if ( vkr.modelFogShader )
+		vkDestroyShaderModule( vkr.device, vkr.modelFogShader, NULL );
 	if ( vkr.lightShader )
 		vkDestroyShaderModule( vkr.device, vkr.lightShader, NULL );
 	if ( vkr.vertShader )
@@ -2726,6 +2819,9 @@ static const hwr_backend_t vkr_backend = {
 	VKR_CreateWorldVbo,
 	VKR_DestroyWorldVbo,
 	VKR_HaveWorldVbo,
+	VKR_CreateModelVbo,
+	VKR_WriteModelVbo,
+	VKR_DestroyModelVbo,
 	VKR_Precreate,
 	VKR_SavePipelineCache,
 	VKR_Shutdown,

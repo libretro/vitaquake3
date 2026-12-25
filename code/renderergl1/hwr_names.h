@@ -51,6 +51,8 @@
 #define RB_BakeSprite wolf_hwr_RB_BakeSprite
 #undef RB_BeginDrawingView
 #define RB_BeginDrawingView wolf_hwr_RB_BeginDrawingView
+#undef RB_BeginModels
+#define RB_BeginModels wolf_hwr_RB_BeginModels
 #undef RB_BeginSurface
 #define RB_BeginSurface wolf_hwr_RB_BeginSurface
 #undef RB_BrightScreen
@@ -81,6 +83,8 @@
 #define RB_CalcFogVectors wolf_hwr_RB_CalcFogVectors
 #undef RB_CalcMDSLod
 #define RB_CalcMDSLod wolf_hwr_RB_CalcMDSLod
+#undef RB_CalcModelTexCoords
+#define RB_CalcModelTexCoords wolf_hwr_RB_CalcModelTexCoords
 #undef RB_CalcModulateAlphasByFog
 #define RB_CalcModulateAlphasByFog wolf_hwr_RB_CalcModulateAlphasByFog
 #undef RB_CalcModulateColorsByFog
@@ -129,6 +133,8 @@
 #define RB_DeformTessGeometry wolf_hwr_RB_DeformTessGeometry
 #undef RB_DrawBuffer
 #define RB_DrawBuffer wolf_hwr_RB_DrawBuffer
+#undef RB_DrawModelGpu
+#define RB_DrawModelGpu wolf_hwr_RB_DrawModelGpu
 #undef RB_DrawSun
 #define RB_DrawSun wolf_hwr_RB_DrawSun
 #undef RB_DrawSurfs
@@ -307,16 +313,22 @@
 #define R_AddMarkFragments wolf_hwr_R_AddMarkFragments
 #undef R_AddPolygonSurfaces
 #define R_AddPolygonSurfaces wolf_hwr_R_AddPolygonSurfaces
+#undef R_AddToModelVbo
+#define R_AddToModelVbo wolf_hwr_R_AddToModelVbo
 #undef R_AddWorldSurfaces
 #define R_AddWorldSurfaces wolf_hwr_R_AddWorldSurfaces
 #undef R_AllocModel
 #define R_AllocModel wolf_hwr_R_AllocModel
+#undef R_BindAnimatedImage
+#define R_BindAnimatedImage wolf_hwr_R_BindAnimatedImage
 #undef R_BmodelFogNum
 #define R_BmodelFogNum wolf_hwr_R_BmodelFogNum
 #undef R_BoxSurfaces_r
 #define R_BoxSurfaces_r wolf_hwr_R_BoxSurfaces_r
 #undef R_BuildCloudData
 #define R_BuildCloudData wolf_hwr_R_BuildCloudData
+#undef R_BuildModelVbo
+#define R_BuildModelVbo wolf_hwr_R_BuildModelVbo
 #undef R_BuildWorldVbo
 #define R_BuildWorldVbo wolf_hwr_R_BuildWorldVbo
 #undef R_CalcBone
@@ -373,6 +385,8 @@
 #define R_FixSharedVertexLodError_r wolf_hwr_R_FixSharedVertexLodError_r
 #undef R_FogFactor
 #define R_FogFactor wolf_hwr_R_FogFactor
+#undef R_FreeModelVbo
+#define R_FreeModelVbo wolf_hwr_R_FreeModelVbo
 #undef R_FreeShaderText
 #define R_FreeShaderText wolf_hwr_R_FreeShaderText
 #undef R_FreeSurfaceGridMesh
@@ -479,6 +493,8 @@
 #define R_MDRAddAnimSurfaces wolf_hwr_R_MDRAddAnimSurfaces
 #undef R_MDRComputeFogNum
 #define R_MDRComputeFogNum wolf_hwr_R_MDRComputeFogNum
+#undef R_MakeVertexProgram
+#define R_MakeVertexProgram wolf_hwr_R_MakeVertexProgram
 #undef R_MarkFragments
 #define R_MarkFragments wolf_hwr_R_MarkFragments
 #undef R_MergedHeightPoints
@@ -559,6 +575,8 @@
 #define R_SetupProjectionZ wolf_hwr_R_SetupProjectionZ
 #undef R_ShaderList_f
 #define R_ShaderList_f wolf_hwr_R_ShaderList_f
+#undef R_ShaderModelGpu
+#define R_ShaderModelGpu wolf_hwr_R_ShaderModelGpu
 #undef R_ShutdownJPG
 #define R_ShutdownJPG wolf_hwr_R_ShutdownJPG
 #undef R_SkinList_f
@@ -1041,6 +1059,7 @@
 #define RB_AddQuadStampExt hwr_RB_AddQuadStampExt
 #define RB_BakeSprite hwr_RB_BakeSprite
 #define RB_BeginDrawingView hwr_RB_BeginDrawingView
+#define RB_BeginModels hwr_RB_BeginModels
 #define RB_BeginSurface hwr_RB_BeginSurface
 #define RB_BrightScreen hwr_RB_BrightScreen
 #define RB_CalcAlphaFromEntity hwr_RB_CalcAlphaFromEntity
@@ -1056,6 +1075,7 @@
 #define RB_CalcFogTexCoords hwr_RB_CalcFogTexCoords
 #define RB_CalcFogVectors hwr_RB_CalcFogVectors
 #define RB_CalcMDSLod hwr_RB_CalcMDSLod
+#define RB_CalcModelTexCoords hwr_RB_CalcModelTexCoords
 #define RB_CalcModulateAlphasByFog hwr_RB_CalcModulateAlphasByFog
 #define RB_CalcModulateColorsByFog hwr_RB_CalcModulateColorsByFog
 #define RB_CalcModulateRGBAsByFog hwr_RB_CalcModulateRGBAsByFog
@@ -1080,6 +1100,7 @@
 #define RB_ColorMask hwr_RB_ColorMask
 #define RB_DeformTessGeometry hwr_RB_DeformTessGeometry
 #define RB_DrawBuffer hwr_RB_DrawBuffer
+#define RB_DrawModelGpu hwr_RB_DrawModelGpu
 #define RB_DrawSun hwr_RB_DrawSun
 #define RB_DrawSurfs hwr_RB_DrawSurfs
 #define RB_EndSurface hwr_RB_EndSurface
@@ -1172,11 +1193,14 @@
 #define R_AddMDCSurfaces hwr_R_AddMDCSurfaces
 #define R_AddMarkFragments hwr_R_AddMarkFragments
 #define R_AddPolygonSurfaces hwr_R_AddPolygonSurfaces
+#define R_AddToModelVbo hwr_R_AddToModelVbo
 #define R_AddWorldSurfaces hwr_R_AddWorldSurfaces
 #define R_AllocModel hwr_R_AllocModel
+#define R_BindAnimatedImage hwr_R_BindAnimatedImage
 #define R_BmodelFogNum hwr_R_BmodelFogNum
 #define R_BoxSurfaces_r hwr_R_BoxSurfaces_r
 #define R_BuildCloudData hwr_R_BuildCloudData
+#define R_BuildModelVbo hwr_R_BuildModelVbo
 #define R_BuildWorldVbo hwr_R_BuildWorldVbo
 #define R_CalcBone hwr_R_CalcBone
 #define R_CalcBoneLerp hwr_R_CalcBoneLerp
@@ -1205,6 +1229,7 @@
 #define R_FixSharedVertexLodError hwr_R_FixSharedVertexLodError
 #define R_FixSharedVertexLodError_r hwr_R_FixSharedVertexLodError_r
 #define R_FogFactor hwr_R_FogFactor
+#define R_FreeModelVbo hwr_R_FreeModelVbo
 #define R_FreeShaderText hwr_R_FreeShaderText
 #define R_FreeSurfaceGridMesh hwr_R_FreeSurfaceGridMesh
 #define R_FreeWorldVbo hwr_R_FreeWorldVbo
@@ -1258,6 +1283,7 @@
 #define R_MDC_GetVec hwr_R_MDC_GetVec
 #define R_MDRAddAnimSurfaces hwr_R_MDRAddAnimSurfaces
 #define R_MDRComputeFogNum hwr_R_MDRComputeFogNum
+#define R_MakeVertexProgram hwr_R_MakeVertexProgram
 #define R_MarkFragments hwr_R_MarkFragments
 #define R_MergedHeightPoints hwr_R_MergedHeightPoints
 #define R_MergedWidthPoints hwr_R_MergedWidthPoints
@@ -1298,6 +1324,7 @@
 #define R_SetupProjection hwr_R_SetupProjection
 #define R_SetupProjectionZ hwr_R_SetupProjectionZ
 #define R_ShaderList_f hwr_R_ShaderList_f
+#define R_ShaderModelGpu hwr_R_ShaderModelGpu
 #define R_ShutdownJPG hwr_R_ShutdownJPG
 #define R_SkinList_f hwr_R_SkinList_f
 #define R_SortDrawSurfs hwr_R_SortDrawSurfs

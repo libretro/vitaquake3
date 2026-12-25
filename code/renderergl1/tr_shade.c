@@ -173,7 +173,7 @@ R_BindAnimatedImage
 
 =================
 */
-static void R_BindAnimatedImage( textureBundle_t *bundle ) {
+void R_BindAnimatedImage( textureBundle_t *bundle ) {
 #ifdef WOLF
 	/* the snooper scope sees without any light */
 	if ( bundle->isLightmap && ( backEnd.refdef.rdflags & RDF_SNOOPERVIEW ) ) {
@@ -369,6 +369,8 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 		!r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value;
 	/* a light that is only on what faces it needs the normals */
 	tess.vboDlights = tr.worldVboXyz && r_dlightBacks->integer;
+
+	tess.modelGpu = RB_BeginModels( state, fogNum );
 
 	tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {

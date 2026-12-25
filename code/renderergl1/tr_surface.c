@@ -888,6 +888,10 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 		backlerp = backEnd.currentEntity->e.backlerp;
 	}
 
+	if ( tess.modelGpu && RB_DrawModelGpu( surface, backlerp ) ) {
+		return;
+	}
+
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles*3 );
 
 	LerpMeshVertexes (surface, backlerp);

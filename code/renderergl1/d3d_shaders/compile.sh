@@ -34,6 +34,10 @@ fxc generic.hlsl vs_fog vs_5_0 "$tmp/fog.cso"
 dxil generic.hlsl -T vs_6_0 -E vs_fog -Fo "$tmp/fog.dxil"
 fxc generic.hlsl vs_lightmapped vs_5_0 "$tmp/lmvs.cso"
 dxil generic.hlsl -T vs_6_0 -E vs_lightmapped -Fo "$tmp/lmvs.dxil"
+for m in model model_fog; do
+	fxc generic.hlsl vs_$m vs_5_0 "$tmp/$m.cso"
+	dxil generic.hlsl -T vs_6_0 -E vs_$m -Fo "$tmp/$m.dxil"
+done
 for a in 0 1 2 3; do
 	fxc generic.hlsl ps_lightmapped ps_5_0 "$tmp/lmps$a.cso" ALPHA_TEST=$a
 	dxil generic.hlsl -T ps_6_0 -E ps_lightmapped -D ALPHA_TEST=$a -Fo "$tmp/lmps$a.dxil"
@@ -63,6 +67,8 @@ header() {	# out guard prefix ext what
 		emit ${3}_vs_light "$tmp/light.$4"
 		emit ${3}_vs_fog "$tmp/fog.$4"
 		emit ${3}_vs_lightmapped "$tmp/lmvs.$4"
+		emit ${3}_vs_model "$tmp/model.$4"
+		emit ${3}_vs_model_fog "$tmp/model_fog.$4"
 		for a in 0 1 2 3; do
 			emit ${3}_ps_atest$a "$tmp/ps$a.$4"
 			emit ${3}_ps_lightmapped_atest$a "$tmp/lmps$a.$4"
@@ -86,6 +92,8 @@ fxc d3d9.hlsl vs_light vs_2_0 "$tmp/d9_light.sm2"
 fxc d3d9.hlsl vs_fog vs_2_0 "$tmp/d9_fog.sm2"
 fxc d3d9.hlsl vs_lightmapped vs_2_0 "$tmp/d9_lmvs.sm2"
 fxc d3d9.hlsl vs_lightmapped_const vs_2_0 "$tmp/d9_lmvs_const.sm2"
+fxc d3d9.hlsl vs_model vs_2_0 "$tmp/d9_model.sm2"
+fxc d3d9.hlsl vs_model_fog vs_2_0 "$tmp/d9_model_fog.sm2"
 fxc d3d9.hlsl ps_lightmapped ps_2_0 "$tmp/d9_lmps.sm2"
 fxc d3d9.hlsl ps_main ps_2_0 "$tmp/d9_ps.sm2"
 {
@@ -99,6 +107,8 @@ fxc d3d9.hlsl ps_main ps_2_0 "$tmp/d9_ps.sm2"
 	emit d3d9_sm2_vs_fog "$tmp/d9_fog.sm2"
 	emit d3d9_sm2_vs_lightmapped "$tmp/d9_lmvs.sm2"
 	emit d3d9_sm2_vs_lightmapped_const "$tmp/d9_lmvs_const.sm2"
+	emit d3d9_sm2_vs_model "$tmp/d9_model.sm2"
+	emit d3d9_sm2_vs_model_fog "$tmp/d9_model_fog.sm2"
 	emit d3d9_sm2_ps_lightmapped "$tmp/d9_lmps.sm2"
 	emit d3d9_sm2_ps "$tmp/d9_ps.sm2"
 	echo "#endif"

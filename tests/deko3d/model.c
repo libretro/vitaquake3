@@ -926,7 +926,7 @@ static uint32_t sum(uint32_t s, const void *data, size_t size)
 
 static uint32_t attribute_size(const DkVtxAttribState *a)
 {
-   return a->size == DkVtxAttribSize_4x32 ? 16 : a->size == DkVtxAttribSize_3x32 ? 12 : a->size == DkVtxAttribSize_2x32 ? 8 : 4;
+   return a->size == DkVtxAttribSize_4x32 ? 16 : a->size == DkVtxAttribSize_3x32 ? 12 : a->size == DkVtxAttribSize_2x32 || a->size == DkVtxAttribSize_4x16 ? 8 : 4;
 }
 
 /* The vertices @op draws, lowest to highest, and a sum of them and of its
@@ -1280,7 +1280,9 @@ static void run_draw(const bound_t *b, const op_t *op)
       const uint32_t stride = b->strides[a->bufferId % MAX_BUFFERS];
       GLint n = a->size == DkVtxAttribSize_3x32 ? 3 : a->size == DkVtxAttribSize_2x32 ? 2 : 4;
       CHECK(!a->isFixed && !a->isBgra && a->bufferId < MAX_BUFFERS && (a->size == DkVtxAttribSize_4x8) == (a->type == DkVtxAttribType_Unorm)
-            && (a->type == DkVtxAttribType_Unorm || a->type == DkVtxAttribType_Float), "an attribute this stand-in has not");
+            && (a->size == DkVtxAttribSize_4x16) == (a->type == DkVtxAttribType_Snorm)
+            && (a->type == DkVtxAttribType_Unorm || a->type == DkVtxAttribType_Snorm || a->type == DkVtxAttribType_Float),
+            "an attribute this stand-in has not");
       if (!stride)
       {
          /* (the one value for every vertex, which OpenGL has no stride for) */
@@ -1290,9 +1292,11 @@ static void run_draw(const bound_t *b, const op_t *op)
          continue;
       }
       glEnableVertexAttribArray(i);
-      glVertexAttribPointer(i, n, a->type == DkVtxAttribType_Float ? GL_FLOAT : GL_UNSIGNED_BYTE,
-            a->type == DkVtxAttribType_Unorm, (GLsizei)stride, base + a->offset);
+      glVertexAttribPointer(i, n, a->type == DkVtxAttribType_Float ? GL_FLOAT : a->type == DkVtxAttribType_Snorm ? GL_SHORT
+            : GL_UNSIGNED_BYTE, a->type != DkVtxAttribType_Float, (GLsizei)stride, base + a->offset);
    }
+   for (; i < 8; i++)
+      glDisableVertexAttribArray(i);
    if (b->raster.u.raster.cullMode == DkFace_None)
       glDisable(GL_CULL_FACE);
    else

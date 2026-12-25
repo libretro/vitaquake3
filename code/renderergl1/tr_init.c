@@ -1191,6 +1191,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 	if ( tr.registered ) {
 		R_IssuePendingRenderCommands();
 		R_FreeWorldVbo();
+		R_FreeModelVbo();
 		RB_FreeStreamBuffers();
 		R_DeleteTextures( !destroyWindow );
 	}
@@ -1229,6 +1230,7 @@ void RE_EndRegistration( void ) {
 	if (!ri.Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
+	R_BuildModelVbo();
 	/* the level has all that it takes from the one before */
 	R_EmptyImagePool();
 #ifdef HAVE_HWR

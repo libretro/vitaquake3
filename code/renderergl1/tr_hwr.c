@@ -411,6 +411,8 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 		key |= HWR_KEY_FOG;
 	if ( layout & HWR_LAYOUT_LIGHTMAPPED )
 		key |= HWR_KEY_LIGHTMAPPED;
+	if ( layout & HWR_LAYOUT_MODEL )
+		key |= HWR_KEY_MODEL;
 	if ( lines )
 		key |= HWR_KEY_LINES;
 	return key;
@@ -470,6 +472,23 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 				if ( b == 0 || stage->bundle[b].image[0] )
 					HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset,
 						layout | ( stage->bundle[b].tcGen == TCGEN_LIGHTMAP ? HWR_LAYOUT_TC_LIGHTMAP : 0 ) );
+		}
+	}
+
+	/* the models that have it: those of the world have lightmaps */
+	if ( shader->modelGpu && shader->lightmapIndex == LIGHTMAP_NONE && hwr_backend->CreateModelVbo )
+	{
+		const unsigned long fogBits = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 );
+
+		for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
+			HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
+		if ( shader->fogPass )
+		{
+#ifdef WOLF
+			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
+#endif
+			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_FOG );
 		}
 	}
 
@@ -662,6 +681,30 @@ static qboolean HWR_RoomUse( hwr_ring_t *ring, hwr_room_t *r, int count, size_t 
 		r->trimmed = qtrue;
 	}
 	return qtrue;
+}
+
+void HWR_DropRooms( void )
+{
+	if ( hwr.xyz.ptr && !hwr.xyz.trimmed && tess.xyz == hwr.xyz.ptr )
+	{
+		if ( hwr.vring->used == hwr.xyz.end )
+			HWR_RingGiveBack( hwr.vring, hwr.xyz.offset );
+		memset( &hwr.xyz, 0, sizeof( hwr.xyz ) );
+		tess.xyz = tess.xyzStorage;
+	}
+	if ( hwr.tessIndexes.ptr && !hwr.tessIndexes.trimmed && tess.indexes == hwr.tessIndexes.ptr )
+	{
+		/* (a list drawn once before may have left its room there) */
+		if ( hwr.scratchIndexes.ptr && !hwr.scratchIndexes.trimmed && hwr.iring->used == hwr.scratchIndexes.end )
+		{
+			HWR_RingGiveBack( hwr.iring, hwr.scratchIndexes.offset );
+			memset( &hwr.scratchIndexes, 0, sizeof( hwr.scratchIndexes ) );
+		}
+		if ( hwr.iring->used == hwr.tessIndexes.end )
+			HWR_RingGiveBack( hwr.iring, hwr.tessIndexes.offset );
+		memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
+		tess.indexes = tess.indexStorage;
+	}
 }
 
 qboolean HWR_Present( void )
@@ -919,6 +962,30 @@ void HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDept
 	hwr.fogEye[0] = eyeDepth;
 	hwr.fogEye[1] = eyeDepth < 0 ? 1.0f : 0.0f;
 	hwr.dirty |= HWR_DIRTY_TCSCALE;
+}
+
+void HWR_ArrayModel( const float *vectors, int numVectors, int newer, int older, int st, qboolean fog )
+{
+	size_t offset;
+	byte *dst;
+
+	if ( !HWR_Ready() )
+		return;
+	hwr.layout = HWR_LAYOUT_MODEL | ( fog ? HWR_LAYOUT_FOG : 0 );
+	dst = HWR_VertexAlloc( (size_t)numVectors * 16, &offset );
+	if ( !dst )
+	{
+		hwr.src[0] = -1;	/* nothing is drawn */
+		return;
+	}
+	memcpy( dst, vectors, (size_t)numVectors * 16 );
+	hwr.src[0] = hwr.src[1] = hwr.src[2] = HWR_SRC_MODEL;
+	hwr.src[3]       = HWR_SRC_RING;
+	hwr.offset[0]    = (size_t)newer;
+	hwr.offset[1]    = (size_t)older;
+	hwr.offset[2]    = (size_t)st;
+	hwr.offset[3]    = offset;
+	hwr.modelVectors = vectors;
 }
 
 void HWR_ArrayWorldLight( const float *origin, float radius, const float *color )
@@ -1221,6 +1288,28 @@ void HWR_DestroyWorldVbo( void )
 		HWR_DiscardFrame();
 		hwr_backend->DestroyWorldVbo();
 	}
+}
+
+qboolean HWR_CreateModelVbo( int size )
+{
+	if ( !hwr_active || !hwr_backend || !hwr_backend->CreateModelVbo )
+		return qfalse;
+	HWR_DiscardFrame();
+	return hwr_backend->CreateModelVbo( size );
+}
+
+void HWR_WriteModelVbo( const hwr_part_t *parts, int numParts )
+{
+	if ( hwr_active && hwr_backend && hwr_backend->WriteModelVbo )
+		hwr_backend->WriteModelVbo( parts, numParts );
+}
+
+void HWR_DestroyModelVbo( void )
+{
+	if ( !hwr_active || !hwr_backend || !hwr_backend->DestroyModelVbo )
+		return;
+	HWR_DiscardFrame();
+	hwr_backend->DestroyModelVbo();
 }
 
 /*

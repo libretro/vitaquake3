@@ -2989,9 +2989,10 @@ static shader_t *FinishShader( void ) {
 	/* what is blended fades in a fog volume, vertex by vertex, and has no
 	 * pass for it */
 	shader.staticVboFog = shader.staticVbo;
+	shader.modelGpu = shader.modelGpuFog = R_ShaderModelGpu( &shader, stages );
 	for ( stage = 0; stage < MAX_SHADER_STAGES && stages[stage].active; stage++ ) {
 		if ( stages[stage].adjustColorsForFog != ACFF_NONE ) {
-			shader.staticVboFog = qfalse;
+			shader.staticVboFog = shader.modelGpuFog = qfalse;
 		}
 	}
 

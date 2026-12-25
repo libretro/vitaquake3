@@ -71,6 +71,68 @@ d9_vs_out vs_fog(float3 position : POSITION)
 	return o;
 }
 
+/* a model where it lies on the GPU, as generic.hlsl's vs_model; what comes with
+ * a draw is in constants. The positions are whole numbers here, and D3DCOLOR
+ * has the bytes 4 to 7 of a vertex as z, y, x and w. */
+float4 d9_model[9] : register(c9);
+
+float3 d9_model_normal(float4 angles)
+{
+	float2 s, c;
+
+	sincos(angles.x * (255.0 / 256.0 * 6.2831853) - 3.14159265, s.x, c.x);
+	sincos(angles.w * (255.0 / 256.0 * 6.2831853) - 3.14159265, s.y, c.y);
+	return float3(c.y * s.x, s.y * s.x, -c.x);
+}
+
+float4 d9_model_position(float4 newer, float4 older)
+{
+	return float4(newer.xyz * d9_model[0].x + older.xyz * d9_model[0].y, 1.0);
+}
+
+d9_vs_out d9_model_place(float4 position)
+{
+	d9_vs_out o;
+
+	o.position     = mul(d9_mvp, position);
+	o.position.xy += d9_pixel.xy * o.position.w;
+	o.color        = d9_model[1];
+	o.texcoord     = 0.0;
+	return o;
+}
+
+d9_vs_out vs_model(float4 newer : POSITION0, float4 newer_angles : COLOR0, float2 texcoord : TEXCOORD0,
+	float4 older : POSITION1, float4 older_angles : COLOR1)
+{
+	float4 position = d9_model_position(newer, older);
+	d9_vs_out o     = d9_model_place(position);
+	float3 normal = normalize(d9_model_normal(newer_angles) * d9_model[0].z +
+		d9_model_normal(older_angles) * d9_model[0].w);
+	float3 eye    = normalize(d9_model[4].xyz - position.xyz);
+	float3 light  = normalize(d9_model[5].xyz - position.xyz * (1.0 - d9_model[5].w));
+	float  shine  = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);
+	float3 mirror = normal * (2.0 * dot(normal, eye)) - eye;
+	float3 st     = float3(lerp(texcoord, float2(0.5 + 0.5 * mirror.y, 0.5 - 0.5 * mirror.z), d9_model[3].w), 1.0);
+
+	shine *= shine;
+	shine *= shine;
+	o.color    = float4(min(d9_model[1].rgb + d9_model[2].rgb * max(dot(normal, d9_model[3].xyz), 0.0), 1.0),
+		lerp(d9_model[1].a, min(shine, 1.0), d9_model[2].w));
+	o.texcoord = float2(dot(d9_model[6].xyz, st) + dot(d9_model[8], position), dot(d9_model[7].xyz, st));
+	return o;
+}
+
+d9_vs_out vs_model_fog(float4 newer : POSITION0, float4 older : POSITION1)
+{
+	float4 position = d9_model_position(newer, older);
+	d9_vs_out o     = d9_model_place(position);
+	float depth = dot(d9_model[7], position);
+	float part  = lerp(1.0, depth / max(depth - d9_model[4].x, 1.0), d9_model[4].y) * step(d9_model[4].y, depth);
+
+	o.texcoord = float2(dot(d9_model[6], position), 1.0 / 32.0 + 30.0 / 32.0 * part);
+	return o;
+}
+
 float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0
 {
 	return tex2D(d9_texture, texcoord) * color;

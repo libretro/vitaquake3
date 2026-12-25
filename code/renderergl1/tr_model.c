@@ -764,7 +764,7 @@ static qboolean R_LoadMD3 (model_t *mod, int lod, void *buffer, const char *mod_
 	for ( i = 0 ; i < mod->md3[lod]->numSurfaces ; i++) {
 
         LL(surf->ident);
-        LL(surf->flags);
+        surf->flags = 0;	/* where it is on the GPU (R_BuildModelVbo) */
         LL(surf->numFrames);
         LL(surf->numShaders);
         LL(surf->numTriangles);

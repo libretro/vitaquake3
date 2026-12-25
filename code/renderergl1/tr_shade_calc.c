@@ -1378,6 +1378,87 @@ void RB_CalcVboTexCoords( const textureBundle_t *bundle, float scale[2], float o
 }
 
 /*
+** RB_CalcModelTexCoords
+**
+** The same for a model's, which the vertex shader works out (R_ShaderModelGpu
+** says which): any that are linear, as three factors for s and three for t, of
+** the two coordinates and 1
+*/
+void RB_CalcModelTexCoords( const textureBundle_t *bundle, vec4_t s, vec4_t t )
+{
+	double	m[2][3] = { { 1, 0, 0 }, { 0, 1, 0 } };
+	int		i, j;
+
+	for ( i = 0; i < bundle->numTexMods && bundle->texMods[i].type != TMOD_NONE; i++ )
+	{
+		const texModInfo_t	*tmi = &bundle->texMods[i];
+		/* what this one adds to what was there: a 2x2 matrix and an offset */
+		double				a[2][3] = { { 1, 0, 0 }, { 0, 1, 0 } };
+		double				old[2][3];
+
+		switch ( tmi->type )
+		{
+		case TMOD_SCALE:
+			a[0][0] = tmi->scale[0];
+			a[1][1] = tmi->scale[1];
+			break;
+		case TMOD_SCROLL:
+		case TMOD_ENTITY_TRANSLATE:
+			for ( j = 0; j < 2; j++ )
+			{
+				const float *speed = tmi->type == TMOD_SCROLL ? tmi->scroll : backEnd.currentEntity->e.shaderTexCoord;
+
+				a[j][2] = speed[j] * tess.shaderTime;
+				a[j][2] -= floor( a[j][2] );
+			}
+			break;
+		case TMOD_STRETCH:
+			a[0][0] = a[1][1] = 1.0f / EvalWaveForm( &tmi->wave );
+			a[0][2] = a[1][2] = 0.5 - 0.5 * a[0][0];
+			break;
+		case TMOD_TRANSFORM:
+			for ( j = 0; j < 2; j++ )
+			{
+				a[j][0] = tmi->matrix[0][j];
+				a[j][1] = tmi->matrix[1][j];
+				a[j][2] = tmi->translate[j];
+			}
+			break;
+		case TMOD_ROTATE:
+		{
+			const double	degs = -tmi->rotateSpeed * tess.shaderTime;
+			const int64_t	index = degs * ( FUNCTABLE_SIZE / 360.0f );
+			const float		sine = tr.sinTable[index & FUNCTABLE_MASK];
+			const float		cosine = tr.sinTable[( index + FUNCTABLE_SIZE / 4 ) & FUNCTABLE_MASK];
+
+			a[0][0] = a[1][1] = cosine;
+			a[0][1] = -sine;
+			a[1][0] = sine;
+			a[0][2] = 0.5 - 0.5 * cosine + 0.5 * sine;
+			a[1][2] = 0.5 - 0.5 * sine - 0.5 * cosine;
+			break;
+		}
+		default:
+			break;
+		}
+		Com_Memcpy( old, m, sizeof( old ) );
+		for ( j = 0; j < 3; j++ )
+		{
+			m[0][j] = a[0][0] * old[0][j] + a[0][1] * old[1][j];
+			m[1][j] = a[1][0] * old[0][j] + a[1][1] * old[1][j];
+		}
+		m[0][2] += a[0][2];
+		m[1][2] += a[1][2];
+	}
+	for ( j = 0; j < 3; j++ )
+	{
+		s[j] = m[0][j];
+		t[j] = m[1][j];
+	}
+	s[3] = t[3] = 0;
+}
+
+/*
 ** RB_CalcVboColor
 **
 ** The one colour that a stage has for a batch from the world VBO now, as
