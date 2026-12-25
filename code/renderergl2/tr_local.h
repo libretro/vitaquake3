@@ -24,17 +24,29 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef TR_LOCAL_H
 #define TR_LOCAL_H
 
+/* This renderer is in the core once for Quake III, Elite Force and Return to
+ * Castle Wolfenstein: its types have what any of them has (tr_types.h), and what
+ * is different for one goes by com_wolf and com_stef. tr_api.c is what the
+ * engine of each calls. */
+#define TR_BOTH
+
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qfiles.h"
 #include "../qcommon/qcommon.h"
-#include "../renderercommon_gl2/tr_public.h"
+#include "../renderercommon/tr_public.h"
 #include "../renderercommon_gl2/tr_common.h"
 #include "tr_extratypes.h"
 #include "tr_extramath.h"
 #include "tr_fbo.h"
 #include "tr_postprocess.h"
-#include "../renderercommon_gl2/iqm.h"
+#include "../renderercommon/iqm.h"
 #include "../renderercommon_gl2/qgl.h"
+#include "../renderercommon/tr_api.h"
+
+/* the engine's own, of the two that there are */
+#define ENGINE_NO_NAMES
+#include "../qcommon/engine.h"
+#define glimp_context_count	( *engine->contextCount )
 
 #define GLE(ret, name, ...) extern name##proc * qgl##name;
 QGL_1_1_PROCS;
@@ -78,16 +90,6 @@ typedef struct cubemap_s {
 	image_t *image;
 } cubemap_t;
 
-#ifndef WOLF
-typedef struct dlight_s {
-	vec3_t	origin;
-	vec3_t	color;				// range from 0.0 to 1.0, should be color normalized
-	float	radius;
-
-	vec3_t	transformed;		// origin in local coordinate system
-	int		additive;			// texture detail is lost tho when the lightmap is dark
-} dlight_t;
-#endif
 
 
 // a trRefEntity_t has all the information passed in by
@@ -109,10 +111,7 @@ typedef struct {
 	// Elite Force's entities: 0 for Quake III's
 	int				stefFlags;		// STEF_RF_*
 	stefRefData_t	stefData;
-#ifdef WOLF
 	float brightness;
-
-#endif
 } trRefEntity_t;
 
 
@@ -256,9 +255,7 @@ typedef enum {
 	AGEN_SKIP,
 	AGEN_ENTITY,
 	AGEN_ONE_MINUS_ENTITY,
-#ifdef WOLF
 	AGEN_NORMALZFADE,   // Ridah
-#endif
 	AGEN_VERTEX,
 	AGEN_ONE_MINUS_VERTEX,
 	AGEN_LIGHTING_SPECULAR,
@@ -290,9 +287,7 @@ typedef enum {
 	TCGEN_LIGHTMAP,
 	TCGEN_TEXTURE,
 	TCGEN_ENVIRONMENT_MAPPED,
-#ifdef WOLF
 	TCGEN_FIRERISEENV_MAPPED,
-#endif
 	TCGEN_FOG,
 	TCGEN_VECTOR			// S and T from world coordinates
 } texCoordGen_t;
@@ -323,12 +318,8 @@ typedef enum {
 	TMOD_SCALE,
 	TMOD_STRETCH,
 	TMOD_ROTATE,
-#ifdef WOLF
 	TMOD_ENTITY_TRANSLATE,
 	TMOD_SWAP
-#else
-	TMOD_ENTITY_TRANSLATE
-#endif
 } texMod_t;
 
 #define	MAX_SHADER_DEFORMS	3
@@ -370,11 +361,7 @@ typedef struct {
 } texModInfo_t;
 
 
-#ifdef WOLF
-#define MAX_IMAGE_ANIMATIONS    16
-#else
-#define	MAX_IMAGE_ANIMATIONS	8
-#endif
+#define MAX_IMAGE_ANIMATIONS    16		// Quake III takes 8 of them
 
 typedef struct {
 	image_t			*image[MAX_IMAGE_ANIMATIONS];
@@ -436,9 +423,7 @@ typedef struct {
 	unsigned		stateBits;					// GLS_xxxx mask
 
 	acff_t			adjustColorsForFog;
-#ifdef WOLF
 	float zFadeBounds[2];
-#endif
 
 	qboolean		isDetail;
 
@@ -449,18 +434,14 @@ typedef struct {
 	vec4_t normalScale;
 	vec4_t specularScale;
 
-#ifdef WOLF
 	qboolean isFogged;              // used only for shaders that have fog disabled, so we can enable it for individual stages
-#endif
 } shaderStage_t;
 
 struct shaderCommands_s;
-#ifdef WOLF
 #define LIGHTMAP_2D         -4	// shader is for 2D rendering
 #define LIGHTMAP_BY_VERTEX  -3	// pre-lit triangle models
 #define LIGHTMAP_WHITEIMAGE -2
 #define LIGHTMAP_NONE       -1
-#endif
 
 typedef enum {
 	CT_FRONT_SIDED,
@@ -520,16 +501,12 @@ typedef struct shader_s {
 	qboolean	polygonOffset;			// set for decals and other items that must be offset 
 	qboolean	noMipMaps;				// for console fonts, 2D elements, etc.
 	qboolean	noPicMip;				// for images that must always be full resolution
-#ifdef WOLF
 	qboolean characterMip;              // use r_picmip2 rather than r_picmip
-#endif
 
 	fogPass_t	fogPass;				// draw a blended pass, possibly with depth test equals
 
 	int         vertexAttribs;          // not all shaders will need all data to be gathered
-#ifdef WOLF
 	qboolean noFog;
-#endif
 
 	int			numDeforms;
 	deformStage_t	deforms[MAX_SHADER_DEFORMS];
@@ -546,7 +523,6 @@ typedef struct shader_s {
 
 	struct	shader_s	*next;
 } shader_t;
-#ifdef WOLF
 typedef struct corona_s {
 	vec3_t origin;
 	vec3_t color;               // range from 0.0 to 1.0, should be color normalized
@@ -573,8 +549,10 @@ typedef struct dlight_s {
 	qboolean forced;	//----(SA) use this dlight when r_dynamiclight is either 1 or 2 (rather than just 1) for "important" gameplay lights (alarm lights, etc)
 	//done
 
+	// Quake III's
+	int additive;               // texture detail is lost tho when the lightmap is dark
+
 } dlight_t;
-#endif
 
 enum
 {
@@ -792,14 +770,11 @@ typedef enum
 
 	UNIFORM_GREYSCALE,
 
-#ifdef WOLF
 	UNIFORM_FIRERISEDIR,
 	UNIFORM_ZFADELOWEST,
 	UNIFORM_ZFADEHIGHEST,
 	UNIFORM_GLFOGDISTANCE,
 	UNIFORM_FOGMODE,
-
-#endif
 	UNIFORM_COUNT
 } uniform_t;
 
@@ -851,11 +826,10 @@ typedef struct {
 
 	int			num_dlights;
 	struct dlight_s	*dlights;
-#ifdef WOLF
 	int num_coronas;
 	struct corona_s *coronas;
-#endif
 
+	qboolean	polysNoFog;			// RDF_NOFOG
 	int			numPolys;
 	struct srfPoly_s	*polys;
 
@@ -889,26 +863,20 @@ typedef struct {
 	char		name[MAX_QPATH];
 	shader_t	*shader;
 } skinSurface_t;
-#ifdef WOLF
 #define MAX_PART_MODELS 5
 
 typedef struct {
 	char type[MAX_QPATH];		// md3_lower, md3_lbelt, md3_rbelt, etc.
 	char model[MAX_QPATH];		// lower.md3, belt1.md3, etc.
 } skinModel_t;
-#endif
 
 typedef struct skin_s {
 	char		name[MAX_QPATH];		// game path, including extension
 	int			numSurfaces;
-#ifdef WOLF
 	int numModels;
 	skinSurface_t	*surfaces;			// dynamically allocated array of surfaces
 	skinModel_t     *models[MAX_PART_MODELS];
 	vec3_t scale;			//----(SA)	added
-#else
-	skinSurface_t	*surfaces;			// dynamically allocated array of surfaces
-#endif
 } skin_t;
 
 
@@ -958,11 +926,9 @@ typedef struct {
 	float		zFar;
 	float       zNear;
 	stereoFrame_t	stereoFrame;
-#ifdef WOLF
 	int dirty;
 
 	glfog_t glFog;                  // fog parameters	//----(SA)	added
-#endif
 } viewParms_t;
 
 
@@ -984,9 +950,7 @@ typedef enum {
 	SF_TRIANGLES,
 	SF_POLY,
 	SF_MDV,
-#ifdef WOLF
 	SF_MDS,
-#endif
 	SF_MDR,
 	SF_IQM,
 	SF_FLARE,
@@ -1401,9 +1365,7 @@ typedef enum {
 	MOD_BAD,
 	MOD_BRUSH,
 	MOD_MESH,
-#ifdef WOLF
 	MOD_MDS,
-#endif
 	MOD_MDR,
 	MOD_IQM
 } modtype_t;
@@ -1416,29 +1378,19 @@ typedef struct model_s {
 	int			dataSize;	// just for listing purposes
 	bmodel_t	*bmodel;		// only if type == MOD_BRUSH
 	mdvModel_t	*mdv[MD3_MAX_LODS];	// only if type == MOD_MESH
-#ifdef WOLF
 	mdsHeader_t *mds;               // only if type == MOD_MDS
-#endif
 	void	*modelData;			// only if type == (MOD_MDR | MOD_IQM)
 
 	int			 numLods;
 } model_t;
 
 
-#ifdef WOLF
-#define MAX_MOD_KNOWN   2048
-#else
-#define	MAX_MOD_KNOWN	1024
-#endif
+#define MAX_MOD_KNOWN   2048		// 1024 for Quake III
 
 void		R_ModelInit (void);
 model_t		*R_GetModelByHandle( qhandle_t hModel );
-#ifdef WOLF
-int         R_LerpTag( orientation_t *tag, const refEntity_t *refent, const char *tagName, int startIndex );
-#else
-int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame, 
-					 float frac, const char *tagName );
-#endif
+int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
+					 float frac, const char *tagName, int startIndex, const refEntity_t *refent );
 void		R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs );
 
 void		R_Modellist_f (void);
@@ -1715,10 +1667,8 @@ typedef struct {
 	shader_t				*projectionShadowShader;
 
 	shader_t				*flareShader;
-#ifdef WOLF
 	shader_t                *spotFlareShader;
 	char                    *sunShaderName;
-#endif
 	shader_t				*sunShader;
 	shader_t				*sunFlareShader;
 
@@ -1784,10 +1734,8 @@ typedef struct {
 	vec3_t					sunDirection;
 	vec3_t                  lastCascadeSunDirection;
 	float                   lastCascadeSunMvp[16];
-#ifdef WOLF
 	float lightGridMulAmbient;          // lightgrid multipliers specified in sky shader
 	float lightGridMulDirected;         //
-#endif
 
 	frontEndCounters_t		pc;
 	int						frontEndMsec;		// not in pc due to clearing issue
@@ -1829,9 +1777,7 @@ typedef struct {
 	float					sawToothTable[FUNCTABLE_SIZE];
 	float					inverseSawToothTable[FUNCTABLE_SIZE];
 	float					fogTable[FOG_TABLE_SIZE];
-#ifdef WOLF
 	int allowCompress;
-#endif
 } trGlobals_t;
 
 extern backEndState_t	backEnd;
@@ -1858,14 +1804,12 @@ extern cvar_t	*r_verbose;				// used for verbose debug spew
 extern cvar_t	*r_znear;				// near Z clip plane
 extern cvar_t	*r_zproj;				// z distance of projection plane
 extern cvar_t	*r_stereoSeparation;			// separation of cameras for stereo rendering
-#ifdef WOLF
 extern cvar_t   *r_zfar;                // far Z clip plane
 
 										// 0 = use framebuffer depth
 										// 16 = use 16-bit textures
 										// 32 = use 32-bit textures
 										// all else = error
-#endif
 
 extern cvar_t	*r_measureOverdraw;		// enables stencil buffer overdraw measurement
 
@@ -1876,9 +1820,7 @@ extern cvar_t	*r_inGameVideo;				// controls whether in game video should be dra
 extern cvar_t	*r_fastsky;				// controls whether sky should be cleared or drawn
 extern cvar_t	*r_drawSun;				// controls drawing of sun quad
 extern cvar_t	*r_dynamiclight;		// dynamic lights enabled/disabled
-#ifdef WOLF
 extern cvar_t   *r_dlightScale;         // global user attenuation of dlights
-#endif
 extern cvar_t	*r_dlightBacks;			// dlight non-facing surfaces for continuity
 
 extern	cvar_t	*r_norefresh;			// bypasses the ref rendering
@@ -1902,11 +1844,9 @@ extern  cvar_t  *r_arb_seamless_cube_map;
 extern  cvar_t  *r_arb_vertex_array_object;
 extern  cvar_t  *r_ext_direct_state_access;
 
-#ifdef WOLF
 extern cvar_t  *r_waterFogColor;
 extern cvar_t  *r_mapFogColor;
 extern cvar_t  *r_savegameFogColor;
-#endif
 extern	cvar_t	*r_nobind;						// turns off binding to appropriate textures
 extern	cvar_t	*r_singleShader;				// make most world faces use default shader
 extern	cvar_t	*r_roundImagesDown;
@@ -1929,9 +1869,7 @@ extern	cvar_t	*r_clear;						// force screen clear every frame
 
 extern	cvar_t	*r_shadows;						// controls shadows: 0 = none, 1 = blur, 2 = stencil, 3 = black planar projection
 extern	cvar_t	*r_flares;						// light flares
-#ifdef WOLF
 extern cvar_t  *r_portalsky;    // (SA) added
-#endif
 
 extern	cvar_t	*r_intensity;
 
@@ -1942,9 +1880,6 @@ extern	cvar_t	*r_portalOnly;
 extern	cvar_t	*r_subdivisions;
 extern	cvar_t	*r_lodCurveError;
 extern	cvar_t	*r_skipBackEnd;
-#ifdef WOLF
-extern	cvar_t	*r_stereoEnabled;
-#endif
 
 extern	cvar_t	*r_anaglyphMode;
 
@@ -2023,7 +1958,6 @@ extern	cvar_t	*r_debugSort;
 extern	cvar_t	*r_printShaders;
 
 extern cvar_t	*r_marksOnTriangleMeshes;
-#ifdef WOLF
 // done.
 
 // Rafael - wolf fog
@@ -2031,8 +1965,6 @@ extern cvar_t   *r_wolffog;
 // done
 
 //====================================================================
-
-#endif
 
 extern cvar_t *r_widescreen;
 
@@ -2112,9 +2044,6 @@ void	GL_BindToTMU( image_t *image, int tmu );
 void	GL_SetDefaultState (void);
 void	GL_TextureMode( const char *string );
 void	GL_CheckErrs( char *file, int line );
-#ifdef WOLF
-#undef GL_CheckErrors	// one of renderergl1's in names.h
-#endif
 #define GL_CheckErrors(...) GL_CheckErrs(__FILE__, __LINE__)
 void	GL_State( unsigned long stateVector );
 void    GL_SetProjectionMatrix(mat4_t matrix);
@@ -2162,7 +2091,9 @@ void	RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 void	RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty);
 
 void		RE_BeginFrame( stereoFrame_t stereoFrame );
-void		RE_BeginRegistration( glconfig_t *glconfig );
+void		RE_BeginRegistration( void *glconfig );
+/* tr_vm.c */
+void		R_VmEntity( refEntity_t *to, const void *vmEntity );
 void		RE_LoadWorldMap( const char *mapname );
 void		RE_SetWorldVisData( const byte *vis );
 qhandle_t	RE_RegisterModel( const char *name );
@@ -2170,20 +2101,14 @@ qhandle_t	RE_RegisterSkin( const char *name );
 void		RE_Shutdown( qboolean destroyWindow );
 
 qboolean	R_GetEntityToken( char *buffer, int size );
-#ifdef WOLF
 qboolean    RE_GetSkinModel( qhandle_t skinid, const char *type, char *name );
 qhandle_t   RE_GetShaderFromModel( qhandle_t modelid, int surfnum, int withlightmap );    //----(SA)
-#endif
 
 model_t		*R_AllocModel( void );
 
 void    	R_Init( void );
 void		R_UpdateSubImage( image_t *image, byte *pic, int x, int y, int width, int height, GLenum picFormat );
 
-#ifdef WOLF
-qboolean    R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
-
-#endif
 void		R_SetColorMappings( void );
 void		R_GammaCorrect( byte *buffer, int bufSize );
 
@@ -2192,9 +2117,7 @@ void	R_SkinList_f( void );
 // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=516
 const void *RB_TakeScreenshotCmd( const void *data );
 void	R_ScreenShot_f( void );
-#ifdef WOLF
 void    R_ScreenShotJPEG_f( void );
-#endif
 
 void	R_InitFogTable( void );
 float	R_FogFactor( float s, float t );
@@ -2206,9 +2129,7 @@ int		R_SumOfUsedImages( void );
 void	R_InitSkins( void );
 skin_t	*R_GetSkinByHandle( qhandle_t hSkin );
 
-#ifndef WOLF
 int R_ComputeLOD( trRefEntity_t *ent );
-#endif
 
 const void *RB_TakeVideoFrameCmd( const void *data );
 
@@ -2245,21 +2166,21 @@ TESSELATOR/SHADER DECLARATIONS
 
 typedef struct stageVars
 {
-	color4ub_t	colors[SHADER_MAX_VERTEXES];
-	vec2_t		texcoords[NUM_TEXTURE_BUNDLES][SHADER_MAX_VERTEXES];
+	color4ub_t	colors[SHADER_MOST_VERTEXES];
+	vec2_t		texcoords[NUM_TEXTURE_BUNDLES][SHADER_MOST_VERTEXES];
 } stageVars_t;
 
 typedef struct shaderCommands_s 
 {
-	glIndex_t	indexes[SHADER_MAX_INDEXES] Q_ALIGN(16);
-	vec4_t		xyz[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	int16_t		normal[SHADER_MAX_VERTEXES][4] Q_ALIGN(16);
-	int16_t		tangent[SHADER_MAX_VERTEXES][4] Q_ALIGN(16);
-	vec2_t		texCoords[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	vec2_t		lightCoords[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	uint16_t	color[SHADER_MAX_VERTEXES][4] Q_ALIGN(16);
-	int16_t		lightdir[SHADER_MAX_VERTEXES][4] Q_ALIGN(16);
-	//int			vertexDlightBits[SHADER_MAX_VERTEXES] Q_ALIGN(16);
+	glIndex_t	indexes[SHADER_MOST_INDEXES] Q_ALIGN(16);
+	vec4_t		xyz[SHADER_MOST_VERTEXES] Q_ALIGN(16);
+	int16_t		normal[SHADER_MOST_VERTEXES][4] Q_ALIGN(16);
+	int16_t		tangent[SHADER_MOST_VERTEXES][4] Q_ALIGN(16);
+	vec2_t		texCoords[SHADER_MOST_VERTEXES] Q_ALIGN(16);
+	vec2_t		lightCoords[SHADER_MOST_VERTEXES] Q_ALIGN(16);
+	uint16_t	color[SHADER_MOST_VERTEXES][4] Q_ALIGN(16);
+	int16_t		lightdir[SHADER_MOST_VERTEXES][4] Q_ALIGN(16);
+	//int			vertexDlightBits[SHADER_MOST_VERTEXES] Q_ALIGN(16);
 
 	vao_t       *vao;
 	qboolean    useInternalVao;
@@ -2267,11 +2188,11 @@ typedef struct shaderCommands_s
 	qboolean    worldVaoAllowed;	/* the shader can be drawn that way */
 	qboolean    spritesBaked;	/* RB_BakeSprite has been over the vertexes */
 
-	unsigned int	worldIndexes[SHADER_MAX_INDEXES];
+	unsigned int	worldIndexes[SHADER_MOST_INDEXES];
 
 	stageVars_t	svars Q_ALIGN(16);
 
-	//color4ub_t	constantColor255[SHADER_MAX_VERTEXES] Q_ALIGN(16);
+	//color4ub_t	constantColor255[SHADER_MOST_VERTEXES] Q_ALIGN(16);
 
 	shader_t	*shader;
 	double		shaderTime;
@@ -2283,7 +2204,7 @@ typedef struct shaderCommands_s
 	qboolean	dlightsListed;	/* RB_AddDlightTriangles has what they reach */
 	qboolean	passesWait;		/* for RB_DrawWorldPasses */
 	int			numSharedIndexes;	/* the last ones of it, of what shares its plane: */
-	unsigned int	sharedIndexes[SHADER_MAX_INDEXES];
+	unsigned int	sharedIndexes[SHADER_MOST_INDEXES];
 	int         pshadowBits;
 
 	int			firstIndex;
@@ -2293,9 +2214,7 @@ typedef struct shaderCommands_s
 	// info extracted from current shader
 	int			numPasses;
 	void		(*currentStageIteratorFunc)( void );
-#ifdef WOLF
 	qboolean	glFogged;		/* tr_glfog.c has something on it */
-#endif
 	shaderStage_t	**xstages;
 } shaderCommands_t;
 
@@ -2337,9 +2256,7 @@ WORLD MAP
 
 void R_AddBrushModelSurfaces( trRefEntity_t *e );
 void R_AddWorldSurfaces( void );
-#ifndef WOLF
 qboolean R_inPVS( const vec3_t p1, const vec3_t p2 );
-#endif
 
 
 /*
@@ -2352,11 +2269,7 @@ FLARES
 
 void R_ClearFlares( void );
 
-#ifdef WOLF
 void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, float scale, vec3_t normal, int id, int flags ); // TTimo updated prototype
-#else
-void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t normal );
-#endif
 void RB_AddDlightFlares( void );
 void RB_RenderFlares (void);
 
@@ -2425,11 +2338,10 @@ MARKERS, POLYGON PROJECTION ON WORLD POLYGONS
 ============================================================
 */
 
-#ifdef WOLF
-int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
-#else
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
-#endif
+				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
+/* and Wolfenstein's: always four points, and which way it is turned */
+int R_WolfMarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
 
 
@@ -2503,24 +2415,14 @@ SCENE GENERATION
 void R_InitNextFrame( void );
 
 void RE_ClearScene( void );
-void RE_AddRefEntityToScene( const refEntity_t *ent );
-#ifdef WOLF
-void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts );
-// Ridah
-void RE_AddPolysToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys );
-// done.
-// Ridah
-void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b, int overdraw );
-// done.
-//----(SA)
-void RE_AddCoronaToScene( const vec3_t org, float r, float g, float b, float scale, int id, int flags );
-#else
+void RE_AddRefEntityToScene( const void *vmEntity );
 void RE_AddPolyToScene( qhandle_t hShader , int numVerts, const polyVert_t *verts, int num );
 void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b );
 void RE_AddAdditiveLightToScene( const vec3_t org, float intensity, float r, float g, float b );
-#endif
+void RE_AddWolfLightToScene( const vec3_t org, float intensity, float r, float g, float b, int overdraw );
+void RE_AddCoronaToScene( const vec3_t org, float r, float g, float b, float scale, int id, int flags );
 void RE_BeginScene( const refdef_t *fd );
-void RE_RenderScene( const refdef_t *fd );
+void RE_RenderScene( const void *vmRefdef );
 void RE_EndScene( void );
 
 /*
@@ -2541,11 +2443,9 @@ UNCOMPRESSING BONES
 #define MC_SCALE_Z (1.0f/64)
 
 void MC_UnCompress(float mat[3][4],const unsigned char * comp);
-#ifdef WOLF
 void R_AddAnimSurfaces( trRefEntity_t *ent );
 void RB_SurfaceAnim( mdsSurface_t *surfType );
 int R_GetBoneTag( orientation_t *outTag, mdsHeader_t *mds, int startTagIndex, const refEntity_t *refent, const char *tagName );
-#endif
 
 /*
 =============================================================
@@ -2563,13 +2463,7 @@ void RB_IQMSurfaceAnim( surfaceType_t *surface );
 void RB_IQMSurfaceAnimVao( srfVaoIQModel_t *surface );
 int R_IQMLerpTag( orientation_t *tag, iqmData_t *data,
                   int startFrame, int endFrame,
-#ifdef WOLF
                   float frac, const char *tagName, int startIndex );
-
-
-#else
-                  float frac, const char *tagName );
-#endif
 
 /*
 =============================================================
@@ -2653,11 +2547,9 @@ typedef struct {
 	float	w, h;
 	float	s1, t1;
 	float	s2, t2;
-#ifdef WOLF
 	byte gradientColor[4];      // color values 0-255
 	int gradientType;       //----(SA)	added
 	float angle;            // NERVE - SMF
-#endif
 } stretchPicCommand_t;
 
 typedef struct {
@@ -2719,9 +2611,7 @@ typedef enum {
 	RC_END_OF_LIST,
 	RC_SET_COLOR,
 	RC_STRETCH_PIC,
-#ifdef WOLF
 	RC_STRETCH_PIC_GRADIENT,    // (SA) added
-#endif
 	RC_DRAW_SURFS,
 	RC_DRAW_BUFFER,
 	RC_SWAP_BUFFERS,
@@ -2738,22 +2628,15 @@ typedef enum {
 // these are sort of arbitrary limits.
 // the limits apply to the sum of all scenes in a frame --
 // the main view, all the 3D icons, etc
-#ifdef WOLF
-#define MAX_POLYS       4096
-#define MAX_POLYVERTS   8192
-#else
-#define	MAX_POLYS		600
-#define	MAX_POLYVERTS	3000
-#endif
+#define MAX_POLYS       ( com_wolf ? 4096 : 600 )
+#define MAX_POLYVERTS   ( com_wolf ? 8192 : 3000 )
 
 // all of the information needed by the back end must be
 // contained in a backEndData_t
 typedef struct {
 	drawSurf_t	drawSurfs[MAX_DRAWSURFS];
 	dlight_t	dlights[MAX_DLIGHTS];
-#ifdef WOLF
 	corona_t coronas[MAX_CORONAS];          //----(SA)
-#endif
 	trRefEntity_t	entities[MAX_REFENTITIES];
 	srfPoly_t	*polys;//[MAX_POLYS];
 	polyVert_t	*polyVerts;//[MAX_POLYVERTS];
@@ -2779,10 +2662,8 @@ void R_AddPostProcessCmd (void);
 void RE_SetColor( const float *rgba );
 void RE_StretchPic ( float x, float y, float w, float h, 
 					  float s1, float t1, float s2, float t2, qhandle_t hShader );
-#ifdef WOLF
 void RE_StretchPicGradient( float x, float y, float w, float h,
 							float s1, float t1, float s2, float t2, qhandle_t hShader, const float *gradientColor, int gradientType );
-#endif
 void RE_BeginFrame( stereoFrame_t stereoFrame );
 void RE_EndFrame( int *frontEndMsec, int *backEndMsec );
 void RE_TakeVideoFrame( int width, int height,
@@ -2790,8 +2671,6 @@ void RE_TakeVideoFrame( int width, int height,
 
 void R_ConvertTextureFormat( const byte *in, int width, int height, GLenum format, GLenum type, byte *out );
 
-
-#ifdef WOLF
 
 /* tr_glfog.c */
 #ifndef GL_EXP	/* OpenGL ES has none: just names here */
@@ -2842,6 +2721,4 @@ extern float r_anormals[NUMMDCVERTEXNORMALS][3];
 	( out )[1] = ( (float)( ( ofsVec >> 8 ) & 255 ) - MDC_MAX_OFS ) * MDC_DIST_SCALE; \
 	( out )[2] = ( (float)( ( ofsVec >> 16 ) & 255 ) - MDC_MAX_OFS ) * MDC_DIST_SCALE; \
 	VectorCopy( ( r_anormals )[( ofsVec >> 24 )], normal );
-
-#endif
 #endif //TR_LOCAL_H

@@ -314,7 +314,6 @@ static void SetViewportAndScissor( void ) {
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
-#ifdef WOLF
 /*
 =================
 RB_WolfClear
@@ -375,8 +374,6 @@ static int RB_WolfClear( int clearBits ) {
 	qglClear( clearBits );
 	return clearBits;
 }
-
-#endif
 /*
 =================
 RB_BeginDrawingView
@@ -423,14 +420,14 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_STENCIL_BUFFER_BIT;
 	}
-#ifdef WOLF
-	clearBits = RB_WolfClear( clearBits );
-#else
-	if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
-	{
-		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
+	if ( com_wolf ) {
+		clearBits = RB_WolfClear( clearBits );
+	} else {
+		if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
+		{
+			clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
+		}
 	}
-#endif
 
 	// clear to black for cube maps
 	if (tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo)
@@ -495,9 +492,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				oldSort;
 	double			originalTime;
 	FBO_t*			fbo = NULL;
-#ifdef WOLF
 	int				firstVertex, firstIndex;
-#endif
 
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
@@ -525,15 +520,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				continue;
 
 			// fast path, same as previous sort
-#ifdef WOLF
 			firstVertex = tess.numVertexes;
 			firstIndex = tess.numIndexes;
 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 			if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
 				RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
-#else
-			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
-#endif
 			continue;
 		}
 		oldSort = (int)drawSurf->sort;
@@ -660,15 +651,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 
 		// add the triangles for this surface
-#ifdef WOLF
 		firstVertex = tess.numVertexes;
 		firstIndex = tess.numIndexes;
 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 		if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
 			RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
-#else
-		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
-#endif
 	}
 
 	backEnd.refdef.floatTime = originalTime;
@@ -950,7 +937,6 @@ const void *RB_StretchPic ( const void *data ) {
 
 	return (const void *)(cmd + 1);
 }
-#ifdef WOLF
 const void *RB_StretchPicGradient( const void *data ) {
 	const stretchPicCommand_t *cmd = (const stretchPicCommand_t *)data;
 	const void	*next = RB_StretchPic( data );
@@ -961,7 +947,6 @@ const void *RB_StretchPicGradient( const void *data ) {
 		tess.color[tess.numVertexes - 2][i] = tess.color[tess.numVertexes - 1][i] = cmd->gradientColor[i] * 257;
 	return next;
 }
-#endif
 
 
 /*
@@ -2029,11 +2014,9 @@ void RB_ExecuteRenderCommands( const void *data ) {
 		case RC_STRETCH_PIC:
 			data = RB_StretchPic( data );
 			break;
-#ifdef WOLF
 		case RC_STRETCH_PIC_GRADIENT:
 			data = RB_StretchPicGradient( data );
 			break;
-#endif
 		case RC_DRAW_SURFS:
 			data = RB_DrawSurfs( data );
 			break;

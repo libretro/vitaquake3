@@ -477,6 +477,19 @@ static bool first_reset = true;
 /* counts the graphics contexts and devices there have been: what was made in
  * one is gone in the next */
 int glimp_context_count = 0;
+/* renderergl2 draws in the frontend's own context, not a shared one */
+int glimp_frontend_context = 0;
+
+/* What a renderer has from the frontend for OpenGL */
+void *Retro_GetProcAddress(const char *name)
+{
+	return hw_render.get_proc_address ? (void *)hw_render.get_proc_address(name) : NULL;
+}
+
+unsigned Retro_DefaultFramebuffer(void)
+{
+	return hw_render.get_current_framebuffer ? (unsigned)hw_render.get_current_framebuffer() : 0;
+}
 
 extern void CL_Vid_Restart_f( void );
 
@@ -935,12 +948,6 @@ static bool initialize_hwr(bool fallback)
  * keeps its own idea of the GL state, so the frontend is asked for a shared
  * context, where it keeps its state apart from the core's. */
 struct retro_hw_render_callback hw_render;
-qboolean glimp_frontend_context = qfalse;
-
-GLuint GLimp_DefaultFramebuffer(void)
-{
-	return hw_render.get_current_framebuffer ? (GLuint)hw_render.get_current_framebuffer() : 0;
-}
 
 static void context_reset() {
 	if (!context_needs_reinit)
@@ -3072,34 +3079,6 @@ qboolean Sys_DllExtension(const char *name)
     return qfalse;
 }
 
-#if defined(RENDERER_GL2) && !defined(HWR_ALONE)	/* (renderergl1's: glimp_gl1.c) */
-void GLimp_Shutdown( void )
-{
-	ri.IN_Shutdown();
-}
-#endif
-
-/*
-===============
-GLimp_Minimize
-
-Minimize the game so that user is back at the desktop
-===============
-*/
-void GLimp_Minimize( void )
-{
-}
-
-
-/*
-===============
-GLimp_LogComment
-===============
-*/
-void GLimp_LogComment( char *comment )
-{
-}
-
 #ifdef HAVE_HWR
 /* A frame of the backends of tr_hwr.c */
 static void HWR_ShowFrame( void )
@@ -3114,43 +3093,30 @@ static void HWR_ShowFrame( void )
 }
 #endif
 
-#ifdef RENDERER_GL2
-/* GLimp_Init for the OpenGL 2 renderer is in glimp_gl2.c */
-void GLimp_EndFrame( void )
-{
-	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
-	video_handed_over = true;
-}
-
-/* renderergl1's beside it */
+/* A renderer's GLimp_EndFrame */
 void Retro_ShowFrame( void )
 {
 #ifdef HAVE_HWR
-	HWR_ShowFrame();
+	if (hwr_context)
+	{
+		HWR_ShowFrame();
+		return;
+	}
 #endif
-}
-#else
-/* renderergl1's GLimp_EndFrame (glimp_gl1.c) */
-void Retro_ShowFrame( void )
-{
-#ifdef HAVE_HWR
-   if (hwr_context)
-   {
-      HWR_ShowFrame();
-      return;
-   }
+#ifndef RENDERER_GL2
+	if (!libretro_shared_context)
+		gl_state_leave();
 #endif
-   if (!libretro_shared_context)
-      gl_state_leave();
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
 	video_handed_over = true;
-   if (!libretro_shared_context)
-      gl_state_enter();
+#ifndef RENDERER_GL2
+	if (!libretro_shared_context)
+		gl_state_enter();
 	/* a loading screen goes on in this run: the frontend may have moved on
 	 * to another framebuffer */
 	qglBindFramebuffer(RARCH_GL_FRAMEBUFFER, hw_render.get_current_framebuffer());
-}
 #endif
+}
 
 /* input.c */
 

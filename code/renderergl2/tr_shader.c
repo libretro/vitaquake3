@@ -32,11 +32,7 @@ static	shader_t		shader;
 static	texModInfo_t	texMods[MAX_SHADER_STAGES][TR_MAX_TEXMODS];
 static	int				shader_realLightmapIndex;
 
-#ifdef WOLF
 #define FILE_HASH_SIZE      4096
-#else
-#define FILE_HASH_SIZE		1024
-#endif
 static	shader_t*		hashTable[FILE_HASH_SIZE];
 
 #define MAX_SHADERTEXT_HASH		2048
@@ -392,8 +388,7 @@ static void ParseTexMod( char *_text, shaderStage_t *stage )
 	stage->bundle[0].numTexMods++;
 
 	token = COM_ParseExt( text, qfalse );
-#ifdef WOLF
-	if ( !Q_stricmp( token, "swap" ) ) { // swap S/T coords (rotate 90d)
+	if ( com_wolf && !Q_stricmp( token, "swap" ) ) { // swap S/T coords (rotate 90d)
 		tmi->type = TMOD_SWAP;
 	}
 	//
@@ -401,7 +396,6 @@ static void ParseTexMod( char *_text, shaderStage_t *stage )
 	//
 	// (SA) added 'else' so it wouldn't claim 'swap' was unknown.
 	else
-#endif
 
 	//
 	// turb
@@ -614,6 +608,51 @@ static void ParseTexMod( char *_text, shaderStage_t *stage )
 
 /*
 ===================
+R_WolfMapKeyword
+
+Wolfenstein's "map" and "animmap" for one depth of colour, or with compressed
+textures or without: the plain one if it is to be read, or qfalse
+===================
+*/
+static qboolean R_WolfMapKeyword( char **token, char **text )
+{
+	const qboolean	compressed = glConfig.textureCompression && r_ext_compressed_textures->integer;
+	qboolean		read, animated = qfalse;
+
+	if ( !Q_stricmp( *token, "map16" ) )
+		read = glConfig.colorBits <= 16;
+	else if ( !Q_stricmp( *token, "map32" ) )
+		read = glConfig.colorBits > 16;
+	else if ( !Q_stricmp( *token, "mapcomp" ) )
+		read = compressed;
+	else if ( !Q_stricmp( *token, "mapnocomp" ) )
+		read = !glConfig.textureCompression;
+	else if ( !Q_stricmp( *token, "animmapcomp" ) )
+	{
+		read = compressed;
+		animated = qtrue;
+	}
+	else if ( !Q_stricmp( *token, "animmapnocomp" ) )
+	{
+		read = !glConfig.textureCompression;
+		animated = qtrue;
+	}
+	else
+		return qtrue;
+
+	if ( read )
+	{
+		*token = animated ? "animmap" : "map";
+		return qtrue;
+	}
+	COM_ParseExt( text, qfalse );
+	while ( animated && **token )
+		*token = COM_ParseExt( text, qfalse );
+	return qfalse;
+}
+
+/*
+===================
 ParseStage
 ===================
 */
@@ -638,62 +677,13 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		{
 			break;
 		}
-#ifdef WOLF
-		if ( !Q_stricmp( token, "map16" ) ) {    // only use this texture if 16 bit color depth
-			if ( glConfig.colorBits <= 16 ) {
-				token = "map";   // use this map
-			}
-#endif
+		if ( com_wolf && !R_WolfMapKeyword( &token, text ) ) {
+			continue;
+		}
 		//
 		// map <name>
 		//
-#ifdef WOLF
-		else
-{
-				COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} else if ( !Q_stricmp( token, "map32" ) )    { // only use this texture if 16 bit color depth
-			if ( glConfig.colorBits > 16 ) {
-				token = "map";   // use this map
-			} else {
-				COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} else if ( !Q_stricmp( token, "mapcomp" ) )    { // only use this texture if compression is enabled
-			if ( glConfig.textureCompression && r_ext_compressed_textures->integer ) {
-				token = "map";   // use this map
-			} else {
-				COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} else if ( !Q_stricmp( token, "mapnocomp" ) )    { // only use this texture if compression is not available or disabled
-			if ( !glConfig.textureCompression ) {
-				token = "map";   // use this map
-			} else {
-				COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} else if ( !Q_stricmp( token, "animmapcomp" ) )    { // only use this texture if compression is enabled
-			if ( glConfig.textureCompression && r_ext_compressed_textures->integer ) {
-				token = "animmap";   // use this map
-			} else {
-				while ( token[0] )
-					COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} else if ( !Q_stricmp( token, "animmapnocomp" ) )    { // only use this texture if compression is not available or disabled
-			if ( !glConfig.textureCompression ) {
-				token = "animmap";   // use this map
-			} else {
-				while ( token[0] )
-					COM_ParseExt( text, qfalse );   // ignore the map
-				continue;
-			}
-		} if ( !Q_stricmp( token, "map" ) )
-#else
-		else if ( !Q_stricmp( token, "map" ) )
-#endif
+		if ( !Q_stricmp( token, "map" ) )
 		{
 			token = COM_ParseExt( text, qfalse );
 			if ( !token[0] )
@@ -702,23 +692,16 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				return qfalse;
 			}
 
-#ifdef WOLF
-			if ( !Q_stricmp( token, "$whiteimage" ) || !Q_stricmp( token, "*white" ) )
-#else
-			if ( !Q_stricmp( token, "$whiteimage" ) )
-#endif
+			if ( !Q_stricmp( token, "$whiteimage" ) || ( com_wolf && !Q_stricmp( token, "*white" ) ) )
 			{
 				stage->bundle[0].image[0] = tr.whiteImage;
 				continue;
 			}
-#ifdef WOLF
-			else
-if ( !Q_stricmp( token, "$dlight" ) ) {
+			else if ( com_wolf && !Q_stricmp( token, "$dlight" ) ) {
 				stage->bundle[0].image[0] = tr.dlightImage;
 				continue;
 			}
 //----(SA) end
-#endif
 			else if ( !Q_stricmp( token, "$lightmap" ) )
 			{
 				stage->bundle[0].isLightmap = qtrue;
@@ -827,6 +810,7 @@ if ( !Q_stricmp( token, "$dlight" ) ) {
 		//
 		else if ( !Q_stricmp( token, "animMap" ) )
 		{
+			const int	mostImages = com_wolf ? MAX_IMAGE_ANIMATIONS : 8;
 			int	totalImages = 0;
 
 			token = COM_ParseExt( text, qfalse );
@@ -837,7 +821,7 @@ if ( !Q_stricmp( token, "$dlight" ) ) {
 			}
 			stage->bundle[0].imageAnimationSpeed = atof( token );
 
-			// parse up to MAX_IMAGE_ANIMATIONS animations
+			// parse up to mostImages animations
 			while ( 1 ) {
 				int		num;
 
@@ -846,7 +830,7 @@ if ( !Q_stricmp( token, "$dlight" ) ) {
 					break;
 				}
 				num = stage->bundle[0].numImageAnimations;
-				if ( num < MAX_IMAGE_ANIMATIONS ) {
+				if ( num < mostImages ) {
 					imgFlags_t flags = IMGFLAG_NONE;
 
 					if (!shader.noMipMaps)
@@ -866,9 +850,9 @@ if ( !Q_stricmp( token, "$dlight" ) ) {
 				totalImages++;
 			}
 
-			if ( totalImages > MAX_IMAGE_ANIMATIONS ) {
+			if ( totalImages > mostImages ) {
 				ri.Printf( PRINT_WARNING, "WARNING: ignoring excess images for 'animMap' (found %d, max is %d) in shader '%s'\n",
-						totalImages, MAX_IMAGE_ANIMATIONS, shader.name );
+						totalImages, mostImages, shader.name );
 			}
 		}
 		else if ( !Q_stricmp( token, "videoMap" ) )
@@ -939,9 +923,7 @@ if ( !Q_stricmp( token, "$dlight" ) ) {
 		// blendfunc <srcFactor> <dstFactor>
 		// or blendfunc <add|filter|blend>
 		//
-#ifdef WOLF
-		else
-if ( !Q_stricmp( token, "fog" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "fog" ) ) {
 			token = COM_ParseExt( text, qfalse );
 			if ( token[0] == 0 ) {
 				ri.Printf( PRINT_WARNING, "WARNING: missing parm for fog in shader '%s'\n", shader.name );
@@ -957,7 +939,6 @@ if ( !Q_stricmp( token, "fog" ) ) {
 		// blendfunc <srcFactor> <dstFactor>
 		// or blendfunc <add|filter|blend>
 		//
-#endif
 		else if ( !Q_stricmp( token, "blendfunc" ) )
 		{
 			token = COM_ParseExt( text, qfalse );
@@ -1356,9 +1337,7 @@ if ( !Q_stricmp( token, "fog" ) ) {
 			{
 				stage->alphaGen = AGEN_ONE_MINUS_ENTITY;
 			}
-#ifdef WOLF
-			else
-if ( !Q_stricmp( token, "normalzfade" ) ) {
+			else if ( com_wolf && !Q_stricmp( token, "normalzfade" ) ) {
 				stage->alphaGen = AGEN_NORMALZFADE;
 				token = COM_ParseExt( text, qfalse );
 				if ( token[0] ) {
@@ -1379,7 +1358,6 @@ if ( !Q_stricmp( token, "normalzfade" ) ) {
 
 			}
 			// done.
-#endif
 			else if ( !Q_stricmp( token, "vertex" ) )
 			{
 				stage->alphaGen = AGEN_VERTEX;
@@ -1428,14 +1406,9 @@ if ( !Q_stricmp( token, "normalzfade" ) ) {
 			{
 				stage->bundle[0].tcGen = TCGEN_ENVIRONMENT_MAPPED;
 			}
-#ifdef WOLF
-			else
-if ( !Q_stricmp( token, "firerisenv" ) )    {
+			else if ( com_wolf && !Q_stricmp( token, "firerisenv" ) )    {
 				stage->bundle[0].tcGen = TCGEN_FIRERISEENV_MAPPED;
 			} else if ( !Q_stricmp( token, "lightmap" ) )
-#else
-			else if ( !Q_stricmp( token, "lightmap" ) )
-#endif
 			{
 				stage->bundle[0].tcGen = TCGEN_LIGHTMAP;
 			}
@@ -1802,22 +1775,9 @@ typedef struct {
 	int		clearSolid, surfaceFlags, contents;
 } infoParm_t;
 
-infoParm_t	infoParms[] = {
-#ifdef WOLF
-	{"clipmissile",  1,  0, CONTENTS_MISSILECLIP},       // impact only specific weapons (rl, gl)
-//----(SA)	end
-
-// RF, AI sight
-	{"ai_nosight",   1,  0,  CONTENTS_AI_NOSIGHT},
-	{"clipshot", 1,  0,  CONTENTS_CLIPSHOT},         // stops bullets
+static const infoParm_t	infoParms[] = {
 	// server relevant contents
 	{"water",		1,	0,	CONTENTS_WATER },
-	{"slag",     1,  0,  CONTENTS_SLIME },       // uses the CONTENTS_SLIME flag, but the shader reference is changed to 'slag'
-#else
-	// server relevant contents
-	{"water",		1,	0,	CONTENTS_WATER },
-	{"slime",		1,	0,	CONTENTS_SLIME },		// mildly damaging
-#endif
 	{"lava",		1,	0,	CONTENTS_LAVA },		// very damaging
 	{"playerclip",	1,	0,	CONTENTS_PLAYERCLIP },
 	{"monsterclip",	1,	0,	CONTENTS_MONSTERCLIP },
@@ -1832,9 +1792,6 @@ infoParm_t	infoParms[] = {
 	{"areaportal",	1,	0,	CONTENTS_AREAPORTAL },	// divides areas
 	{"clusterportal", 1,0,  CONTENTS_CLUSTERPORTAL },	// for bots
 	{"donotenter",  1,  0,  CONTENTS_DONOTENTER },		// for bots
-#ifdef WOLF
-	{"donotenterlarge", 1, 0,    CONTENTS_DONOTENTER_LARGE }, // for larger bots
-#endif
 
 	{"fog",			1,	0,	CONTENTS_FOG},			// carves surfaces entering
 	{"sky",			0,	SURF_SKY,		0 },		// emit light from an environment map
@@ -1848,45 +1805,45 @@ infoParm_t	infoParms[] = {
 	{"nomarks",		0,	SURF_NOMARKS,	0 },		// don't make impact marks, but still explode
 	{"ladder",		0,	SURF_LADDER,	0 },
 	{"nodamage",	0,	SURF_NODAMAGE,	0 },
-#ifdef WOLF
-	{"monsterslick", 0,  SURF_MONSTERSLICK,  0},     // surf only slick for monsters
-
-//	{"flesh",		0,	SURF_FLESH,		0 },
-	{"glass",        0,  SURF_GLASS,     0 },    //----(SA)	added
-	{"ceramic",      0,  SURF_CERAMIC,   0 },    //----(SA)	added
-
-	// steps
-	{"metal",        0,  SURF_METAL,     0 },
-	{"metalsteps",   0,  SURF_METAL,     0 },    // retain bw compatibility with Q3A metal shaders... (SA)
 	{"nosteps",		0,	SURF_NOSTEPS,	0 },
-	{"woodsteps",    0,  SURF_WOOD,      0 },
-	{"grasssteps",   0,  SURF_GRASS,     0 },
-	{"gravelsteps",  0,  SURF_GRAVEL,    0 },
-	{"carpetsteps",  0,  SURF_CARPET,    0 },
-	{"snowsteps",    0,  SURF_SNOW,      0 },
-	{"roofsteps",    0,  SURF_ROOF,      0 },    // tile roof
-
-	{"rubble", 0, SURF_RUBBLE, 0 },
-#else
-	{"metalsteps",	0,	SURF_METALSTEPS,0 },
-	{"flesh",		0,	SURF_FLESH,		0 },
-	{"nosteps",		0,	SURF_NOSTEPS,	0 },
-#endif
 
 	// drawsurf attributes
 	{"nodraw",		0,	SURF_NODRAW,	0 },	// don't generate a drawsurface (or a lightmap)
 	{"pointlight",	0,	SURF_POINTLIGHT, 0 },	// sample lighting at vertexes
 	{"nolightmap",	0,	SURF_NOLIGHTMAP,0 },	// don't generate a lightmap
 	{"nodlight",	0,	SURF_NODLIGHT, 0 },		// don't ever add dynamic lights
-#ifdef WOLF
+};
+
+/* and those that only one of the games has */
+static const infoParm_t	infoParmsQ3[] = {
+	{"slime",		1,	0,	CONTENTS_SLIME },		// mildly damaging
+	{"metalsteps",	0,	SURF_METALSTEPS,0 },
+	{"flesh",		0,	SURF_FLESH,		0 },
+	{"dust",		0,	SURF_DUST, 0}			// leave a dust trail when walking on this surface
+};
+
+static const infoParm_t	infoParmsWolf[] = {
+	{"clipmissile",  1,  0, CONTENTS_MISSILECLIP},       // impact only specific weapons (rl, gl)
+	{"ai_nosight",   1,  0,  CONTENTS_AI_NOSIGHT},
+	{"clipshot", 1,  0,  CONTENTS_CLIPSHOT},         // stops bullets
+	{"slag",     1,  0,  CONTENTS_SLIME },       // uses the CONTENTS_SLIME flag, but the shader reference is changed to 'slag'
+	{"donotenterlarge", 1, 0,    CONTENTS_DONOTENTER_LARGE }, // for larger bots
+	{"monsterslick", 0,  SURF_MONSTERSLICK,  0},     // surf only slick for monsters
+	{"glass",        0,  SURF_GLASS,     0 },    //----(SA)	added
+	{"ceramic",      0,  SURF_CERAMIC,   0 },    //----(SA)	added
+	{"metal",        0,  SURF_METAL,     0 },
+	{"metalsteps",   0,  SURF_METAL,     0 },    // retain bw compatibility with Q3A metal shaders... (SA)
+	{"woodsteps",    0,  SURF_WOOD,      0 },
+	{"grasssteps",   0,  SURF_GRASS,     0 },
+	{"gravelsteps",  0,  SURF_GRAVEL,    0 },
+	{"carpetsteps",  0,  SURF_CARPET,    0 },
+	{"snowsteps",    0,  SURF_SNOW,      0 },
+	{"roofsteps",    0,  SURF_ROOF,      0 },    // tile roof
+	{"rubble", 0, SURF_RUBBLE, 0 },
 	{"monsterslicknorth",    0, SURF_MONSLICK_N,0},
 	{"monsterslickeast", 0, SURF_MONSLICK_E,0},
 	{"monsterslicksouth",    0, SURF_MONSLICK_S,0},
 	{"monsterslickwest", 0, SURF_MONSLICK_W,0}
-
-#else
-	{"dust",		0,	SURF_DUST, 0}			// leave a dust trail when walking on this surface
-#endif
 };
 
 
@@ -1897,23 +1854,36 @@ ParseSurfaceParm
 surfaceparm <name>
 ===============
 */
-static void ParseSurfaceParm( char **text ) {
-	char	*token;
-	int		numInfoParms = ARRAY_LEN( infoParms );
+
+
+/*
+===============
+ParseSurfaceParm
+
+surfaceparm <name>
+===============
+*/
+static qboolean FindSurfaceParm( const infoParm_t *parms, int count, const char *token ) {
 	int		i;
 
-	token = COM_ParseExt( text, qfalse );
-	for ( i = 0 ; i < numInfoParms ; i++ ) {
-		if ( !Q_stricmp( token, infoParms[i].name ) ) {
-			shader.surfaceFlags |= infoParms[i].surfaceFlags;
-			shader.contentFlags |= infoParms[i].contents;
-#if 0
-			if ( infoParms[i].clearSolid ) {
-				si->contents &= ~CONTENTS_SOLID;
-			}
-#endif
-			break;
+	for ( i = 0 ; i < count ; i++ ) {
+		if ( !Q_stricmp( token, parms[i].name ) ) {
+			shader.surfaceFlags |= parms[i].surfaceFlags;
+			shader.contentFlags |= parms[i].contents;
+			return qtrue;
 		}
+	}
+	return qfalse;
+}
+
+static void ParseSurfaceParm( char **text ) {
+	const char	*token = COM_ParseExt( text, qfalse );
+
+	if ( !FindSurfaceParm( infoParms, ARRAY_LEN( infoParms ), token ) ) {
+		if ( com_wolf )
+			FindSurfaceParm( infoParmsWolf, ARRAY_LEN( infoParmsWolf ), token );
+		else
+			FindSurfaceParm( infoParmsQ3, ARRAY_LEN( infoParmsQ3 ), token );
 	}
 }
 
@@ -2086,13 +2056,10 @@ static qboolean ParseShader( char **text )
 			continue;
 		}
 		// polygonOffset
-#ifdef WOLF
-		else
-if ( !Q_stricmp( token, "picmip2" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "picmip2" ) ) {
 			continue;	// (as much as any other)
 		}
 		// polygonOffset
-#endif
 		else if ( !Q_stricmp( token, "polygonOffset" ) )
 		{
 			shader.polygonOffset = qtrue;
@@ -2157,9 +2124,7 @@ if ( !Q_stricmp( token, "picmip2" ) ) {
 			continue;
 		}
 		// light <value> determines flaring in q3map, not needed here
-#ifdef WOLF
-		else
-if ( !Q_stricmp( token, "skyfogvars" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "skyfogvars" ) ) {
 			vec3_t fogColor;
 
 			if ( !ParseVector( text, 3, fogColor ) ) {
@@ -2179,7 +2144,7 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 
 			R_SetFog( FOG_SKY, 0, 5, fogColor[0], fogColor[1], fogColor[2], atof( token ) );
 			continue;
-		} else if ( !Q_stricmp( token, "sunshader" ) )        {
+		} else if ( com_wolf && !Q_stricmp( token, "sunshader" ) )        {
 			token = COM_ParseExt( text, qfalse );
 			if ( !token[0] ) {
 				ri.Printf( PRINT_WARNING, "WARNING: missing shader name for 'sunshader'\n" );
@@ -2189,7 +2154,7 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 			tr.sunShaderName = "sun";
 		}
 //----(SA)	added
-		else if ( !Q_stricmp( token, "lightgridmulamb" ) ) { // ambient multiplier for lightgrid
+		else if ( com_wolf && !Q_stricmp( token, "lightgridmulamb" ) ) { // ambient multiplier for lightgrid
 			token = COM_ParseExt( text, qfalse );
 			if ( !token[0] ) {
 				ri.Printf( PRINT_WARNING, "WARNING: missing value for 'lightgrid ambient multiplier'\n" );
@@ -2198,7 +2163,7 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 			if ( atof( token ) > 0 ) {
 				tr.lightGridMulAmbient = atof( token );
 			}
-		} else if ( !Q_stricmp( token, "lightgridmuldir" ) )        { // directional multiplier for lightgrid
+		} else if ( com_wolf && !Q_stricmp( token, "lightgridmuldir" ) )        { // directional multiplier for lightgrid
 			token = COM_ParseExt( text, qfalse );
 			if ( !token[0] ) {
 				ri.Printf( PRINT_WARNING, "WARNING: missing value for 'lightgrid directional multiplier'\n" );
@@ -2209,7 +2174,7 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 			}
 		}
 //----(SA)	end
-		else if ( !Q_stricmp( token, "waterfogvars" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "waterfogvars" ) ) {
 			vec3_t watercolor;
 			float fogvar;
 			char fogString[64];
@@ -2250,7 +2215,7 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 			continue;
 		}
 		// fogvars
-		else if ( !Q_stricmp( token, "fogvars" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "fogvars" ) ) {
 			vec3_t fogColor;
 			float fogDensity;
 			int fogFar;
@@ -2284,22 +2249,21 @@ if ( !Q_stricmp( token, "skyfogvars" ) ) {
 		}
 		// done.
 		// Ridah, allow disable fog for some shaders
-		else if ( !Q_stricmp( token, "nofog" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "nofog" ) ) {
 			shader.noFog = qtrue;
 			continue;
 		}
 		// done.
 		// RF, allow each shader to permit compression if available
-		else if ( !Q_stricmp( token, "allowcompress" ) ) {
+		else if ( com_wolf && !Q_stricmp( token, "allowcompress" ) ) {
 			tr.allowCompress = qtrue;
 			continue;
-		} else if ( !Q_stricmp( token, "nocompress" ) )   {
+		} else if ( com_wolf && !Q_stricmp( token, "nocompress" ) )   {
 			tr.allowCompress = -1;
 			continue;
 		}
 		// done.
 		// light <value> determines flaring in q3map, not needed here
-#endif
 		else if ( !Q_stricmp(token, "light") ) 
 		{
 			COM_ParseExt( text, qfalse );
@@ -2495,9 +2459,7 @@ static void ComputeVertexAttribs(void)
 					shader.vertexAttribs |= ATTR_LIGHTCOORD;
 					break;
 				case TCGEN_ENVIRONMENT_MAPPED:
-#ifdef WOLF
 				case TCGEN_FIRERISEENV_MAPPED:
-#endif
 					shader.vertexAttribs |= ATTR_NORMAL;
 					break;
 
@@ -2527,9 +2489,7 @@ static void ComputeVertexAttribs(void)
 		switch(pStage->alphaGen)
 		{
 			case AGEN_LIGHTING_SPECULAR:
-#ifdef WOLF
 			case AGEN_NORMALZFADE:
-#endif
 				shader.vertexAttribs |= ATTR_NORMAL;
 				break;
 
@@ -2750,9 +2710,7 @@ static int CollapseStagesToGLSL(void)
 			{
 				case AGEN_LIGHTING_SPECULAR:
 				case AGEN_PORTAL:
-#ifdef WOLF
 				case AGEN_NORMALZFADE:
-#endif
 					skip = qtrue;
 					break;
 				default:
@@ -2970,12 +2928,8 @@ static int CollapseStagesToGLSL(void)
 			if (pStage->adjustColorsForFog)
 				continue;
 
-#ifdef WOLF
 			if (pStage->rgbGen == CGEN_LIGHTING_DIFFUSE && pStage->alphaGen != AGEN_NORMALZFADE
 				&& pStage->bundle[0].tcGen != TCGEN_FIRERISEENV_MAPPED)
-#else
-			if (pStage->rgbGen == CGEN_LIGHTING_DIFFUSE)
-#endif
 			{
 				pStage->glslShaderGroup = tr.lightallShader;
 				pStage->glslShaderIndex = LIGHTDEF_USE_LIGHT_VECTOR;
@@ -3017,9 +2971,7 @@ static void FixRenderCommandList( int newShader ) {
 				break;
 				}
 			case RC_STRETCH_PIC:
-#ifdef WOLF
 			case RC_STRETCH_PIC_GRADIENT:
-#endif
 				{
 				const stretchPicCommand_t *sp_cmd = (const stretchPicCommand_t *)curCmd;
 				curCmd = (const void *)(sp_cmd + 1);
@@ -3597,11 +3549,7 @@ static shader_t *FinishShader( void ) {
 	//
 	// if we are in r_vertexLight mode, never use a lightmap texture
 	//
-#ifdef WOLF
-	if ( 0 && ( stage > 1 && ( ( r_vertexLight->integer && !r_uiFullScreen->integer ) || glConfig.hardwareType == GLHW_PERMEDIA2 ) ) ) {
-#else
-	if ( stage > 1 && ( (r_vertexLight->integer && !r_uiFullScreen->integer) || glConfig.hardwareType == GLHW_PERMEDIA2 ) ) {
-#endif
+	if ( !com_wolf && stage > 1 && ( (r_vertexLight->integer && !r_uiFullScreen->integer) || glConfig.hardwareType == GLHW_PERMEDIA2 ) ) {
 		VertexLightingCollapse();
 		hasLightmapStage = qfalse;
 	}
@@ -3791,11 +3739,7 @@ shader_t *R_FindShaderEx( const char *name, int lightmapIndex, qboolean mipRawIm
 		// then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
 		// have to check all default shaders otherwise for every call to R_FindShader
 		// with that same strippedName a new default shader is created.
-#ifdef WOLF
-		if ( ( ( sh->lightmapIndex == lightmapIndex ) || ( sh->lightmapIndex < 0 && lightmapIndex >= 0 ) ) &&
-#else
-		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader) &&
-#endif
+		if ( ( sh->lightmapIndex == lightmapIndex || ( com_wolf ? sh->lightmapIndex < 0 && lightmapIndex >= 0 : sh->defaultShader ) ) &&
 		     !Q_stricmp(sh->name, strippedName)) {
 			// match found
 			return sh;
@@ -4300,11 +4244,9 @@ static void ScanAndLoadShaderFiles( void )
 			shaderLine = COM_GetCurrentParseLine();
 
 			token = COM_ParseExt(&p, qtrue);
-#ifdef WOLF
 			// (the game's own files have one closing brace too many here and there)
-			if(!Q_stricmp(shaderName, "}"))
+			if(com_wolf && !Q_stricmp(shaderName, "}"))
 				break;
-#endif
 			if(token[0] != '{' || token[1] != '\0')
 			{
 				ri.Printf(PRINT_WARNING, "WARNING: Ignoring shader file %s. Shader \"%s\" on line %d missing opening brace",
@@ -4323,11 +4265,9 @@ static void ScanAndLoadShaderFiles( void )
 			{
 				ri.Printf(PRINT_WARNING, "WARNING: Ignoring shader file %s. Shader \"%s\" on line %d missing closing brace.\n",
 							filename, shaderName, shaderLine);
-#ifdef WOLF
 				// and all of them go into one text in the end
-				if(Q_stricmp(COM_SkipPath(filename), "common.shader"))
+				if(com_wolf && Q_stricmp(COM_SkipPath(filename), "common.shader"))
 					break;
-#endif
 				ri.FS_FreeFile(buffers[i]);
 				buffers[i] = NULL;
 				break;
@@ -4375,11 +4315,9 @@ static void ScanAndLoadShaderFiles( void )
 			break;
 		}
 
-#ifdef WOLF
-		if ( token[0] == '}' ) {
+		if ( com_wolf && token[0] == '}' ) {
 			continue;
 		}
-#endif
 		hash = generateHashValue(token, MAX_SHADERTEXT_HASH);
 		shaderTextHashTableSizes[hash]++;
 		size++;
@@ -4415,11 +4353,9 @@ static void ScanAndLoadShaderFiles( void )
 			break;
 		}
 
-#ifdef WOLF
-		if ( token[0] == '}' ) {
+		if ( com_wolf && token[0] == '}' ) {
 			continue;
 		}
-#endif
 		hash = generateHashValue(token, MAX_SHADERTEXT_HASH);
 		shaderTextHashTable[hash][shaderTextHashTableSizes[hash]++] = oldp;
 
@@ -4453,9 +4389,9 @@ static void CreateInternalShaders( void ) {
 }
 
 static void CreateExternalShaders( void ) {
-#ifndef WOLF
-	tr.projectionShadowShader = R_FindShader( "projectionShadow", LIGHTMAP_NONE, qtrue );
-#endif
+	if ( !com_wolf ) {
+		tr.projectionShadowShader = R_FindShader( "projectionShadow", LIGHTMAP_NONE, qtrue );
+	}
 	tr.flareShader = R_FindShader( "flareShader", LIGHTMAP_NONE, qtrue );
 
 	// Hack to make fogging work correctly on flares. Fog colors are calculated
@@ -4471,32 +4407,31 @@ static void CreateExternalShaders( void ) {
 		}
 	}
 
-#ifdef WOLF
-	tr.spotFlareShader = R_FindShader( "spotLight", LIGHTMAP_NONE, qtrue );
-	tr.sunFlareShader = R_FindShader( "sunflare1", LIGHTMAP_NONE, qtrue );
-#else
-	tr.sunShader = R_FindShader( "sun", LIGHTMAP_NONE, qtrue );
+	if ( com_wolf ) {
+		tr.spotFlareShader = R_FindShader( "spotLight", LIGHTMAP_NONE, qtrue );
+		tr.sunFlareShader = R_FindShader( "sunflare1", LIGHTMAP_NONE, qtrue );
+	} else {
+		tr.sunShader = R_FindShader( "sun", LIGHTMAP_NONE, qtrue );
 
-	tr.sunFlareShader = R_FindShader( "gfx/2d/sunflare", LIGHTMAP_NONE, qtrue);
+		tr.sunFlareShader = R_FindShader( "gfx/2d/sunflare", LIGHTMAP_NONE, qtrue);
 
-	// HACK: if sunflare is missing, make one using the flare image or dlight image
-	if (tr.sunFlareShader->defaultShader)
-	{
-		image_t *image;
+		// HACK: if sunflare is missing, make one using the flare image or dlight image
+		if (tr.sunFlareShader->defaultShader)
+		{
+			image_t *image;
 
-		if (!tr.flareShader->defaultShader && tr.flareShader->stages[0] && tr.flareShader->stages[0]->bundle[0].image[0])
-			image = tr.flareShader->stages[0]->bundle[0].image[0];
-		else
-			image = tr.dlightImage;
+			if (!tr.flareShader->defaultShader && tr.flareShader->stages[0] && tr.flareShader->stages[0]->bundle[0].image[0])
+				image = tr.flareShader->stages[0]->bundle[0].image[0];
+			else
+				image = tr.dlightImage;
 
-		InitShader( "gfx/2d/sunflare", LIGHTMAP_NONE );
-		stages[0].bundle[0].image[0] = image;
-		stages[0].active = qtrue;
-		stages[0].stateBits = GLS_DEFAULT;
-		tr.sunFlareShader = FinishShader();
+			InitShader( "gfx/2d/sunflare", LIGHTMAP_NONE );
+			stages[0].bundle[0].image[0] = image;
+			stages[0].active = qtrue;
+			stages[0].stateBits = GLS_DEFAULT;
+			tr.sunFlareShader = FinishShader();
+		}
 	}
-
-#endif
 }
 
 /*
@@ -4505,12 +4440,12 @@ R_InitShaders
 ==================
 */
 void R_InitShaders( void ) {
-#ifdef WOLF
-	glfogNum = FOG_NONE;
-	ri.Cvar_Set( "r_waterFogColor", "0" );  // clear fog
-	ri.Cvar_Set( "r_mapFogColor", "0" );        //
-	ri.Cvar_Set( "r_savegameFogColor", "0" );
-#endif
+	if ( com_wolf ) {
+		glfogNum = FOG_NONE;
+		ri.Cvar_Set( "r_waterFogColor", "0" );  // clear fog
+		ri.Cvar_Set( "r_mapFogColor", "0" );        //
+		ri.Cvar_Set( "r_savegameFogColor", "0" );
+	}
 	ri.Printf( PRINT_ALL, "Initializing Shaders\n" );
 
 	Com_Memset(hashTable, 0, sizeof(hashTable));

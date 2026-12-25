@@ -1212,35 +1212,6 @@ void RE_EndRegistration( void ) {
 #endif
 }
 
-/* glConfig as the client of the game that runs has it, and its QVMs */
-void R_GetConfig( void *client ) {
-	const int	first = (int)( offsetof( glconfig_t, textureEnvAddAvailable ) + sizeof( qboolean ) - offsetof( glconfig_t, maxTextureSize ) );
-	const int	extra = (int)( offsetof( glconfig_t, vidWidth ) - offsetof( glconfig_t, anisotropicAvailable ) );
-	const int	last = (int)( offsetof( glconfig_t, textureFilterAnisotropicAvailable ) - offsetof( glconfig_t, vidWidth ) );
-	const int	extensions = com_wolf ? 4 * MAX_STRING_CHARS : BIG_INFO_STRING;
-	byte		*to = (byte *)client;
-
-	Com_Memcpy( to, &glConfig, offsetof( glconfig_t, extensions_string ) );
-	to += offsetof( glconfig_t, extensions_string );
-	Q_strncpyz( (char *)to, glConfig.extensions_string, extensions );
-	to += extensions;
-	Com_Memcpy( to, &glConfig.maxTextureSize, first );
-	to += first;
-	if ( com_wolf ) {
-		Com_Memcpy( to, &glConfig.anisotropicAvailable, extra );
-		to += extra;
-	}
-	Com_Memcpy( to, &glConfig.vidWidth, last );
-	to += last;
-	if ( com_wolf ) {
-		Com_Memcpy( to, &glConfig.textureFilterAnisotropicAvailable, sizeof( qboolean ) );
-		to += sizeof( qboolean );
-	}
-	if ( to - (byte *)client != ( com_wolf ? 7268 : 11332 ) ) {
-		ri.Error( ERR_FATAL, "glconfig_t is %d bytes", (int)( to - (byte *)client ) );
-	}
-}
-
 /* What tr_api.c has from the engine */
 void R_SetImports( const refimport_t *imports ) {
 	ri = *imports;

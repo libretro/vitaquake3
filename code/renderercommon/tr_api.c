@@ -19,7 +19,7 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-/* tr_api.c -- renderergl1's functions for the engine that calls: this is
+/* tr_api.c -- the renderer's functions for the engine that calls: this is
  * compiled for Quake III's and for Wolfenstein's, with refexport_t and the types
  * in it as each has them. The renderer itself is in the core once (tr_api.h). */
 

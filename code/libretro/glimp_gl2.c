@@ -27,19 +27,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * this only loads them, reads the version and fills in glConfig.
  *
  * Built instead of the OpenGL 1 renderer (code/renderergl1, whose platform
- * side is in libretro.c) when RENDERER_GL2 is defined, which is what makes
+ * side is glimp_gl1.c) when RENDERER_GL2 is defined, which is what makes
  * the core run on OpenGL ES: renderergl1 is fixed-function OpenGL 1.x and
  * OpenGL ES 2 has none of it.
  */
 
 #if defined(RENDERER_GL2) && !defined(HWR_ALONE)
 
-#include "../renderercommon_gl2/tr_common.h"
-#include "libretro.h"
-
-extern struct retro_hw_render_callback hw_render;
-extern int scr_width, scr_height;
-extern int framerate;
+#include "../renderergl2/tr_local.h"
 
 int qglMajorVersion, qglMinorVersion;
 int qglesMajorVersion, qglesMinorVersion;
@@ -73,7 +68,7 @@ QGL_EXT_direct_state_access_PROCS;
 
 void *GLimp_GetProcAddress( const char *name )
 {
-	return hw_render.get_proc_address ? (void *)hw_render.get_proc_address( name ) : NULL;
+	return engine->Retro_GetProcAddress( name );
 }
 
 static void APIENTRY GLimp_GLES_ClearDepth( GLclampd depth ) {
@@ -223,13 +218,13 @@ void GLimp_Init( qboolean fixedFunction )
 
 	ri.Printf( PRINT_ALL, "Initializing the frontend's OpenGL context\n" );
 
-	glConfig.vidWidth = scr_width;
-	glConfig.vidHeight = scr_height;
-	glConfig.windowAspect = (float)scr_width / (float)scr_height;
+	glConfig.vidWidth = *engine->screenWidth;
+	glConfig.vidHeight = *engine->screenHeight;
+	glConfig.windowAspect = (float)glConfig.vidWidth / (float)glConfig.vidHeight;
 	glConfig.colorBits = 32;
 	glConfig.depthBits = 24;
 	glConfig.stencilBits = 8;
-	glConfig.displayFrequency = framerate;
+	glConfig.displayFrequency = *engine->frameRate;
 	glConfig.stereoEnabled = qfalse;
 	glConfig.isFullscreen = qtrue;
 	glConfig.driverType = GLDRV_ICD;
@@ -269,6 +264,31 @@ void GLimp_Init( qboolean fixedFunction )
 	}
 
 	GLimp_InitExtensions();
+}
+
+GLuint GLimp_DefaultFramebuffer( void )
+{
+	return engine->Retro_DefaultFramebuffer();
+}
+
+/* A core has neither a window nor a log of its own */
+void GLimp_Minimize( void )
+{
+}
+
+void GLimp_LogComment( char *comment )
+{
+	(void)comment;
+}
+
+void GLimp_Shutdown( void )
+{
+	ri.IN_Shutdown();
+}
+
+void GLimp_EndFrame( void )
+{
+	engine->Retro_ShowFrame();
 }
 
 #endif // RENDERER_GL2

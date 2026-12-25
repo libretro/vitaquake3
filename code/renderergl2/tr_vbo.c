@@ -569,8 +569,8 @@ void R_VaoList_f(void)
 /* Where a mapped buffer cannot be had */
 static union
 {
-	srfVert_t    vertexes[SHADER_MAX_VERTEXES];
-	unsigned int indexes[SHADER_MAX_INDEXES];
+	srfVert_t    vertexes[SHADER_MOST_VERTEXES];
+	unsigned int indexes[SHADER_MOST_INDEXES];
 }
 vaoStaging;
 

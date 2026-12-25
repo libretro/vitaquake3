@@ -95,6 +95,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 	CALL( void, Sys_UnloadDll, ( void *dllHandle ) ) \
 	CALL( void, IN_Frame, ( void ) ) \
 	CALL( void, Retro_ShowFrame, ( void ) ) \
+	CALL( void *, Retro_GetProcAddress, ( const char *name ) ) \
+	CALL( unsigned, Retro_DefaultFramebuffer, ( void ) ) \
 	CALL( void, gp_layout_apply, ( void ) ) \
 	CALL( void, Sys_Init, ( void ) ) \
 	CALL( void, Sys_Print, ( const char *msg ) ) \
@@ -132,6 +134,7 @@ typedef struct {
 	const int	*vidHeight, *maxTextureSize, *hardwareType;
 	const int	*screenWidth, *screenHeight, *frameRate;
 	int			*contextCount;		/* glimp_context_count */
+	const int	*frontendContext;	/* glimp_frontend_context */
 	const qhandle_t	*whiteShader;
 	cvar_t		**inGameVideo;
 	vm_t		**uivm;
@@ -212,6 +215,8 @@ void Engine_Select( qboolean wolf );
 #define Sys_UnloadDll			engine->Sys_UnloadDll
 #define Sys_LoadGameDll			engine->Sys_LoadGameDll
 #define Retro_ShowFrame			engine->Retro_ShowFrame
+#define Retro_GetProcAddress	engine->Retro_GetProcAddress
+#define Retro_DefaultFramebuffer	engine->Retro_DefaultFramebuffer
 #define IN_Frame					engine->IN_Frame
 #define gp_layout_apply			engine->gp_layout_apply
 #define Sys_Init					engine->Sys_Init

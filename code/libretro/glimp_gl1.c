@@ -198,6 +198,16 @@ void GLimp_Init( qboolean coreContext )
 #endif
 }
 
+/* A core has neither a window nor a log of its own */
+void GLimp_Minimize( void )
+{
+}
+
+void GLimp_LogComment( char *comment )
+{
+	(void)comment;
+}
+
 void GLimp_Shutdown( void )
 {
 	ri.IN_Shutdown();

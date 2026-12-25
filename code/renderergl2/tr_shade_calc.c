@@ -119,8 +119,7 @@ void RB_CalcDeformVertexes( deformStage_t *ds )
 	float	*xyz = ( float * ) tess.xyz;
 	int16_t	*normal = tess.normal[0];
 	float	*table;
-#ifdef WOLF
-	if ( ds->deformationWave.frequency < 0 ) {
+	if ( com_wolf && ds->deformationWave.frequency < 0 ) {
 		qboolean inverse = qfalse;
 		vec3_t worldUp;
 		//static vec3_t up = {0,0,1};
@@ -174,7 +173,6 @@ void RB_CalcDeformVertexes( deformStage_t *ds )
 	}
 	// done.
 	else
-#endif
 
 	if ( ds->deformationWave.frequency == 0 )
 	{
@@ -397,11 +395,7 @@ void DeformText( const char *text ) {
 GlobalVectorToLocal
 ==================
 */
-#ifdef WOLF
 void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
-#else
-static void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
-#endif
 	out[0] = DotProduct( in, backEnd.or.axis[0] );
 	out[1] = DotProduct( in, backEnd.or.axis[1] );
 	out[2] = DotProduct( in, backEnd.or.axis[2] );
@@ -703,7 +697,7 @@ float RB_CalcWaveAlphaSingle( const waveForm_t *wf )
 */
 void RB_CalcModulateColorsByFog( unsigned char *colors ) {
 	int		i;
-	float	texCoords[SHADER_MAX_VERTEXES][2] = {{0.0f}};
+	float	texCoords[SHADER_MOST_VERTEXES][2];
 
 	// calculate texcoords so we can derive density
 	// this is not wasted, because it would only have

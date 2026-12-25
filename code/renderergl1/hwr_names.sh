@@ -27,7 +27,7 @@ fi
 	nm $objs | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^__|^_GLOBAL|\.|^(wolf_)?(HWR|DKR|MTLR|UPS)_/ { sub(/^wolf_/, "", $3); print $3 }'
 } | LC_ALL=C sort -u > "$tmp/names"
 # (what is compiled once for both games)
-once=$(make -s "$@" print-RENDERER1 | sed 's/^[^=]*=//; s/\.c\b/.hwr.o/g')
+once=$(make -s "$@" print-GL1_RENDERER | sed 's/^[^=]*=//; s/\.c\b/.hwr.o/g')
 nm $once | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^(HWR|DKR|MTLR|UPS)_/ { print $3 }' | LC_ALL=C sort -u > "$tmp/once"
 # (and once for renderergl2 as well, with no name but its own)
 plain=$(make -s "$@" print-RENDERER_ONCE | sed 's/^[^=]*=//; s/\.c\b/.o/g')

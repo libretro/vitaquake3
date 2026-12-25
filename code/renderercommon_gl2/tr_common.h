@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define TR_COMMON_H
 
 #include "../qcommon/q_shared.h"
-#include "tr_public.h"
+#include "../renderercommon/tr_public.h"
 #include "../renderercommon/tr_once.h"
 #include "qgl.h"
 
@@ -60,7 +60,7 @@ typedef struct image_s {
 
 	imgType_t   type;
 	imgFlags_t  flags;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
 #endif
 
@@ -168,8 +168,12 @@ void		GLimp_Shutdown( void );
 void		GLimp_EndFrame( void );
 #ifdef __LIBRETRO__
 /* the core draws in the frontend's own context, not a shared one */
-extern qboolean glimp_frontend_context;
+#ifdef TR_BOTH
+#define glimp_frontend_context	( *engine->frontendContext )
+#else
+extern int glimp_frontend_context;
 extern int glimp_context_count;
+#endif
 /* the framebuffer the frontend has for the frame */
 GLuint GLimp_DefaultFramebuffer( void );
 #endif

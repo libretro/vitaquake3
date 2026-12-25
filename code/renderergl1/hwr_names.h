@@ -61,6 +61,10 @@
 #define GLimp_EndFrame hwr_GLimp_EndFrame
 #undef GLimp_Init
 #define GLimp_Init hwr_GLimp_Init
+#undef GLimp_LogComment
+#define GLimp_LogComment hwr_GLimp_LogComment
+#undef GLimp_Minimize
+#define GLimp_Minimize hwr_GLimp_Minimize
 #undef GLimp_Shutdown
 #define GLimp_Shutdown hwr_GLimp_Shutdown
 #undef GlobalVectorToLocal
@@ -623,6 +627,8 @@
 #define R_TransformModelToClip hwr_R_TransformModelToClip
 #undef R_TryStitchingPatch
 #define R_TryStitchingPatch hwr_R_TryStitchingPatch
+#undef R_VmEntity
+#define R_VmEntity hwr_R_VmEntity
 #undef R_WolfMarkFragments
 #define R_WolfMarkFragments hwr_R_WolfMarkFragments
 #undef R_WorldToLocal
@@ -1077,6 +1083,8 @@
 #define GL_TextureMode hwr_GL_TextureMode
 #define GLimp_EndFrame hwr_GLimp_EndFrame
 #define GLimp_Init hwr_GLimp_Init
+#define GLimp_LogComment hwr_GLimp_LogComment
+#define GLimp_Minimize hwr_GLimp_Minimize
 #define GLimp_Shutdown hwr_GLimp_Shutdown
 #define GetRefAPI hwr_GetRefAPI
 #define GlobalVectorToLocal hwr_GlobalVectorToLocal
@@ -1374,6 +1382,7 @@
 #define R_TransformDlights hwr_R_TransformDlights
 #define R_TransformModelToClip hwr_R_TransformModelToClip
 #define R_TryStitchingPatch hwr_R_TryStitchingPatch
+#define R_VmEntity hwr_R_VmEntity
 #define R_WolfMarkFragments hwr_R_WolfMarkFragments
 #define R_WorldToLocal hwr_R_WorldToLocal
 #define R_inPVS hwr_R_inPVS

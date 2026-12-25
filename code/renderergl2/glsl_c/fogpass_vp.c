@@ -16,12 +16,12 @@ const char *fallbackShader_fogpass_vp =
 "uniform vec4    u_FogDepth;\n"
 "uniform float   u_FogEyeT;\n"
 "\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "uniform vec4    u_GlFogDistance;\n"
 "#if defined(USE_DEFORM_VERTEXES)\n"
 "uniform vec4    u_FireRiseDir;\n"
 "#endif\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "#if defined(USE_DEFORM_VERTEXES)\n"
 "uniform int     u_DeformGen;\n"
@@ -54,7 +54,7 @@ const char *fallbackShader_fogpass_vp =
 "	float phase =     u_DeformParams[2];\n"
 "	float frequency = u_DeformParams[3];\n"
 "	float spread =    u_DeformParams[4];\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	// a negative frequency: up, as fire goes; or the other way\n"
 "	float rise = 0.0;\n"
 "\n"
@@ -68,7 +68,7 @@ const char *fallbackShader_fogpass_vp =
 "			rise = -1.0;\n"
 "		}\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "	if (u_DeformGen == DGEN_BULGE)\n"
 "	{\n"
@@ -107,14 +107,14 @@ const char *fallbackShader_fogpass_vp =
 "		func = sin(value);\n"
 "	}\n"
 "\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	if (rise != 0.0)\n"
 "	{\n"
 "		vec3 up = u_FireRiseDir.xyz * u_FireRiseDir.w;\n"
 "\n"
 "		return pos + up * (max(dot(up, normal) * (base + func * amplitude), 0.0) * rise);\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "	return pos + normal * (base + func * amplitude);\n"
 "}\n"
@@ -160,8 +160,8 @@ const char *fallbackShader_fogpass_vp =
 "	gl_Position = u_ModelViewProjectionMatrix * vec4(position, 1.0);\n"
 "\n"
 "	var_Scale = CalcFog(position) * u_Color.a * u_Color.a;\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	var_Scale += dot(vec4(position, 1.0), u_GlFogDistance);\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "}\n"
 ;

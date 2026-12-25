@@ -344,8 +344,7 @@ static void R_AddWorldSurface( msurface_t *surf, int dlightBits, int pshadowBits
 
 	R_AddDrawSurf( surf->data, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex );
 }
-#ifdef WOLF
-int R_BmodelFogNum( trRefEntity_t *re, bmodel_t *bmodel ) {
+static int R_BmodelFogNum( trRefEntity_t *re, bmodel_t *bmodel ) {
 	int i, j;
 	fog_t           *fog;
 
@@ -377,7 +376,6 @@ int R_BmodelFogNum( trRefEntity_t *re, bmodel_t *bmodel ) {
 
 	return 0;
 }
-#endif
 
 /*
 =============================================================
@@ -397,9 +395,7 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 	int			clip;
 	model_t		*pModel;
 	int			i;
-#ifdef WOLF
 	int fognum;
-#endif
 
 	pModel = R_GetModelByHandle( ent->e.hModel );
 
@@ -412,9 +408,7 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 	
 	R_SetupEntityLighting( &tr.refdef, ent );
 	R_DlightBmodel( bmodel );
-#ifdef WOLF
-	fognum = R_BmodelFogNum( ent, bmodel );
-#endif
+	fognum = com_wolf ? R_BmodelFogNum( ent, bmodel ) : 0;
 
 	for ( i = 0 ; i < bmodel->numSurfaces ; i++ ) {
 		int surf = bmodel->firstSurface + i;
@@ -422,9 +416,9 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 		if (tr.world->surfacesViewCount[surf] != tr.viewCount)
 		{
 			tr.world->surfacesViewCount[surf] = tr.viewCount;
-#ifdef WOLF
-			tr.world->surfaces[surf].fogIndex = fognum;
-#endif
+			if ( com_wolf ) {
+				tr.world->surfaces[surf].fogIndex = fognum;
+			}
 			R_AddWorldSurface( tr.world->surfaces + surf, tr.currentEntity->needDlights, 0 );
 		}
 	}
@@ -581,9 +575,9 @@ static void R_RecursiveWorldNode( mnode_t *node, uint32_t planeBits, uint32_t dl
 		// leaf node, so add mark surfaces
 		int			c;
 		int surf, *view;
-#ifdef WOLF
-		dlightBits = 0xffffffff;
-#endif
+		if ( com_wolf ) {
+			dlightBits = 0xffffffff;
+		}
 
 		tr.pc.c_leafs++;
 
@@ -638,11 +632,7 @@ static void R_RecursiveWorldNode( mnode_t *node, uint32_t planeBits, uint32_t dl
 R_PointInLeaf
 ===============
 */
-#ifdef WOLF
-static mnode_t *R_PointInLeaf( vec3_t p ) {
-#else
 static mnode_t *R_PointInLeaf( const vec3_t p ) {
-#endif
 	mnode_t		*node;
 	float		d;
 	cplane_t	*plane;
@@ -686,7 +676,6 @@ static const byte *R_ClusterPVS (int cluster) {
 R_inPVS
 =================
 */
-#ifndef WOLF
 qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	mnode_t *leaf;
 	byte	*vis;
@@ -700,7 +689,6 @@ qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	}
 	return qtrue;
 }
-#endif
 
 /*
 ===============

@@ -168,9 +168,6 @@ int R_MDRComputeFogNum( mdrHeader_t *header, trRefEntity_t *ent ) {
 
 	return 0;
 }
-#ifdef WOLF
-int R_ComputeLOD( trRefEntity_t *ent );  // Moved here to not conflict with tr_cmesh
-#endif
 
 
 /*

@@ -19,7 +19,7 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-/* tr_api.h -- renderergl1 as tr_api.c has it, which is compiled for each of the
+/* tr_api.h -- a renderer as tr_api.c has it, which is compiled for each of the
  * two engines. A type that is not the same for both is void here: an entity, a
  * view (refdef_t) and glconfig_t come as the engine has them. */
 

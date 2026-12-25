@@ -45,7 +45,7 @@ const char *fallbackShader_generic_vp =
 "uniform vec4   u_FogColorMask;\n"
 "#endif\n"
 "\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "#if defined(USE_DEFORM_VERTEXES) || defined(USE_RGBAGEN)\n"
 "uniform vec4   u_FireRiseDir;\n"
 "#endif\n"
@@ -57,7 +57,7 @@ const char *fallbackShader_generic_vp =
 "uniform vec4   u_GlFogDistance;\n"
 "uniform int    u_FogMode;\n"
 "#endif\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "#if defined(USE_DEFORM_VERTEXES)\n"
 "uniform int    u_DeformGen;\n"
@@ -95,7 +95,7 @@ const char *fallbackShader_generic_vp =
 "	float phase =     u_DeformParams[2];\n"
 "	float frequency = u_DeformParams[3];\n"
 "	float spread =    u_DeformParams[4];\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	// a negative frequency: up, as fire goes; or the other way\n"
 "	float rise = 0.0;\n"
 "\n"
@@ -109,7 +109,7 @@ const char *fallbackShader_generic_vp =
 "			rise = -1.0;\n"
 "		}\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "	if (u_DeformGen == DGEN_BULGE)\n"
 "	{\n"
@@ -148,14 +148,14 @@ const char *fallbackShader_generic_vp =
 "		func = sin(value);\n"
 "	}\n"
 "\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	if (rise != 0.0)\n"
 "	{\n"
 "		vec3 up = u_FireRiseDir.xyz * u_FireRiseDir.w;\n"
 "\n"
 "		return pos + up * (max(dot(up, normal) * (base + func * amplitude), 0.0) * rise);\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "\n"
 "	return pos + normal * (base + func * amplitude);\n"
 "}\n"
@@ -181,13 +181,13 @@ const char *fallbackShader_generic_vp =
 "	{\n"
 "		tex = vec2(dot(position, TCGenVector0), dot(position, TCGenVector1));\n"
 "	}\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	else if (TCGen == TCGEN_FIRERISEENV_MAPPED)\n"
 "	{\n"
 "		vec2 ref = -reflect(TCGenVector0, normal).yz;\n"
 "		tex = vec2(0.5 + ref.x * 0.5, 0.5 - ref.y * 0.5);\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "	\n"
 "	return tex;\n"
 "}\n"
@@ -246,7 +246,7 @@ const char *fallbackShader_generic_vp =
 "	{\n"
 "		color.a = clamp(length(viewer) / u_PortalRange, 0.0, 1.0);\n"
 "	}\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	else if (u_AlphaGen == AGEN_NORMALZFADE)\n"
 "	{\n"
 "		float up = dot(normal, u_FireRiseDir.xyz);\n"
@@ -263,7 +263,7 @@ const char *fallbackShader_generic_vp =
 "			color.a = clamp(color.a * (1.0 - abs(up - u_ZFadeLowest - halfRange) / halfRange), 0.0, 1.0);\n"
 "		}\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "	\n"
 "	return color;\n"
 "}\n"
@@ -339,7 +339,7 @@ const char *fallbackShader_generic_vp =
 "\n"
 "#if defined(USE_FOG)\n"
 "	var_Color *= vec4(1.0) - u_FogColorMask * sqrt(clamp(CalcFog(position), 0.0, 1.0));\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	if (u_FogMode != 0)\n"
 "	{\n"
 "		float fog = max(dot(vec4(position, 1.0), u_GlFogDistance), 0.0);\n"
@@ -347,7 +347,7 @@ const char *fallbackShader_generic_vp =
 "		fog = (u_FogMode == 1) ? min(fog, 1.0) : 1.0 - exp(-fog);\n"
 "		var_Color *= vec4(1.0) - u_FogColorMask * fog;\n"
 "	}\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "#endif\n"
 "}\n"
 ;

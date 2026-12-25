@@ -200,56 +200,6 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 
 /*
 =====================
-R_VmEntity
-
-A QVM's entity as the renderer has it: Wolfenstein's as it is
-=====================
-*/
-static void R_VmEntity( refEntity_t *to, const void *vmEntity ) {
-	static const byte types[REFENTITYQ3_TYPES] = {
-		RT_MODEL, RT_POLY, RT_SPRITE, RT_BEAM, RT_RAIL_CORE, RT_RAIL_RINGS, RT_LIGHTNING, RT_PORTALSURFACE
-	};
-	const refEntityQ3_t *from = (const refEntityQ3_t *)vmEntity;
-
-	if ( com_wolf ) {
-		*to = *(const refEntity_t *)vmEntity;
-		return;
-	}
-	to->reType = (refEntityType_t)types[from->reType];
-	to->renderfx = from->renderfx;
-	to->hModel = from->hModel;
-	VectorCopy( from->lightingOrigin, to->lightingOrigin );
-	to->shadowPlane = from->shadowPlane;
-	Com_Memcpy( to->axis, from->axis, sizeof( to->axis ) );
-	Com_Memset( to->torsoAxis, 0, sizeof( to->torsoAxis ) );
-	to->nonNormalizedAxes = from->nonNormalizedAxes;
-	VectorCopy( from->origin, to->origin );
-	to->frame = from->frame;
-	to->torsoFrame = 0;
-	VectorClear( to->scale );
-	VectorCopy( from->oldorigin, to->oldorigin );
-	to->oldframe = from->oldframe;
-	to->oldTorsoFrame = 0;
-	to->backlerp = from->backlerp;
-	to->torsoBacklerp = 0;
-	to->skinNum = from->skinNum;
-	to->customSkin = from->customSkin;
-	to->customShader = from->customShader;
-	Com_Memcpy( to->shaderRGBA, from->shaderRGBA, sizeof( to->shaderRGBA ) );
-	to->shaderTexCoord[0] = from->shaderTexCoord[0];
-	to->shaderTexCoord[1] = from->shaderTexCoord[1];
-	to->shaderTime = from->shaderTime;
-	to->radius = from->radius;
-	to->rotation = from->rotation;
-	VectorClear( to->fireRiseDir );
-	to->fadeStartTime = to->fadeEndTime = 0;
-	to->hilightIntensity = 0;
-	to->reFlags = 0;
-	to->entityNum = 0;
-}
-
-/*
-=====================
 RE_AddRefEntityToScene
 
 =====================

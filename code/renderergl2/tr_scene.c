@@ -26,10 +26,8 @@ int			r_firstSceneDrawSurf;
 
 int			r_numdlights;
 int			r_firstSceneDlight;
-#ifdef WOLF
 int r_numcoronas;
 int r_firstSceneCorona;
-#endif
 
 int			r_numentities;
 int			r_firstSceneEntity;
@@ -38,10 +36,8 @@ int			r_numpolys;
 int			r_firstScenePoly;
 
 int			r_numpolyverts;
-#ifdef WOLF
 int skyboxportal;
 int drawskyboxportal;
-#endif
 
 
 /*
@@ -57,10 +53,8 @@ void R_InitNextFrame( void ) {
 
 	r_numdlights = 0;
 	r_firstSceneDlight = 0;
-#ifdef WOLF
 	r_numcoronas = 0;
 	r_firstSceneCorona = 0;
-#endif
 
 	r_numentities = 0;
 	r_firstSceneEntity = 0;
@@ -80,9 +74,7 @@ RE_ClearScene
 */
 void RE_ClearScene( void ) {
 	r_firstSceneDlight = r_numdlights;
-#ifdef WOLF
 	r_firstSceneCorona = r_numcoronas;
-#endif
 	r_firstSceneEntity = r_numentities;
 	r_firstScenePoly = r_numpolys;
 }
@@ -110,7 +102,7 @@ void R_AddPolygonSurfaces( void ) {
 
 	tr.currentEntityNum = REFENTITYNUM_WORLD;
 	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
-	fogMask = -((tr.refdef.rdflags & RDF_NOFOG) == 0);
+	fogMask = tr.refdef.polysNoFog ? 0 : -1;
 
 	for ( i = 0, poly = tr.refdef.polys; i < tr.refdef.numPolys ; i++, poly++ ) {
 		sh = R_GetShaderByHandle( poly->hShader );
@@ -124,15 +116,9 @@ RE_AddPolyToScene
 
 =====================
 */
-#ifdef WOLF
-void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts ) {
-	srfPoly_t	*poly;
-	int i;
-#else
 void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
 	srfPoly_t	*poly;
 	int			i, j;
-#endif
 	int			fogIndex;
 	fog_t		*fog;
 	vec3_t		bounds[2];
@@ -148,96 +134,16 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		//return;
 	}
 
-#ifdef WOLF
-	if ( ( ( r_numpolyverts + numVerts ) >= max_polyverts ) || ( r_numpolys >= max_polys ) ) {
-		return;
-	}
-
-	poly = &backEndData->polys[r_numpolys];
-	poly->surfaceType = SF_POLY;
-	poly->hShader = hShader;
-	poly->numVerts = numVerts;
-	poly->verts = &backEndData->polyVerts[r_numpolyverts];
-
-	Com_Memcpy( poly->verts, verts, numVerts * sizeof( *verts ) );
-	// Ridah
-	if ( glConfig.hardwareType == GLHW_RAGEPRO ) {
-		poly->verts->modulate[0] = 255;
-		poly->verts->modulate[1] = 255;
-		poly->verts->modulate[2] = 255;
-		poly->verts->modulate[3] = 255;
-	}
-	// done.
-	r_numpolys++;
-	r_numpolyverts += numVerts;
-
-	// see if it is in a fog volume
-	if ( tr.world->numfogs == 1 ) {
-		fogIndex = 0;
-	} else {
-#else
 	for ( j = 0; j < numPolys; j++ ) {
-		if ( r_numpolyverts + numVerts > max_polyverts || r_numpolys >= max_polys ) {
-#endif
+		// (Wolfenstein leaves the last one's room)
+		if ( r_numpolyverts + numVerts > max_polyverts - ( com_wolf ? 1 : 0 ) || r_numpolys >= max_polys ) {
       /*
       NOTE TTimo this was initially a PRINT_WARNING
       but it happens a lot with high fighting scenes and particles
       since we don't plan on changing the const and making for room for those effects
       simply cut this message to developer only
       */
-#ifdef WOLF
-		VectorCopy( poly->verts[0].xyz, bounds[0] );
-		VectorCopy( poly->verts[0].xyz, bounds[1] );
-		for ( i = 1 ; i < poly->numVerts ; i++ ) {
-			AddPointToBounds( poly->verts[i].xyz, bounds[0], bounds[1] );
-		}
-		for ( fogIndex = 1 ; fogIndex < tr.world->numfogs ; fogIndex++ ) {
-			fog = &tr.world->fogs[fogIndex];
-			if ( bounds[1][0] >= fog->bounds[0][0]
-				 && bounds[1][1] >= fog->bounds[0][1]
-				 && bounds[1][2] >= fog->bounds[0][2]
-				 && bounds[0][0] <= fog->bounds[1][0]
-				 && bounds[0][1] <= fog->bounds[1][1]
-				 && bounds[0][2] <= fog->bounds[1][2] ) {
-				break;
-			}
-		}
-		if ( fogIndex == tr.world->numfogs ) {
-			fogIndex = 0;
-		}
-	}
-	poly->fogIndex = fogIndex;
-}
-
-// Ridah
-/*
-=====================
-RE_AddPolysToScene
-
-=====================
-*/
-void RE_AddPolysToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
-	srfPoly_t   *poly;
-	int i;
-	int fogIndex;
-	fog_t       *fog;
-	vec3_t bounds[2];
-	int j;
-
-	if ( !tr.registered ) {
-		return;
-	}
-
-	if ( !hShader ) {
-		ri.Printf( PRINT_WARNING, "WARNING: RE_AddPolysToScene: NULL poly shader\n" );
-			return;
-		}
-	for ( j = 0; j < numPolys; j++ ) {
-		if ( r_numpolyverts + numVerts >= max_polyverts || r_numpolys >= max_polys ) {
-//			ri.Printf( PRINT_WARNING, "WARNING: RE_AddPolysToScene: MAX_POLYS or MAX_POLYVERTS reached\n");
-#else
 			ri.Printf( PRINT_DEVELOPER, "WARNING: RE_AddPolyToScene: r_max_polys or r_max_polyverts reached\n");
-#endif
 			return;
 		}
 
@@ -302,8 +208,12 @@ RE_AddRefEntityToScene
 
 =====================
 */
-void RE_AddRefEntityToScene( const refEntity_t *ent ) {
-	vec3_t cross;
+void RE_AddRefEntityToScene( const void *vmEntity ) {
+	refEntity_t	*ent;
+	vec3_t		cross;
+	// (the first in both)
+	const int	type = ( (const refEntityQ3_t *)vmEntity )->reType;
+	const float	*origin = com_wolf ? ( (const refEntity_t *)vmEntity )->origin : ( (const refEntityQ3_t *)vmEntity )->origin;
 
 	if ( !tr.registered ) {
 		return;
@@ -312,7 +222,7 @@ void RE_AddRefEntityToScene( const refEntity_t *ent ) {
 		ri.Printf(PRINT_DEVELOPER, "RE_AddRefEntityToScene: Dropping refEntity, reached MAX_REFENTITIES\n");
 		return;
 	}
-	if ( Q_isnan(ent->origin[0]) || Q_isnan(ent->origin[1]) || Q_isnan(ent->origin[2]) ) {
+	if ( Q_isnan(origin[0]) || Q_isnan(origin[1]) || Q_isnan(origin[2]) ) {
 		static qboolean firstTime = qtrue;
 		if (firstTime) {
 			firstTime = qfalse;
@@ -320,11 +230,12 @@ void RE_AddRefEntityToScene( const refEntity_t *ent ) {
 		}
 		return;
 	}
-	if ( (int)ent->reType < 0 || ent->reType >= RT_MAX_REF_ENTITY_TYPE ) {
-		ri.Error( ERR_DROP, "RE_AddRefEntityToScene: bad reType %i", ent->reType );
+	if ( type < 0 || type >= ( com_wolf ? RT_MAX_REF_ENTITY_TYPE : REFENTITYQ3_TYPES ) ) {
+		ri.Error( ERR_DROP, "RE_AddRefEntityToScene: bad reType %i", type );
 	}
 
-	backEndData->entities[r_numentities].e = *ent;
+	ent = &backEndData->entities[r_numentities].e;
+	R_VmEntity( ent, vmEntity );
 	backEndData->entities[r_numentities].lightingCalculated = qfalse;
 	backEndData->entities[r_numentities].stefFlags = 0;
 
@@ -337,71 +248,36 @@ void RE_AddRefEntityToScene( const refEntity_t *ent ) {
 
 /*
 =====================
-RE_AddDynamicLightToScene
+R_AddLight
 
 =====================
 */
-#ifdef WOLF
-void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b, int overdraw ) {
-#else
-void RE_AddDynamicLightToScene( const vec3_t org, float intensity, float r, float g, float b, int additive ) {
-#endif
+static dlight_t *R_AddLight( const vec3_t org, float radius, float r, float g, float b ) {
 	dlight_t	*dl;
 
 	if ( !tr.registered ) {
-		return;
+		return NULL;
 	}
 	if ( r_numdlights >= MAX_DLIGHTS ) {
-		return;
+		return NULL;
 	}
-	if ( intensity <= 0 ) {
-		return;
+	if ( radius <= 0 ) {
+		return NULL;
 	}
 	// these cards don't have the correct blend mode
 	if ( glConfig.hardwareType == GLHW_RIVA128 || glConfig.hardwareType == GLHW_PERMEDIA2 ) {
-		return;
+		return NULL;
 	}
-#ifdef WOLF
-	if ( !( overdraw & REF_FORCE_DLIGHT ) ) {
-		if ( r_dynamiclight->integer == 0 ) {
-			return;
-		}
-		if ( r_dynamiclight->integer == 2 && !( backEndData->dlights[r_numdlights].forced ) ) {
-			return;
-		}
-	}
-
-	if ( r_dlightScale->value <= 0 ) { //----(SA)	added
-		return;
-	}
-
-	overdraw &= ~REF_FORCE_DLIGHT;
-	overdraw &= ~REF_JUNIOR_DLIGHT;
 	dl = &backEndData->dlights[r_numdlights++];
 	VectorCopy (org, dl->origin);
-	dl->radius = intensity * r_dlightScale->value;  //----(SA)	modified
-#else
-	dl = &backEndData->dlights[r_numdlights++];
-	VectorCopy (org, dl->origin);
-	dl->radius = intensity;
-#endif
+	dl->radius = radius;
 	dl->color[0] = r;
 	dl->color[1] = g;
 	dl->color[2] = b;
-#ifdef WOLF
 	dl->dlshader = NULL;
 	dl->overdraw = 0;
-
-	if ( overdraw == 10 ) { // sorry, hijacking 10 for a quick hack (SA)
-		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "negdlightshader" ) );
-	} else if ( overdraw == 11 ) { // 11 is flames
-		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "flamedlightshader" ) );
-	} else {
-		dl->overdraw = overdraw;
-	}
-#else
-	dl->additive = additive;
-#endif
+	dl->additive = qfalse;
+	return dl;
 }
 
 /*
@@ -410,7 +286,64 @@ RE_AddLightToScene
 
 =====================
 */
-#ifdef WOLF
+void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
+	R_AddLight( org, intensity, r, g, b );
+}
+
+/*
+=====================
+RE_AddAdditiveLightToScene
+
+=====================
+*/
+void RE_AddAdditiveLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
+	dlight_t	*dl = R_AddLight( org, intensity, r, g, b );
+
+	if ( dl ) {
+		dl->additive = qtrue;
+	}
+}
+
+/*
+=====================
+RE_AddWolfLightToScene
+
+=====================
+*/
+void RE_AddWolfLightToScene( const vec3_t org, float intensity, float r, float g, float b, int overdraw ) {
+	dlight_t	*dl;
+
+	if ( !tr.registered || intensity <= 0 ) {
+		return;
+	}
+	if ( !( overdraw & REF_FORCE_DLIGHT ) && ( r_dynamiclight->integer == 0 || r_dynamiclight->integer == 2 ) ) {
+		return;
+	}
+	if ( r_dlightScale->value <= 0 ) { //----(SA)	added
+		return;
+	}
+	dl = R_AddLight( org, intensity * r_dlightScale->value, r, g, b );
+	if ( !dl ) {
+		return;
+	}
+
+	overdraw &= ~REF_FORCE_DLIGHT;
+	overdraw &= ~REF_JUNIOR_DLIGHT;
+	if ( overdraw == 10 ) { // sorry, hijacking 10 for a quick hack (SA)
+		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "negdlightshader" ) );
+	} else if ( overdraw == 11 ) { // 11 is flames
+		dl->dlshader = R_GetShaderByHandle( RE_RegisterShader( "flamedlightshader" ) );
+	} else {
+		dl->overdraw = overdraw;
+	}
+}
+
+/*
+=====================
+RE_AddCoronaToScene
+
+=====================
+*/
 void RE_AddCoronaToScene( const vec3_t org, float r, float g, float b, float scale, int id, int flags ) {
 	corona_t    *cor;
 
@@ -429,20 +362,6 @@ void RE_AddCoronaToScene( const vec3_t org, float r, float g, float b, float sca
 	cor->scale = scale;
 	cor->id = id;
 	cor->flags = flags;
-#else
-void RE_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
-	RE_AddDynamicLightToScene( org, intensity, r, g, b, qfalse );
-}
-
-/*
-=====================
-RE_AddAdditiveLightToScene
-
-=====================
-*/
-void RE_AddAdditiveLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
-	RE_AddDynamicLightToScene( org, intensity, r, g, b, qtrue );
-#endif
 }
 
 
@@ -464,17 +383,15 @@ void RE_BeginScene(const refdef_t *fd)
 
 	tr.refdef.time = fd->time;
 	tr.refdef.rdflags = fd->rdflags;
-#ifdef WOLF
-	if ( fd->rdflags & RDF_SKYBOXPORTAL ) {
-		skyboxportal = 1;
-	}
-
-	if ( fd->rdflags & RDF_DRAWSKYBOX ) {
-		drawskyboxportal = 1;
+	tr.refdef.polysNoFog = !com_wolf && ( fd->rdflags & RDF_NOFOG );
+	if ( !com_wolf ) {
+		tr.refdef.rdflags &= RDF_NOWORLDMODEL | RDF_HYPERSPACE;		// (all there are)
 	} else {
-		drawskyboxportal = 0;
+		if ( fd->rdflags & RDF_SKYBOXPORTAL ) {
+			skyboxportal = 1;
+		}
+		drawskyboxportal = ( fd->rdflags & RDF_DRAWSKYBOX ) != 0;
 	}
-#endif
 
 	// copy the areamask data over and note if it has changed, which
 	// will force a reset of the visible leafs even if the view hasn't moved
@@ -554,8 +471,9 @@ void RE_BeginScene(const refdef_t *fd)
 	}
 
 	// Makro - copy exta info if present
-	if (fd->rdflags & RDF_EXTRA) {
-		const refdefex_t* extra = (const refdefex_t*) (fd+1);
+	if (!com_wolf && (fd->rdflags & RDF_EXTRA)) {
+		// (after the refdef_t of the game, which ends before the fog)
+		const refdefex_t* extra = (const refdefex_t*) &fd->glfog;
 
 		tr.refdef.blurFactor = extra->blurFactor;
 
@@ -583,10 +501,8 @@ void RE_BeginScene(const refdef_t *fd)
 
 	tr.refdef.num_dlights = r_numdlights - r_firstSceneDlight;
 	tr.refdef.dlights = &backEndData->dlights[r_firstSceneDlight];
-#ifdef WOLF
 	tr.refdef.num_coronas = r_numcoronas - r_firstSceneCorona;
 	tr.refdef.coronas = &backEndData->coronas[r_firstSceneCorona];
-#endif
 
 	tr.refdef.numPolys = r_numpolys - r_firstScenePoly;
 	tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
@@ -596,11 +512,7 @@ void RE_BeginScene(const refdef_t *fd)
 
 	// turn off dynamic lighting globally by clearing all the
 	// dlights if it needs to be disabled or if vertex lighting is enabled
-#ifdef WOLF
-	if ( /*r_dynamiclight->integer == 0 ||*/    // RF, disabled so we can force things like lightning dlights
-#else
-	if ( r_dynamiclight->integer == 0 ||
-#endif
+	if ( ( !com_wolf && r_dynamiclight->integer == 0 ) ||    // (what Wolfenstein has then is forced)
 		 r_vertexLight->integer == 1 ||
 		 glConfig.hardwareType == GLHW_PERMEDIA2 ) {
 		tr.refdef.num_dlights = 0;
@@ -636,10 +548,12 @@ Rendering a scene may require multiple views to be rendered
 to handle mirrors,
 @@@@@@@@@@@@@@@@@@@@@
 */
-void RE_RenderScene( const refdef_t *fd ) {
+void RE_RenderScene( const void *vmRefdef ) {
+	// (Quake III's has no fog at its end, which is not read here)
+	const refdef_t	*fd = (const refdef_t *)vmRefdef;
 	viewParms_t		parms;
 	int				startTime;
-	refdef_t		wide;
+	float			fov_x, fov_y;
 
 	if ( !tr.registered ) {
 		return;
@@ -656,27 +570,30 @@ void RE_RenderScene( const refdef_t *fd ) {
 		ri.Error (ERR_DROP, "R_RenderScene: NULL worldmodel");
 	}
 
+	fov_x = fd->fov_x;
+	fov_y = fd->fov_y;
+
 	// the game's views are for 4:3, with less at the top and the bottom on a
 	// wider screen: more at the sides instead, as renderergl1 has it
 	if ( !( fd->rdflags & RDF_NOWORLDMODEL ) && r_widescreen->integer
 		&& fd->fov_x / fd->fov_y > 1.3f )
 	{
-		wide = *fd;
 		if ( fd->width / fd->height == glConfig.vidWidth / glConfig.vidHeight )
 		{
-			wide.fov_y = 73.739792f * fd->fov_x / 90.0f;
-			wide.fov_x = atan( glConfig.vidWidth * tan( wide.fov_y * M_PI / 360.0f ) / glConfig.vidHeight ) * 360.0f / M_PI;
+			fov_y = 73.739792f * fd->fov_x / 90.0f;
+			fov_x = atan( glConfig.vidWidth * tan( fov_y * M_PI / 360.0f ) / glConfig.vidHeight ) * 360.0f / M_PI;
 		}
 		else if ( fd->width * 3 > glConfig.vidHeight * 4 )
 		{
 			// one with bars above and below it
-			wide.fov_x = atan( tan( fd->fov_x * M_PI / 360.0f ) * fd->width * 3 / ( glConfig.vidHeight * 4 ) ) * 360.0f / M_PI;
-			wide.fov_y = atan( tan( wide.fov_x * M_PI / 360.0f ) * fd->height / fd->width ) * 360.0f / M_PI;
+			fov_x = atan( tan( fd->fov_x * M_PI / 360.0f ) * fd->width * 3 / ( glConfig.vidHeight * 4 ) ) * 360.0f / M_PI;
+			fov_y = atan( tan( fov_x * M_PI / 360.0f ) * fd->height / fd->width ) * 360.0f / M_PI;
 		}
-		fd = &wide;
 	}
 
 	RE_BeginScene(fd);
+	tr.refdef.fov_x = fov_x;
+	tr.refdef.fov_y = fov_y;
 
 	// SmileTheory: playing with shadow mapping
 	if (!( fd->rdflags & RDF_NOWORLDMODEL ) && tr.refdef.num_dlights && r_dlightMode->integer >= 2)

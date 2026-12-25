@@ -619,8 +619,7 @@ static void R_SetFarClip( void )
 		tr.viewParms.zFar = 2048;
 		return;
 	}
-#ifdef WOLF
-	if ( r_zfar->value ) {
+	if ( com_wolf && r_zfar->value ) {
 
 		tr.viewParms.zFar = r_zfar->integer;
 		R_SetFrameFog();
@@ -631,7 +630,6 @@ static void R_SetFarClip( void )
 
 		return;
 	}
-#endif
 
 	//
 	// set far clipping planes dynamically
@@ -680,9 +678,9 @@ static void R_SetFarClip( void )
 		}
 	}
 	tr.viewParms.zFar = sqrt( farthestCornerDistance );
-#ifdef WOLF
-	R_SetFrameFog();
-#endif
+	if ( com_wolf ) {
+		R_SetFrameFog();
+	}
 }
 
 /*
@@ -1326,11 +1324,7 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 		return qfalse;
 	}
 
-#ifdef WOLF
-	if ( r_noportals->integer || r_fastsky->integer ) {
-#else
-	if ( r_noportals->integer || (r_fastsky->integer == 1) ) {
-#endif
+	if ( r_noportals->integer || ( com_wolf ? r_fastsky->integer : r_fastsky->integer == 1 ) ) {
 		return qfalse;
 	}
 
@@ -1594,15 +1588,11 @@ static void R_AddEntitySurface (int entityNum)
 	case RT_PORTALSURFACE:
 		break;		// don't draw anything
 	case RT_SPRITE:
-#ifdef WOLF
 	case RT_SPLASH:
-#endif
 	case RT_BEAM:
 	case RT_LIGHTNING:
 	case RT_RAIL_CORE:
-#ifdef WOLF
 	case RT_RAIL_CORE_TAPER:
-#endif
 	case RT_RAIL_RINGS:
 	case RT_STEF_ORIENTEDSPRITE:
 	case RT_STEF_ALPHAVERTPOLY:
@@ -1634,11 +1624,9 @@ static void R_AddEntitySurface (int entityNum)
 			case MOD_MESH:
 				R_AddMD3Surfaces( ent );
 				break;
-#ifdef WOLF
 			case MOD_MDS:
 				R_AddAnimSurfaces( ent );
 				break;
-#endif
 			case MOD_MDR:
 				R_MDRAddAnimSurfaces( ent );
 				break;
@@ -1947,7 +1935,6 @@ void R_RenderPshadowMaps(const refdef_t *fd)
 					radius = frame->radius;
 				}
 				break;
-#ifdef WOLF
 				case MOD_MDS:
 				{
 					mdsHeader_t *header = model->mds;
@@ -1957,7 +1944,6 @@ void R_RenderPshadowMaps(const refdef_t *fd)
 					radius = frame->radius;
 				}
 				break;
-#endif
 				case MOD_IQM:
 				{
 					// FIXME: never actually tested this
@@ -2389,8 +2375,8 @@ void R_RenderSunShadowMaps(const refdef_t *fd, int level)
 		if (level != 3)
 		{
 			// add view near plane
-			lx = splitZNear * tan(fd->fov_x * M_PI / 360.0f);
-			ly = splitZNear * tan(fd->fov_y * M_PI / 360.0f);
+			lx = splitZNear * tan(tr.refdef.fov_x * M_PI / 360.0f);
+			ly = splitZNear * tan(tr.refdef.fov_y * M_PI / 360.0f);
 			VectorMA(fd->vieworg, splitZNear, fd->viewaxis[0], base);
 
 			VectorMA(base,   lx, fd->viewaxis[1], point);
@@ -2415,8 +2401,8 @@ void R_RenderSunShadowMaps(const refdef_t *fd, int level)
 			
 
 			// add view far plane
-			lx = splitZFar * tan(fd->fov_x * M_PI / 360.0f);
-			ly = splitZFar * tan(fd->fov_y * M_PI / 360.0f);
+			lx = splitZFar * tan(tr.refdef.fov_x * M_PI / 360.0f);
+			ly = splitZFar * tan(tr.refdef.fov_y * M_PI / 360.0f);
 			VectorMA(fd->vieworg, splitZFar, fd->viewaxis[0], base);
 
 			VectorMA(base,   lx, fd->viewaxis[1], point);

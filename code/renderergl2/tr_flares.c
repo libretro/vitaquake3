@@ -68,9 +68,7 @@ typedef struct flare_s {
 	int			fogNum;
 
 	int			fadeTime;
-#ifdef WOLF
 	int flags;
-#endif
 
 	qboolean	visible;			// state of last test
 	float		drawIntensity;		// may be non 0 even if !visible due to fading
@@ -80,11 +78,9 @@ typedef struct flare_s {
 
 	vec3_t		origin;
 	vec3_t		color;
-#ifdef WOLF
 	float scale;
 
 	int id;
-#endif
 } flare_t;
 
 #define		MAX_FLARES		256
@@ -128,10 +124,7 @@ void R_ClearFlares( void ) {
 }
 
 
-#ifdef WOLF
 #define FLARE_TRACED	0x100	// whether it can be seen is known
-
-#endif
 /*
 ==================
 RB_AddFlare
@@ -139,11 +132,7 @@ RB_AddFlare
 This is called at surface tesselation time
 ==================
 */
-#ifdef WOLF
 void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, float scale, vec3_t normal, int id, int flags ) {
-#else
-void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t normal ) {
-#endif
 	int				i;
 	flare_t			*f;
 	vec3_t			local;
@@ -184,12 +173,8 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 
 	// see if a flare with a matching surface, scene, and view exists
 	for ( f = r_activeFlares ; f ; f = f->next ) {
-#ifdef WOLF
-		if ( f->id == id && f->frameSceneNum == backEnd.viewParms.frameSceneNum && f->inPortal == backEnd.viewParms.isPortal ) {
-#else
-		if ( f->surface == surface && f->frameSceneNum == backEnd.viewParms.frameSceneNum
+		if ( ( com_wolf ? f->id == id : f->surface == surface ) && f->frameSceneNum == backEnd.viewParms.frameSceneNum
 			&& f->inPortal == backEnd.viewParms.isPortal ) {
-#endif
 			break;
 		}
 	}
@@ -209,13 +194,9 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 		f->frameSceneNum = backEnd.viewParms.frameSceneNum;
 		f->inPortal = backEnd.viewParms.isPortal;
 		f->addedFrame = -1;
-#ifdef WOLF
 		f->id = id;
 	}
 	f->flags = flags;
-#else
-	}
-#endif
 
 	if ( f->addedFrame != backEnd.viewParms.frameCount - 1 ) {
 		f->visible = qfalse;
@@ -227,9 +208,7 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 
 	VectorCopy(point, f->origin);
 	VectorCopy( color, f->color );
-#ifdef WOLF
 	f->scale = scale;   //----(SA)
-#endif
 
 	// fade the intensity of the flare down as the
 	// light surface turns away from the viewer
@@ -250,16 +229,10 @@ RB_AddDlightFlares
 void RB_AddDlightFlares( void ) {
 	dlight_t		*l;
 	int				i, j, k;
-#ifdef WOLF
 	int id = 0;
 	fog_t			*fog = NULL;
 
-	if ( r_flares->integer < 2 ) {
-#else
-	fog_t			*fog = NULL;
-
-	if ( !r_flares->integer ) {
-#endif
+	if ( com_wolf ? r_flares->integer < 2 : !r_flares->integer ) {
 		return;
 	}
 
@@ -291,7 +264,6 @@ void RB_AddDlightFlares( void ) {
 		else
 			j = 0;
 
-#ifdef WOLF
 		RB_AddFlare( (void *)l, j, l->origin, l->color, 1.0f, NULL, id++, qtrue );  //----(SA)	also set scale
 	}
 }
@@ -335,9 +307,6 @@ void RB_AddCoronaFlares( void ) {
 			j = 0;
 		}
 		RB_AddFlare( (void *)cor, j, cor->origin, cor->color, cor->scale, NULL, cor->id, cor->flags | FLARE_TRACED );
-#else
-		RB_AddFlare( (void *)l, j, l->origin, l->color, NULL );
-#endif
 	}
 }
 
@@ -351,27 +320,15 @@ FLARE BACK END
 
 /*
 ==================
-RB_TestFlare
+RB_WolfFlareVisible
+
+What Wolfenstein's go by, without a look at the depth buffer
 ==================
 */
-void RB_TestFlare( flare_t *f ) {
-#ifdef WOLF
-	trace_t			trace;
-	qboolean		visible;
-	float			fade;
+static qboolean RB_WolfFlareVisible( flare_t *f ) {
+	trace_t		trace;
+	qboolean	visible;
 
-#else
-	float			depth;
-	qboolean		visible;
-	float			fade;
-	float			flareDepth;
-
-	FBO_t           *oldFbo;
-#endif
-
-	backEnd.pc.c_flareTests++;
-
-#ifdef WOLF
 	// the game has looked already for its coronas; one that is up to 24 units
 	// into something is meant to be seen
 	visible = ( f->flags & 1 ) != 0;
@@ -386,10 +343,20 @@ void RB_TestFlare( flare_t *f ) {
 		f->visible = visible;
 		f->fadeTime = backEnd.refdef.time - 2000;
 	}
-	if ( visible != f->visible ) {
-		f->visible = visible;
-		f->fadeTime = backEnd.refdef.time - 1;
-#else
+	return visible;
+}
+
+/*
+==================
+RB_FlareVisible
+==================
+*/
+static qboolean RB_FlareVisible( const flare_t *f ) {
+	float		depth, flareDepth;
+	qboolean	visible;
+	vec4_t		eyePos, clipPos;
+	FBO_t		*oldFbo;
+
 	// if we're doing multisample rendering, read from the correct FBO
 	oldFbo = glState.currentFBO;
 	if (tr.msaaResolveFbo)
@@ -407,7 +374,6 @@ void RB_TestFlare( flare_t *f ) {
 	}
 
 	// Project flare origin with the CURRENT view (handles oblique near plane)
-	vec4_t eyePos, clipPos;
 	R_TransformModelToClip(f->origin,
 		backEnd.or.modelMatrix,
 		backEnd.viewParms.projectionMatrix,
@@ -421,8 +387,22 @@ void RB_TestFlare( flare_t *f ) {
 		float clipDepth = clipPos[2] / clipPos[3];   // [-1,1]
 		flareDepth = clipDepth * 0.5f + 0.5f;        // 0..1
 		visible = (flareDepth - depthBias) <= depth; // in front (with margin)
-#endif
 	}
+	return visible;
+}
+
+/*
+==================
+RB_TestFlare
+==================
+*/
+void RB_TestFlare( flare_t *f ) {
+	qboolean		visible;
+	float			fade;
+
+	backEnd.pc.c_flareTests++;
+
+	visible = com_wolf ? RB_WolfFlareVisible( f ) : RB_FlareVisible( f );
 
 	if ( visible ) {
 		if ( !f->visible ) {
@@ -457,7 +437,7 @@ RB_RenderFlare
 void RB_RenderFlare( flare_t *f ) {
 	float			size;
 	vec3_t			color;
-	int				iColor[3];
+	int				iColor[3], alpha;
 	float distance, intensity, factor;
 	byte fogFactors[3] = {255, 255, 255};
 
@@ -516,11 +496,11 @@ void RB_RenderFlare( flare_t *f ) {
 	iColor[0] = color[0] * fogFactors[0] * 257;
 	iColor[1] = color[1] * fogFactors[1] * 257;
 	iColor[2] = color[2] * fogFactors[2] * 257;
-#ifdef WOLF
-	if ( f->flags & 2 ) {  // spotlight flare
+	// (blended by it, not added)
+	alpha = com_wolf ? f->drawIntensity * 65535 : 65535;
+	if ( com_wolf && ( f->flags & 2 ) ) {  // spotlight flare
 		RB_BeginSurface( tr.spotFlareShader, f->fogNum, 0 );
 	} else
-#endif
 	
 	RB_BeginSurface( tr.flareShader, f->fogNum, 0 );
 
@@ -532,11 +512,7 @@ void RB_RenderFlare( flare_t *f ) {
 	tess.color[tess.numVertexes][0] = iColor[0];
 	tess.color[tess.numVertexes][1] = iColor[1];
 	tess.color[tess.numVertexes][2] = iColor[2];
-#ifdef WOLF
-	tess.color[tess.numVertexes][3] = f->drawIntensity * 65535;      //----(SA)	mod for alpha blend rather than additive
-#else
-	tess.color[tess.numVertexes][3] = 65535;
-#endif
+	tess.color[tess.numVertexes][3] = alpha;
 	tess.numVertexes++;
 
 	tess.xyz[tess.numVertexes][0] = f->windowX - size;
@@ -546,11 +522,7 @@ void RB_RenderFlare( flare_t *f ) {
 	tess.color[tess.numVertexes][0] = iColor[0];
 	tess.color[tess.numVertexes][1] = iColor[1];
 	tess.color[tess.numVertexes][2] = iColor[2];
-#ifdef WOLF
-	tess.color[tess.numVertexes][3] = f->drawIntensity * 65535;      //----(SA)	mod for alpha blend rather than additive
-#else
-	tess.color[tess.numVertexes][3] = 65535;
-#endif
+	tess.color[tess.numVertexes][3] = alpha;
 	tess.numVertexes++;
 
 	tess.xyz[tess.numVertexes][0] = f->windowX + size;
@@ -560,11 +532,7 @@ void RB_RenderFlare( flare_t *f ) {
 	tess.color[tess.numVertexes][0] = iColor[0];
 	tess.color[tess.numVertexes][1] = iColor[1];
 	tess.color[tess.numVertexes][2] = iColor[2];
-#ifdef WOLF
-	tess.color[tess.numVertexes][3] = f->drawIntensity * 65535;      //----(SA)	mod for alpha blend rather than additive
-#else
-	tess.color[tess.numVertexes][3] = 65535;
-#endif
+	tess.color[tess.numVertexes][3] = alpha;
 	tess.numVertexes++;
 
 	tess.xyz[tess.numVertexes][0] = f->windowX + size;
@@ -574,11 +542,7 @@ void RB_RenderFlare( flare_t *f ) {
 	tess.color[tess.numVertexes][0] = iColor[0];
 	tess.color[tess.numVertexes][1] = iColor[1];
 	tess.color[tess.numVertexes][2] = iColor[2];
-#ifdef WOLF
-	tess.color[tess.numVertexes][3] = f->drawIntensity * 65535;      //----(SA)	mod for alpha blend rather than additive
-#else
-	tess.color[tess.numVertexes][3] = 65535;
-#endif
+	tess.color[tess.numVertexes][3] = alpha;
 	tess.numVertexes++;
 
 	tess.indexes[tess.numIndexes++] = 0;
@@ -635,10 +599,10 @@ void RB_RenderFlares (void) {
 	// don't have influence on the rendering of these flares (i.e. RF_ renderer flags).
 	backEnd.currentEntity = &tr.worldEntity;
 	backEnd.or = backEnd.viewParms.world;
-#ifdef WOLF
-	RB_AddDlightFlares();
-	RB_AddCoronaFlares();
-#endif
+	if ( com_wolf ) {
+		RB_AddDlightFlares();
+		RB_AddCoronaFlares();
+	}
 
 //	RB_AddDlightFlares();
 

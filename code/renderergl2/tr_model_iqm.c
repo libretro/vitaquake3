@@ -1042,7 +1042,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			uint32_t offset_blendindexes = 0, offset_blendweights = 0, stride;
 			uint32_t dataSize, dataOfs;
 			uint8_t *data;
-			glIndex_t indexes[SHADER_MAX_INDEXES];
+			glIndex_t indexes[SHADER_MOST_INDEXES];
 			glIndex_t *ptr;
 			int *tri;
 
@@ -1514,8 +1514,8 @@ void RB_IQMSurfaceAnim( surfaceType_t *surface ) {
 	srfIQModel_t	*surf = (srfIQModel_t *)surface;
 	iqmData_t	*data = surf->data;
 	float		poseMats[IQM_MAX_JOINTS * 12];
-	float		influenceVtxMat[SHADER_MAX_VERTEXES * 12];
-	float		influenceNrmMat[SHADER_MAX_VERTEXES * 9];
+	float		influenceVtxMat[SHADER_MOST_VERTEXES * 12];
+	float		influenceNrmMat[SHADER_MOST_VERTEXES * 9];
 	int		i;
 
 	float		*xyz;
@@ -1808,33 +1808,21 @@ void RB_IQMSurfaceAnimVao(srfVaoIQModel_t * surface)
 
 int R_IQMLerpTag( orientation_t *tag, iqmData_t *data,
 		  int startFrame, int endFrame, 
-#ifdef WOLF
 		  float frac, const char *tagName, int startIndex ) {
-#else
-		  float frac, const char *tagName ) {
-#endif
 	float	jointMats[IQM_MAX_JOINTS * 12];
 	int	joint;
 	char	*names = data->jointNames;
 
 	// get joint number by reading the joint names
 	for( joint = 0; joint < data->num_joints; joint++ ) {
-#ifdef WOLF
 		if( joint >= startIndex && !strcmp( tagName, names ) )
-#else
-		if( !strcmp( tagName, names ) )
-#endif
 			break;
 		names += strlen( names ) + 1;
 	}
 	if( joint >= data->num_joints ) {
 		AxisClear( tag->axis );
 		VectorClear( tag->origin );
-#ifdef WOLF
 		return -1;
-#else
-		return qfalse;
-#endif
 	}
 
 	ComputeJointMats( data, startFrame, endFrame, frac, jointMats );
@@ -1852,9 +1840,5 @@ int R_IQMLerpTag( orientation_t *tag, iqmData_t *data,
 	tag->axis[2][2] = jointMats[12 * joint + 10];
 	tag->origin[2] = jointMats[12 * joint + 11];
 
-#ifdef WOLF
 	return joint;
-#else
-	return qtrue;
-#endif
 }

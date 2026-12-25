@@ -91,7 +91,7 @@ libretro io: audio_batch_cb audio_batch_cb_float audio_buffer audio_buffer_f env
 libretro config: in_gp_menu_nav audio_sample_rate binaryPath classic classic_alt fdir framerate full_game_dir g_pak_path g_rom_dir g_save_dir gogPath gp_layoutp homePath installPath invert_y_axis is_missionpack is_rally is_urt modern nick option_cats_us option_defs_it option_defs_us options_intl options_it options_us quake_devices scr_height scr_width steamPath widescreen_enabled libretro_supports_bitmasks
 libretro const: gp_stef_binds
 libretro scratch: desc error list pak_fname port_1 ports s search
-libretro session: glimp_context_count context_needs_reinit core_initialized first_boot first_reset initial_resolution_set libretro_shared_context hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp
+libretro session: glimp_context_count glimp_frontend_context context_needs_reinit core_initialized first_boot first_reset initial_resolution_set libretro_shared_context hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp
 net_link io: s_netlink s_netlinkInRun s_netlinkPort
 snd_main cvar: s_doppler s_musicVolume s_volume
 snd_main config: s_disabled s_limitRise s_outputRate s_registration s_started s_stepDecay

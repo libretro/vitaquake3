@@ -28,12 +28,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MARKER_OFFSET			0	// 1
 
-#ifdef WOLF
 // Ridah, just make these global to prevent having to add more paramaters, which add overhead
 static vec3_t bestnormal;
 static float bestdist;
-
-#endif
 /*
 =============
 R_ChopPolyBehindPlane
@@ -87,11 +84,7 @@ static void R_ChopPolyBehindPlane( int numInPoints, vec3_t inPoints[MAX_VERTS_ON
 	}
 	if ( !counts[1] ) {
 		*numOutPoints = numInPoints;
-#ifdef WOLF
-		memcpy( outPoints, inPoints, numInPoints * sizeof( vec3_t ) );
-#else
 		Com_Memcpy( outPoints, inPoints, numInPoints * sizeof(vec3_t) );
-#endif
 		return;
 	}
 
@@ -160,26 +153,17 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 		}
 	}
 
-#ifdef WOLF
 	// Ridah, don't mark alpha surfaces
-	if ( node->contents & CONTENTS_TRANSLUCENT ) {
+	if ( com_wolf && ( node->contents & CONTENTS_TRANSLUCENT ) ) {
 		return;
 	}
-
-#endif
 	// add the individual surfaces
 	mark = tr.world->marksurfaces + node->firstmarksurface;
 	c = node->nummarksurfaces;
 	while (c--) {
 		int *surfViewCount;
 		//
-#ifdef WOLF
-		if ( *listlength >= listsize ) {
-			break;
-		}
-#else
 		if (*listlength >= listsize) break;
-#endif
 		//
 		surfViewCount = &tr.world->surfacesViewCount[*mark];
 		surf = tr.world->surfaces + *mark;
@@ -194,11 +178,8 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 			s = BoxOnPlaneSide( mins, maxs, &surf->cullinfo.plane );
 			if (s == 1 || s == 2) {
 				*surfViewCount = tr.viewCount;
-#ifdef WOLF
-			} else if (DotProduct(surf->cullinfo.plane.normal, dir) < -0.5) {
-#else
-			} else if (DotProduct(surf->cullinfo.plane.normal, dir) > -0.5) {
-#endif
+			} else if ( com_wolf ? DotProduct(surf->cullinfo.plane.normal, dir) < -0.5
+				: DotProduct(surf->cullinfo.plane.normal, dir) > -0.5 ) {
 			// don't add faces that make sharp angles with the projection direction
 				*surfViewCount = tr.viewCount;
 			}
@@ -270,14 +251,13 @@ void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS_ON_POL
 	mf = fragmentBuffer + (*returnedFragments);
 	mf->firstPoint = (*returnedPoints);
 	mf->numPoints = numClipPoints;
-#ifdef WOLF
-	//memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
-	for ( i = 0; i < numClipPoints; i++ ) {
-		VectorCopy( clipPoints[pingPong][i], (float *)pointBuffer + 5 * ( *returnedPoints + i ) );
+	if ( com_wolf ) {	// (it has the texture coordinates with them)
+		for ( i = 0; i < numClipPoints; i++ ) {
+			VectorCopy( clipPoints[pingPong][i], (float *)pointBuffer + 5 * ( *returnedPoints + i ) );
+		}
+	} else {
+		Com_Memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
 	}
-#else
-	Com_Memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
-#endif
 
 	(*returnedPoints) += numClipPoints;
 	(*returnedFragments)++;
@@ -289,11 +269,7 @@ R_MarkFragments
 
 =================
 */
-#ifdef WOLF
-int R_OldMarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
-#else
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
-#endif
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int				numsurfaces, numPlanes;
 	int				i, j, k, m, n;
@@ -335,13 +311,7 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 		AddPointToBounds( temp, mins, maxs );
 	}
 
-#ifdef WOLF
-	if ( numPoints > MAX_VERTS_ON_POLY ) {
-		numPoints = MAX_VERTS_ON_POLY;
-	}
-#else
 	if (numPoints > MAX_VERTS_ON_POLY) numPoints = MAX_VERTS_ON_POLY;
-#endif
 	// create the bounding planes for the to be projected polygon
 	for ( i = 0 ; i < numPoints ; i++ ) {
 		VectorSubtract(points[(i+1)%numPoints], points[i], v1);
@@ -513,14 +483,13 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	return returnedFragments;
 }
 
-#ifdef WOLF
 /*
 =================
-R_MarkFragments
+R_WolfMarkFragments
 
 =================
 */
-int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
+int R_WolfMarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
 					 int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int numsurfaces, numPlanes;
 	int i, j, k, m, n;
@@ -862,7 +831,6 @@ int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t project
 	}
 	return returnedFragments;
 }
-#endif
 
 
 

@@ -248,11 +248,11 @@ const char *fallbackShader_lightall_vp =
 "	float NL = clamp(dot(normalize(normal), L) / sqrt(sqrLightDist), 0.0, 1.0);\n"
 "	float attenuation = CalcLightAttenuation(u_LightOrigin.w, u_LightRadius * u_LightRadius / sqrLightDist);\n"
 "\n"
-#ifdef WOLF
+"#ifdef WOLF\n"
 "	var_Color.rgb *= min(u_DirectedLight * (attenuation * NL) + u_AmbientLight, vec3(1.0));\n"
-#else /* WOLF */
+"#else // WOLF\n"
 "	var_Color.rgb *= u_DirectedLight * (attenuation * NL) + u_AmbientLight;\n"
-#endif /* WOLF */
+"#endif // WOLF\n"
 "  #else\n"
 "	var_ColorAmbient.rgb = u_AmbientLight * var_Color.rgb;\n"
 "	var_Color.rgb *= u_DirectedLight;\n"

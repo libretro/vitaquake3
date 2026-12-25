@@ -233,7 +233,6 @@ void RB_InstantQuad(vec4_t quadVerts[4])
 	RB_InstantQuad2(quadVerts, texCoords);
 }
 
-#ifdef WOLF
 /*
 ==============
 RB_SurfaceSplash
@@ -258,7 +257,6 @@ static void RB_SurfaceSplash( void ) {
 
 	RB_AddQuadStamp( ent->e.origin, left, up, colors );
 }
-#endif
 
 /*
 ==============
@@ -539,14 +537,8 @@ static void RB_SurfaceBeam( void )
 	normalized_direction[1] = direction[1] = oldorigin[1] - origin[1];
 	normalized_direction[2] = direction[2] = oldorigin[2] - origin[2];
 
-#ifdef WOLF
-	if ( VectorNormalize( normalized_direction ) == 0 ) {
-		return;
-	}
-#else
 	if ( VectorNormalize( normalized_direction ) == 0 )
 		return;
-#endif
 
 	PerpendicularVector( perpvec, normalized_direction );
 
@@ -669,19 +661,10 @@ static void DoRailDiscs( int numSegs, const vec3_t start, const vec3_t dir, cons
 	float c, s;
 	float		scale;
 
-#ifdef WOLF
-	if ( numSegs > 1 ) {
-		numSegs--;
-	}
-	if ( !numSegs ) {
-		return;
-	}
-#else
 	if ( numSegs > 1 )
 		numSegs--;
 	if ( !numSegs )
 		return;
-#endif
 
 	scale = 0.25;
 
@@ -1248,11 +1231,9 @@ Entities that have a single procedurally generated surface
 */
 static void RB_SurfaceEntity( surfaceType_t *surfType ) {
 	switch( backEnd.currentEntity->e.reType ) {
-#ifdef WOLF
 	case RT_SPLASH:
 		RB_SurfaceSplash();
 		break;
-#endif
 	case RT_SPRITE:
 		RB_SurfaceSprite();
 		break;
@@ -1284,11 +1265,7 @@ static void RB_SurfaceBad( surfaceType_t *surfType ) {
 static void RB_SurfaceFlare(srfFlare_t *surf)
 {
 	if (r_flares->integer)
-#ifdef WOLF
 		RB_AddFlare(surf, tess.fogNum, surf->origin, surf->color, 1.0f, surf->normal, 0, qtrue);
-#else
-		RB_AddFlare(surf, tess.fogNum, surf->origin, surf->color, surf->normal);
-#endif
 }
 
 void RB_SurfaceVaoMdvMesh(srfVaoMdvMesh_t * surface)
@@ -1393,9 +1370,7 @@ void (*rb_surfaceTable[SF_NUM_SURFACE_TYPES])( void *) = {
 	(void(*)(void*))RB_SurfaceTriangles,		// SF_TRIANGLES,
 	(void(*)(void*))RB_SurfacePolychain,		// SF_POLY,
 	(void(*)(void*))RB_SurfaceMesh,			// SF_MDV,
-#ifdef WOLF
 	( void( * ) ( void* ) )RB_SurfaceAnim,         // SF_MDS,
-#endif
 	(void(*)(void*))RB_MDRSurfaceAnim,		// SF_MDR,
 	(void(*)(void*))RB_IQMSurfaceAnim,		// SF_IQM,
 	(void(*)(void*))RB_SurfaceFlare,		// SF_FLARE,
