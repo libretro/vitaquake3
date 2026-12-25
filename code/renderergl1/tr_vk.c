@@ -21,7 +21,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_VULKAN
 
@@ -1697,7 +1696,7 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !vkr.images[i].set )
-		i = hwr_game->DefaultTexnum();
+		i = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &vkr.images[i];
 	if ( !img->set )
 		return qfalse;
@@ -1719,7 +1718,7 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !vkr.images[i].set )
-			i = hwr_game->WhiteTexnum();
+			i = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		sets[0] = vkr.images[i].set;
 		sets[1] = vkr.activeSamplerSets[HWR_Sampler( i, vkr.images[i].mipmap )];
 		if ( sets[0] != vkr.boundLightmap || sets[1] != vkr.boundLightmapSampler )
@@ -3066,12 +3065,12 @@ const hwr_backend_t *VKR_Init( int width, int height )
 	}
 	VKR_LoadPipelineCache();
 
-	Q_strncpyz( hwr_game->rendererString, props.deviceName, MAX_STRING_CHARS );
-	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "Vulkan %u.%u.%u",
+	Q_strncpyz( glConfig.renderer_string, props.deviceName, MAX_STRING_CHARS );
+	Com_sprintf( glConfig.version_string, MAX_STRING_CHARS, "Vulkan %u.%u.%u",
 		VK_VERSION_MAJOR( props.apiVersion ), VK_VERSION_MINOR( props.apiVersion ),
 		VK_VERSION_PATCH( props.apiVersion ) );
-	Q_strncpyz( hwr_game->vendorString, "Vulkan", MAX_STRING_CHARS );
-	*hwr_game->maxTextureSize = props.limits.maxImageDimension2D < 4096
+	Q_strncpyz( glConfig.vendor_string, "Vulkan", MAX_STRING_CHARS );
+	glConfig.maxTextureSize = props.limits.maxImageDimension2D < 4096
 		? (int)props.limits.maxImageDimension2D : 4096;
 
 	Com_RefPrintf( PRINT_ALL, "Vulkan renderer on %s\n", props.deviceName );

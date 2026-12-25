@@ -24,7 +24,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_D3D12
 
@@ -1462,7 +1461,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d3d.images[i].texture )
-		i = hwr_game->DefaultTexnum();
+		i = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &d3d.images[i];
 	if ( !img->texture )
 		return;
@@ -1502,7 +1501,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d3d.images[i].texture )
-			i = hwr_game->WhiteTexnum();
+			i = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		srv     = d3d.images[i].srv;
 		sampler = HWR_Sampler( i, d3d.images[i].mipmap );
 		if ( (int)srv != d3d.boundLightmap )
@@ -2443,11 +2442,11 @@ const hwr_backend_t *D3D12R_Init( int width, int height )
 	d3d12r_offsetFactor = hwr.offsetFactor;
 	d3d12r_offsetUnits  = hwr.offsetUnits;
 
-	Q_strncpyz( hwr_game->rendererString, "Direct3D 12", MAX_STRING_CHARS );
-	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "interface %u",
+	Q_strncpyz( glConfig.renderer_string, "Direct3D 12", MAX_STRING_CHARS );
+	Com_sprintf( glConfig.version_string, MAX_STRING_CHARS, "interface %u",
 		d3d.di->interface_version );
-	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
-	*hwr_game->maxTextureSize = 4096;
+	Q_strncpyz( glConfig.vendor_string, "Direct3D", MAX_STRING_CHARS );
+	glConfig.maxTextureSize = 4096;
 	Com_RefPrintf( PRINT_ALL, "Direct3D 12 renderer, interface version %u\n", d3d.di->interface_version );
 	return &d3d12r_backend;
 

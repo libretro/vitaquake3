@@ -29,7 +29,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_DEKO3D
 
@@ -1263,7 +1262,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	cmd = dk.slot->cmd;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !dk.images[i].valid )
-		i = hwr_game->DefaultTexnum();
+		i = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &dk.images[i];
 	if ( !img->valid )
 		return;
@@ -1310,7 +1309,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !dk.images[i].valid )
-			i = hwr_game->WhiteTexnum();
+			i = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		handle = dkMakeTextureHandle( (uint32_t)i, (uint32_t)HWR_Sampler( i, dk.images[i].mipmap ) );
 		if ( handle != dk.boundLightmap )
 		{
@@ -1688,10 +1687,10 @@ const hwr_backend_t *DKR_Init( int width, int height )
 		DKR_Destroy();
 		return NULL;
 	}
-	Q_strncpyz( hwr_game->rendererString, "deko3d", MAX_STRING_CHARS );
-	Q_strncpyz( hwr_game->versionString, "deko3d", MAX_STRING_CHARS );
-	Q_strncpyz( hwr_game->vendorString, "NVIDIA", MAX_STRING_CHARS );
-	*hwr_game->maxTextureSize = 4096;
+	Q_strncpyz( glConfig.renderer_string, "deko3d", MAX_STRING_CHARS );
+	Q_strncpyz( glConfig.version_string, "deko3d", MAX_STRING_CHARS );
+	Q_strncpyz( glConfig.vendor_string, "NVIDIA", MAX_STRING_CHARS );
+	glConfig.maxTextureSize = 4096;
 	Com_RefPrintf( PRINT_ALL, "deko3d renderer\n" );
 	return &dkr_backend;
 }

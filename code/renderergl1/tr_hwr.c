@@ -8,14 +8,12 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_HWR
 
 qboolean             hwr_active;
 hwr_state_t          hwr;
 const hwr_backend_t *hwr_backend;
-const hwr_game_t *hwr_game;
 
 /*
 ===============================================================================
@@ -468,11 +466,8 @@ void HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size )
 /* Nothing of tess may stay in a frame's memory once the frame is gone. */
 static void HWR_ForgetFrameMemory( void )
 {
-	if ( hwr_game )
-	{
-		*hwr_game->xyz     = hwr_game->xyzStorage;
-		*hwr_game->indexes = hwr_game->indexStorage;
-	}
+	tess.xyz     = tess.xyzStorage;
+	tess.indexes = tess.indexStorage;
 	memset( &hwr.xyz, 0, sizeof( hwr.xyz ) );
 	memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
 	memset( &hwr.scratchIndexes, 0, sizeof( hwr.scratchIndexes ) );
@@ -604,14 +599,14 @@ static qboolean HWR_RoomUse( hwr_ring_t *ring, hwr_room_t *r, int count, size_t 
 
 void HWR_DropRooms( void )
 {
-	if ( hwr.xyz.ptr && !hwr.xyz.trimmed && *hwr_game->xyz == hwr.xyz.ptr )
+	if ( hwr.xyz.ptr && !hwr.xyz.trimmed && tess.xyz == hwr.xyz.ptr )
 	{
 		if ( hwr.vring->used == hwr.xyz.end )
 			HWR_RingGiveBack( hwr.vring, hwr.xyz.offset );
 		memset( &hwr.xyz, 0, sizeof( hwr.xyz ) );
-		*hwr_game->xyz = hwr_game->xyzStorage;
+		tess.xyz = tess.xyzStorage;
 	}
-	if ( hwr.tessIndexes.ptr && !hwr.tessIndexes.trimmed && *hwr_game->indexes == hwr.tessIndexes.ptr )
+	if ( hwr.tessIndexes.ptr && !hwr.tessIndexes.trimmed && tess.indexes == hwr.tessIndexes.ptr )
 	{
 		/* (a list drawn once before may have left its room there) */
 		if ( hwr.scratchIndexes.ptr && !hwr.scratchIndexes.trimmed && hwr.iring->used == hwr.scratchIndexes.end )
@@ -622,7 +617,7 @@ void HWR_DropRooms( void )
 		if ( hwr.iring->used == hwr.tessIndexes.end )
 			HWR_RingGiveBack( hwr.iring, hwr.tessIndexes.offset );
 		memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
-		*hwr_game->indexes = hwr_game->indexStorage;
+		tess.indexes = tess.indexStorage;
 	}
 }
 
@@ -666,7 +661,7 @@ void HWR_ArrayXyz( const float *xyz, int stride, int count )
 		return;
 	/* the stage iterators start here, after deforms and the sky have
 	 * rebuilt tess: its indexes are copied afresh */
-	if ( xyz == (*hwr_game->xyz)[0] )
+	if ( xyz == tess.xyz[0] )
 		hwr.batch++;
 	if ( xyz == hwr.xyz.ptr && stride == 16 && HWR_RoomUse( hwr.vring, &hwr.xyz, count, 16 ) )
 	{
@@ -697,14 +692,14 @@ void *HWR_ReserveXyz( void )
 {
 	if ( !HWR_Ready() )
 		return NULL;
-	return HWR_Room( hwr.vring, &hwr.xyz, hwr_game->maxVertexes, 16, 16, "vertex" );
+	return HWR_Room( hwr.vring, &hwr.xyz, SHADER_MAX_VERTEXES, 16, 16, "vertex" );
 }
 
 glIndex_t *HWR_ReserveIndexes( void )
 {
 	if ( !HWR_Ready() )
 		return NULL;
-	return (glIndex_t *)HWR_Room( hwr.iring, &hwr.tessIndexes, hwr_game->maxIndexes, 4, 4, "index" );
+	return (glIndex_t *)HWR_Room( hwr.iring, &hwr.tessIndexes, SHADER_MAX_INDEXES, 4, 4, "index" );
 }
 
 glIndex_t *HWR_ScratchIndexes( int count )
@@ -979,7 +974,7 @@ static void HWR_DrawIndexed( const glIndex_t *indexes, int numIndexes, qboolean 
 	else if ( indexes && indexes == hwr.scratchIndexes.ptr &&
 		HWR_RoomUse( hwr.iring, &hwr.scratchIndexes, numIndexes, 4 ) )
 		offset = hwr.scratchIndexes.offset;
-	else if ( indexes == *hwr_game->indexes && hwr.indexBatch == hwr.batch && hwr.indexCount == numIndexes )
+	else if ( indexes == tess.indexes && hwr.indexBatch == hwr.batch && hwr.indexCount == numIndexes )
 		offset = hwr.indexOffset;
 	else
 	{
@@ -987,7 +982,7 @@ static void HWR_DrawIndexed( const glIndex_t *indexes, int numIndexes, qboolean 
 		if ( !dst )
 			return;
 		memcpy( dst, indexes, (size_t)numIndexes * 4 );
-		if ( indexes == *hwr_game->indexes )
+		if ( indexes == tess.indexes )
 		{
 			hwr.indexBatch  = hwr.batch;
 			hwr.indexCount  = numIndexes;
@@ -1312,13 +1307,12 @@ qboolean HWR_HaveInterface( void )
 	return qfalse;
 }
 
-qboolean HWR_Init( const hwr_game_t *game, int width, int height )
+qboolean HWR_Init( int width, int height )
 {
 	const hwr_backend_t *b = NULL;
 
 	if ( hwr_active && hwr_backend )
 		return qtrue;
-	hwr_game = game;
 	HWR_ResetState( width, height );
 #ifdef HAVE_VULKAN
 	if ( !b && VKR_HaveInterface() )
@@ -1348,6 +1342,7 @@ qboolean HWR_Init( const hwr_game_t *game, int width, int height )
 		return qfalse;
 	hwr_backend = b;
 	hwr_active  = qtrue;
+	HWR_ResetBones();
 	HWR_PrecreateFixedPipelines();
 	return qtrue;
 }
@@ -1370,8 +1365,7 @@ void HWR_Shutdown( void )
 void HWR_Lost( void )
 {
 	/* images of it that wait for the next level are gone */
-	if ( hwr_game )
-		++*hwr_game->contextCount;
+	glimp_context_count++;
 	/* the backend releases its device itself after this */
 	if ( hwr_backend )
 	{

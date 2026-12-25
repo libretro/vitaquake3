@@ -1305,8 +1305,7 @@ static void R_CreateFogImage( void ) {
 	}
 	tr.fogImage = R_CreateImage("*fog", (byte *)data, FOG_S, FOG_T, IMGTYPE_COLORALPHA, IMGFLAG_CLAMPTOEDGE, 0 );
 	ri.Hunk_FreeTempMemory( data );
-#ifdef WOLF
-	{
+	if ( com_wolf ) {
 		int width, height;
 
 		data = ri.Hunk_AllocateTempMemory( 256 * 4 * 4 );
@@ -1314,7 +1313,6 @@ static void R_CreateFogImage( void ) {
 		tr.glfogImage = R_CreateImage( "*glfog", data, width, height, IMGTYPE_COLORALPHA, IMGFLAG_CLAMPTOEDGE, 0 );
 		ri.Hunk_FreeTempMemory( data );
 	}
-#endif
 }
 
 /*
@@ -1664,7 +1662,6 @@ static char *CommaParse( char **data_p ) {
 }
 
 
-#ifdef WOLF
 /*
 ==============
 RE_GetSkinModel
@@ -1731,8 +1728,6 @@ qhandle_t RE_GetShaderFromModel( qhandle_t modelid, int surfnum, int withlightma
 		shd->stages[0]->rgbGen = CGEN_LIGHTING_DIFFUSE;
 	return shd->index;
 }
-
-#endif
 /*
 ===============
 RE_RegisterSkin
@@ -1768,11 +1763,7 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 	for ( hSkin = 1; hSkin < tr.numSkins ; hSkin++ ) {
 		skin = tr.skins[hSkin];
 		if ( !Q_stricmp( skin->name, name ) ) {
-#ifdef WOLF
 			if( skin->numSurfaces == 0 && skin->numModels == 0 ) {
-#else
-			if( skin->numSurfaces == 0 ) {
-#endif
 				return 0;		// default skin
 			}
 			return hSkin;
@@ -1827,8 +1818,7 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 			continue;
 		}
 		
-#ifdef WOLF
-		if ( strstr( token, "md3_" ) ) {	// the model of a part
+		if ( com_wolf && strstr( token, "md3_" ) ) {	// the model of a part
 			skinModel_t *model;
 
 			if ( skin->numModels >= MAX_PART_MODELS ) {
@@ -1842,13 +1832,11 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 			skin->numModels++;
 			continue;
 		}
-		if ( strstr( token, "playerscale" ) ) {
+		if ( com_wolf && strstr( token, "playerscale" ) ) {
 			token = CommaParse( &text_p );
 			skin->scale[0] = skin->scale[1] = skin->scale[2] = atof( token );
 			continue;
 		}
-
-#endif
 		// parse the shader name
 		token = CommaParse( &text_p );
 
@@ -1870,12 +1858,8 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 	}
 
 	// never let a skin have 0 shaders
-#ifdef WOLF
 	// (the loper's upper body is nothing but tags)
-	if ( skin->numSurfaces == 0 && !( strstr( name, "loper" ) && strstr( name, "upper" ) ) ) {
-#else
-	if ( skin->numSurfaces == 0 ) {
-#endif
+	if ( skin->numSurfaces == 0 && !( com_wolf && strstr( name, "loper" ) && strstr( name, "upper" ) ) ) {
 		return 0;		// use default skin
 	}
 

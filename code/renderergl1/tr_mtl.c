@@ -41,7 +41,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_METAL
 
@@ -1141,7 +1140,7 @@ static void MTLR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	texnum = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !mtlr.images[texnum].texture )
-		texnum = hwr_game->DefaultTexnum();
+		texnum = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &mtlr.images[texnum];
 	if ( !img->texture )
 		return;
@@ -1163,7 +1162,7 @@ static void MTLR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		texnum = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !mtlr.images[texnum].texture )
-			texnum = hwr_game->WhiteTexnum();
+			texnum = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		if ( !mtlr.images[texnum].texture )
 			return;
 		MTLR_BindTexture( 1, &mtlr.images[texnum], texnum );
@@ -1606,7 +1605,7 @@ const hwr_backend_t *MTLR_Init( int width, int height )
 	/* the frame's clears: far depth alone, and with a colour */
 	ok = ok && MTLR_Pipeline( MTLR_KEY_NO_COLOR ) && MTLR_Pipeline( 0 );
 	name = ok ? MTLR_Send( mtlr.device, "name" ) : NULL;
-	Q_strncpyz( hwr_game->rendererString, name ? (const char *)MTLR_Send( name, "UTF8String" ) : "Metal",
+	Q_strncpyz( glConfig.renderer_string, name ? (const char *)MTLR_Send( name, "UTF8String" ) : "Metal",
 		MAX_STRING_CHARS );
 	MTLR_PoolDrain( pool );
 	if ( !ok )
@@ -1615,10 +1614,10 @@ const hwr_backend_t *MTLR_Init( int width, int height )
 		MTLR_Destroy();
 		return NULL;
 	}
-	Q_strncpyz( hwr_game->versionString, "Metal", MAX_STRING_CHARS );
-	Q_strncpyz( hwr_game->vendorString, "Apple", MAX_STRING_CHARS );
-	*hwr_game->maxTextureSize = 4096;
-	Com_RefPrintf( PRINT_ALL, "Metal renderer on %s: %u frame slots, %u pictures%s\n", hwr_game->rendererString,
+	Q_strncpyz( glConfig.version_string, "Metal", MAX_STRING_CHARS );
+	Q_strncpyz( glConfig.vendor_string, "Apple", MAX_STRING_CHARS );
+	glConfig.maxTextureSize = 4096;
+	Com_RefPrintf( PRINT_ALL, "Metal renderer on %s: %u frame slots, %u pictures%s\n", glConfig.renderer_string,
 		mtlr.numSlots, mtlr.numTargets, mtlr.unified ? ", depth in the tiles' memory" : "" );
 	return &mtlr_backend;
 }

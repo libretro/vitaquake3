@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 #ifndef __TR_TYPES_H
 #define __TR_TYPES_H
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define MAX_CORONAS     32          //----(SA)	not really a reason to limit this other than trying to keep a reasonable count
 #endif
 
@@ -56,7 +56,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define	RF_SHADOW_PLANE		0x0100		// use refEntity->shadowPlane
 #define	RF_WRAP_FRAMES		0x0200		// mod the model frames by the maxframes to allow continuous
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define RF_HILIGHT          ( 1 << 8 )  // more than RF_MINLIGHT.  For when an object is "Highlighted" (looked at/training identification/etc)
 #define RF_BLINK            ( 1 << 9 )  // eyes in 'blink' state
 #endif
@@ -65,7 +65,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // refdef flags
 #define RDF_NOWORLDMODEL	0x0001		// used for player configuration screen
 #define RDF_HYPERSPACE		0x0004		// teleportation effect
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define RDF_SKYBOXPORTAL    0x0008
 
 #define RDF_DRAWSKYBOX      0x0010      // the above marks a scene as being a 'portal sky'.  this flag says to draw it or not
@@ -92,7 +92,7 @@ typedef enum {
 	RT_MODEL,
 	RT_POLY,
 	RT_SPRITE,
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	RT_SPLASH,  // ripple effect
 	RT_BEAM,
 	RT_RAIL_CORE,
@@ -118,7 +118,7 @@ typedef enum {
 	RT_STEF_CYLINDER,
 	RT_STEF_ELECTRICITY
 } refEntityType_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define ZOMBIEFX_FADEOUT_TIME   10000
 
 #define REFLAG_ONLYHAND     1   // only draw hand surfaces
@@ -142,13 +142,13 @@ typedef struct {
 	float		shadowPlane;		// projection shadows go here, stencils go slightly lower
 
 	vec3_t		axis[3];			// rotation vectors
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	vec3_t torsoAxis[3];            // rotation vectors for torso section of skeletal animation
 #endif
 	qboolean	nonNormalizedAxes;	// axis are not normalized, i.e. they have scale
 	float		origin[3];			// also used as MODEL_BEAM's "from"
 	int			frame;				// also used as MODEL_BEAM's diameter
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	int torsoFrame;                 // skeletal torso can have frame independant of legs frame
 
 	vec3_t scale;       //----(SA)	added
@@ -157,7 +157,7 @@ typedef struct {
 	// previous data for frame interpolation
 	float		oldorigin[3];		// also used as MODEL_BEAM's "to"
 	int			oldframe;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	int oldTorsoFrame;
 	float		backlerp;			// 0.0 = current, 1.0 = old
 	float torsoBacklerp;
@@ -178,7 +178,7 @@ typedef struct {
 	// extra sprite information
 	float		radius;
 	float		rotation;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	vec3_t fireRiseDir;
 
 	// Ridah, entity fading (gibs, debris, etc)
@@ -191,6 +191,35 @@ typedef struct {
 	int entityNum;                  // currentState.number, so we can attach rendering effects to specific entities (Zombie)
 #endif
 } refEntity_t;
+
+#ifdef TR_BOTH
+/* What Quake III's QVMs have for it, and Elite Force's up to the radius: the
+ * renderer has Wolfenstein's, which has all that is in this (R_VmEntity) */
+typedef struct {
+	int			reType;				// of refEntityTypeQ3_t
+	int			renderfx;
+	qhandle_t	hModel;
+	vec3_t		lightingOrigin;
+	float		shadowPlane;
+	vec3_t		axis[3];
+	qboolean	nonNormalizedAxes;
+	float		origin[3];
+	int			frame;
+	float		oldorigin[3];
+	int			oldframe;
+	float		backlerp;
+	int			skinNum;
+	qhandle_t	customSkin;
+	qhandle_t	customShader;
+	byte		shaderRGBA[4];
+	float		shaderTexCoord[2];
+	float		shaderTime;
+	float		radius;
+	float		rotation;
+} refEntityQ3_t;
+
+#define REFENTITYQ3_TYPES	8		// RT_MAX_REF_ENTITY_TYPE
+#endif
 
 
 // what Elite Force's refEntity_t has in place of the radius and rotation
@@ -232,7 +261,7 @@ typedef union {
 #define STEF_RF_CROSSHAIR		0x0020		// RF_CROSSHAIR
 #define STEF_RF_CAP_FRAMES		0x0400		// frames past the last are the last
 #define STEF_RF_FORCE_ENT_ALPHA	0x0800		// the entity's alpha, whatever the shader says
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 typedef enum {
 	FOG_NONE,       //	0
 
@@ -294,7 +323,7 @@ typedef struct {
 
 	// text messages for deform text shaders
 	char		text[MAX_RENDER_STRINGS][MAX_RENDER_STRING_LENGTH];
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	glfog_t glfog;
 #endif
 } refdef_t;
@@ -317,7 +346,7 @@ typedef enum {
 typedef enum {
 	TC_NONE,
 	TC_S3TC,  // this is for the GL_S3_s3tc extension.
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	TC_S3TC_ARB,	// this is for the GL_EXT_texture_compression_s3tc extension.
 	TC_EXT_COMP_S3TC
 #else
@@ -349,7 +378,7 @@ typedef struct {
 	char					renderer_string[MAX_STRING_CHARS];
 	char					vendor_string[MAX_STRING_CHARS];
 	char					version_string[MAX_STRING_CHARS];
-#ifdef WOLF
+#if defined( WOLF ) && !defined( TR_BOTH )
 	char extensions_string[4 * MAX_STRING_CHARS];                       // this is actually too short for many current cards/drivers  // (SA) doubled from 2x to 4x MAX_STRING_CHARS
 #else
 	char					extensions_string[BIG_INFO_STRING];
@@ -366,7 +395,7 @@ typedef struct {
 	qboolean				deviceSupportsGamma;
 	textureCompression_t	textureCompression;
 	qboolean				textureEnvAddAvailable;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	qboolean anisotropicAvailable;                  //----(SA)	added
 	float maxAnisotropy;                            //----(SA)	added
 
@@ -394,7 +423,7 @@ typedef struct {
 	qboolean				isFullscreen;
 	qboolean				stereoEnabled;
 	qboolean				smpActive;		// UNUSED, present for compatibility
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 	qboolean textureFilterAnisotropicAvailable;                 //DAJ
 #endif
 } glconfig_t;

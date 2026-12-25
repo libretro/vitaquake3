@@ -23,7 +23,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_D3D11
 
@@ -1164,7 +1163,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d3d.images[i].srv )
-		i = hwr_game->DefaultTexnum();
+		i = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &d3d.images[i];
 	if ( !img->srv )
 		return;
@@ -1181,7 +1180,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d3d.images[i].srv )
-			i = hwr_game->WhiteTexnum();
+			i = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		d->lightmap        = d3d.images[i].srv;
 		d->lightmapSampler = d3d.samplers[HWR_Sampler( i, d3d.images[i].mipmap )];
 	}
@@ -1316,7 +1315,7 @@ static void D3D11R_Clear( qboolean color, qboolean depth, float r, float g, floa
 	hwr.clipEnabled = qfalse;
 	HWR_SetViewport( 0, 0, d3d.width, d3d.height );
 	HWR_SetDepthRange( 0.0f, 1.0f );
-	hwr.texnum = hwr_game->WhiteTexnum();
+	hwr.texnum = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 	rgba[0] = (byte)( r * 255.0f + 0.5f );
 	rgba[1] = (byte)( g * 255.0f + 0.5f );
 	rgba[2] = (byte)( b * 255.0f + 0.5f );
@@ -1668,11 +1667,11 @@ const hwr_backend_t *D3D11R_Init( int width, int height )
 	}
 	D3D11R_Unlock();
 
-	Q_strncpyz( hwr_game->rendererString, "Direct3D 11", MAX_STRING_CHARS );
-	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "feature level %x, interface %u",
+	Q_strncpyz( glConfig.renderer_string, "Direct3D 11", MAX_STRING_CHARS );
+	Com_sprintf( glConfig.version_string, MAX_STRING_CHARS, "feature level %x, interface %u",
 		(unsigned)d3d.di->featureLevel, d3d.di->interface_version );
-	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
-	*hwr_game->maxTextureSize = 4096;
+	Q_strncpyz( glConfig.vendor_string, "Direct3D", MAX_STRING_CHARS );
+	glConfig.maxTextureSize = 4096;
 	Com_RefPrintf( PRINT_ALL, "Direct3D 11 renderer, interface version %u\n", d3d.di->interface_version );
 	return &d3d11r_backend;
 }

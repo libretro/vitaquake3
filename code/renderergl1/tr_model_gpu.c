@@ -27,11 +27,7 @@ Public License, version 2 or later.
 #define MODEL_VBO_MAX		( 96 * 1024 * 1024 )
 /* Room for the models that come during a level. A player's is 1 to 17 MB, most
  * of them 2 or 3; Wolfenstein's players are not of this kind. */
-#ifdef WOLF
-#define MODEL_VBO_SPARE		( 2 * 1024 * 1024 )
-#else
-#define MODEL_VBO_SPARE		( 24 * 1024 * 1024 )
-#endif
+#define MODEL_VBO_SPARE		( com_wolf ? 2 * 1024 * 1024 : 24 * 1024 * 1024 )
 
 #ifndef HAVE_HWR
 /* tr_hwr.h's, for OpenGL alone */
@@ -144,7 +140,6 @@ typedef struct {
 static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 	byte	*base = (byte *)surface;
 
-#ifdef WOLF
 	if ( *(surfaceType_t *)surface == SF_MDC ) {
 		mdcSurface_t	*mdc = (mdcSurface_t *)surface;
 
@@ -164,7 +159,6 @@ static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 		s->st = NULL;
 		s->triangles = (const md3Triangle_t *)( base + mds->ofsTriangles );
 	} else
-#endif
 	if ( *(surfaceType_t *)surface == SF_MDR ) {
 		mdrSurface_t	*mdr = (mdrSurface_t *)surface;
 
@@ -267,7 +261,6 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 			walk->numFrames = 1;
 			walk->surf = iqm->surfaces;
 		}
-#ifdef WOLF
 		else if ( mod->type == MOD_MDC ) {
 			mdcHeader_t	*mdc = mod->mdc[walk->lod];
 
@@ -277,14 +270,11 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 				walk->surf = (byte *)mdc + mdc->ofsSurfaces;
 			}
 		}
-#endif
-#ifdef WOLF
 		else if ( mod->type == MOD_MDS && !walk->lod ) {
 			walk->left = mod->mds->numSurfaces;
 			walk->numFrames = 1;
 			walk->surf = (byte *)mod->mds + mod->mds->ofsSurfaces;
 		}
-#endif
 		walk->lod++;
 		if ( walk->left ) {
 			walk->left--;
@@ -300,10 +290,8 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 
 /* Whether bones move it: its vertexes are hwr_skin_t */
 static qboolean R_SurfaceAnimated( const void *surf ) {
-#ifdef WOLF
 	if ( *(const surfaceType_t *)surf == SF_MDS )
 		return qtrue;
-#endif
 	return *(const surfaceType_t *)surf == SF_MDR || *(const surfaceType_t *)surf == SF_IQM;
 }
 
@@ -407,7 +395,6 @@ static qboolean R_UnpackIqm( srfIQModel_t *surf, hwr_skin_t *out ) {
 	return qtrue;
 }
 
-#ifdef WOLF
 /* A .mdc's positions are 1/64ths and 1/20ths added up: 1/320ths, which are what
  * its frames are in here, as far as they reach. A larger model's are in twice
  * that, and so on, and what is cut off is as little of it. */
@@ -508,7 +495,6 @@ static qboolean R_UnpackMds( const mdsSurface_t *surf, hwr_skin_t *out ) {
 	}
 	return qtrue;
 }
-#endif
 
 #ifdef Q3_LITTLE_ENDIAN
 static qboolean R_MakeModelPrograms( void ) {
@@ -716,9 +702,7 @@ static void R_FillModelVbo( void ) {
 	hwr_part_t		parts[MODEL_PARTS];
 	modelWalk_t		walk;
 	int				numParts = 0;
-#ifdef WOLF
 	short			normals[NUMMDCVERTEXNORMALS];
-#endif
 	byte			*unpacked = NULL;
 	int				unpackedSize = 0, unpackedUsed = 0;
 
@@ -747,16 +731,13 @@ static void R_FillModelVbo( void ) {
 				if ( framesSize > unpackedSize ) {
 					if ( unpacked )
 						ri.Free( unpacked );
-#ifdef WOLF
-					else
+					else if ( com_wolf )
 						R_MdcNormals( normals );
-#endif
 					unpackedSize = framesSize > UNPACK_SIZE ? framesSize : UNPACK_SIZE;
 					unpacked = ri.Malloc( unpackedSize );
 				}
 			}
 			frames = unpacked + unpackedUsed;
-#ifdef WOLF
 			if ( *(surfaceType_t *)walk.surf == SF_MDC )
 				*s->flags = R_UnpackMdc( (const mdcSurface_t *)walk.surf, walk.numFrames, normals,
 					(md3XyzNormal_t *)frames ) << MODEL_SCALE_SHIFT;
@@ -764,7 +745,6 @@ static void R_FillModelVbo( void ) {
 				if ( !R_UnpackMds( (const mdsSurface_t *)walk.surf, (hwr_skin_t *)frames ) )
 					continue;
 			} else
-#endif
 			if ( *(surfaceType_t *)walk.surf == SF_IQM ) {
 				if ( !R_UnpackIqm( (srfIQModel_t *)walk.surf, (hwr_skin_t *)frames ) )
 					continue;
@@ -876,11 +856,9 @@ with its shader. RB_ModelOnGpu asks the rest, of the entity.
 */
 qboolean RB_BeginModels( const shader_t *shader, int fogNum ) {
 	return tr.modelVbo && ( fogNum ? shader->modelGpuFog : shader->modelGpu ) && shader != tr.shadowShader
-#ifdef WOLF
 		&& ( !tess.glFogged || shader->fogPass ) && !( backEnd.refdef.rdflags & RDF_SNOOPERVIEW )
 		/* (a sky that is another place, of which only its sky is drawn) */
 		&& !( skyboxportal && ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) && !drawskyboxportal )
-#endif
 		&& !r_showtris->integer && !r_shownormals->integer && !r_lightmap->integer && !r_greyscale->value
 		&& !r_debugSort->integer;
 }
@@ -890,13 +868,9 @@ static qboolean RB_ModelOnGpu( const modelSurface_t *surf ) {
 
 	if ( !tess.modelGpu || !*surf->flags || !ent || ent == &tr.worldEntity )
 		return qfalse;
-#ifdef WOLF
-	if ( ent->e.fadeStartTime || ( ent->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) ) )
+	if ( ent->e.fadeStartTime || ( ent->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) ) ||
+		( ent->stefFlags & STEF_RF_FORCE_ENT_ALPHA ) )
 		return qfalse;
-#else
-	if ( ent->stefFlags & STEF_RF_FORCE_ENT_ALPHA )
-		return qfalse;
-#endif
 #ifdef HAVE_HWR
 	if ( hwr_active )
 		return qtrue;
@@ -1044,7 +1018,6 @@ static void RB_ModelStages( modelDraw_t *d, int numVerts ) {
 	for ( i = 0; i < MAX_SHADER_STAGES && tess.xstages[i]; i++ )
 		RB_ModelStage( d, tess.xstages[i] );
 
-#ifdef WOLF
 	if ( tess.glFogged && shader->fogPass ) {
 		float	t;
 
@@ -1056,7 +1029,6 @@ static void RB_ModelStages( modelDraw_t *d, int numVerts ) {
 		RB_ModelFogState();
 		RB_DrawModelPass( d, qfalse );
 	}
-#endif
 	if ( tess.fogNum && shader->fogPass ) {
 		const fog_t	*fog = tr.world->fogs + tess.fogNum;
 
@@ -1109,10 +1081,8 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 	R_ModelSurface( &s, surface );
 	if ( !RB_ModelOnGpu( &s ) )
 		return qfalse;
-#ifdef WOLF
 	if ( *(surfaceType_t *)surface == SF_MDC )
 		scale = MODEL_SCALE( *s.flags );
-#endif
 	at = MODEL_AT( *s.flags );
 	frame = s.numVerts * (int)sizeof( md3XyzNormal_t );
 
@@ -1193,10 +1163,8 @@ static qboolean RB_BonesBegin( modelDraw_t *d, modelSurface_t *s, void *surface 
 /* Its triangles, and how many indexes they are: all of them, or
  * those that are left with renderCount vertexes */
 static int RB_BonesIndexes( const modelSurface_t *s, const void *surface, int renderCount, glIndex_t *out ) {
-#ifdef WOLF
 	if ( renderCount != s->numVerts )
 		return RB_AnimIndexes( (const mdsSurface_t *)surface, renderCount, 0, out );
-#endif
 	Com_Memcpy( out, s->triangles, s->numTriangles * sizeof( md3Triangle_t ) );
 	return s->numTriangles * 3;
 }
@@ -1295,7 +1263,6 @@ qboolean RB_DrawIqmGpu( srfIQModel_t *surface, const float *poseMats ) {
 	return qtrue;
 }
 
-#ifdef WOLF
 /* A .mds's: "bones" are its skeleton's, for the entity, and of its vertexes only
  * the first renderCount are left at the distance it is */
 qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount ) {
@@ -1317,4 +1284,3 @@ qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int
 	RB_BonesDraw( &d, &s, surface, surface->numBoneReferences, renderCount );
 	return qtrue;
 }
-#endif

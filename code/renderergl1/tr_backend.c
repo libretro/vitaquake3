@@ -468,7 +468,6 @@ static void SetViewportAndScissor( void ) {
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
-#ifdef WOLF
 /*
 =================
 RB_WolfClear
@@ -529,8 +528,6 @@ static int RB_WolfClear( int clearBits ) {
 	qglClear( clearBits );
 	return clearBits;
 }
-
-#endif
 /*
 =================
 RB_BeginDrawingView
@@ -561,9 +558,9 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_STENCIL_BUFFER_BIT;
 	}
-#ifdef WOLF
-	clearBits = RB_WolfClear( clearBits );
-#else
+	if ( com_wolf ) {
+		clearBits = RB_WolfClear( clearBits );
+	} else {
 	if ( r_fastsky->integer && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
@@ -589,7 +586,7 @@ void RB_BeginDrawingView (void) {
 	} else
 #endif
 	qglClear( clearBits );
-#endif
+	}
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -658,9 +655,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	drawSurf_t		*drawSurf;
 	int				oldSort;
 	double			originalTime;
-#ifdef WOLF
 	int				firstVertex, firstIndex;
-#endif
 
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
@@ -707,15 +702,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 		if ( drawSurf->sort == oldSort ) {
 			// fast path, same as previous sort
-#ifdef WOLF
 			firstVertex = tess.numVertexes;
 			firstIndex = tess.numIndexes;
 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 			if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
 				RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
-#else
-			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
-#endif
 			continue;
 		}
 		oldSort = drawSurf->sort;
@@ -833,15 +824,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 
 		// add the triangles for this surface
-#ifdef WOLF
 		firstVertex = tess.numVertexes;
 		firstIndex = tess.numIndexes;
 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 		if ( backEnd.currentEntity->e.reFlags & ( REFLAG_ZOMBIEFX | REFLAG_ZOMBIEFX2 ) )
 			RB_ZombieFX( !( backEnd.currentEntity->e.reFlags & REFLAG_ZOMBIEFX ), drawSurf, firstVertex, firstIndex );
-#else
-		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
-#endif
 	}
 
 	backEnd.refdef.floatTime = originalTime;
@@ -864,11 +851,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 #endif
 
 	if (r_drawSun->integer) {
-#ifdef WOLF
-		RB_DrawSun(0.2, tr.sunShader);
-#else
-		RB_DrawSun(0.1, tr.sunShader);
-#endif
+	RB_DrawSun( com_wolf ? 0.2 : 0.1, tr.sunShader );
 	}
 
 	// darken down any stencil shadows
@@ -1149,7 +1132,6 @@ const void *RB_StretchPic ( const void *data ) {
 
 	return (const void *)(cmd + 1);
 }
-#ifdef WOLF
 const void *RB_StretchPicGradient( const void *data ) {
 	const stretchPicCommand_t   *cmd;
 	shader_t *shader;
@@ -1225,7 +1207,6 @@ const void *RB_StretchPicGradient( const void *data ) {
 
 	return (const void *)( cmd + 1 );
 }
-#endif
 
 
 /*
@@ -1328,18 +1309,18 @@ void RB_ShowImages( void ) {
 	for ( i=0 ; i<tr.numImages ; i++ ) {
 		image = tr.images[i];
 
-#ifdef WOLF
-		w = glConfig.vidWidth / 40;
-		h = glConfig.vidHeight / 30;
+		if ( com_wolf ) {
+			w = glConfig.vidWidth / 40;
+			h = glConfig.vidHeight / 30;
 
-		x = i % 40 * w;
-		y = i / 30 * h;
-#else
-		w = glConfig.vidWidth / 20;
-		h = glConfig.vidHeight / 15;
-		x = i % 20 * w;
-		y = i / 20 * h;
-#endif
+			x = i % 40 * w;
+			y = i / 30 * h;
+		} else {
+			w = glConfig.vidWidth / 20;
+			h = glConfig.vidHeight / 15;
+			x = i % 20 * w;
+			y = i / 20 * h;
+		}
 
 		// show in proportional size in mode 2
 		if ( r_showImages->integer == 2 ) {
@@ -1573,11 +1554,9 @@ void RB_ExecuteRenderCommands( const void *data ) {
 		case RC_STRETCH_PIC:
 			data = RB_StretchPic( data );
 			break;
-#ifdef WOLF
 		case RC_STRETCH_PIC_GRADIENT:
 			data = RB_StretchPicGradient( data );
 			break;
-#endif
 		case RC_DRAW_SURFS:
 			data = RB_DrawSurfs( data );
 			break;

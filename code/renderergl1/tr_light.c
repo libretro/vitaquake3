@@ -244,14 +244,14 @@ static void R_SetupEntityLightingGrid( trRefEntity_t *ent ) {
 
 	VectorScale( ent->ambientLight, r_ambientScale->value, ent->ambientLight );
 	VectorScale( ent->directedLight, r_directedScale->value, ent->directedLight );
-#ifdef WOLF
-	if ( tr.lightGridMulDirected ) {
-		VectorScale( ent->directedLight, tr.lightGridMulDirected, ent->directedLight );
+	if ( com_wolf ) {
+		if ( tr.lightGridMulDirected ) {
+			VectorScale( ent->directedLight, tr.lightGridMulDirected, ent->directedLight );
+		}
+		if ( tr.lightGridMulAmbient ) {
+			VectorScale( ent->ambientLight, tr.lightGridMulAmbient, ent->ambientLight );
+		}
 	}
-	if ( tr.lightGridMulAmbient ) {
-		VectorScale( ent->ambientLight, tr.lightGridMulAmbient, ent->ambientLight );
-	}
-#endif
 
 	VectorNormalize2( direction, ent->lightDir );
 }
@@ -345,26 +345,20 @@ void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
 	}
 
 	// bonus items and view weapons have a fixed minimum add
-#ifdef WOLF
-	if ( ent->e.hilightIntensity ) {
+	if ( com_wolf && ent->e.hilightIntensity ) {
 		// level of intensity was set because the item was looked at
 		ent->ambientLight[0] += tr.identityLight * 128 * ent->e.hilightIntensity;
 		ent->ambientLight[1] += tr.identityLight * 128 * ent->e.hilightIntensity;
 		ent->ambientLight[2] += tr.identityLight * 128 * ent->e.hilightIntensity;
-	} else if ( ent->e.renderfx & RF_MINLIGHT ) {
-#else
-	if ( 1 /* ent->e.renderfx & RF_MINLIGHT */ ) {
-#endif
+	} else if ( !com_wolf || ( ent->e.renderfx & RF_MINLIGHT ) ) {
 		// give everything a minimum light add
 		ent->ambientLight[0] += tr.identityLight * 32;
 		ent->ambientLight[1] += tr.identityLight * 32;
 		ent->ambientLight[2] += tr.identityLight * 32;
 	}
-#ifdef WOLF
-	if ( ent->e.entityNum < MAX_CLIENTS && ( refdef->rdflags & RDF_SNOOPERVIEW ) ) {
+	if ( ( refdef->rdflags & RDF_SNOOPERVIEW ) && ent->e.entityNum < 128 /* MAX_CLIENTS */ ) {
 		VectorSet( ent->ambientLight, 245, 245, 245 );    // allow a little room for flicker from directed light
 	}
-#endif
 
 	//
 	// modify the light by dynamic lights
@@ -374,11 +368,9 @@ void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
 
 	for ( i = 0 ; i < refdef->num_dlights ; i++ ) {
 		dl = &refdef->dlights[i];
-#ifdef WOLF
 		if ( dl->dlshader ) {  //----(SA)	if the dlight has a diff shader specified, you don't know what it does, so don't let it affect entities lighting
 			continue;
 		}
-#endif
 		VectorSubtract( dl->origin, lightOrigin, dir );
 		d = VectorNormalize( dir );
 

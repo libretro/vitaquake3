@@ -150,9 +150,7 @@ typedef struct {
 	// milliseconds should only be used for profiling, never
 	// for anything game related.  Get time from the refdef
 	int		(*Milliseconds)( void );
-#ifdef WOLF
-	void ( *Hunk_Clear )( void );
-#endif
+	void ( *Hunk_Clear )( void );	// Wolfenstein's renderer has it
 
 	// stack based memory allocation for per-level things that
 	// won't be freed
@@ -172,9 +170,7 @@ typedef struct {
 	void	(*Cvar_Set)( const char *name, const char *value );
 	void	(*Cvar_SetValue) (const char *name, float value);
 	void	(*Cvar_CheckRange)( cvar_t *cv, float minVal, float maxVal, qboolean shouldBeIntegral );
-#ifndef WOLF
 	void	(*Cvar_SetDescription)( cvar_t *cv, const char *description );
-#endif
 
 	int		(*Cvar_VariableIntegerValue) (const char *var_name);
 
@@ -193,11 +189,7 @@ typedef struct {
 
 	// a -1 return means the file does not exist
 	// NULL can be passed for buf to just determine existence
-#ifdef WOLF
-	int ( *FS_FileIsInPAK )( const char *name, int *pChecksum );
-#else
 	int		(*FS_FileIsInPAK)( const char *name, int *pCheckSum );
-#endif
 	int		(*FS_FileIdentity)( const char *name, unsigned identity[3] );
 	long		(*FS_ReadFile)( const char *name, void **buf );
 	long		(*FS_ReadFileLent)( const char *name, void **buf );	/* only to be read */

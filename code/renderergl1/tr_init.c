@@ -70,7 +70,6 @@ cvar_t	*r_measureOverdraw;
 cvar_t	*r_inGameVideo;
 cvar_t	*r_fastsky;
 cvar_t	*r_drawSun;
-#ifdef WOLF
 cvar_t	*r_zfar;
 cvar_t	*r_dlightScale;
 cvar_t	*r_waterFogColor;
@@ -78,7 +77,6 @@ cvar_t	*r_mapFogColor;
 cvar_t	*r_savegameFogColor;
 cvar_t	*r_portalsky;
 cvar_t	*r_wolffog;
-#endif
 cvar_t	*r_dynamiclight;
 cvar_t	*r_dlightBacks;
 
@@ -199,7 +197,7 @@ static void InitOpenGL( void )
 	{
 		if ( glConfig.vidWidth == 0 )
 			GLimp_Init( qfalse );
-		if ( ( !hwr_active || !hwr_backend ) && !RB_InitHwr() )
+		if ( ( !hwr_active || !hwr_backend ) && !HWR_Init( glConfig.vidWidth, glConfig.vidHeight ) )
 			ri.Error( ERR_FATAL, "renderer: initialising the frontend's context failed" );
 		GL_SetDefaultState();
 		return;
@@ -912,11 +910,7 @@ void R_Register( void )
 	r_stencilbits = ri.Cvar_Get( "r_stencilbits", "8", CVAR_ARCHIVE | CVAR_LATCH );
 	r_ext_multisample = ri.Cvar_Get( "r_ext_multisample", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	ri.Cvar_CheckRange( r_ext_multisample, 0, 4, qtrue );
-#ifdef WOLF
-	r_overBrightBits = ri.Cvar_Get ("r_overBrightBits", "0", CVAR_ARCHIVE | CVAR_LATCH );
-#else
-	r_overBrightBits = ri.Cvar_Get ("r_overBrightBits", "1", CVAR_ARCHIVE | CVAR_LATCH );
-#endif
+	r_overBrightBits = ri.Cvar_Get ("r_overBrightBits", com_wolf ? "0" : "1", CVAR_ARCHIVE | CVAR_LATCH );
    r_widescreen = ri.Cvar_Get ("r_widescreen", "1", CVAR_ARCHIVE );
 	r_ignorehwgamma = ri.Cvar_Get( "r_ignorehwgamma", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_mode = ri.Cvar_Get( "r_mode", "3", CVAR_ARCHIVE | CVAR_LATCH );
@@ -930,15 +924,15 @@ void R_Register( void )
 	r_subdivisions = ri.Cvar_Get ("r_subdivisions", "4", CVAR_ARCHIVE | CVAR_LATCH);
 	r_stereoEnabled = ri.Cvar_Get( "r_stereoEnabled", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	r_ignoreFastPath = ri.Cvar_Get( "r_ignoreFastPath", "1", CVAR_ARCHIVE | CVAR_LATCH );
-#ifdef WOLF
-	r_zfar = ri.Cvar_Get( "r_zfar", "0", CVAR_CHEAT );
-	r_dlightScale = ri.Cvar_Get( "r_dlightScale", "1.0", CVAR_ARCHIVE );
-	r_waterFogColor = ri.Cvar_Get( "r_waterFogColor", "0", CVAR_ROM );
-	r_mapFogColor = ri.Cvar_Get( "r_mapFogColor", "0", CVAR_ROM );
-	r_savegameFogColor = ri.Cvar_Get( "r_savegameFogColor", "0", CVAR_ROM );
-	r_portalsky = ri.Cvar_Get( "cg_skybox", "1", 0 );
-	r_wolffog = ri.Cvar_Get( "r_wolffog", "1", 0 );
-#endif
+	if ( com_wolf ) {
+		r_zfar = ri.Cvar_Get( "r_zfar", "0", CVAR_CHEAT );
+		r_dlightScale = ri.Cvar_Get( "r_dlightScale", "1.0", CVAR_ARCHIVE );
+		r_waterFogColor = ri.Cvar_Get( "r_waterFogColor", "0", CVAR_ROM );
+		r_mapFogColor = ri.Cvar_Get( "r_mapFogColor", "0", CVAR_ROM );
+		r_savegameFogColor = ri.Cvar_Get( "r_savegameFogColor", "0", CVAR_ROM );
+		r_portalsky = ri.Cvar_Get( "cg_skybox", "1", 0 );
+		r_wolffog = ri.Cvar_Get( "r_wolffog", "1", 0 );
+	}
 	r_greyscale = ri.Cvar_Get("r_greyscale", "0", CVAR_ARCHIVE | CVAR_LATCH);
 	ri.Cvar_CheckRange(r_greyscale, 0, 1, qfalse);
 
@@ -957,11 +951,7 @@ void R_Register( void )
 	//
 	r_lodCurveError = ri.Cvar_Get( "r_lodCurveError", "250", CVAR_ARCHIVE|CVAR_CHEAT );
 	r_lodbias = ri.Cvar_Get( "r_lodbias", "0", CVAR_ARCHIVE );
-#ifdef WOLF
-	r_flares = ri.Cvar_Get ("r_flares", "1", CVAR_ARCHIVE );
-#else
-	r_flares = ri.Cvar_Get ("r_flares", "0", CVAR_ARCHIVE );
-#endif
+	r_flares = ri.Cvar_Get ("r_flares", com_wolf ? "1" : "0", CVAR_ARCHIVE );
 	r_znear = ri.Cvar_Get( "r_znear", "4", CVAR_CHEAT );
 	ri.Cvar_CheckRange( r_znear, 0.001f, 200, qfalse );
 	r_zproj = ri.Cvar_Get( "r_zproj", "64", CVAR_ARCHIVE );
@@ -969,11 +959,7 @@ void R_Register( void )
 	r_ignoreGLErrors = ri.Cvar_Get( "r_ignoreGLErrors", "1", CVAR_ARCHIVE );
 	r_fastsky = ri.Cvar_Get( "r_fastsky", "0", CVAR_ARCHIVE );
 	r_inGameVideo = ri.Cvar_Get( "r_inGameVideo", "1", CVAR_ARCHIVE );
-#ifdef WOLF
-	r_drawSun = ri.Cvar_Get( "r_drawSun", "1", CVAR_ARCHIVE );
-#else
-	r_drawSun = ri.Cvar_Get( "r_drawSun", "0", CVAR_ARCHIVE );
-#endif
+	r_drawSun = ri.Cvar_Get( "r_drawSun", com_wolf ? "1" : "0", CVAR_ARCHIVE );
 	r_dynamiclight = ri.Cvar_Get( "r_dynamiclight", "1", CVAR_ARCHIVE );
 	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
 	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE );
@@ -983,20 +969,12 @@ void R_Register( void )
 	r_facePlaneCull = ri.Cvar_Get ("r_facePlaneCull", "1", CVAR_ARCHIVE );
 
 	r_railWidth = ri.Cvar_Get( "r_railWidth", "16", CVAR_ARCHIVE );
-#ifdef WOLF
-	r_railCoreWidth = ri.Cvar_Get( "r_railCoreWidth", "1", CVAR_ARCHIVE );
-#else
-	r_railCoreWidth = ri.Cvar_Get( "r_railCoreWidth", "6", CVAR_ARCHIVE );
-#endif
+	r_railCoreWidth = ri.Cvar_Get( "r_railCoreWidth", com_wolf ? "1" : "6", CVAR_ARCHIVE );
 	r_railSegmentLength = ri.Cvar_Get( "r_railSegmentLength", "32", CVAR_ARCHIVE );
 
 	r_primitives = ri.Cvar_Get( "r_primitives", "0", CVAR_ARCHIVE );
 
-#ifdef WOLF
-	r_ambientScale = ri.Cvar_Get( "r_ambientScale", "0.5", CVAR_CHEAT );
-#else
-	r_ambientScale = ri.Cvar_Get( "r_ambientScale", "0.6", CVAR_CHEAT );
-#endif
+	r_ambientScale = ri.Cvar_Get( "r_ambientScale", com_wolf ? "0.5" : "0.6", CVAR_CHEAT );
 	r_directedScale = ri.Cvar_Get( "r_directedScale", "1", CVAR_CHEAT );
 
 	r_anaglyphMode = ri.Cvar_Get("r_anaglyphMode", "0", CVAR_ARCHIVE);
@@ -1017,11 +995,7 @@ void R_Register( void )
 	r_portalOnly = ri.Cvar_Get ("r_portalOnly", "0", CVAR_CHEAT );
 
 	r_flareSize = ri.Cvar_Get ("r_flareSize", "40", CVAR_CHEAT);
-#ifdef WOLF
-	r_flareFade = ri.Cvar_Get ("r_flareFade", "5", CVAR_CHEAT);
-#else
-	r_flareFade = ri.Cvar_Get ("r_flareFade", "7", CVAR_CHEAT);
-#endif
+	r_flareFade = ri.Cvar_Get ("r_flareFade", com_wolf ? "5" : "7", CVAR_CHEAT);
 	r_flareCoeff = ri.Cvar_Get ("r_flareCoeff", FLARE_STDCOEFF, CVAR_CHEAT);
 
 	r_skipBackEnd = ri.Cvar_Get ("r_skipBackEnd", "0", CVAR_CHEAT);
@@ -1081,19 +1055,18 @@ void R_Init( void ) {
 
 	ri.Printf( PRINT_ALL, "----- R_Init -----\n" );
 
+	if ( !com_wolf ) {
+		// what Wolfenstein can have left
+		skyboxportal = drawskyboxportal = 0;
+		glfogNum = FOG_NONE;
+		Com_Memset( glfogsettings, 0, sizeof( glfogsettings ) );
+	}
+
 	// clear all our internal state
 	Com_Memset( &tr, 0, sizeof( tr ) );
 	Com_Memset( &backEnd, 0, sizeof( backEnd ) );
 	Com_Memset( &tess, 0, sizeof( tess ) );
 
-#ifdef WOLF
-#define GLCONFIG_SIZE	7268
-	if(sizeof(glconfig_t) != GLCONFIG_SIZE)
-		ri.Error( ERR_FATAL, "Mod ABI incompatible: sizeof(glconfig_t) == %u != %d", (unsigned int) sizeof(glconfig_t), GLCONFIG_SIZE);
-#else
-	if(sizeof(glconfig_t) != 11332)
-		ri.Error( ERR_FATAL, "Mod ABI incompatible: sizeof(glconfig_t) == %u != 11332", (unsigned int) sizeof(glconfig_t));
-#endif
 //	Swap_Init();
 
 	if ( (intptr_t)tess.xyz & 15 ) {
@@ -1239,86 +1212,36 @@ void RE_EndRegistration( void ) {
 #endif
 }
 
+/* glConfig as the client of the game that runs has it, and its QVMs */
+void R_GetConfig( void *client ) {
+	const int	first = (int)( offsetof( glconfig_t, textureEnvAddAvailable ) + sizeof( qboolean ) - offsetof( glconfig_t, maxTextureSize ) );
+	const int	extra = (int)( offsetof( glconfig_t, vidWidth ) - offsetof( glconfig_t, anisotropicAvailable ) );
+	const int	last = (int)( offsetof( glconfig_t, textureFilterAnisotropicAvailable ) - offsetof( glconfig_t, vidWidth ) );
+	const int	extensions = com_wolf ? 4 * MAX_STRING_CHARS : BIG_INFO_STRING;
+	byte		*to = (byte *)client;
 
-/*
-@@@@@@@@@@@@@@@@@@@@@
-GetRefAPI
-
-@@@@@@@@@@@@@@@@@@@@@
-*/
-#ifdef USE_RENDERER_DLOPEN
-Q_EXPORT refexport_t* QDECL GetRefAPI ( int apiVersion, refimport_t *rimp ) {
-#else
-refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
-#endif
-
-	static refexport_t	re;
-
-	ri = *rimp;
-
-	Com_Memset( &re, 0, sizeof( re ) );
-
-	if ( apiVersion != REF_API_VERSION ) {
-		ri.Printf(PRINT_ALL, "Mismatched REF_API_VERSION: expected %i, got %i\n", 
-			REF_API_VERSION, apiVersion );
-		return NULL;
+	Com_Memcpy( to, &glConfig, offsetof( glconfig_t, extensions_string ) );
+	to += offsetof( glconfig_t, extensions_string );
+	Q_strncpyz( (char *)to, glConfig.extensions_string, extensions );
+	to += extensions;
+	Com_Memcpy( to, &glConfig.maxTextureSize, first );
+	to += first;
+	if ( com_wolf ) {
+		Com_Memcpy( to, &glConfig.anisotropicAvailable, extra );
+		to += extra;
 	}
+	Com_Memcpy( to, &glConfig.vidWidth, last );
+	to += last;
+	if ( com_wolf ) {
+		Com_Memcpy( to, &glConfig.textureFilterAnisotropicAvailable, sizeof( qboolean ) );
+		to += sizeof( qboolean );
+	}
+	if ( to - (byte *)client != ( com_wolf ? 7268 : 11332 ) ) {
+		ri.Error( ERR_FATAL, "glconfig_t is %d bytes", (int)( to - (byte *)client ) );
+	}
+}
 
-	// the RE_ functions are Renderer Entry points
-
-	re.Shutdown = RE_Shutdown;
-
-	re.BeginRegistration = RE_BeginRegistration;
-	re.RegisterModel = RE_RegisterModel;
-	re.RegisterSkin = RE_RegisterSkin;
-	re.RegisterShader = RE_RegisterShader;
-	re.RegisterShaderNoMip = RE_RegisterShaderNoMip;
-#ifdef WOLF
-	re.GetSkinModel = RE_GetSkinModel;
-	re.GetShaderFromModel = RE_GetShaderFromModel;
-	re.AddPolysToScene = RE_AddPolysToScene;
-	re.AddCoronaToScene = RE_AddCoronaToScene;
-	re.SetFog = R_SetFog;
-	re.ZombieFXAddNewHit = RB_ZombieFXAddNewHit;
-	re.DrawStretchPicGradient = RE_StretchPicGradient;
-#else
-	re.RegisterShader3D = RE_RegisterShader3D;
-	re.AddStefRefEntityToScene = RE_AddStefRefEntityToScene;
-#endif
-	re.LoadWorld = RE_LoadWorldMap;
-	re.SetWorldVisData = RE_SetWorldVisData;
-	re.EndRegistration = RE_EndRegistration;
-
-	re.BeginFrame = RE_BeginFrame;
-	re.EndFrame = RE_EndFrame;
-
-	re.MarkFragments = R_MarkFragments;
-	re.LerpTag = R_LerpTag;
-	re.ModelBounds = R_ModelBounds;
-
-	re.ClearScene = RE_ClearScene;
-	re.AddRefEntityToScene = RE_AddRefEntityToScene;
-	re.AddPolyToScene = RE_AddPolyToScene;
-	re.LightForPoint = R_LightForPoint;
-	re.AddLightToScene = RE_AddLightToScene;
-#ifndef WOLF
-	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
-#endif
-	re.RenderScene = RE_RenderScene;
-
-	re.SetColor = RE_SetColor;
-	re.DrawStretchPic = RE_StretchPic;
-	re.DrawStretchRaw = RE_StretchRaw;
-	re.UploadCinematic = RE_UploadCinematic;
-
-	re.RegisterFont = RE_RegisterFont;
-	re.RemapShader = R_RemapShader;
-	re.GetEntityToken = R_GetEntityToken;
-#ifndef WOLF
-	re.inPVS = R_inPVS;
-#endif
-
-	re.TakeVideoFrame = RE_TakeVideoFrame;
-
-	return &re;
+/* What tr_api.c has from the engine */
+void R_SetImports( const refimport_t *imports ) {
+	ri = *imports;
 }

@@ -118,11 +118,7 @@ void AAS_StaticRegions( ssVisit_t visit, void *ctx );
 #ifdef HWR_ALONE
 /* the one renderer of a core with no OpenGL (code/renderergl1/hwr_names.h) */
 #undef R_StaticRegions
-#ifdef WOLF
-#define R_StaticRegions wolf_hwr_R_StaticRegions
-#else
 #define R_StaticRegions hwr_R_StaticRegions
-#endif
 #endif
 void R_StaticRegions( ssVisit_t visit, void *ctx );
 

@@ -127,8 +127,7 @@ void RB_CalcDeformVertexes( deformStage_t *ds )
 	float	*xyz = ( float * ) tess.xyz;
 	float	*normal = ( float * ) tess.normal;
 	float	*table;
-#ifdef WOLF
-	if ( ds->deformationWave.frequency < 0 ) {
+	if ( com_wolf && ds->deformationWave.frequency < 0 ) {
 		qboolean inverse = qfalse;
 		vec3_t worldUp;
 		//static vec3_t up = {0,0,1};
@@ -181,7 +180,6 @@ void RB_CalcDeformVertexes( deformStage_t *ds )
 	}
 	// done.
 	else
-#endif
 
 	if ( ds->deformationWave.frequency == 0 )
 	{
@@ -391,11 +389,7 @@ void DeformText( const char *text ) {
 GlobalVectorToLocal
 ==================
 */
-#ifdef WOLF
 void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
-#else
-static void GlobalVectorToLocal( const vec3_t in, vec3_t out ) {
-#endif
 	out[0] = DotProduct( in, backEnd.or.axis[0] );
 	out[1] = DotProduct( in, backEnd.or.axis[1] );
 	out[2] = DotProduct( in, backEnd.or.axis[2] );
@@ -496,17 +490,10 @@ static void Autosprite2Deform( void ) {
 	vec3_t	forward;
 
 	if ( tess.numVertexes & 3 ) {
-#ifdef WOLF
 		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd vertex count\n", tess.shader->name );
 	}
 	if ( tess.numIndexes != ( tess.numVertexes >> 2 ) * 6 ) {
 		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd index count\n", tess.shader->name );
-#else
-		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd vertex count", tess.shader->name );
-	}
-	if ( tess.numIndexes != ( tess.numVertexes >> 2 ) * 6 ) {
-		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd index count", tess.shader->name );
-#endif
 	}
 
 	if ( backEnd.currentEntity != &tr.worldEntity ) {
@@ -576,11 +563,7 @@ static void Autosprite2Deform( void ) {
 			v1 = xyz + 4 * edgeVerts[nums[j]][0];
 			v2 = xyz + 4 * edgeVerts[nums[j]][1];
 
-#ifdef WOLF
-			l = 0.5f * sqrt( lengths[j] );
-#else
 			l = 0.5 * sqrt( lengths[j] );
-#endif
 			
 			// we need to see which direction this edge
 			// is used to determine direction of projection
@@ -778,7 +761,7 @@ void RB_CalcWaveAlpha( const waveForm_t *wf, unsigned char *dstColors )
 */
 void RB_CalcModulateColorsByFog( unsigned char *colors ) {
 	int		i;
-	float	texCoords[SHADER_MAX_VERTEXES][2];
+	float	texCoords[SHADER_MOST_VERTEXES][2];
 
 	// calculate texcoords so we can derive density
 	// this is not wasted, because it would only have
@@ -798,7 +781,7 @@ void RB_CalcModulateColorsByFog( unsigned char *colors ) {
 */
 void RB_CalcModulateAlphasByFog( unsigned char *colors ) {
 	int		i;
-	float	texCoords[SHADER_MAX_VERTEXES][2];
+	float	texCoords[SHADER_MOST_VERTEXES][2];
 
 	// calculate texcoords so we can derive density
 	// this is not wasted, because it would only have
@@ -816,7 +799,7 @@ void RB_CalcModulateAlphasByFog( unsigned char *colors ) {
 */
 void RB_CalcModulateRGBAsByFog( unsigned char *colors ) {
 	int		i;
-	float	texCoords[SHADER_MAX_VERTEXES][2] = {{0.0f}};
+	float	texCoords[SHADER_MOST_VERTEXES][2];
 
 	// calculate texcoords so we can derive density
 	// this is not wasted, because it would only have
@@ -980,7 +963,6 @@ void RB_CalcEnvironmentTexCoords( float *st )
 
 	trk_environment( v, normal, tess.numVertexes, backEnd.or.viewOrigin, st );
 }
-#ifdef WOLF
 void RB_CalcFireRiseEnvTexCoords( float *st ) {
 	int i;
 	float       *v, *normal;
@@ -1022,7 +1004,6 @@ void RB_CalcSwapTexCoords( float *st ) {
 		st[1] = 1.0 - s;    // err, flaming effect needs this
 	}
 }
-#endif
 
 /*
 ** RB_CalcTurbulentTexCoords
@@ -1238,8 +1219,6 @@ void RB_CalcDiffuseColor( unsigned char *colors )
 #endif
 	RB_CalcDiffuseColor_scalar( colors );
 }
-#ifdef WOLF
-
 /*
 ** RB_CalcNormalZFade
 **
@@ -1315,7 +1294,6 @@ void RB_CalcNormalZFade( const shaderStage_t *pStage, unsigned char *colors ) {
 		}
 	}
 }
-#endif
 
 /*
 ** RB_CalcVboTexCoords

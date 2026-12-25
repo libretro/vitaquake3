@@ -79,43 +79,17 @@ static int R_CullModel( md3Header_t *header, trRefEntity_t *ent ) {
 	vec3_t		bounds[2];
 	md3Frame_t	*oldFrame, *newFrame;
 	int			i;
-#ifdef WOLF
-	qboolean cullSphere;    //----(SA)	added
-	float radScale;
-
-	cullSphere = qtrue;
-#endif
 
 	// compute frame pointers
 	newFrame = ( md3Frame_t * ) ( ( byte * ) header + header->ofsFrames ) + ent->e.frame;
 	oldFrame = ( md3Frame_t * ) ( ( byte * ) header + header->ofsFrames ) + ent->e.oldframe;
 
 	// cull bounding sphere ONLY if this is not an upscaled entity
-#ifdef WOLF
-	radScale = 1.0f;
-
-	if ( ent->e.nonNormalizedAxes ) {
-		cullSphere = qfalse;    // by defalut, cull bounding sphere ONLY if this is not an upscaled entity
-
-		// but allow the radius to be scaled if specified
-//		if(ent->e.reFlags & REFLAG_SCALEDSPHERECULL) {
-//			cullSphere = qtrue;
-//			radScale = ent->e.radius;
-//		}
-	}
-
-	if ( cullSphere )
-#else
 	if ( !ent->e.nonNormalizedAxes )
-#endif
 	{
 		if ( ent->e.frame == ent->e.oldframe )
 		{
-#ifdef WOLF
-			switch ( R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius * radScale ) )
-#else
 			switch ( R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius ) )
-#endif
 			{
 			case CULL_OUT:
 				tr.pc.c_sphere_cull_md3_out++;
@@ -134,19 +108,11 @@ static int R_CullModel( md3Header_t *header, trRefEntity_t *ent ) {
 		{
 			int sphereCull, sphereCullB;
 
-#ifdef WOLF
-			sphereCull  = R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius * radScale );
-#else
 			sphereCull  = R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius );
-#endif
 			if ( newFrame == oldFrame ) {
 				sphereCullB = sphereCull;
 			} else {
-#ifdef WOLF
-				sphereCullB = R_CullLocalPointAndRadius( oldFrame->localOrigin, oldFrame->radius * radScale );
-#else
 				sphereCullB = R_CullLocalPointAndRadius( oldFrame->localOrigin, oldFrame->radius );
-#endif
 			}
 
 			if ( sphereCull == sphereCullB )
@@ -173,10 +139,6 @@ static int R_CullModel( md3Header_t *header, trRefEntity_t *ent ) {
 	for (i = 0 ; i < 3 ; i++) {
 		bounds[0][i] = oldFrame->bounds[0][i] < newFrame->bounds[0][i] ? oldFrame->bounds[0][i] : newFrame->bounds[0][i];
 		bounds[1][i] = oldFrame->bounds[1][i] > newFrame->bounds[1][i] ? oldFrame->bounds[1][i] : newFrame->bounds[1][i];
-#ifdef WOLF
-		bounds[0][i] *= radScale;   //----(SA)	added
-		bounds[1][i] *= radScale;   //----(SA)	added
-#endif
 	}
 
 	switch ( R_CullLocalBox( bounds ) )
@@ -232,24 +194,14 @@ int R_ComputeLOD( trRefEntity_t *ent ) {
 		}
 		else
 		{
-#ifdef WOLF
 			if ( ent->e.reFlags & REFLAG_FORCE_LOD ) {
 				return ( tr.currentModel->numLods - 1 );
 			}
-#endif
 			frame = ( md3Frame_t * ) ( ( ( unsigned char * ) tr.currentModel->md3[0] ) + tr.currentModel->md3[0]->ofsFrames );
 
 			frame += ent->e.frame;
 
 			radius = RadiusFromBounds( frame->bounds[0], frame->bounds[1] );
-#ifdef WOLF
-			if ( ent->e.reFlags & REFLAG_ORIENT_LOD ) {
-				// right now this is for trees, and pushes the lod distance way in.
-				// this is not the intended purpose, but is helpful for the new
-				// terrain level that has loads of trees
-//				radius = radius/2.0f;
-			}
-#endif
 		}
 
 		if ( ( projectedRadius = ProjectRadius( radius, ent->e.origin ) ) != 0 )
@@ -293,11 +245,7 @@ R_ComputeFogNum
 
 =================
 */
-#ifdef WOLF
 static int R_ComputeFogNum( md3Header_t *header, trRefEntity_t *ent ) {
-#else
-int R_ComputeFogNum( md3Header_t *header, trRefEntity_t *ent ) {
-#endif
 	int				i, j;
 	fog_t			*fog;
 	md3Frame_t		*md3Frame;
@@ -407,28 +355,23 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 	//
 	surface = (md3Surface_t *)( (byte *)header + header->ofsSurfaces );
 	for ( i = 0 ; i < header->numSurfaces ; i++ ) {
-#ifdef WOLF
 		int j;
 
 //----(SA)	blink will change to be an overlay rather than replacing the head texture.
 //		think of it like batman's mask.  the polygons that have eye texture are duplicated
 //		and the 'lids' rendered with polygonoffset shader parm over the top of the open eyes.  this gives
 //		minimal overdraw/alpha blending/texture use without breaking the model and causing seams
-		if ( !Q_stricmp( surface->name, "h_blink" ) ) {
+		if ( com_wolf && !Q_stricmp( surface->name, "h_blink" ) ) {
 			if ( !( ent->e.renderfx & RF_BLINK ) ) {
 				surface = ( md3Surface_t * )( (byte *)surface + surface->ofsEnd );
 				continue;
 			}
 		}
-#endif
 
 		if ( ent->e.customShader ) {
 			shader = R_GetShaderByHandle( ent->e.customShader );
 		} else if ( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) {
 			skin_t *skin;
-#ifndef WOLF
-			int		j;
-#endif
 
 			skin = R_GetSkinByHandle( ent->e.customSkin );
 
@@ -468,11 +411,7 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 		}
 
 		// projection shadows work fine with personal models
-#ifdef WOLF
 		if ( r_shadows->integer == 3 && tr.projectionShadowShader
-#else
-		if ( r_shadows->integer == 3
-#endif
 			&& fogNum == 0
 			&& (ent->e.renderfx & RF_SHADOW_PLANE )
 			&& shader->sort == SS_OPAQUE ) {

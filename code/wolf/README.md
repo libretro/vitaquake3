@@ -3,12 +3,14 @@
 The engine of Return to Castle Wolfenstein's single player is Quake III's with
 a good deal added. Here it is the same source as Quake III's: what differs is
 between `#ifdef WOLF` and `#endif` in the engine's files, which are compiled a
-second time with `WOLF` defined, and what Quake III has no counterpart for is
+second time with `WOLF` defined (the client, the server and `renderergl2`: the
+rest, `renderergl1` among it, is compiled once and asks `com_wolf` where the
+games differ), and what Quake III has no counterpart for is
 in this folder:
 
 | | |
 |---|---|
-| `names.h`, `names.sh` | a name of its own for each global of the second engine, so that both fit into one core; run the script when a global is added |
+| `names.h`, `names_gl1.h`, `names.sh` | a name of its own for each global of the second engine, so that both fit into one core, and which of them `renderergl1` has once; run the script when a global is added |
 | `*_public.h`, `bg_public.h` | what the engine and the game code tell each other |
 | `botlib/` | the bot library, which became the AI's |
 | `cl_camera.c` | the camera of the cutscenes |

@@ -64,13 +64,19 @@ void RE_AddStefRefEntityToScene( const void *vmEntity )
 	const int		stefFlags = STEF_RF_FULLBRIGHT | STEF_RF_CROSSHAIR
 						| STEF_RF_CAP_FRAMES | STEF_RF_FORCE_ENT_ALPHA;
 	const int		index = r_numentities;
+#ifdef TR_BOTH	/* (renderergl1's own is another) */
+	refEntityQ3_t	ent;
+#else
 	refEntity_t		ent;
+#endif
 	stefRefData_t	data;
+	size_t			at;
 	int				type, flags;
 
 	/* the same up to what each type has of its own */
-	Com_Memcpy( &ent, vmEntity, offsetof( refEntity_t, radius ) );
-	Com_Memcpy( &data, (const byte *)vmEntity + offsetof( refEntity_t, radius ), sizeof( data ) );
+	at = (size_t)( (const byte *)&ent.radius - (const byte *)&ent );
+	Com_Memcpy( &ent, vmEntity, at );
+	Com_Memcpy( &data, (const byte *)vmEntity + at, sizeof( data ) );
 
 	type = (int)ent.reType;
 	if ( type < 0 || type >= (int)ARRAY_LEN( types ) )
@@ -78,7 +84,7 @@ void RE_AddStefRefEntityToScene( const void *vmEntity )
 	type = types[type];
 	flags = ent.renderfx;
 
-	ent.reType = RT_MODEL;
+	ent.reType = 0;		/* RT_MODEL */
 	ent.renderfx &= ~stefFlags;
 	if ( flags & STEF_RF_CROSSHAIR )
 		ent.renderfx |= RF_CROSSHAIR;

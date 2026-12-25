@@ -74,7 +74,7 @@ enum
     IQM_UINT   = 5,
     IQM_HALF   = 6,
     IQM_FLOAT  = 7,
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
     IQM_DOUBLE = 8
 #else
     IQM_DOUBLE = 8,
@@ -85,7 +85,7 @@ typedef struct iqmtriangle
 {
     unsigned int vertex[3];
 } iqmTriangle_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 typedef struct iqmadjacency
 {
     unsigned int triangle[3];
@@ -105,7 +105,7 @@ typedef struct iqmjoint
     int parent;
     float translate[3], rotate[4], scale[3];
 } iqmJoint_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 typedef struct iqmposev1
 {
     int parent;
@@ -150,7 +150,7 @@ typedef struct iqmbounds
     float bbmin[3], bbmax[3];
     float xyradius, radius;
 } iqmBounds_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 typedef struct iqmextension
 {
     unsigned int name;

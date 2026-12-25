@@ -41,6 +41,10 @@ int CL_ScaledMilliseconds( void );
 void SV_ShutdownGameProgs( void );
 void BotDrawDebugPolygons( void (*drawPoly)(int color, int numPoints, float *points), int value );
 void gp_layout_apply( void );
+void Retro_ShowFrame( void );
+
+extern int scr_width, scr_height, framerate;	/* libretro.c */
+extern int glimp_context_count;
 
 #define ENGINE_FUNCTION( result, name, arguments )	name,
 
@@ -59,6 +63,10 @@ const engineCalls_t	engine_calls = {
 	&cls.glconfig.vidHeight,
 	&cls.glconfig.maxTextureSize,
 	(const int *)&cls.glconfig.hardwareType,
+	&scr_width,
+	&scr_height,
+	&framerate,
+	&glimp_context_count,
 	&cls.whiteShader,
 	&cl_inGameVideo,
 	&uivm,

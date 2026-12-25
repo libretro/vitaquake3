@@ -157,7 +157,6 @@ static unsigned frame_ms_remainder   = 0;     /* carry of the 1000 % framerate r
  * statically linked console frontends and multi-instance hosts). */
 extern bool     first_boot;
 extern bool     initial_resolution_set;
-extern uint8_t  inited;
 
 /* Shared teardown helper, defined alongside retro_unload_game. Forward-declared
  * so retro_deinit (which appears earlier in this file) can invoke it. */
@@ -165,89 +164,6 @@ static void core_teardown(void);
 static bool core_initialized = false;
 
 int scr_width = 960, scr_height = 544;
-
-
-/* The OpenGL 1 renderer (code/renderergl1) gets its functions and its
- * immediate-mode batch buffers from here. The OpenGL 2 one (RENDERER_GL2)
- * loads its own, in glimp_gl2.c. */
-#ifndef RENDERER_GL2
-void ( APIENTRY * qglBlendFunc )(GLenum sfactor, GLenum dfactor);
-void ( APIENTRY * qglTexImage2D )(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
-void ( APIENTRY * qglTexParameteri )(GLenum target, GLenum pname, GLint param);
-void ( APIENTRY * qglBindFramebuffer )(GLenum target, GLuint framebuffer);
-void ( APIENTRY * qglGenerateMipmap )(GLenum target);
-void ( APIENTRY * qglTexSubImage2D )(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels);
-void ( APIENTRY * qglDepthMask )(GLboolean flag);
-void ( APIENTRY * qglPushMatrix )(void);
-void ( APIENTRY * qglRotatef )(GLfloat angle, GLfloat x, GLfloat y, GLfloat z);
-void ( APIENTRY * qglTranslatef )(GLfloat x, GLfloat y, GLfloat z);
-void ( APIENTRY * qglDepthRange )(GLclampd zNear, GLclampd zFar);
-void ( APIENTRY * qglClear )(GLbitfield mask);
-void ( APIENTRY * qglEnable )(GLenum cap);
-void ( APIENTRY * qglDisable )(GLenum cap);
-void ( APIENTRY * qglPopMatrix )(void);
-void ( APIENTRY * qglGetFloatv )(GLenum pname, GLfloat *params);
-void ( APIENTRY * qglOrtho )(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar);
-void ( APIENTRY * qglFrustum )(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar);
-void ( APIENTRY * qglLoadMatrixf )(const GLfloat *m);
-void ( APIENTRY * qglLoadIdentity )(void);
-void ( APIENTRY * qglMatrixMode )(GLenum mode);
-void ( APIENTRY * qglBindTexture )(GLenum target, GLuint texture);
-void ( APIENTRY * qglReadPixels )(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLvoid *pixels);
-void ( APIENTRY * qglPolygonMode )(GLenum face, GLenum mode);
-void ( APIENTRY * qglVertexPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
-void ( APIENTRY * qglColorPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
-void ( APIENTRY * qglTexCoordPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
-void ( APIENTRY * qglDrawElements )(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
-void ( APIENTRY * qglDrawArrays )(GLenum mode, GLint first, GLsizei count);
-void ( APIENTRY * qglGenBuffers )(GLsizei n, GLuint *buffers);
-void ( APIENTRY * qglBindBuffer )(GLenum target, GLuint buffer);
-void ( APIENTRY * qglBufferData )(GLenum target, ptrdiff_t size, const GLvoid *data, GLenum usage);
-void ( APIENTRY * qglBufferSubData )(GLenum target, ptrdiff_t offset, ptrdiff_t size, const GLvoid *data);
-void ( APIENTRY * qglDeleteBuffers )(GLsizei n, const GLuint *buffers);
-void ( APIENTRY * qglActiveTexture )(GLenum texture);
-void ( APIENTRY * qglClientActiveTexture )(GLenum texture);
-void ( APIENTRY * qglGenProgramsARB )(GLsizei n, GLuint *programs);
-void ( APIENTRY * qglDeleteProgramsARB )(GLsizei n, const GLuint *programs);
-void ( APIENTRY * qglBindProgramARB )(GLenum target, GLuint program);
-void ( APIENTRY * qglProgramStringARB )(GLenum target, GLenum format, GLsizei len, const GLvoid *string);
-void ( APIENTRY * qglProgramEnvParameter4fvARB )(GLenum target, GLuint index, const GLfloat *params);
-void ( APIENTRY * qglClearColor )(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
-void ( APIENTRY * qglCullFace )(GLenum mode);
-void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
-void ( APIENTRY * qglDeleteTextures )(GLsizei n, const GLuint *textures);
-void ( APIENTRY * qglClearStencil )(GLint s);
-void ( APIENTRY * qglColor4f )(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
-void ( APIENTRY * qglVertex2f )(GLfloat x, GLfloat y);
-void ( APIENTRY * qglScissor )(GLint x, GLint y, GLsizei width, GLsizei height);
-void ( APIENTRY * qglEnableClientState )(GLenum array);
-void ( APIENTRY * qglDisableClientState )(GLenum array);
-void ( APIENTRY * qglStencilFunc )(GLenum func, GLint ref, GLuint mask);
-void ( APIENTRY * qglStencilOp )(GLenum fail, GLenum zfail, GLenum zpass);
-void ( APIENTRY * qglScalef )(GLfloat x, GLfloat y, GLfloat z);
-void ( APIENTRY * qglDepthFunc )(GLenum func);
-void ( APIENTRY * qglTexEnvi )(GLenum target, GLenum pname, GLint param);
-void ( APIENTRY * qglAlphaFunc )(GLenum func,  GLclampf ref);
-void ( APIENTRY * qglClearDepth )(GLdouble depth);
-void ( APIENTRY * qglBegin )(GLenum mode);
-void ( APIENTRY * qglEnd )(void);
-void ( APIENTRY * qglFinish )(void);
-void ( APIENTRY * qglGenTextures )(GLsizei n,GLuint * textures);
-void ( APIENTRY * qglPolygonOffset )(GLfloat factor, GLfloat units);
-void ( APIENTRY * qglClipPlane )(GLenum plane, const GLdouble * equation);
-void ( APIENTRY * qglColorMask )(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
-void ( APIENTRY * qglLineWidth )(GLfloat width);
-void ( APIENTRY * qglStencilMask )(GLuint mask);
-
-#define GL_FUNCS_NUM 57
-
-
-typedef struct api_entry{
-	void *ptr;
-} api_entry;
-
-api_entry funcs[GL_FUNCS_NUM];
-#endif
 
 
 char g_rom_dir[1024], g_pak_path[1024], g_save_dir[1024];
@@ -474,84 +390,13 @@ gp_layout_t *gp_layoutp = NULL;
 static bool context_needs_reinit = true;
 
 #ifndef RENDERER_GL2
-static bool initialize_gl()
-{
-	funcs[0].ptr  = qglTexImage2D         = (void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *))hw_render.get_proc_address ("glTexImage2D");
-	funcs[1].ptr  = qglDrawArrays         = (void (*)(GLenum, GLint, GLsizei))hw_render.get_proc_address ("glDrawArrays");
-	funcs[2].ptr  = qglTexParameteri      = (void (*)(GLenum, GLenum, GLint))hw_render.get_proc_address ("glTexParameteri");
-	funcs[3].ptr  = qglBindFramebuffer    = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindFramebuffer");
-	funcs[4].ptr  = qglGenerateMipmap     = (void (*)(GLenum))hw_render.get_proc_address ("glGenerateMipmap");
-	funcs[5].ptr  = qglBlendFunc          = (void (*)(GLenum, GLenum))hw_render.get_proc_address ("glBlendFunc");
-	funcs[6].ptr  = qglTexSubImage2D      = (void (*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const GLvoid *))hw_render.get_proc_address ("glTexSubImage2D");
-	funcs[7].ptr  = qglDepthMask          = (void (*)(GLboolean))hw_render.get_proc_address ("glDepthMask");
-	funcs[8].ptr  = qglPushMatrix         = (void (*)(void))hw_render.get_proc_address ("glPushMatrix");
-	funcs[9].ptr  = qglRotatef            = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat))hw_render.get_proc_address ("glRotatef");
-	funcs[10].ptr = qglTranslatef         = (void (*)(GLfloat, GLfloat, GLfloat))hw_render.get_proc_address ("glTranslatef");
-	funcs[11].ptr = qglDepthRange         = (void (*)(GLclampd, GLclampd))hw_render.get_proc_address ("glDepthRange");
-	funcs[12].ptr = qglClear              = (void (*)(GLbitfield))hw_render.get_proc_address ("glClear");
-	funcs[13].ptr = qglCullFace           = (void (*)(GLenum))hw_render.get_proc_address ("glCullFace");
-	funcs[14].ptr = qglClearColor         = (void (*)(GLclampf, GLclampf, GLclampf, GLclampf))hw_render.get_proc_address ("glClearColor");
-	funcs[15].ptr = qglEnable             = (void (*)(GLenum))hw_render.get_proc_address ("glEnable");
-	funcs[16].ptr = qglDisable            = (void (*)(GLenum))hw_render.get_proc_address ("glDisable");
-	funcs[17].ptr = qglEnableClientState  = (void (*)(GLenum))hw_render.get_proc_address ("glEnableClientState");
-	funcs[18].ptr = qglDisableClientState = (void (*)(GLenum))hw_render.get_proc_address ("glDisableClientState");
-	funcs[19].ptr = qglPopMatrix          = (void (*)(void))hw_render.get_proc_address ("glPopMatrix");
-	funcs[20].ptr = qglGetFloatv          = (void (*)(GLenum, GLfloat *))hw_render.get_proc_address ("glGetFloatv");
-	funcs[21].ptr = qglOrtho              = (void (*)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble))hw_render.get_proc_address ("glOrtho");
-	funcs[22].ptr = qglFrustum            = (void (*)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble))hw_render.get_proc_address ("glFrustum");
-	funcs[23].ptr = qglLoadMatrixf        = (void (*)(const GLfloat *))hw_render.get_proc_address ("glLoadMatrixf");
-	funcs[24].ptr = qglLoadIdentity       = (void (*)(void))hw_render.get_proc_address ("glLoadIdentity");
-	funcs[25].ptr = qglMatrixMode         = (void (*)(GLenum))hw_render.get_proc_address ("glMatrixMode");
-	funcs[26].ptr = qglBindTexture        = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindTexture");
-	funcs[27].ptr = qglReadPixels         = (void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, GLvoid *))hw_render.get_proc_address ("glReadPixels");
-	funcs[28].ptr = qglPolygonMode        = (void (*)(GLenum, GLenum))hw_render.get_proc_address ("glPolygonMode");
-	funcs[29].ptr = qglVertexPointer      = (void (*)(GLint, GLenum, GLsizei, const GLvoid *))hw_render.get_proc_address ("glVertexPointer");
-	funcs[30].ptr = qglTexCoordPointer    = (void (*)(GLint, GLenum, GLsizei, const GLvoid *))hw_render.get_proc_address ("glTexCoordPointer");
-	funcs[31].ptr = qglColorPointer       = (void (*)(GLint, GLenum, GLsizei, const GLvoid *))hw_render.get_proc_address ("glColorPointer");
-	funcs[32].ptr = qglDrawElements       = (void (*)(GLenum, GLsizei, GLenum, const GLvoid *))hw_render.get_proc_address ("glDrawElements");
-	funcs[33].ptr = qglViewport           = (void (*)(GLint, GLint, GLsizei, GLsizei))hw_render.get_proc_address ("glViewport");
-	funcs[34].ptr = qglDeleteTextures     = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteTextures");
-	funcs[35].ptr = qglClearStencil       = (void (*)(GLint))hw_render.get_proc_address ("glClearStencil");
-	funcs[36].ptr = qglColor4f            = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat))hw_render.get_proc_address ("glColor4f");
-	funcs[37].ptr = qglScissor            = (void (*)(GLint, GLint, GLsizei, GLsizei))hw_render.get_proc_address ("glScissor");
-	funcs[38].ptr = qglStencilFunc        = (void (*)(GLenum, GLint, GLuint))hw_render.get_proc_address ("glStencilFunc");
-	funcs[39].ptr = qglStencilOp          = (void (*)(GLenum, GLenum, GLenum))hw_render.get_proc_address ("glStencilOp");
-	funcs[40].ptr = qglScalef             = (void (*)(GLfloat, GLfloat, GLfloat))hw_render.get_proc_address ("glScalef");
-	funcs[41].ptr = qglDepthFunc          = (void (*)(GLenum))hw_render.get_proc_address ("glDepthFunc");
-	funcs[42].ptr = qglTexEnvi            = (void (*)(GLenum, GLenum, GLint))hw_render.get_proc_address ("glTexEnvi");
-	funcs[43].ptr = qglAlphaFunc          = (void (*)(GLenum, GLclampf))hw_render.get_proc_address ("glAlphaFunc");
-	funcs[44].ptr = qglClearDepth         = (void (*)(GLdouble))hw_render.get_proc_address ("glClearDepth");
-	funcs[45].ptr = qglFinish             = (void (*)(void))hw_render.get_proc_address ("glFinish");
-	funcs[46].ptr = qglGenTextures        = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenTextures");
-	funcs[47].ptr = qglPolygonOffset      = (void (*)(GLfloat, GLfloat))hw_render.get_proc_address ("glPolygonOffset");
-	funcs[48].ptr = qglClipPlane          = (void (*)(GLenum, const GLdouble *))hw_render.get_proc_address ("glClipPlane");
-	funcs[49].ptr = qglColorMask          = (void (*)(GLboolean, GLboolean, GLboolean, GLboolean))hw_render.get_proc_address ("glColorMask");
-	funcs[50].ptr = qglLineWidth          = (void (*)(GLfloat))hw_render.get_proc_address ("glLineWidth");
-	funcs[51].ptr = qglStencilMask        = (void (*)(GLuint))hw_render.get_proc_address ("glStencilMask");
-	funcs[52].ptr = qglGenBuffers         = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenBuffers");
-	funcs[53].ptr = qglBindBuffer         = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindBuffer");
-	funcs[54].ptr = qglBufferData         = (void (*)(GLenum, ptrdiff_t, const GLvoid *, GLenum))hw_render.get_proc_address ("glBufferData");
-	funcs[55].ptr = qglDeleteBuffers      = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteBuffers");
-	funcs[56].ptr = qglBufferSubData      = (void (*)(GLenum, ptrdiff_t, ptrdiff_t, const GLvoid *))hw_render.get_proc_address ("glBufferSubData");
-	
-	if (log_cb) {
-		int i;
-		for (i = 0; i < GL_FUNCS_NUM; i++) {
-			if (!funcs[i].ptr) log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: cannot get GL function #%d symbol.\n", i);
-		}
-	}
+/* glimp_gl1.c */
+void GLimp_LoadFunctions( retro_hw_get_proc_address_t get, void (*missing)( const char *name ) );
 
-	/* a second texture unit (R_BuildWorldVbo), and ARB_vertex_program
-	 * (R_MakeVertexProgram), which can be missing */
-	qglActiveTexture             = (void (*)(GLenum))hw_render.get_proc_address ("glActiveTexture");
-	qglClientActiveTexture       = (void (*)(GLenum))hw_render.get_proc_address ("glClientActiveTexture");
-	qglGenProgramsARB            = (void (*)(GLsizei, GLuint *))hw_render.get_proc_address ("glGenProgramsARB");
-	qglDeleteProgramsARB         = (void (*)(GLsizei, const GLuint *))hw_render.get_proc_address ("glDeleteProgramsARB");
-	qglBindProgramARB            = (void (*)(GLenum, GLuint))hw_render.get_proc_address ("glBindProgramARB");
-	qglProgramStringARB          = (void (*)(GLenum, GLenum, GLsizei, const GLvoid *))hw_render.get_proc_address ("glProgramStringARB");
-	qglProgramEnvParameter4fvARB = (void (*)(GLenum, GLuint, const GLfloat *))hw_render.get_proc_address ("glProgramEnvParameter4fvARB");
-	
-	return true;
+static void gl_function_missing( const char *name )
+{
+	if (log_cb)
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: cannot get the OpenGL function %s.\n", name);
 }
 
 #endif
@@ -1219,7 +1064,7 @@ static void context_reset() {
       if (!glsm_ctl(GLSM_CTL_STATE_SETUP, NULL))
          return;
 
-	initialize_gl();
+	GLimp_LoadFunctions(hw_render.get_proc_address, gl_function_missing);
 	if (!first_reset) {
 		CL_Vid_Restart_f();
 	}
@@ -2176,7 +2021,6 @@ static void core_teardown(void)
    core_halted            = false;
    first_boot             = true;
    first_reset            = true;
-   inited                 = 0;
    initial_resolution_set = false;
    context_needs_reinit   = true;
    frame_time_us          = 0;
@@ -3228,7 +3072,7 @@ qboolean Sys_DllExtension(const char *name)
     return qfalse;
 }
 
-#ifndef HWR_ALONE	/* (renderergl1 has its own there, in glimp_hwr.c) */
+#if defined(RENDERER_GL2) && !defined(HWR_ALONE)	/* (renderergl1's: glimp_gl1.c) */
 void GLimp_Shutdown( void )
 {
 	ri.IN_Shutdown();
@@ -3256,31 +3100,9 @@ void GLimp_LogComment( char *comment )
 {
 }
 
-#define R_MODE_FALLBACK 3 // 960 * 544
-
-/*
-===============
-GLimp_Init
-
-This routine is responsible for initializing the OS specific portions
-of OpenGL
-===============
-*/
-uint8_t inited = 0;
-
-typedef struct vidmode_s
-{
-	const char *description;
-	int width, height;
-	float pixelAspect;		// pixel width / height
-} vidmode_t;
-extern vidmode_t r_vidModes[];
-
-uint32_t cur_width;
-
 #ifdef HAVE_HWR
-/* GLimp_EndFrame of the backends of tr_hwr.c */
-void HWR_ShowFrame( void )
+/* A frame of the backends of tr_hwr.c */
+static void HWR_ShowFrame( void )
 {
 	/* drawn at the size a frontend's temporal upscaler asks for, if one does */
 	qboolean presented = HWR_Present();
@@ -3293,66 +3115,23 @@ void HWR_ShowFrame( void )
 #endif
 
 #ifdef RENDERER_GL2
-/* GLimp_Init for the OpenGL 2 renderer is in glimp_gl2.c, and for
- * renderergl1 beside it in glimp_hwr.c. */
+/* GLimp_Init for the OpenGL 2 renderer is in glimp_gl2.c */
 void GLimp_EndFrame( void )
 {
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, scr_width, scr_height, 0);
 	video_handed_over = true;
 }
-#else
-void GLimp_Init( qboolean coreContext)
+
+/* renderergl1's beside it */
+void Retro_ShowFrame( void )
 {
-	if (r_mode->integer < 0) r_mode->integer = 3;
-	
-	glConfig.vidWidth = scr_width;
-	glConfig.vidHeight = scr_height;
-	glConfig.colorBits = 32;
-	glConfig.depthBits = 32;
-	glConfig.stencilBits = 8;
-	glConfig.displayFrequency = framerate;
-	glConfig.stereoEnabled = qfalse;
-	
-	glConfig.driverType = GLDRV_ICD;
-	glConfig.hardwareType = GLHW_GENERIC;
-	glConfig.deviceSupportsGamma = qfalse;
-	glConfig.textureCompression = TC_NONE;
-	glConfig.textureEnvAddAvailable = qfalse;
-	glConfig.windowAspect = ((float)scr_width) / ((float)scr_height);
-	glConfig.isFullscreen = qtrue;
-	
-	if (!inited){
-		inited = 1;
-		cur_width = glConfig.vidWidth;
-	}else if (glConfig.vidWidth != cur_width){ // Changed resolution in game, restarting the game
-
-	}
 #ifdef HAVE_HWR
-	/* the renderer's backend fills in the rest */
-	if (hwr_context)
-		return;
+	HWR_ShowFrame();
 #endif
-	qglEnableClientState(GL_VERTEX_ARRAY);
-	
-	strncpy(glConfig.vendor_string, "unknown", sizeof(glConfig.vendor_string));
-	strncpy(glConfig.renderer_string, "unknown", sizeof(glConfig.renderer_string));
-	strncpy(glConfig.version_string, "unknown", sizeof(glConfig.version_string));
-	strncpy(glConfig.extensions_string, "unknown", sizeof(glConfig.extensions_string));
-	
-	qglClearColor( 0, 0, 0, 1 );
-	qglClear( GL_COLOR_BUFFER_BIT );
-	
 }
-
-
-/*
-===============
-GLimp_EndFrame
-
-Responsible for doing a swapbuffers
-===============
-*/
-void GLimp_EndFrame( void )
+#else
+/* renderergl1's GLimp_EndFrame (glimp_gl1.c) */
+void Retro_ShowFrame( void )
 {
 #ifdef HAVE_HWR
    if (hwr_context)

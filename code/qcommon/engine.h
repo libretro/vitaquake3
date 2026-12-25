@@ -94,6 +94,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 	CALL( qboolean, Sys_StringToAdr, ( const char *s, netadr_t *a, netadrtype_t family ) ) \
 	CALL( void, Sys_UnloadDll, ( void *dllHandle ) ) \
 	CALL( void, IN_Frame, ( void ) ) \
+	CALL( void, Retro_ShowFrame, ( void ) ) \
 	CALL( void, gp_layout_apply, ( void ) ) \
 	CALL( void, Sys_Init, ( void ) ) \
 	CALL( void, Sys_Print, ( const char *msg ) ) \
@@ -129,6 +130,8 @@ typedef struct {
 	/* and what they look at, or set, where the engine has it */
 	int			*connState;			/* a connstate_t */
 	const int	*vidHeight, *maxTextureSize, *hardwareType;
+	const int	*screenWidth, *screenHeight, *frameRate;
+	int			*contextCount;		/* glimp_context_count */
 	const qhandle_t	*whiteShader;
 	cvar_t		**inGameVideo;
 	vm_t		**uivm;
@@ -208,6 +211,7 @@ void Engine_Select( qboolean wolf );
 #define Sys_StringToAdr			engine->Sys_StringToAdr
 #define Sys_UnloadDll			engine->Sys_UnloadDll
 #define Sys_LoadGameDll			engine->Sys_LoadGameDll
+#define Retro_ShowFrame			engine->Retro_ShowFrame
 #define IN_Frame					engine->IN_Frame
 #define gp_layout_apply			engine->gp_layout_apply
 #define Sys_Init					engine->Sys_Init

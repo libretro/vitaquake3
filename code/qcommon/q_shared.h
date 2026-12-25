@@ -299,9 +299,7 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 #define	PITCH				0		// up / down
 #define	YAW					1		// left / right
 #define	ROLL				2		// fall over
-#ifdef WOLF
-#define MAX_SP_CLIENTS      64      // increasing this will increase memory usage significantly
-#endif
+#define MAX_SP_CLIENTS      64      // increasing this will increase memory usage significantly (Wolfenstein)
 
 // the game guarantees that no string from the network will ever
 // exceed MAX_STRING_CHARS
@@ -1326,9 +1324,11 @@ typedef struct {
 	char		stringData[MAX_GAMESTATE_CHARS];
 	int			dataCount;
 } gameState_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define REF_FORCE_DLIGHT    ( (int)0x80000000 ) // RF, passed in through overdraw parameter, force this dlight under all conditions
 #define REF_JUNIOR_DLIGHT   ( 1 << 30 ) // (SA) this dlight does not light surfaces.  it only affects dynamic light grid
+#endif
+#ifdef WOLF
 
 //=========================================================
 // shared by AI and animation scripting

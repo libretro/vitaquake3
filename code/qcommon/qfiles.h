@@ -35,7 +35,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 // surface geometry should not exceed these limits
-#ifdef WOLF
+#ifdef TR_BOTH	// tr_local.h: room for either game's, and the one's that runs
+#define SHADER_MOST_VERTEXES	4000
+#define SHADER_MOST_INDEXES		(6*SHADER_MOST_VERTEXES)
+#define SHADER_MAX_VERTEXES		( com_wolf ? 4000 : 1000 )
+#elif defined( WOLF )
 #define SHADER_MAX_VERTEXES 4000
 #else
 #define	SHADER_MAX_VERTEXES	1000
@@ -178,7 +182,7 @@ typedef struct {
 
 	int			ofsEnd;				// end of file
 } md3Header_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define MDC_IDENT           ( ( 'C' << 24 ) + ( 'P' << 16 ) + ( 'D' << 8 ) + 'I' )
 #define MDC_VERSION         2
 
@@ -399,7 +403,7 @@ typedef struct {
 */
 
 
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define MDS_IDENT           ( ( 'W' << 24 ) + ( 'S' << 16 ) + ( 'D' << 8 ) + 'M' )
 #define MDS_VERSION         4
 #define MDS_MAX_VERTS       6000
@@ -546,7 +550,7 @@ typedef struct {
 
 // there shouldn't be any problem with increasing these values at the
 // expense of more memory allocation in the utilities
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 //#define	MAX_MAP_MODELS		0x400
 #define MAX_MAP_MODELS      0x800
 #else
@@ -719,7 +723,7 @@ typedef struct {
 	int			patchWidth;
 	int			patchHeight;
 } dsurface_t;
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 typedef struct {
 	char        *lighttarg;
 } drsurfaceInternal_t;

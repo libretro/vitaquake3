@@ -307,21 +307,15 @@ static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXY
 	vec3_t		b;
 	int			j, k;
 	float	boxSize;
-#ifdef WOLF
-	if ( glfogsettings[FOG_SKY].registered ) {     // (SA) trying this...
-///		boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
-//		boxSize = glfogsettings[FOG_CURRENT].end / 1.75;
-		boxSize = glfogsettings[FOG_SKY].end;       // (SA) trying this...
-	} else
-
 	boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
-	if ( boxSize < r_znear->value * 2.0 ) {
-		boxSize = r_znear->value * 2.0;
+	if ( com_wolf ) {
+		if ( glfogsettings[FOG_SKY].registered ) {
+			boxSize = glfogsettings[FOG_SKY].end;
+		}
+		if ( boxSize < r_znear->value * 2.0 ) {
+			boxSize = r_znear->value * 2.0;
+		}
 	}
-#else
-
-	boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
-#endif
 	b[0] = s*boxSize;
 	b[1] = t*boxSize;
 	b[2] = boxSize;
@@ -423,12 +417,7 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 	//glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	qglEnableClientState(GL_COLOR_ARRAY);
 }
-#ifdef WOLF
 static void DrawSkyBox( image_t **box )
-#else
-
-static void DrawSkyBox( shader_t *shader )
-#endif
 {
 	int		i;
 
@@ -491,11 +480,7 @@ static void DrawSkyBox( shader_t *shader )
 			}
 		}
 
-#ifdef WOLF
 		DrawSkySide( box[sky_texorder[i]],
-#else
-		DrawSkySide( shader->sky.outerbox[sky_texorder[i]],
-#endif
 			         sky_mins_subd,
 					 sky_maxs_subd );
 	}
@@ -749,11 +734,11 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	float		dist;
 	vec3_t		origin, vec1, vec2;
 	byte		sunColor[4] = { 255, 255, 255, 255 };
-#ifdef WOLF
-	if ( !shader ) {
-		return;
+	if ( com_wolf ) {
+		if ( !shader ) {
+			return;
+		}
 	}
-#endif
 
 	if ( !backEnd.skyRenderedThisView ) {
 		return;
@@ -792,9 +777,6 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	// back to normal depth range
 	RB_SetDepthRange( 0.0, 1.0 );
 }
-#ifdef WOLF
-extern void R_Fog( glfog_t *curfog );
-#endif
 
 
 
@@ -812,25 +794,25 @@ void RB_StageIteratorSky( void ) {
 	if ( r_fastsky->integer ) {
 		return;
 	}
-#ifdef WOLF
-	if ( skyboxportal && !( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ) {
-		return;
-	}
-
-	// does the current fog require fastsky?
-	if ( backEnd.viewParms.glFog.registered ) {
-		if ( !backEnd.viewParms.glFog.drawsky ) {
+	if ( com_wolf ) {
+		if ( skyboxportal && !( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL ) ) {
 			return;
 		}
-	} else if ( glfogNum > FOG_NONE ) {
-		if ( !glfogsettings[FOG_CURRENT].drawsky ) {
-			return;
+
+		// does the current fog require fastsky?
+		if ( backEnd.viewParms.glFog.registered ) {
+			if ( !backEnd.viewParms.glFog.drawsky ) {
+				return;
+			}
+		} else if ( glfogNum > FOG_NONE ) {
+			if ( !glfogsettings[FOG_CURRENT].drawsky ) {
+				return;
+			}
 		}
+
+
+		backEnd.refdef.rdflags |= RDF_DRAWINGSKY;
 	}
-
-
-	backEnd.refdef.rdflags |= RDF_DRAWINGSKY;
-#endif
 
 	// go through all the polygons and project them onto
 	// the sky box to see which blocks on each side need
@@ -856,11 +838,7 @@ void RB_StageIteratorSky( void ) {
 			GL_State( 0 );
 			GL_Cull( CT_FRONT_SIDED );
 			HWR_TranslateModelview( backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2] );
-#ifdef WOLF
 			DrawSkyBox( tess.shader->sky.outerbox );
-#else
-			DrawSkyBox( tess.shader );
-#endif
 			HWR_SetModelview( saved );
 		} else
 #endif
@@ -872,11 +850,7 @@ void RB_StageIteratorSky( void ) {
 		GL_Cull( CT_FRONT_SIDED );
 		qglTranslatef (backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2]);
 
-#ifdef WOLF
 		DrawSkyBox( tess.shader->sky.outerbox );
-#else
-		DrawSkyBox( tess.shader );
-#endif
 
 		qglPopMatrix();
 		}
@@ -889,8 +863,7 @@ void RB_StageIteratorSky( void ) {
 	RB_StageIteratorGeneric();
 
 	// draw the inner skybox
-#ifdef WOLF
-	if ( tess.shader->sky.innerbox[0] && tess.shader->sky.innerbox[0] != tr.defaultImage ) {
+	if ( com_wolf && tess.shader->sky.innerbox[0] && tess.shader->sky.innerbox[0] != tr.defaultImage ) {
 		const int state = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
 
 #ifdef HAVE_HWR
@@ -918,14 +891,11 @@ void RB_StageIteratorSky( void ) {
 		qglPopMatrix();
 		}
 	}
-#endif
 
 
 	// back to normal depth range
 	RB_SetDepthRange( 0.0, 1.0 );
-#ifdef WOLF
 	backEnd.refdef.rdflags &= ~RDF_DRAWINGSKY;
-#endif
 
 	// note that sky was drawn so we will draw a sun later
 	backEnd.skyRenderedThisView = qtrue;

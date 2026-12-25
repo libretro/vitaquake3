@@ -122,12 +122,10 @@ SOURCES_C  := $(filter-out $(RENDERER_ONCE), $(foreach dir,$(SOURCES), $(wildcar
 # all that is global (code/wolf/names.h). Which of the two runs is up to the
 # content, in the one core (code/libretro/wolf_core.h): this is no option.
 WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
-# What both have in common is there once (of renderergl1 beside renderergl2,
-# once with the names of hwr_names.h: HWR_COMMON). A file can be one of these when it has
+# What both have in common is there once. A file can be one of these when it has
 # no WOLF, and calls what is there twice through qcommon/engine.h; names.sh is
 # to be run after.
-HWR_COMMON  := $(foreach f,curve d3d11 d3d12 d3d9 dk hwr mtl upscaler vk,$(CORE_DIR)/code/renderergl1/tr_$(f).c)
-WOLF_COMMON := $(RENDERER_ONCE) $(HWR_COMMON) \
+WOLF_COMMON := $(RENDERER_ONCE) \
 					$(wildcard $(CORE_DIR)/code/botlib/l_*.c) \
 					$(CORE_DIR)/code/client/cl_cin.c \
 					$(CORE_DIR)/code/client/cl_osk.c \
@@ -137,35 +135,43 @@ WOLF_COMMON := $(RENDERER_ONCE) $(HWR_COMMON) \
 						vm vm_aarch64 vm_armv7 vm_common vm_interpreted vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
 # (what this build has of them, for names.sh)
 WOLF_SHARED := $(filter $(SOURCES_C), $(WOLF_COMMON))
+# renderergl1 is there once as well, for both games, but for the functions that
+# each engine calls (tr_api.c). renderergl2 is there twice, with many of the same
+# names: a core with renderergl1 alone takes those back from names.h.
+RENDERER1 := $(filter-out $(CORE_DIR)/code/renderergl1/tr_api.c, $(wildcard $(CORE_DIR)/code/renderergl1/*.c)) \
+					$(CORE_DIR)/code/renderercommon/tr_font.c \
+					$(CORE_DIR)/code/libretro/glimp_gl1.c \
+					$(foreach f,cmesh glfog mds zombie,$(CORE_DIR)/code/wolf/tr_$(f).c)
+ifneq ($(RENDERER_GL2), 1)
+SOURCES_C   := $(filter-out $(RENDERER1), $(SOURCES_C)) $(RENDERER1)
+WOLFDEFINES += -include $(CORE_DIR)/code/wolf/names_gl1.h
+endif
 # and these are for one of them, or have to do with neither
-WOLF_ONCE   := $(WOLF_COMMON) \
+WOLF_ONCE   := $(WOLF_COMMON) $(RENDERER1) \
 					$(CORE_DIR)/code/libretro/glsm.c \
 					$(CORE_DIR)/code/qcommon/stef.c \
 					$(CORE_DIR)/code/qcommon/stef_msg.c \
-					$(CORE_DIR)/code/renderergl1/tr_stef.c \
 					$(CORE_DIR)/code/renderergl2/tr_stef.c \
 					$(wildcard $(CORE_DIR)/code/botlib/be_*.c)
-# the compressed models are drawn as they are, or go into vertex buffers
+# (tr_cmesh.c is renderergl1's: renderergl2 has the compressed models in vertex
+# buffers, tr_mdcmdv.c)
 ifeq ($(HWR_ALONE), 1)
    WOLF_NOT := $(wildcard $(CORE_DIR)/code/wolf/tr_*.c)
 else ifeq ($(RENDERER_GL2), 1)
    WOLF_NOT := $(CORE_DIR)/code/wolf/tr_cmesh.c
 else
-   WOLF_NOT := $(CORE_DIR)/code/wolf/tr_mdcmdv.c
+   WOLF_NOT := $(wildcard $(CORE_DIR)/code/wolf/tr_*.c)
 endif
 SOURCES_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_C)) \
 					$(filter-out $(WOLF_NOT), $(wildcard $(CORE_DIR)/code/wolf/*.c)) \
 					$(wildcard $(CORE_DIR)/code/wolf/botlib/*.c)
 
-# renderergl1 beside renderergl2, for both games
+# renderergl1 beside renderergl2, with names of its own (hwr_names.h)
 ifeq ($(HWR_BESIDE_GL2), 1)
 HWRINCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon
 HWRDEFINES  := -URENDERER_GL2 -UHAVE_OPENGLES -DRENDERER_HWR_ONLY -include $(CORE_DIR)/code/renderergl1/hwr_names.h
-SOURCES_HWR := $(filter-out $(RENDERER_ONCE), $(wildcard $(CORE_DIR)/code/renderercommon/*.c)) \
-					$(wildcard $(CORE_DIR)/code/renderergl1/*.c) \
-					$(CORE_DIR)/code/libretro/glimp_hwr.c
-SOURCES_HWR_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_HWR)) \
-					$(filter-out $(CORE_DIR)/code/wolf/tr_mdcmdv.c, $(wildcard $(CORE_DIR)/code/wolf/tr_*.c))
+SOURCES_HWR := $(RENDERER1) $(CORE_DIR)/code/renderergl1/tr_api.c
+SOURCES_HWR_WOLF := $(CORE_DIR)/code/renderergl1/tr_api.c
 endif
 
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \

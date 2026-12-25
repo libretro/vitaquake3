@@ -19,33 +19,13 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-/* tr_hwr_game.c -- what the backends other than OpenGL, and what they have in
- * common, are told of the renderer that draws (tr_hwr.h). They are in the core
- * once; this is compiled for each of the games. */
+/* tr_hwr_scene.c -- what the backends other than OpenGL are told of the shaders
+ * (which pipelines they need) and of the main view (for the frontend's temporal
+ * upscaler). See tr_hwr.h. */
 
 #include "tr_local.h"
 
 #ifdef HAVE_HWR
-
-static int HWR_GameDefaultTexnum( void )
-{
-	return tr.defaultImage ? tr.defaultImage->texnum : 0;
-}
-
-static int HWR_GameWhiteTexnum( void )
-{
-	return tr.whiteImage ? tr.whiteImage->texnum : 0;
-}
-
-static const hwr_game_t hwr_thisGame =
-{
-	glConfig.renderer_string, glConfig.vendor_string, glConfig.version_string,
-	&glConfig.maxTextureSize,
-	&tess.xyz, tess.xyzStorage, &tess.indexes, tess.indexStorage,
-	SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES,
-	HWR_GameDefaultTexnum, HWR_GameWhiteTexnum,
-	&glimp_context_count
-};
 
 /* Whether shaders get the pipelines for models that bones move as well: from
  * the first such model on (HWR_PrecreateBones) */
@@ -68,10 +48,10 @@ static void HWR_PrecreateBonesOf( const shader_t *shader )
 			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
 	if ( shader->fogPass )
 	{
-#ifdef WOLF
-		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
-			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
-#endif
+		if ( com_wolf ) {
+			HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
+				HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
+		}
 		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
 			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES | HWR_LAYOUT_FOG );
 	}
@@ -143,9 +123,9 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 		{
 			const unsigned long fogBits = HWR_FogBits( shader );
 
-#ifdef WOLF
-			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
-#endif
+			if ( com_wolf ) {
+				HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
+			}
 			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_FOG );
 		}
 		if ( hwr_bonesPrecreated )
@@ -175,26 +155,17 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
 			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST | HWR_LAYOUT_FOG );
-#ifdef WOLF
-	if ( shader->fogPass && shader->staticVbo )
+	if ( com_wolf && shader->fogPass && shader->staticVbo )
 		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
 			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
 			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST );
-#endif
 }
 
-qboolean RB_InitHwr( void )
+void HWR_ResetBones( void )
 {
-	if ( !HWR_Init( &hwr_thisGame, glConfig.vidWidth, glConfig.vidHeight ) )
-		return qfalse;
 	/* Wolfenstein's and Elite Force's have skeletons, nearly all; another
 	 * game's when a mod brings one */
-#ifdef WOLF
-	hwr_bonesPrecreated = qtrue;
-#else
-	hwr_bonesPrecreated = com_stef != 0;
-#endif
-	return qtrue;
+	hwr_bonesPrecreated = com_wolf || com_stef;
 }
 
 /*
@@ -234,13 +205,11 @@ void RB_BeginUpscalerView( void )
 
 	if ( ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) || vp->isPortal || vp->isMirror )
 		return;
-#ifdef WOLF
 	/* (the sky that is another place is drawn before the main view, from a
 	 * camera of its own; the main view has nothing at its depth there, and so
 	 * it turns with the camera as a sky does) */
 	if ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL )
 		return;
-#endif
 
 	view.modelview   = vp->world.modelMatrix;
 	view.projection  = vp->projectionMatrix;

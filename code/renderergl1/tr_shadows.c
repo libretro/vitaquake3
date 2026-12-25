@@ -41,9 +41,9 @@ typedef struct {
 
 #define	MAX_EDGE_DEFS	32
 
-static	edgeDef_t	edgeDefs[SHADER_MAX_VERTEXES][MAX_EDGE_DEFS];
-static	int			numEdgeDefs[SHADER_MAX_VERTEXES];
-static	vec3_t		shadowXyz[SHADER_MAX_VERTEXES];
+static	edgeDef_t	edgeDefs[SHADER_MOST_VERTEXES][MAX_EDGE_DEFS];
+static	int			numEdgeDefs[SHADER_MOST_VERTEXES];
+static	vec3_t		shadowXyz[SHADER_MOST_VERTEXES];
 
 void R_AddEdgeDef( int i1, int i2, int facing ) {
 	int		c;

@@ -1331,6 +1331,7 @@
 #define ReadValue wolf_ReadValue
 #define ReadWeightConfig wolf_ReadWeightConfig
 #define RemoveLevelItemFromList wolf_RemoveLevelItemFromList
+#define Retro_ShowFrame wolf_Retro_ShowFrame
 #define SCR_AdjustFrom640 wolf_SCR_AdjustFrom640
 #define SCR_DebugGraph wolf_SCR_DebugGraph
 #define SCR_DrawBigString wolf_SCR_DrawBigString

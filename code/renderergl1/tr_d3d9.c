@@ -29,7 +29,6 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
-#include "tr_shared.h"
 
 #ifdef HAVE_D3D9
 
@@ -1050,7 +1049,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	D3D9R_Lock();
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d9.images[i].texture )
-		i = hwr_game->DefaultTexnum();
+		i = ( tr.defaultImage ? tr.defaultImage->texnum : 0 );
 	img = &d9.images[i];
 	if ( !img->texture )
 		return;
@@ -1070,7 +1069,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d9.images[i].texture )
-			i = hwr_game->WhiteTexnum();
+			i = ( tr.whiteImage ? tr.whiteImage->texnum : 0 );
 		img = &d9.images[i];
 		if ( (IDirect3DBaseTexture9 *)img->texture != d9.boundLightmap )
 		{
@@ -1305,10 +1304,10 @@ static qboolean D3D9R_CheckDevice( void )
 	d9.separateAlpha = ( caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND ) ? qtrue : qfalse;
 	d9.depthBias = ( caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS ) &&
 		( caps.RasterCaps & D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS ) ? qtrue : qfalse;
-	*hwr_game->maxTextureSize = (int)( caps.MaxTextureWidth < caps.MaxTextureHeight
+	glConfig.maxTextureSize = (int)( caps.MaxTextureWidth < caps.MaxTextureHeight
 		? caps.MaxTextureWidth : caps.MaxTextureHeight );
-	if ( *hwr_game->maxTextureSize > 4096 )
-		*hwr_game->maxTextureSize = 4096;
+	if ( glConfig.maxTextureSize > 4096 )
+		glConfig.maxTextureSize = 4096;
 
 	ok = SUCCEEDED( IDirect3DDevice9_GetDirect3D( d9.device, &d3d ) ) && d3d &&
 		SUCCEEDED( IDirect3DDevice9_GetCreationParameters( d9.device, &params ) ) &&
@@ -1542,10 +1541,10 @@ const hwr_backend_t *D3D9R_Init( int width, int height )
 	}
 	D3D9R_Unlock();
 
-	Q_strncpyz( hwr_game->rendererString, "Direct3D 9", MAX_STRING_CHARS );
-	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "%s, interface %u",
+	Q_strncpyz( glConfig.renderer_string, "Direct3D 9", MAX_STRING_CHARS );
+	Com_sprintf( glConfig.version_string, MAX_STRING_CHARS, "%s, interface %u",
 		d9.ex ? "Direct3D9Ex" : "Direct3D 9", d9.di->interface_version );
-	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
+	Q_strncpyz( glConfig.vendor_string, "Direct3D", MAX_STRING_CHARS );
 	Com_RefPrintf( PRINT_ALL, "Direct3D 9 renderer (%s), interface version %u\n",
 		d9.ex ? "Direct3D9Ex" : "Direct3D 9", d9.di->interface_version );
 	return &d3d9r_backend;

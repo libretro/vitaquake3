@@ -82,10 +82,10 @@ static float ProjectRadius( float r, vec3_t location ) {
 
 /*
 =============
-R_CullModel
+R_MdcCullModel
 =============
 */
-static int R_CullModel( mdcHeader_t *header, trRefEntity_t *ent ) {
+static int R_MdcCullModel( mdcHeader_t *header, trRefEntity_t *ent ) {
 	vec3_t bounds[2];
 	md3Frame_t  *oldFrame, *newFrame;
 	int i;
@@ -180,11 +180,11 @@ static int R_CullModel( mdcHeader_t *header, trRefEntity_t *ent ) {
 
 /*
 =================
-R_ComputeLOD
+R_MdcComputeLOD
 
 =================
 */
-static int R_ComputeLOD( trRefEntity_t *ent ) {
+static int R_MdcComputeLOD( trRefEntity_t *ent ) {
 	float radius;
 	float flod, lodscale;
 	float projectedRadius;
@@ -271,11 +271,11 @@ static int R_ComputeLOD( trRefEntity_t *ent ) {
 
 /*
 =================
-R_ComputeFogNum
+R_MdcComputeFogNum
 
 =================
 */
-static int R_ComputeFogNum( mdcHeader_t *header, trRefEntity_t *ent ) {
+static int R_MdcComputeFogNum( mdcHeader_t *header, trRefEntity_t *ent ) {
 	int i, j;
 	fog_t           *fog;
 	md3Frame_t      *md3Frame;
@@ -351,7 +351,7 @@ void R_AddMDCSurfaces( trRefEntity_t *ent ) {
 	//
 	// compute LOD
 	//
-	lod = R_ComputeLOD( ent );
+	lod = R_MdcComputeLOD( ent );
 
 	header = tr.currentModel->mdc[lod];
 
@@ -359,7 +359,7 @@ void R_AddMDCSurfaces( trRefEntity_t *ent ) {
 	// cull the entire model if merged bounding box of both frames
 	// is outside the view frustum.
 	//
-	cull = R_CullModel( header, ent );
+	cull = R_MdcCullModel( header, ent );
 	if ( cull == CULL_OUT ) {
 		return;
 	}
@@ -374,7 +374,7 @@ void R_AddMDCSurfaces( trRefEntity_t *ent ) {
 	//
 	// see if we are in a fog volume
 	//
-	fogNum = R_ComputeFogNum( header, ent );
+	fogNum = R_MdcComputeFogNum( header, ent );
 
 	//
 	// draw all surfaces

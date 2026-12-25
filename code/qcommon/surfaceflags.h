@@ -28,7 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // these definitions also need to be in q_shared.h!
 
 #define	CONTENTS_SOLID			1		// an eye is never valid in a solid
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define CONTENTS_LIGHTGRID      4   //----(SA)	added
 #endif
 #define	CONTENTS_LAVA			8
@@ -36,7 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	CONTENTS_WATER			32
 #define	CONTENTS_FOG			64
 
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define CONTENTS_MISSILECLIP    128 // 0x80
 #define CONTENTS_ITEM           256 // 0x100
 //----(SA) end
@@ -46,8 +46,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define CONTENTS_CLIPSHOT       0x2000  // bullets hit this
 // RF, end
 
+#ifndef TR_BOTH
 #define CONTENTS_MOVER          0x4000
-#else
+#endif
+#endif
+#ifndef WOLF
 #define CONTENTS_NOTTEAM1		0x0080
 #define CONTENTS_NOTTEAM2		0x0100
 #define CONTENTS_NOBOTCLIP		0x0200
@@ -62,9 +65,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	CONTENTS_JUMPPAD		0x80000
 #define CONTENTS_CLUSTERPORTAL	0x100000
 #define CONTENTS_DONOTENTER		0x200000
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define CONTENTS_DONOTENTER_LARGE       0x400000
-#else
+#endif
+#ifndef WOLF
 #define CONTENTS_BOTCLIP		0x400000
 #define CONTENTS_MOVER			0x800000
 #endif
@@ -85,9 +89,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	SURF_LADDER				0x8
 #define	SURF_NOIMPACT			0x10	// don't make missile explosions
 #define	SURF_NOMARKS			0x20	// don't leave missile marks
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define SURF_CERAMIC            0x40    // out of surf's, so replacing unused 'SURF_FLESH'
-#else
+#endif
+#ifndef WOLF
 #define	SURF_FLESH				0x40	// make flesh sounds and effects
 #endif
 #define	SURF_NODRAW				0x80	// don't generate a drawsurface at all
@@ -95,9 +100,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	SURF_SKIP				0x200	// completely ignore, allowing non-closed brushes
 #define	SURF_NOLIGHTMAP			0x400	// surface doesn't need a lightmap
 #define	SURF_POINTLIGHT			0x800	// generate lighting info at vertexes
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define SURF_METAL              0x1000  // clanking footsteps
-#else
+#endif
+#ifndef WOLF
 #define	SURF_METALSTEPS			0x1000	// clanking footsteps
 #endif
 #define	SURF_NOSTEPS			0x2000	// no footstep sounds
@@ -105,7 +111,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	SURF_LIGHTFILTER		0x8000	// act as a light filter during q3map -light
 #define	SURF_ALPHASHADOW		0x10000	// do per-pixel light shadow casting in q3map
 #define	SURF_NODLIGHT			0x20000	// don't dlight even if solid (solid lava, skies)
-#ifdef WOLF
+#if defined( WOLF ) || defined( TR_BOTH )
 #define SURF_WOOD               0x40000
 #define SURF_GRASS              0x80000
 #define SURF_GRAVEL             0x100000
@@ -128,6 +134,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define SURF_MONSLICK_N         0x10000000
 #define SURF_MONSLICK_E         0x20000000
 #define SURF_MONSLICK_S         0x40000000
-#else
+#endif
+#ifndef WOLF
 #define SURF_DUST				0x40000 // leave a dust trail when walking on this surface
 #endif

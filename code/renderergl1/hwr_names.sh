@@ -27,8 +27,8 @@ fi
 	nm $objs | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^__|^_GLOBAL|\.|^(wolf_)?(HWR|DKR|MTLR|UPS)_/ { sub(/^wolf_/, "", $3); print $3 }'
 } | LC_ALL=C sort -u > "$tmp/names"
 # (what is compiled once for both games)
-once=$(make -s "$@" print-HWR_COMMON | sed 's/^[^=]*=//; s/\.c\b/.hwr.o/g')
-nm $once code/renderergl1/tr_stef.hwr.o | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^(HWR|DKR|MTLR|UPS)_/ { print $3 }' | LC_ALL=C sort -u > "$tmp/once"
+once=$(make -s "$@" print-RENDERER1 | sed 's/^[^=]*=//; s/\.c\b/.hwr.o/g')
+nm $once | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^(HWR|DKR|MTLR|UPS)_/ { print $3 }' | LC_ALL=C sort -u > "$tmp/once"
 # (and once for renderergl2 as well, with no name but its own)
 plain=$(make -s "$@" print-RENDERER_ONCE | sed 's/^[^=]*=//; s/\.c\b/.o/g')
 make -s "$@" $plain > /dev/null
@@ -39,7 +39,7 @@ LC_ALL=C comm -23 "$tmp/names" "$tmp/plain" > "$tmp/n" && mv "$tmp/n" "$tmp/name
 	echo ' * renderergl1 as it is compiled to go beside renderergl2 */'
 	echo '#ifdef WOLF'
 	LC_ALL=C comm -23 "$tmp/names" "$tmp/once" | sed 's/.*/#undef &\n#define & wolf_hwr_&/'
-	sed 's/.*/#define & hwr_&/' "$tmp/once"
+	sed 's/.*/#undef &\n#define & hwr_&/' "$tmp/once"
 	echo '#else'
 	sed 's/.*/#define & hwr_&/' "$tmp/names"
 	echo '#endif'

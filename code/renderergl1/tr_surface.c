@@ -166,7 +166,6 @@ RB_AddQuadStamp
 void RB_AddQuadStamp( vec3_t origin, vec3_t left, vec3_t up, byte *color ) {
 	RB_AddQuadStampExt( origin, left, up, color, 0, 0, 1, 1 );
 }
-#ifdef WOLF
 static void RB_SurfaceSplash( void ) {
 	vec3_t left, up;
 	float radius;
@@ -182,7 +181,6 @@ static void RB_SurfaceSplash( void ) {
 
 	RB_AddQuadStamp( backEnd.currentEntity->e.origin, left, up, backEnd.currentEntity->e.shaderRGBA );
 }
-#endif
 
 /*
 ==============
@@ -850,7 +848,6 @@ static void LerpMeshVertexes_scalar(md3Surface_t *surf, float backlerp)
 
 static void LerpMeshVertexes(md3Surface_t *surf, float backlerp)
 {
-#ifndef WOLF
 #if idppc_altivec
 	if (com_altivec->integer) {
 		// must be in a separate function or G3 systems will crash.
@@ -858,7 +855,6 @@ static void LerpMeshVertexes(md3Surface_t *surf, float backlerp)
 		return;
 	}
 #endif // idppc_altivec
-#endif
 	LerpMeshVertexes_scalar( surf, backlerp );
 }
 
@@ -874,13 +870,11 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 	float			*texCoords;
 	int				indexes;
 	int				Bob, Doug;
-#ifdef WOLF
 	if ( backEnd.currentEntity->e.reFlags & REFLAG_ONLYHAND ) {
 		if ( !strstr( surface->name, "hand" ) ) {
 			return;
 		}
 	}
-#endif
 
 	if (  backEnd.currentEntity->e.oldframe == backEnd.currentEntity->e.frame ) {
 		backlerp = 0;
@@ -916,7 +910,6 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 RB_SurfaceFace
 ==============
 */
-#ifdef WOLF
 void R_LatLongToNormal( vec3_t outNormal, short latLong ) {
 	unsigned lat, lng;
 
@@ -1138,10 +1131,7 @@ void RB_SurfaceCMesh( mdcSurface_t *surface ) {
 RB_SurfaceFace
 ==============
 */
-void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
-#else
 static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
-#endif
 	int			i;
 	unsigned	*indices;
 	float		*v;
@@ -1481,11 +1471,9 @@ Entities that have a single procedurally generated surface
 */
 static void RB_SurfaceEntity( surfaceType_t *surfType ) {
 	switch( backEnd.currentEntity->e.reType ) {
-#ifdef WOLF
 	case RT_SPLASH:
 		RB_SurfaceSplash();
 		break;
-#endif
 	case RT_SPRITE:
 		RB_SurfaceSprite();
 		break;
@@ -1517,11 +1505,7 @@ static void RB_SurfaceBad( surfaceType_t *surfType ) {
 static void RB_SurfaceFlare(srfFlare_t *surf)
 {
 	if (r_flares->integer)
-#ifdef WOLF
 		RB_AddFlare(surf, tess.fogNum, surf->origin, surf->color, 1.0f, surf->normal, 0, qtrue);
-#else
-		RB_AddFlare(surf, tess.fogNum, surf->origin, surf->color, surf->normal);
-#endif
 }
 
 static void RB_SurfaceSkip( void *surf ) {
@@ -1536,10 +1520,8 @@ void (*rb_surfaceTable[SF_NUM_SURFACE_TYPES])( void *) = {
 	(void(*)(void*))RB_SurfaceTriangles,		// SF_TRIANGLES,
 	(void(*)(void*))RB_SurfacePolychain,		// SF_POLY,
 	(void(*)(void*))RB_SurfaceMesh,			// SF_MD3,
-#ifdef WOLF
 	( void( * ) ( void* ) )RB_SurfaceCMesh,        // SF_MDC,
 	( void( * ) ( void* ) )RB_SurfaceAnim,         // SF_MDS,
-#endif
 	(void(*)(void*))RB_MDRSurfaceAnim,		// SF_MDR,
 	(void(*)(void*))RB_IQMSurfaceAnim,		// SF_IQM,
 	(void(*)(void*))RB_SurfaceFlare,		// SF_FLARE,

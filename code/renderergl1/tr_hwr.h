@@ -243,29 +243,6 @@ typedef struct
 
 extern hwr_state_t hwr;
 
-/* The renderer that draws: there are two, Quake III's and Return to Castle
- * Wolfenstein's, with structures of their own (tr_hwr_game.c), and all that is
- * behind this header is in the core once for them. That uses none of tr, tess,
- * backEnd, glConfig and the shaders, but what is here of them. */
-typedef struct
-{
-	/* glConfig's: strings of MAX_STRING_CHARS */
-	char           *rendererString, *vendorString, *versionString;
-	int            *maxTextureSize;
-	/* tess's: where its vertexes and indexes are, and its own storage */
-	vec4_t        **xyz;
-	vec4_t         *xyzStorage;
-	glIndex_t     **indexes;
-	glIndex_t      *indexStorage;
-	int             maxVertexes, maxIndexes;
-	/* tr.defaultImage's or tr.whiteImage's; 0 with none yet */
-	int           (*DefaultTexnum)( void );
-	int           (*WhiteTexnum)( void );
-	int            *contextCount;        /* glimp_context_count */
-} hwr_game_t;
-
-extern const hwr_game_t *hwr_game;       /* set by HWR_Init */
-
 /* What a backend does. Every call is made with hwr_active set and the
  * backend's device present. */
 typedef struct
@@ -468,10 +445,8 @@ void     HWR_EndRun( void );
 
 /* ---- renderer life ---- */
 
-qboolean HWR_Init( const hwr_game_t *game, int width, int height );
+qboolean HWR_Init( int width, int height );
 void     HWR_Shutdown( void );
-/* HWR_Init with the hwr_game_t of the renderer that asks (tr_hwr_game.c) */
-qboolean RB_InitHwr( void );
 /* The backend's device went with the frontend's context: forget it. The
  * renderer stays in this mode, drawing nothing, until the restart. */
 void     HWR_Lost( void );
@@ -484,6 +459,8 @@ void     HWR_PrecreatePipelines( const shader_t *shader );
 /* A model that bones move is there: those of every shader for such models, and
  * of each that comes after. Of a game without any there are none. */
 void     HWR_PrecreateBones( void );
+/* With a new device: whether a game's models have them */
+void     HWR_ResetBones( void );
 
 /* ---- state, as GL keeps it ---- */
 

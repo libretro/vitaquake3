@@ -120,10 +120,10 @@ static float RB_ProjectRadius( float r, vec3_t location ) {
 
 /*
 =============
-R_CullModel
+R_MdsCullModel
 =============
 */
-static int R_CullModel( mdsHeader_t *header, trRefEntity_t *ent ) {
+static int R_MdsCullModel( mdsHeader_t *header, trRefEntity_t *ent ) {
 	vec3_t bounds[2];
 	mdsFrame_t  *oldFrame, *newFrame;
 	int i, frameSize;
@@ -266,11 +266,11 @@ float RB_CalcMDSLod( refEntity_t *refent, vec3_t origin, float radius, float mod
 
 /*
 =================
-R_ComputeFogNum
+R_MdsComputeFogNum
 
 =================
 */
-static int R_ComputeFogNum( mdsHeader_t *header, trRefEntity_t *ent ) {
+static int R_MdsComputeFogNum( mdsHeader_t *header, trRefEntity_t *ent ) {
 	int i, j;
 	fog_t           *fog;
 	mdsFrame_t      *mdsFrame;
@@ -322,7 +322,7 @@ void R_AddAnimSurfaces( trRefEntity_t *ent ) {
 	// cull the entire model if merged bounding box of both frames
 	// is outside the view frustum.
 	//
-	cull = R_CullModel( header, ent );
+	cull = R_MdsCullModel( header, ent );
 	if ( cull == CULL_OUT ) {
 		return;
 	}
@@ -337,7 +337,7 @@ void R_AddAnimSurfaces( trRefEntity_t *ent ) {
 	//
 	// see if we are in a fog volume
 	//
-	fogNum = R_ComputeFogNum( header, ent );
+	fogNum = R_MdsComputeFogNum( header, ent );
 
 	surface = ( mdsSurface_t * )( (byte *)header + header->ofsSurfaces );
 	for ( i = 0 ; i < header->numSurfaces ; i++ ) {

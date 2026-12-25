@@ -27,10 +27,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define MAX_VERTS_ON_POLY		64
 
 #define MARKER_OFFSET			0	// 1
-#ifdef WOLF
 static vec3_t bestnormal;
 static float bestdist;
-#endif
 
 /*
 =============
@@ -139,11 +137,9 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 
 	int			s, c;
 	msurface_t	*surf, **mark;
-#ifdef WOLF
-	if ( node->visframe < tr.visCount - 2 ) { // allow us to be a few frames behind
+	if ( com_wolf && node->visframe < tr.visCount - 2 ) { // allow us to be a few frames behind
 		return;
 	}
-#endif
 
 	// do the tail recursion in a loop
 	while ( node->contents == -1 ) {
@@ -157,11 +153,9 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 			node = node->children[1];
 		}
 	}
-#ifdef WOLF
-	if ( node->contents & CONTENTS_TRANSLUCENT ) {
+	if ( com_wolf && ( node->contents & CONTENTS_TRANSLUCENT ) ) {
 		return;
 	}
-#endif
 
 	// add the individual surfaces
 	mark = node->firstmarksurface;
@@ -182,11 +176,8 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 			s = BoxOnPlaneSide( mins, maxs, &(( srfSurfaceFace_t * ) surf->data)->plane );
 			if (s == 1 || s == 2) {
 				surf->viewCount = tr.viewCount;
-#ifdef WOLF
-			} else if ( DotProduct( ( ( srfSurfaceFace_t * ) surf->data )->plane.normal, dir ) < -0.5 ) {
-#else
-			} else if (DotProduct((( srfSurfaceFace_t * ) surf->data)->plane.normal, dir) > -0.5) {
-#endif
+			} else if ( com_wolf ? DotProduct( ( ( srfSurfaceFace_t * ) surf->data )->plane.normal, dir ) < -0.5
+				: DotProduct( ( ( srfSurfaceFace_t * ) surf->data )->plane.normal, dir ) > -0.5 ) {
 			// don't add faces that make sharp angles with the projection direction
 				surf->viewCount = tr.viewCount;
 			}
@@ -258,13 +249,13 @@ void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS_ON_POL
 	mf = fragmentBuffer + (*returnedFragments);
 	mf->firstPoint = (*returnedPoints);
 	mf->numPoints = numClipPoints;
-#ifdef WOLF
-	for ( i = 0; i < numClipPoints; i++ ) {
-		VectorCopy( clipPoints[pingPong][i], (float *)pointBuffer + 5 * ( *returnedPoints + i ) );
+	if ( com_wolf ) {	// (it has the texture coordinates with them)
+		for ( i = 0; i < numClipPoints; i++ ) {
+			VectorCopy( clipPoints[pingPong][i], (float *)pointBuffer + 5 * ( *returnedPoints + i ) );
+		}
+	} else {
+		Com_Memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
 	}
-#else
-	Com_Memcpy( pointBuffer + (*returnedPoints) * 3, clipPoints[pingPong], numClipPoints * sizeof(vec3_t) );
-#endif
 
 	(*returnedPoints) += numClipPoints;
 	(*returnedFragments)++;
@@ -276,11 +267,7 @@ R_MarkFragments
 
 =================
 */
-#ifdef WOLF
-int R_OldMarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
-#else
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
-#endif
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int				numsurfaces, numPlanes;
 	int				i, j, k, m, n;
@@ -483,8 +470,7 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	}
 	return returnedFragments;
 }
-#ifdef WOLF
-int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
+int R_WolfMarkFragments( int orientation, const vec3_t *points, const vec3_t projection,
 					 int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int numsurfaces, numPlanes;
 	int i, j, k, m, n;
@@ -815,5 +801,4 @@ int R_MarkFragments( int orientation, const vec3_t *points, const vec3_t project
 	}
 	return returnedFragments;
 }
-#endif
 
