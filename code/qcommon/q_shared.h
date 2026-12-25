@@ -189,6 +189,15 @@ typedef int intptr_t;
 
 #else
 
+// Asks for memory that is read a little later: a loop over things that lie
+// apart asks for one some steps on, and does not wait for it when it is there.
+// Any address will do, past the end of an array as well.
+#if defined( __GNUC__ ) || defined( __clang__ )
+#define Q_FETCH( p )	__builtin_prefetch( p )
+#else
+#define Q_FETCH( p )	( (void)0 )
+#endif
+
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>

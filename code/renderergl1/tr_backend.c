@@ -689,6 +689,14 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	backEnd.pc.c_surfaces += numDrawSurfs;
 
 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
+		// the surfaces are in the order of their shaders here, and all over
+		// the level's memory: a face with four corners has its indexes in the
+		// third line
+		if ( i + 8 < numDrawSurfs ) {
+			Q_FETCH( drawSurf[8].surface );
+			Q_FETCH( (const byte *)drawSurf[8].surface + 64 );
+			Q_FETCH( (const byte *)drawSurf[8].surface + 128 );
+		}
 		if ( drawSurf->sort == oldSort ) {
 			// fast path, same as previous sort
 #ifdef WOLF
