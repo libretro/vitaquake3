@@ -2063,6 +2063,7 @@
 #define RB_DeformTessGeometry wolf_RB_DeformTessGeometry
 #define RB_DrawAnimGpu wolf_RB_DrawAnimGpu
 #define RB_DrawBuffer wolf_RB_DrawBuffer
+#define RB_DrawIqmGpu wolf_RB_DrawIqmGpu
 #define RB_DrawMdrGpu wolf_RB_DrawMdrGpu
 #define RB_DrawModelGpu wolf_RB_DrawModelGpu
 #define RB_DrawSun wolf_RB_DrawSun

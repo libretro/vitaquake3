@@ -10,7 +10,7 @@ Public License, version 2 or later.
  * loaded them all (R_BuildModelVbo), as the files have them: short positions
  * and a normal in two angles. Wolfenstein's compressed models (.mdc), most of
  * whose frames are what they differ from another in, are made into the same
- * then, and those that bones move (.mds, .mdr) are there as what each vertex is in
+ * then, and those that bones move (.mds, .mdr, .iqm) are there as what each vertex is in
  * its bones: the CPU still puts the skeleton together, and the vertex shader
  * moves the vertexes by it. Models that come later, those of players who
  * join, go into room kept for them (R_AddToModelVbo). What RB_SurfaceMesh, RB_DeformTessGeometry and
@@ -174,6 +174,15 @@ static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 		s->ofsEnd = mdr->ofsEnd;
 		s->st = NULL;
 		s->triangles = (const md3Triangle_t *)( base + mdr->ofsTriangles );
+	} else if ( *(surfaceType_t *)surface == SF_IQM ) {
+		srfIQModel_t	*iqm = (srfIQModel_t *)surface;
+
+		s->flags = &iqm->modelGpu;
+		s->numVerts = iqm->num_vertexes;
+		s->numTriangles = iqm->num_triangles;
+		s->ofsEnd = (int)sizeof( *iqm );
+		s->st = NULL;
+		s->triangles = (const md3Triangle_t *)( iqm->data->triangles + 3 * iqm->first_triangle );
 	} else {
 		md3Surface_t	*md3 = (md3Surface_t *)surface;
 
@@ -251,6 +260,13 @@ static qboolean R_WalkModelSurfaces( modelWalk_t *walk ) {
 			walk->numFrames = 1;
 			walk->surf = (byte *)lod + lod->ofsSurfaces;
 		}
+		else if ( mod->type == MOD_IQM && !walk->lod ) {
+			const iqmData_t	*iqm = (const iqmData_t *)mod->modelData;
+
+			walk->left = iqm->num_surfaces;
+			walk->numFrames = 1;
+			walk->surf = iqm->surfaces;
+		}
 #ifdef WOLF
 		else if ( mod->type == MOD_MDC ) {
 			mdcHeader_t	*mdc = mod->mdc[walk->lod];
@@ -288,7 +304,7 @@ static qboolean R_SurfaceAnimated( const void *surf ) {
 	if ( *(const surfaceType_t *)surf == SF_MDS )
 		return qtrue;
 #endif
-	return *(const surfaceType_t *)surf == SF_MDR;
+	return *(const surfaceType_t *)surf == SF_MDR || *(const surfaceType_t *)surf == SF_IQM;
 }
 
 static int R_ModelFramesSize( const modelWalk_t *walk ) {
@@ -343,6 +359,50 @@ static qboolean R_UnpackMdr( mdrSurface_t *surf, hwr_skin_t *out ) {
 			R_SkinWeight( out, j, w->offset, w->boneWeight, k );
 		}
 		v = (const mdrVertex_t *)&v->weights[v->numWeights];
+	}
+	return qtrue;
+}
+
+/* A .iqm's the same: its vertexes are where the model stands, and what a joint
+ * moves them by is taken from there. One without a joint stays there. */
+static qboolean R_UnpackIqm( srfIQModel_t *surf, hwr_skin_t *out ) {
+	const iqmData_t	*data = surf->data;
+	int				i, j, k;
+
+	/* RB_IQMSurfaceAnim's normals get longer with the vertexes */
+	if ( !data->unscaled )
+		return qfalse;
+	surf->numJoints = 0;
+	for ( i = surf->first_vertex; i < surf->first_vertex + surf->num_vertexes; i++, out++ ) {
+		R_SkinVertex( out, &data->normals[i * 3], &data->texcoords[i * 2] );
+		for ( j = 0; j < 4; j++ ) {
+			float	weight = 0;
+			int		joint = IQM_NO_JOINT;
+
+			if ( data->num_poses > 0 && data->num_frames > 0 && data->influences ) {
+				const int	at = data->influences[i] * 4 + j;
+
+				weight = data->blendWeightsType == IQM_FLOAT ? data->influenceBlendWeights.f[at]
+					: data->influenceBlendWeights.b[at] / 255.0f;
+				joint = data->influenceBlendIndexes[at];
+			}
+			if ( weight <= 0 ) {
+				if ( j )
+					break;
+				weight = 1;
+				joint = IQM_NO_JOINT;
+			}
+			for ( k = 0; k < surf->numJoints && surf->joints[k] != joint; k++ )
+				;
+			if ( k == surf->numJoints ) {
+				if ( k == IQM_SURFACE_JOINTS )
+					return qfalse;
+				surf->joints[surf->numJoints++] = joint;
+			}
+			R_SkinWeight( out, j, &data->positions[i * 3], weight, k );
+			if ( joint == IQM_NO_JOINT )
+				break;
+		}
 	}
 	return qtrue;
 }
@@ -705,6 +765,10 @@ static void R_FillModelVbo( void ) {
 					continue;
 			} else
 #endif
+			if ( *(surfaceType_t *)walk.surf == SF_IQM ) {
+				if ( !R_UnpackIqm( (srfIQModel_t *)walk.surf, (hwr_skin_t *)frames ) )
+					continue;
+			} else
 			if ( !R_UnpackMdr( (mdrSurface_t *)walk.surf, (hwr_skin_t *)frames ) )
 				continue;
 			unpackedUsed += framesSize;
@@ -1098,7 +1162,7 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 
 /*
 =================
-RB_DrawAnimGpu, RB_DrawMdrGpu
+RB_DrawAnimGpu, RB_DrawMdrGpu, RB_DrawIqmGpu
 
 The same for a surface that bones move. RB_BonesBegin asks whether it can be,
 then rb_boneRows are filled, and RB_BonesDraw draws it.
@@ -1206,6 +1270,24 @@ qboolean RB_DrawMdrGpu( mdrSurface_t *surface, const mdrBone_t *bones, const mdr
 	}
 	d.v[MV_LERP][0] = 1;	/* its normals go with all of a vertex's bones */
 	RB_BonesDraw( &d, &s, surface, surface->numBoneReferences, s.numVerts );
+	return qtrue;
+}
+
+/* A .iqm's: poseMats are all of the model's, for the entity; NULL for one that
+ * has none */
+qboolean RB_DrawIqmGpu( srfIQModel_t *surface, const float *poseMats ) {
+	static const float	still[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+	modelSurface_t		s;
+	modelDraw_t			d;
+	int					i;
+
+	if ( !RB_BonesBegin( &d, &s, surface ) )
+		return qfalse;
+	for ( i = 0; i < surface->numJoints; i++ )
+		Com_Memcpy( rb_boneRows[i][0], surface->joints[i] == IQM_NO_JOINT ? still : poseMats + 12 * surface->joints[i],
+			sizeof( still ) );
+	d.v[MV_LERP][0] = 1;
+	RB_BonesDraw( &d, &s, surface, surface->numJoints, s.numVerts );
 	return qtrue;
 }
 

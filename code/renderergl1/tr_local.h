@@ -711,7 +711,7 @@ typedef struct {
 	int		num_poses;
 	struct srfIQModel_s	*surfaces;
 
-	int			*triangles;
+	int			*triangles;		// each surface's from its own first vertex on
 	
 	// vertex arrays
 	float		*positions;
@@ -738,9 +738,12 @@ typedef struct {
 	float		*jointMats;
 	float		*poseMats;
 	float		*bounds;
+	qboolean	unscaled;		// its joints only turn and move
 } iqmData_t;
 
 // inter-quake-model surface
+#define IQM_SURFACE_JOINTS	64	// HWR_MAX_BONES
+#define IQM_NO_JOINT		255
 typedef struct srfIQModel_s {
 	surfaceType_t	surfaceType;
 	char		name[MAX_QPATH];
@@ -749,6 +752,9 @@ typedef struct srfIQModel_s {
 	int		first_vertex, num_vertexes;
 	int		first_triangle, num_triangles;
 	int		first_influence, num_influences;
+	int		modelGpu;					// where it is on the GPU (R_BuildModelVbo)
+	int		numJoints;					// that it is moved by there
+	byte	joints[IQM_SURFACE_JOINTS];	// IQM_NO_JOINT: what does not move
 } srfIQModel_t;
 
 
@@ -1537,6 +1543,7 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp );
 #define ANIM_REFS( surf )	( (byte *)(surf)->shader + sizeof( int ) )
 #define ANIM_MAX_REFS		( MAX_QPATH - (int)sizeof( int ) )
 qboolean RB_DrawMdrGpu( mdrSurface_t *surface, const mdrBone_t *bones, const mdrBone_t *oldBones, float backlerp );
+qboolean RB_DrawIqmGpu( srfIQModel_t *surface, const float *poseMats );
 #ifdef WOLF
 qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount );
 int RB_AnimIndexes( const mdsSurface_t *surface, int renderCount, int base, glIndex_t *out );

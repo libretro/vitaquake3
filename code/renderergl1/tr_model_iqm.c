@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "tr_local.h"
+#include "tr_kernel.h"
 
 #define	LL(x) x=LittleLong(x)
 
@@ -133,6 +134,29 @@ static void Matrix34Invert( float *inMat, float *outMat )
 	outMat[11] = -DotProduct(outMat + 8, trans);
 }
 
+// Whether a matrix leaves everything as large as it was
+static qboolean IQM_Unscaled( const float *mat ) {
+	int		i;
+
+	for( i = 0; i < 3; i++ ) {
+		const float	sqr = mat[i] * mat[i] + mat[4 + i] * mat[4 + i] + mat[8 + i] * mat[8 + i];
+
+		if( !( sqr > 0.98f && sqr < 1.02f ) ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+// The joints as the last surface was drawn with them: a model's others have the
+// same
+static struct {
+	const iqmData_t	*data;
+	int				frame, oldframe;
+	float			backlerp;
+	float			mats[IQM_MAX_JOINTS * 12];
+} iqmPoses;
+
 /*
 =================
 R_LoadIQM
@@ -154,7 +178,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 	float			jointInvMats[IQM_MAX_JOINTS * 12] = {0.0f};
 	float			*mat, *matInv;
 	size_t			size, joint_names;
-	unsigned		channels;
+	unsigned		channels, meshTriangles = 0;
 	byte			*dataPtr;
 	iqmData_t		*iqmData;
 	srfIQModel_t		*surface;
@@ -382,6 +406,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			return qfalse;
 		}
 		mesh = (iqmMesh_t *)((byte *)header + header->ofs_meshes);
+		meshTriangles = 0;
 		for( i = 0; i < header->num_meshes; i++, mesh++) {
 			LL( mesh->name );
 			LL( mesh->material );
@@ -416,6 +441,12 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			    mesh->first_triangle + mesh->num_triangles > header->num_triangles ||
 			    mesh->name >= header->num_text ||
 			    mesh->material >= header->num_text ) {
+				return qfalse;
+			}
+
+			// (meshes can share them)
+			meshTriangles += mesh->num_triangles;
+			if( meshTriangles > ( 16 << 20 ) / sizeof( iqmTriangle_t ) ) {
 				return qfalse;
 			}
 
@@ -577,7 +608,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 	size = sizeof(iqmData_t);
 	if( header->num_meshes ) {
 		size += header->num_meshes * sizeof( srfIQModel_t ); // surfaces
-		size += header->num_triangles * 3 * sizeof(int);	// triangles
+		size += meshTriangles * 3 * sizeof(int);	// triangles
 		size += header->num_vertexes * 3 * sizeof(float);	// positions
 		size += header->num_vertexes * 2 * sizeof(float);	// texcoords
 		size += header->num_vertexes * 3 * sizeof(float);	// normals
@@ -621,12 +652,14 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 
 	// fill header
 	iqmData->num_vertexes = ( header->num_meshes > 0 ) ? header->num_vertexes : 0;
-	iqmData->num_triangles = ( header->num_meshes > 0 ) ? header->num_triangles : 0;
+	iqmData->num_triangles = ( header->num_meshes > 0 ) ? meshTriangles : 0;
 	iqmData->num_frames   = header->num_frames;
 	iqmData->num_surfaces = header->num_meshes;
 	iqmData->num_joints   = header->num_joints;
 	iqmData->num_poses    = header->num_poses;
 	iqmData->blendWeightsType = vertexArrayFormat[IQM_BLENDWEIGHTS];
+	iqmData->unscaled     = qtrue;
+	iqmPoses.data = NULL;	// it can lie where another one did
 
 	dataPtr = (byte*)iqmData + sizeof(iqmData_t);
 	if( header->num_meshes ) {
@@ -634,7 +667,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 		dataPtr += header->num_meshes * sizeof( srfIQModel_t );
 
 		iqmData->triangles = (int*)dataPtr;
-		dataPtr += header->num_triangles * 3 * sizeof(int);		// triangles
+		dataPtr += meshTriangles * 3 * sizeof(int);		// triangles
 
 		iqmData->positions = (float*)dataPtr;
 		dataPtr += header->num_vertexes * 3 * sizeof(float);	// positions
@@ -699,6 +732,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 		// overwrite the material offset with the shader index
 		mesh = (iqmMesh_t *)((byte *)header + header->ofs_meshes);
 		surface = iqmData->surfaces;
+		meshTriangles = 0;
 		str = (char *)header + header->ofs_text;
 		for( i = 0; i < header->num_meshes; i++, mesh++, surface++ ) {
 			surface->surfaceType = SF_IQM;
@@ -710,16 +744,25 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			surface->data = iqmData;
 			surface->first_vertex = mesh->first_vertex;
 			surface->num_vertexes = mesh->num_vertexes;
-			surface->first_triangle = mesh->first_triangle;
+			surface->first_triangle = meshTriangles;
 			surface->num_triangles = mesh->num_triangles;
-		}
+			meshTriangles += mesh->num_triangles;
 
-		// copy triangles
-		triangle = (iqmTriangle_t *)((byte *)header + header->ofs_triangles);
-		for( i = 0; i < header->num_triangles; i++, triangle++ ) {
-			iqmData->triangles[3*i+0] = triangle->vertex[0];
-			iqmData->triangles[3*i+1] = triangle->vertex[1];
-			iqmData->triangles[3*i+2] = triangle->vertex[2];
+			// copy triangles; one with a vertex that is not the mesh's is
+			// made to show nothing
+			triangle = (iqmTriangle_t *)((byte *)header + header->ofs_triangles) + mesh->first_triangle;
+			for( j = 0; j < surface->num_triangles; j++, triangle++ ) {
+				int	*tri = iqmData->triangles + 3 * ( surface->first_triangle + j );
+
+				for( k = 0; k < 3; k++ ) {
+					tri[k] = (int)triangle->vertex[k] - surface->first_vertex;
+				}
+				for( k = 0; k < 3; k++ ) {
+					if( tri[k] < 0 || tri[k] >= surface->num_vertexes ) {
+						tri[0] = tri[1] = tri[2] = 0;
+					}
+				}
+			}
 		}
 
 		// copy vertexarrays and indexes
@@ -934,6 +977,9 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 				}
 
 				Matrix34Multiply( mat2, jointInvMats + 12 * j, mat );
+				if( !IQM_Unscaled( mat ) ) {
+					iqmData->unscaled = qfalse;
+				}
 				mat += 12;
 			}
 		}
@@ -1235,6 +1281,18 @@ static void ComputeJointMats( iqmData_t *data, int frame, int oldframe,
 }
 
 
+static const float *RB_IQMPoses( iqmData_t *data, int frame, int oldframe, float backlerp ) {
+	if( iqmPoses.data != data || iqmPoses.frame != frame || iqmPoses.oldframe != oldframe
+		|| iqmPoses.backlerp != backlerp ) {
+		ComputePoseMats( data, frame, oldframe, backlerp, iqmPoses.mats );
+		iqmPoses.data = data;
+		iqmPoses.frame = frame;
+		iqmPoses.oldframe = oldframe;
+		iqmPoses.backlerp = backlerp;
+	}
+	return iqmPoses.mats;
+}
+
 /*
 =================
 RB_AddIQMSurfaces
@@ -1245,7 +1303,7 @@ Compute vertices for this model surface
 void RB_IQMSurfaceAnim( surfaceType_t *surface ) {
 	srfIQModel_t	*surf = (srfIQModel_t *)surface;
 	iqmData_t	*data = surf->data;
-	float		poseMats[IQM_MAX_JOINTS * 12];
+	const float	*poseMats = NULL;
 	float		influenceVtxMat[SHADER_MAX_VERTEXES * 12];
 	float		influenceNrmMat[SHADER_MAX_VERTEXES * 9];
 	int		i;
@@ -1263,9 +1321,14 @@ void RB_IQMSurfaceAnim( surfaceType_t *surface ) {
 	int	oldframe = data->num_frames ? backEnd.currentEntity->e.oldframe % data->num_frames : 0;
 	float	backlerp = backEnd.currentEntity->e.backlerp;
 
-	int		*tri;
-	glIndex_t	*ptr;
-	glIndex_t	base;
+	// compute interpolated joint matrices
+	if ( data->num_poses > 0 && data->num_frames > 0 ) {
+		poseMats = RB_IQMPoses( data, frame, oldframe, backlerp );
+	}
+
+	if ( tess.modelGpu && RB_DrawIqmGpu( surf, poseMats ) ) {
+		return;
+	}
 
 	RB_CHECKOVERFLOW( surf->num_vertexes, surf->num_triangles * 3 );
 
@@ -1284,10 +1347,7 @@ void RB_IQMSurfaceAnim( surfaceType_t *surface ) {
 	outTexCoord = &tess.texCoords[tess.numVertexes];
 	outColor = &tess.vertexColors[tess.numVertexes];
 
-	if ( data->num_poses > 0 ) {
-		// compute interpolated joint matrices
-		ComputePoseMats( data, frame, oldframe, backlerp, poseMats );
-
+	if ( poseMats ) {
 		// compute vertex blend influence matricies
 		for( i = 0; i < surf->num_influences; i++ ) {
 			int influence = surf->first_influence + i;
@@ -1430,15 +1490,8 @@ void RB_IQMSurfaceAnim( surfaceType_t *surface ) {
 		Com_Memset( outColor, 0, surf->num_vertexes * sizeof( outColor[0] ) );
 	}
 
-	tri = data->triangles + 3 * surf->first_triangle;
-	ptr = &tess.indexes[tess.numIndexes];
-	base = tess.numVertexes;
-
-	for( i = 0; i < surf->num_triangles; i++ ) {
-		*ptr++ = base + (*tri++ - surf->first_vertex);
-		*ptr++ = base + (*tri++ - surf->first_vertex);
-		*ptr++ = base + (*tri++ - surf->first_vertex);
-	}
+	trk_indexes( tess.indexes + tess.numIndexes, data->triangles + 3 * surf->first_triangle,
+		surf->num_triangles * 3, tess.numVertexes );
 
 	tess.numIndexes += 3 * surf->num_triangles;
 	tess.numVertexes += surf->num_vertexes;
