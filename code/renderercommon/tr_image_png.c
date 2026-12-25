@@ -19,7 +19,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 ===========================================================================
 */
 
-#include "tr_common.h"
+#include "tr_once.h"
+#include "../qcommon/qcommon.h"
 
 #include "../qcommon/puff.h"
 
@@ -233,7 +234,7 @@ static struct BufferedFile *ReadBufferedFile(const char *name)
 	 *  Allocate control struct.
 	 */
 
-	BF = ri.Malloc(sizeof(struct BufferedFile));
+	BF = Z_TagMalloc( sizeof(struct BufferedFile), TAG_RENDERER );
 	if(!BF)
 	{
 		return(NULL);
@@ -252,7 +253,7 @@ static struct BufferedFile *ReadBufferedFile(const char *name)
 	 *  Read the file.
 	 */
 
-	BF->Length = ri.FS_ReadFile((char *) name, &buffer.v);
+	BF->Length = FS_ReadFile((char *) name, &buffer.v);
 	BF->Buffer = buffer.b;
 
 	/*
@@ -261,7 +262,7 @@ static struct BufferedFile *ReadBufferedFile(const char *name)
 
 	if(!(BF->Buffer && (BF->Length > 0)))
 	{
-		ri.Free(BF);
+		Z_Free(BF);
 
 		return(NULL);
 	}
@@ -286,10 +287,10 @@ static void CloseBufferedFile(struct BufferedFile *BF)
 	{
 		if(BF->Buffer)
 		{
-			ri.FS_FreeFile(BF->Buffer);
+			FS_FreeFile(BF->Buffer);
 		}
 
-		ri.Free(BF);
+		Z_Free(BF);
 	}
 }
 
@@ -623,7 +624,7 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 
 	BufferedFileRewind(BF, BytesToRewind);
 
-	CompressedData = ri.Malloc(CompressedDataLength);
+	CompressedData = Z_TagMalloc( CompressedDataLength, TAG_RENDERER );
 	if(!CompressedData)
 	{
 		return(-1);
@@ -644,7 +645,7 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 		CH = BufferedFileRead(BF, PNG_ChunkHeader_Size);
 		if(!CH)
 		{
-			ri.Free(CompressedData); 
+			Z_Free(CompressedData); 
 
 			return(-1);
 		}
@@ -678,14 +679,14 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 			OrigCompressedData = BufferedFileRead(BF, Length);
 			if(!OrigCompressedData)
 			{
-				ri.Free(CompressedData); 
+				Z_Free(CompressedData); 
 
 				return(-1);
 			}
 
 			if(!BufferedFileSkip(BF, PNG_ChunkCRC_Size))
 			{
-				ri.Free(CompressedData); 
+				Z_Free(CompressedData); 
 
 				return(-1);
 			}
@@ -716,7 +717,7 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 	puffResult = puff(puffDest, &puffDestLen, puffSrc, &puffSrcLen);
 	if(!((puffResult == 0) && (puffDestLen > 0)))
 	{
-		ri.Free(CompressedData);
+		Z_Free(CompressedData);
 
 		return(-1);
 	}
@@ -725,10 +726,10 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 	 *  Allocate the buffer for the uncompressed data.
 	 */
 
-	DecompressedData = ri.Malloc(puffDestLen);
+	DecompressedData = Z_TagMalloc( puffDestLen, TAG_RENDERER );
 	if(!DecompressedData)
 	{
-		ri.Free(CompressedData);
+		Z_Free(CompressedData);
 
 		return(-1);
 	}
@@ -751,7 +752,7 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 	 *  The compressed data is not needed anymore.
 	 */
 
-	ri.Free(CompressedData);
+	Z_Free(CompressedData);
 
 	/*
 	 *  Check if the last puff() was successful.
@@ -759,7 +760,7 @@ static uint32_t DecompressIDATs(struct BufferedFile *BF, uint8_t **Buffer)
 
 	if(!((puffResult == 0) && (puffDestLen > 0)))
 	{
-		ri.Free(DecompressedData);
+		Z_Free(DecompressedData);
 
 		return(-1);
 	}
@@ -2062,7 +2063,7 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 	{
 		CloseBufferedFile(ThePNG);
 
-		ri.Printf( PRINT_WARNING, "%s: invalid image size\n", name );
+		Com_RefPrintf( PRINT_WARNING, "%s: invalid image size\n", name );
 
 		return; 
 	}
@@ -2398,10 +2399,10 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 	 *  Allocate output buffer.
 	 */
 
-	OutBuffer = ri.Malloc(IHDR_Width * IHDR_Height * Q3IMAGE_BYTESPERPIXEL); 
+	OutBuffer = Z_TagMalloc( IHDR_Width * IHDR_Height * Q3IMAGE_BYTESPERPIXEL, TAG_RENDERER ); 
 	if(!OutBuffer)
 	{
-		ri.Free(DecompressedData); 
+		Z_Free(DecompressedData); 
 		CloseBufferedFile(ThePNG);
 
 		return;  
@@ -2417,8 +2418,8 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 		{
 			if(!DecodeImageNonInterlaced(IHDR, OutBuffer, DecompressedData, DecompressedDataLength, HasTransparentColour, TransparentColour, OutPal))
 			{
-				ri.Free(OutBuffer); 
-				ri.Free(DecompressedData); 
+				Z_Free(OutBuffer); 
+				Z_Free(DecompressedData); 
 				CloseBufferedFile(ThePNG);
 
 				return;
@@ -2431,8 +2432,8 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 		{
 			if(!DecodeImageInterlaced(IHDR, OutBuffer, DecompressedData, DecompressedDataLength, HasTransparentColour, TransparentColour, OutPal))
 			{
-				ri.Free(OutBuffer); 
-				ri.Free(DecompressedData); 
+				Z_Free(OutBuffer); 
+				Z_Free(DecompressedData); 
 				CloseBufferedFile(ThePNG);
 
 				return;
@@ -2443,8 +2444,8 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 
 		default :
 		{
-			ri.Free(OutBuffer); 
-			ri.Free(DecompressedData); 
+			Z_Free(OutBuffer); 
+			Z_Free(DecompressedData); 
 			CloseBufferedFile(ThePNG);
 
 			return;
@@ -2475,7 +2476,7 @@ void R_LoadPNG(const char *name, byte **pic, int *width, int *height)
 	 *  DecompressedData is not needed anymore.
 	 */
 
-	ri.Free(DecompressedData); 
+	Z_Free(DecompressedData); 
 
 	/*
 	 *  We have all data, so close the file.

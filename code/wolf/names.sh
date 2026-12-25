@@ -19,7 +19,7 @@ cp $h "$tmp/old"
 cp "$tmp/head" $h
 objs=$(make -s "$@" print-SOURCES_WOLF | sed 's/^[^=]*=//; s/\.c\b/.wolf.o/g')
 # what both have in common is there once, by its own name
-once=$(make -s "$@" print-WOLF_COMMON | sed 's/^[^=]*=//; s/\.c\b/.o/g')
+once=$(make -s "$@" print-WOLF_SHARED | sed 's/^[^=]*=//; s/\.c\b/.o/g')
 if ! make -s -j"$(nproc)" "$@" $objs $once > "$tmp/log" 2>&1; then
 	cat "$tmp/log"
 	cp "$tmp/old" $h

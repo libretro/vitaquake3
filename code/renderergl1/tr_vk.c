@@ -21,6 +21,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_VULKAN
 
@@ -252,7 +253,7 @@ helpers
 
 static void VKR_Fail( const char *what, VkResult res )
 {
-	ri.Printf( PRINT_WARNING, "Vulkan: %s failed (%d)\n", what, (int)res );
+	Com_RefPrintf( PRINT_WARNING, "Vulkan: %s failed (%d)\n", what, (int)res );
 }
 
 static int VKR_MemoryType( uint32_t typeBits, VkMemoryPropertyFlags want )
@@ -1024,7 +1025,7 @@ static qboolean VKR_MakeImage( vkr_image_t *img )
 	vkGetImageMemoryRequirements( vkr.device, img->image, &req );
 	if ( !VKR_BlockAlloc( &req, &img->room ) )
 	{
-		ri.Printf( PRINT_WARNING, "Vulkan: out of image memory\n" );
+		Com_RefPrintf( PRINT_WARNING, "Vulkan: out of image memory\n" );
 		return qfalse;
 	}
 	vkBindImageMemory( vkr.device, img->image, img->room.memory, img->room.at );
@@ -1576,7 +1577,7 @@ static void VKR_BeginFrame( void )
 		VKR_DestroySlots();
 		if ( !VKR_MakeSlots( mask ) )
 		{
-			ri.Printf( PRINT_WARNING, "Vulkan: making the frame resources failed\n" );
+			Com_RefPrintf( PRINT_WARNING, "Vulkan: making the frame resources failed\n" );
 			VKR_DestroySlots();
 			return;
 		}
@@ -1696,7 +1697,7 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !vkr.images[i].set )
-		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		i = hwr_game->DefaultTexnum();
 	img = &vkr.images[i];
 	if ( !img->set )
 		return qfalse;
@@ -1718,7 +1719,7 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !vkr.images[i].set )
-			i = tr.whiteImage->texnum;
+			i = hwr_game->WhiteTexnum();
 		sets[0] = vkr.images[i].set;
 		sets[1] = vkr.activeSamplerSets[HWR_Sampler( i, vkr.images[i].mipmap )];
 		if ( sets[0] != vkr.boundLightmap || sets[1] != vkr.boundLightmapSampler )
@@ -2267,7 +2268,7 @@ static qboolean VKR_MakeMotion( void )
 	if ( !( depthProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT ) ||
 		!( motionProps.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ) )
 	{
-		ri.Printf( PRINT_WARNING, "Vulkan: the device cannot sample this depth format; "
+		Com_RefPrintf( PRINT_WARNING, "Vulkan: the device cannot sample this depth format; "
 			"no temporal upscaling\n" );
 		return qfalse;
 	}
@@ -3032,7 +3033,7 @@ const hwr_backend_t *VKR_Init( int width, int height )
 		return &vkr_backend;
 	if ( !vkr.vi )
 	{
-		ri.Printf( PRINT_WARNING, "Vulkan: the frontend gave no Vulkan interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "Vulkan: the frontend gave no Vulkan interface\n" );
 		return NULL;
 	}
 
@@ -3040,7 +3041,7 @@ const hwr_backend_t *VKR_Init( int width, int height )
 	if ( !vulkan_symbol_wrapper_load_core_instance_symbols( vkr.vi->instance ) ||
 		!vulkan_symbol_wrapper_load_core_device_symbols( vkr.vi->device ) )
 	{
-		ri.Printf( PRINT_WARNING, "Vulkan: loading the entry points failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "Vulkan: loading the entry points failed\n" );
 		return NULL;
 	}
 
@@ -3059,21 +3060,21 @@ const hwr_backend_t *VKR_Init( int width, int height )
 		!VKR_MakeDepth() || !VKR_MakeLayouts() ||
 		!VKR_MakeSamplers() || !VKR_AllocSamplerSets() || !VKR_MakeUploads() )
 	{
-		ri.Printf( PRINT_WARNING, "Vulkan: creating the renderer's objects failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "Vulkan: creating the renderer's objects failed\n" );
 		VKR_Destroy();
 		return NULL;
 	}
 	VKR_LoadPipelineCache();
 
-	Q_strncpyz( glConfig.renderer_string, props.deviceName, sizeof( glConfig.renderer_string ) );
-	Com_sprintf( glConfig.version_string, sizeof( glConfig.version_string ), "Vulkan %u.%u.%u",
+	Q_strncpyz( hwr_game->rendererString, props.deviceName, MAX_STRING_CHARS );
+	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "Vulkan %u.%u.%u",
 		VK_VERSION_MAJOR( props.apiVersion ), VK_VERSION_MINOR( props.apiVersion ),
 		VK_VERSION_PATCH( props.apiVersion ) );
-	Q_strncpyz( glConfig.vendor_string, "Vulkan", sizeof( glConfig.vendor_string ) );
-	glConfig.maxTextureSize = props.limits.maxImageDimension2D < 4096
+	Q_strncpyz( hwr_game->vendorString, "Vulkan", MAX_STRING_CHARS );
+	*hwr_game->maxTextureSize = props.limits.maxImageDimension2D < 4096
 		? (int)props.limits.maxImageDimension2D : 4096;
 
-	ri.Printf( PRINT_ALL, "Vulkan renderer on %s\n", props.deviceName );
+	Com_RefPrintf( PRINT_ALL, "Vulkan renderer on %s\n", props.deviceName );
 	return &vkr_backend;
 }
 

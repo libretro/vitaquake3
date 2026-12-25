@@ -113,23 +113,30 @@ COREDEFINES += -DRETRO_DISABLE_HOST_CLOCK
 
 INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
-SOURCES_C  := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
+# in the core once for all its renderers and both engines
+RENDERER_ONCE := $(foreach f,image_bmp image_jpg image_pcx image_png image_tga noise,$(CORE_DIR)/code/renderercommon/tr_$(f).c)
+SOURCES_C  := $(filter-out $(RENDERER_ONCE), $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))) $(RENDERER_ONCE)
 
 # Return to Castle Wolfenstein: the same engine files compiled a second time
 # with WOLF defined, and what is in code/wolf, which has names of its own for
 # all that is global (code/wolf/names.h). Which of the two runs is up to the
 # content, in the one core (code/libretro/wolf_core.h): this is no option.
 WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
-# What both have in common is there once. A file can be one of these when it has
+# What both have in common is there once (of renderergl1 beside renderergl2,
+# once with the names of hwr_names.h: HWR_COMMON). A file can be one of these when it has
 # no WOLF, and calls what is there twice through qcommon/engine.h; names.sh is
 # to be run after.
-WOLF_COMMON := $(wildcard $(CORE_DIR)/code/botlib/l_*.c) \
+HWR_COMMON  := $(foreach f,curve d3d11 d3d12 d3d9 dk hwr mtl upscaler vk,$(CORE_DIR)/code/renderergl1/tr_$(f).c)
+WOLF_COMMON := $(RENDERER_ONCE) $(HWR_COMMON) \
+					$(wildcard $(CORE_DIR)/code/botlib/l_*.c) \
 					$(CORE_DIR)/code/client/cl_cin.c \
 					$(CORE_DIR)/code/client/cl_osk.c \
 					$(CORE_DIR)/code/sys/con_log.c \
 					$(wildcard $(CORE_DIR)/code/client/snd_*.c) \
 					$(foreach f,cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar engine files huffman ioapi md4 md5 net_chan puff q_math q_shared unzip \
 						vm vm_aarch64 vm_armv7 vm_common vm_interpreted vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
+# (what this build has of them, for names.sh)
+WOLF_SHARED := $(filter $(SOURCES_C), $(WOLF_COMMON))
 # and these are for one of them, or have to do with neither
 WOLF_ONCE   := $(WOLF_COMMON) \
 					$(CORE_DIR)/code/libretro/glsm.c \
@@ -154,10 +161,10 @@ SOURCES_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_C)) \
 ifeq ($(HWR_BESIDE_GL2), 1)
 HWRINCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon
 HWRDEFINES  := -URENDERER_GL2 -UHAVE_OPENGLES -DRENDERER_HWR_ONLY -include $(CORE_DIR)/code/renderergl1/hwr_names.h
-SOURCES_HWR := $(wildcard $(CORE_DIR)/code/renderercommon/*.c) \
+SOURCES_HWR := $(filter-out $(RENDERER_ONCE), $(wildcard $(CORE_DIR)/code/renderercommon/*.c)) \
 					$(wildcard $(CORE_DIR)/code/renderergl1/*.c) \
 					$(CORE_DIR)/code/libretro/glimp_hwr.c
-SOURCES_HWR_WOLF := $(filter-out $(CORE_DIR)/code/renderergl1/tr_stef.c, $(SOURCES_HWR)) \
+SOURCES_HWR_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_HWR)) \
 					$(filter-out $(CORE_DIR)/code/wolf/tr_mdcmdv.c, $(wildcard $(CORE_DIR)/code/wolf/tr_*.c))
 endif
 

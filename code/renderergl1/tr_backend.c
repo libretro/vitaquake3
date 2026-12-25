@@ -671,7 +671,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 #ifdef HAVE_HWR
 	// a frontend's temporal upscaler: the main view's entity draws are kept
 	if ( hwr_active ) {
-		UPS_BeginView();
+		RB_BeginUpscalerView();
 	}
 #endif
 

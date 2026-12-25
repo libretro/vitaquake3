@@ -57,6 +57,8 @@
 #define RB_BeginModels wolf_hwr_RB_BeginModels
 #undef RB_BeginSurface
 #define RB_BeginSurface wolf_hwr_RB_BeginSurface
+#undef RB_BeginUpscalerView
+#define RB_BeginUpscalerView wolf_hwr_RB_BeginUpscalerView
 #undef RB_BrightScreen
 #define RB_BrightScreen wolf_hwr_RB_BrightScreen
 #undef RB_CalcAlphaFromEntity
@@ -165,6 +167,8 @@
 #define RB_GlFogTexCoords wolf_hwr_RB_GlFogTexCoords
 #undef RB_IQMSurfaceAnim
 #define RB_IQMSurfaceAnim wolf_hwr_RB_IQMSurfaceAnim
+#undef RB_InitHwr
+#define RB_InitHwr wolf_hwr_RB_InitHwr
 #undef RB_MDRSurfaceAnim
 #define RB_MDRSurfaceAnim wolf_hwr_RB_MDRSurfaceAnim
 #undef RB_ProjectionShadowDeform
@@ -279,10 +283,6 @@
 #define RE_RegisterSkin wolf_hwr_RE_RegisterSkin
 #undef RE_RenderScene
 #define RE_RenderScene wolf_hwr_RE_RenderScene
-#undef RE_SaveJPG
-#define RE_SaveJPG wolf_hwr_RE_SaveJPG
-#undef RE_SaveJPGToBuffer
-#define RE_SaveJPGToBuffer wolf_hwr_RE_SaveJPGToBuffer
 #undef RE_SetColor
 #define RE_SetColor wolf_hwr_RE_SetColor
 #undef RE_SetWorldVisData
@@ -357,8 +357,6 @@
 #define R_CreateBuiltinImages wolf_hwr_R_CreateBuiltinImages
 #undef R_CreateImage
 #define R_CreateImage wolf_hwr_R_CreateImage
-#undef R_CreateSurfaceGridMesh
-#define R_CreateSurfaceGridMesh wolf_hwr_R_CreateSurfaceGridMesh
 #undef R_CullLocalBox
 #define R_CullLocalBox wolf_hwr_R_CullLocalBox
 #undef R_CullLocalPointAndRadius
@@ -473,24 +471,14 @@
 #define R_LightForPoint wolf_hwr_R_LightForPoint
 #undef R_LightScaleTexture
 #define R_LightScaleTexture wolf_hwr_R_LightScaleTexture
-#undef R_LoadBMP
-#define R_LoadBMP wolf_hwr_R_LoadBMP
 #undef R_LoadEntities
 #define R_LoadEntities wolf_hwr_R_LoadEntities
 #undef R_LoadIQM
 #define R_LoadIQM wolf_hwr_R_LoadIQM
 #undef R_LoadImage
 #define R_LoadImage wolf_hwr_R_LoadImage
-#undef R_LoadJPG
-#define R_LoadJPG wolf_hwr_R_LoadJPG
 #undef R_LoadLightGrid
 #define R_LoadLightGrid wolf_hwr_R_LoadLightGrid
-#undef R_LoadPCX
-#define R_LoadPCX wolf_hwr_R_LoadPCX
-#undef R_LoadPNG
-#define R_LoadPNG wolf_hwr_R_LoadPNG
-#undef R_LoadTGA
-#define R_LoadTGA wolf_hwr_R_LoadTGA
 #undef R_LocalNormalToWorld
 #define R_LocalNormalToWorld wolf_hwr_R_LocalNormalToWorld
 #undef R_LocalPointToWorld
@@ -523,10 +511,6 @@
 #define R_Modellist_f wolf_hwr_R_Modellist_f
 #undef R_MovePatchSurfacesToHunk
 #define R_MovePatchSurfacesToHunk wolf_hwr_R_MovePatchSurfacesToHunk
-#undef R_NoiseGet4f
-#define R_NoiseGet4f wolf_hwr_R_NoiseGet4f
-#undef R_NoiseInit
-#define R_NoiseInit wolf_hwr_R_NoiseInit
 #undef R_OldMarkFragments
 #define R_OldMarkFragments wolf_hwr_R_OldMarkFragments
 #undef R_PerformanceCounters
@@ -585,8 +569,6 @@
 #define R_ShaderList_f wolf_hwr_R_ShaderList_f
 #undef R_ShaderModelGpu
 #define R_ShaderModelGpu wolf_hwr_R_ShaderModelGpu
-#undef R_ShutdownJPG
-#define R_ShutdownJPG wolf_hwr_R_ShutdownJPG
 #undef R_SkinList_f
 #define R_SkinList_f wolf_hwr_R_SkinList_f
 #undef R_SortDrawSurfs
@@ -647,12 +629,6 @@
 #define glfogNum wolf_hwr_glfogNum
 #undef glfogsettings
 #define glfogsettings wolf_hwr_glfogsettings
-#undef hwr
-#define hwr wolf_hwr_hwr
-#undef hwr_active
-#define hwr_active wolf_hwr_hwr_active
-#undef hwr_backend
-#define hwr_backend wolf_hwr_hwr_backend
 #undef infoParms
 #define infoParms wolf_hwr_infoParms
 #undef lightOrigin
@@ -1040,7 +1016,15 @@
 #define RB_StefSurfaceEntity hwr_RB_StefSurfaceEntity
 #define RE_AddStefRefEntityToScene hwr_RE_AddStefRefEntityToScene
 #define RE_RegisterShader3D hwr_RE_RegisterShader3D
+#define R_CurveFree hwr_R_CurveFree
+#define R_CurveFromPatch hwr_R_CurveFromPatch
+#define R_CurveInsertColumn hwr_R_CurveInsertColumn
+#define R_CurveInsertRow hwr_R_CurveInsertRow
 #define R_StefRandomOn hwr_R_StefRandomOn
+#define hwr hwr_hwr
+#define hwr_active hwr_hwr_active
+#define hwr_backend hwr_hwr_backend
+#define hwr_game hwr_hwr_game
 #else
 #define DeformText hwr_DeformText
 #define GL_Bind hwr_GL_Bind
@@ -1070,6 +1054,7 @@
 #define RB_BeginDrawingView hwr_RB_BeginDrawingView
 #define RB_BeginModels hwr_RB_BeginModels
 #define RB_BeginSurface hwr_RB_BeginSurface
+#define RB_BeginUpscalerView hwr_RB_BeginUpscalerView
 #define RB_BrightScreen hwr_RB_BrightScreen
 #define RB_CalcAlphaFromEntity hwr_RB_CalcAlphaFromEntity
 #define RB_CalcAlphaFromOneMinusEntity hwr_RB_CalcAlphaFromOneMinusEntity
@@ -1124,6 +1109,7 @@
 #define RB_GlFogPlane hwr_RB_GlFogPlane
 #define RB_GlFogTexCoords hwr_RB_GlFogTexCoords
 #define RB_IQMSurfaceAnim hwr_RB_IQMSurfaceAnim
+#define RB_InitHwr hwr_RB_InitHwr
 #define RB_MDRSurfaceAnim hwr_RB_MDRSurfaceAnim
 #define RB_ProjectionShadowDeform hwr_RB_ProjectionShadowDeform
 #define RB_ReadPixels hwr_RB_ReadPixels
@@ -1184,8 +1170,6 @@
 #define RE_RegisterShaderNoMip hwr_RE_RegisterShaderNoMip
 #define RE_RegisterSkin hwr_RE_RegisterSkin
 #define RE_RenderScene hwr_RE_RenderScene
-#define RE_SaveJPG hwr_RE_SaveJPG
-#define RE_SaveJPGToBuffer hwr_RE_SaveJPGToBuffer
 #define RE_SetColor hwr_RE_SetColor
 #define RE_SetWorldVisData hwr_RE_SetWorldVisData
 #define RE_Shutdown hwr_RE_Shutdown
@@ -1223,10 +1207,13 @@
 #define R_ComputeLOD hwr_R_ComputeLOD
 #define R_CreateBuiltinImages hwr_R_CreateBuiltinImages
 #define R_CreateImage hwr_R_CreateImage
-#define R_CreateSurfaceGridMesh hwr_R_CreateSurfaceGridMesh
 #define R_CullLocalBox hwr_R_CullLocalBox
 #define R_CullLocalPointAndRadius hwr_R_CullLocalPointAndRadius
 #define R_CullPointAndRadius hwr_R_CullPointAndRadius
+#define R_CurveFree hwr_R_CurveFree
+#define R_CurveFromPatch hwr_R_CurveFromPatch
+#define R_CurveInsertColumn hwr_R_CurveInsertColumn
+#define R_CurveInsertRow hwr_R_CurveInsertRow
 #define R_DebugGraphics hwr_R_DebugGraphics
 #define R_DebugPolygon hwr_R_DebugPolygon
 #define R_DecomposeSort hwr_R_DecomposeSort
@@ -1281,15 +1268,10 @@
 #define R_LevelShot hwr_R_LevelShot
 #define R_LightForPoint hwr_R_LightForPoint
 #define R_LightScaleTexture hwr_R_LightScaleTexture
-#define R_LoadBMP hwr_R_LoadBMP
 #define R_LoadEntities hwr_R_LoadEntities
 #define R_LoadIQM hwr_R_LoadIQM
 #define R_LoadImage hwr_R_LoadImage
-#define R_LoadJPG hwr_R_LoadJPG
 #define R_LoadLightGrid hwr_R_LoadLightGrid
-#define R_LoadPCX hwr_R_LoadPCX
-#define R_LoadPNG hwr_R_LoadPNG
-#define R_LoadTGA hwr_R_LoadTGA
 #define R_LocalNormalToWorld hwr_R_LocalNormalToWorld
 #define R_LocalPointToWorld hwr_R_LocalPointToWorld
 #define R_MDC_GetVec hwr_R_MDC_GetVec
@@ -1306,8 +1288,6 @@
 #define R_ModelInit hwr_R_ModelInit
 #define R_Modellist_f hwr_R_Modellist_f
 #define R_MovePatchSurfacesToHunk hwr_R_MovePatchSurfacesToHunk
-#define R_NoiseGet4f hwr_R_NoiseGet4f
-#define R_NoiseInit hwr_R_NoiseInit
 #define R_OldMarkFragments hwr_R_OldMarkFragments
 #define R_PerformanceCounters hwr_R_PerformanceCounters
 #define R_PlaneForSurface hwr_R_PlaneForSurface
@@ -1337,7 +1317,6 @@
 #define R_SetupProjectionZ hwr_R_SetupProjectionZ
 #define R_ShaderList_f hwr_R_ShaderList_f
 #define R_ShaderModelGpu hwr_R_ShaderModelGpu
-#define R_ShutdownJPG hwr_R_ShutdownJPG
 #define R_SkinList_f hwr_R_SkinList_f
 #define R_SortDrawSurfs hwr_R_SortDrawSurfs
 #define R_SpriteFogNum hwr_R_SpriteFogNum
@@ -1372,6 +1351,7 @@
 #define hwr hwr_hwr
 #define hwr_active hwr_hwr_active
 #define hwr_backend hwr_hwr_backend
+#define hwr_game hwr_hwr_game
 #define infoParms hwr_infoParms
 #define lightOrigin hwr_lightOrigin
 #define maxAnisotropy hwr_maxAnisotropy

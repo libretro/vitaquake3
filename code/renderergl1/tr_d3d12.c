@@ -24,6 +24,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_D3D12
 
@@ -280,7 +281,7 @@ helpers
 
 static void D3D12R_Fail( const char *what, HRESULT hr )
 {
-	ri.Printf( PRINT_WARNING, "Direct3D 12: %s failed (0x%08lx)\n", what, (unsigned long)hr );
+	Com_RefPrintf( PRINT_WARNING, "Direct3D 12: %s failed (0x%08lx)\n", what, (unsigned long)hr );
 }
 
 /* The C bindings of these return their struct through a pointer. */
@@ -1000,7 +1001,7 @@ static qboolean D3D12R_MakeImage( d3d12r_image_t *img )
 
 	if ( !d3d.numSrvFree )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 12: out of image views\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 12: out of image views\n" );
 		return qfalse;
 	}
 	memset( &heap, 0, sizeof( heap ) );
@@ -1461,7 +1462,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d3d.images[i].texture )
-		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		i = hwr_game->DefaultTexnum();
 	img = &d3d.images[i];
 	if ( !img->texture )
 		return;
@@ -1501,7 +1502,7 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d3d.images[i].texture )
-			i = tr.whiteImage->texnum;
+			i = hwr_game->WhiteTexnum();
 		srv     = d3d.images[i].srv;
 		sampler = HWR_Sampler( i, d3d.images[i].mipmap );
 		if ( (int)srv != d3d.boundLightmap )
@@ -1904,7 +1905,7 @@ static qboolean D3D12R_UpscalerReady( void )
 		return qfalse;
 	if ( !D3D12R_MakeMotion() )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 12: making the motion vector pass failed; no temporal upscaling\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 12: making the motion vector pass failed; no temporal upscaling\n" );
 		D3D12R_DestroyMotion();
 		d3d.motionFailed = qtrue;
 		return qfalse;
@@ -2397,7 +2398,7 @@ const hwr_backend_t *D3D12R_Init( int width, int height )
 		return &d3d12r_backend;
 	if ( !d3d.di || !d3d.di->device || !d3d.di->queue )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 12: the frontend gave no D3D12 interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 12: the frontend gave no D3D12 interface\n" );
 		return NULL;
 	}
 	d3d.device = d3d.di->device;
@@ -2442,16 +2443,16 @@ const hwr_backend_t *D3D12R_Init( int width, int height )
 	d3d12r_offsetFactor = hwr.offsetFactor;
 	d3d12r_offsetUnits  = hwr.offsetUnits;
 
-	Q_strncpyz( glConfig.renderer_string, "Direct3D 12", sizeof( glConfig.renderer_string ) );
-	Com_sprintf( glConfig.version_string, sizeof( glConfig.version_string ), "interface %u",
+	Q_strncpyz( hwr_game->rendererString, "Direct3D 12", MAX_STRING_CHARS );
+	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "interface %u",
 		d3d.di->interface_version );
-	Q_strncpyz( glConfig.vendor_string, "Direct3D", sizeof( glConfig.vendor_string ) );
-	glConfig.maxTextureSize = 4096;
-	ri.Printf( PRINT_ALL, "Direct3D 12 renderer, interface version %u\n", d3d.di->interface_version );
+	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
+	*hwr_game->maxTextureSize = 4096;
+	Com_RefPrintf( PRINT_ALL, "Direct3D 12 renderer, interface version %u\n", d3d.di->interface_version );
 	return &d3d12r_backend;
 
 fail:
-	ri.Printf( PRINT_WARNING, "Direct3D 12: creating the renderer's objects failed\n" );
+	Com_RefPrintf( PRINT_WARNING, "Direct3D 12: creating the renderer's objects failed\n" );
 	D3D12R_Destroy();
 	return NULL;
 }

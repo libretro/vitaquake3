@@ -19,7 +19,6 @@
 static int failures;
 
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
-#define MOCK(fp, fn) (*(void **)&(fp) = (void *)(fn))
 
 static const byte *file_data;
 static long        file_len;
@@ -27,7 +26,19 @@ static byte       *written;
 static int         written_len;
 static int         n_errors;
 
-static long m_read_file(const char *name, void **buf)
+/* What the loaders ask of the engine (--wrap, Makefile) */
+#define m_read_file __wrap_FS_ReadFile
+#define m_free_file __wrap_FS_FreeFile
+#define m_write_file __wrap_FS_WriteFile
+#define m_free __wrap_Z_Free
+#define m_hunk_free __wrap_Hunk_FreeTempMemory
+#define m_hunk_malloc __wrap_Hunk_AllocateTempMemory
+#define m_malloc __wrap_Z_TagMalloc
+#define m_malloc_debug __wrap_Z_TagMallocDebug
+#define m_printf __wrap_Com_RefPrintf
+#define m_error __wrap_Com_Error
+
+long m_read_file(const char *name, void **buf)
 {
 	(void)name;
 	if (!file_data)
@@ -39,8 +50,8 @@ static long m_read_file(const char *name, void **buf)
 	memcpy(*buf, file_data, file_len);
 	return file_len;
 }
-static void m_free_file(void *buf) { free(buf); }
-static void m_write_file(const char *name, const void *buf, int size)
+void m_free_file(void *buf) { free(buf); }
+void m_write_file(const char *name, const void *buf, int size)
 {
 	(void)name;
 	free(written);
@@ -48,10 +59,17 @@ static void m_write_file(const char *name, const void *buf, int size)
 	written_len = size;
 	memcpy(written, buf, size);
 }
-static void *m_malloc(int n) { return malloc(n); }
-static void m_free(void *p) { free(p); }
-static void m_printf(int level, const char *fmt, ...) { (void)level; (void)fmt; }
-static void QDECL m_error(int code, const char *fmt, ...)
+void *m_malloc(int n, int tag) { (void)tag; return malloc(n); }
+void *m_malloc_debug(int n, int tag, char *label, char *file, int line)
+{
+	(void)label; (void)file; (void)line;
+	return m_malloc(n, tag);
+}
+void *m_hunk_malloc(int n) { return malloc(n); }
+void m_free(void *p) { free(p); }
+void m_hunk_free(void *p) { free(p); }
+void m_printf(int level, const char *fmt, ...) { (void)level; (void)fmt; }
+void QDECL m_error(int code, const char *fmt, ...)
 {
 	(void)code; (void)fmt;
 	n_errors++;
@@ -132,7 +150,7 @@ static void test_roundtrip(int quality, int max_err)
 		/* orientation: the first decoded row is red, the last blue */
 		CHECK(pic[0] > 150 && pic[2] < 80, "q%d: top row is not the top of the picture", quality);
 		CHECK(pic[((H - 1) * W) * 4 + 2] > 150, "q%d: bottom row is not the bottom of the picture", quality);
-		ri.Free(pic);
+		m_free(pic);
 	}
 
 	/* a buffer too small fails without an error exit */
@@ -148,7 +166,7 @@ static void test_roundtrip(int quality, int max_err)
 		pic = load(written, written_len, &w, &h);
 		CHECK(pic && w == W && h == H, "q%d: RE_SaveJPG's file does not load", quality);
 		if (pic)
-			ri.Free(pic);
+			m_free(pic);
 	}
 
 	free(jpg);
@@ -188,7 +206,7 @@ static void test_flat(void)
 					worst = e;
 			}
 		CHECK(worst <= 3, "flat %d,%d,%d: off by %d", cols[k][0], cols[k][1], cols[k][2], worst);
-		ri.Free(pic);
+		m_free(pic);
 	}
 }
 
@@ -236,7 +254,7 @@ static void test_grey(void)
 		/* the first pixel carries the picture, not leftover bytes */
 		CHECK(abs((int)pic[0] - 0) <= 8 && abs((int)pic[(W - 1) * 4] - (W - 1) * 7) <= 8,
 				"grey: first row is %d..%d", pic[0], pic[(W - 1) * 4]);
-		ri.Free(pic);
+		m_free(pic);
 	}
 
 	/* truncated: no picture */
@@ -267,15 +285,6 @@ static void test_foreign(void)
 
 int main(void)
 {
-	MOCK(ri.FS_ReadFile, m_read_file);
-	MOCK(ri.FS_FreeFile, m_free_file);
-	MOCK(ri.FS_WriteFile, m_write_file);
-	MOCK(ri.Malloc, m_malloc);
-	MOCK(ri.Free, m_free);
-	MOCK(ri.Hunk_AllocateTempMemory, m_malloc);
-	MOCK(ri.Hunk_FreeTempMemory, m_free);
-	MOCK(ri.Printf, m_printf);
-	MOCK(ri.Error, m_error);
 
 	test_roundtrip(90, 6);
 	test_roundtrip(50, 28);

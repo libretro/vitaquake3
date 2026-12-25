@@ -41,6 +41,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_METAL
 
@@ -317,7 +318,7 @@ static void MTLR_Fail( const char *what, id error )
 {
 	id text = error ? MTLR_Send( error, "localizedDescription" ) : NULL;
 
-	ri.Printf( PRINT_WARNING, "Metal: %s: %s\n", what,
+	Com_RefPrintf( PRINT_WARNING, "Metal: %s: %s\n", what,
 		text ? (const char *)MTLR_Send( text, "UTF8String" ) : "no reason given" );
 }
 
@@ -543,7 +544,7 @@ static void MTLR_UploadImage( int texnum, const byte *rgba, int width, int heigh
 			MTLR_USAGE_SHADER_READ );
 		if ( !img->texture )
 		{
-			ri.Printf( PRINT_WARNING, "Metal: no texture of %dx%d\n", width, height );
+			Com_RefPrintf( PRINT_WARNING, "Metal: no texture of %dx%d\n", width, height );
 			memset( img, 0, sizeof( *img ) );
 			MTLR_PoolDrain( pool );
 			return;
@@ -782,7 +783,7 @@ static id MTLR_CreatePipeline( uint32_t key )
 	if ( !state )
 	{
 		MTLR_Fail( "a pipeline state", error );
-		ri.Printf( PRINT_WARNING, "Metal would not take the pipeline state of key %08x\n", key );
+		Com_RefPrintf( PRINT_WARNING, "Metal would not take the pipeline state of key %08x\n", key );
 	}
 	MTLR_Release( &desc );
 	MTLR_PoolDrain( pool );
@@ -815,7 +816,7 @@ static id MTLR_Pipeline( uint32_t key )
 			if ( mtlr.drawing )
 			{
 				mtlr.madeAtDraw++;
-				ri.Printf( PRINT_WARNING, "Metal: the pipeline state of key %08x was made at a draw\n", key );
+				Com_RefPrintf( PRINT_WARNING, "Metal: the pipeline state of key %08x was made at a draw\n", key );
 			}
 			return p->state;
 		}
@@ -1140,7 +1141,7 @@ static void MTLR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	texnum = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !mtlr.images[texnum].texture )
-		texnum = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		texnum = hwr_game->DefaultTexnum();
 	img = &mtlr.images[texnum];
 	if ( !img->texture )
 		return;
@@ -1162,7 +1163,7 @@ static void MTLR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		texnum = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !mtlr.images[texnum].texture )
-			texnum = tr.whiteImage->texnum;
+			texnum = hwr_game->WhiteTexnum();
 		if ( !mtlr.images[texnum].texture )
 			return;
 		MTLR_BindTexture( 1, &mtlr.images[texnum], texnum );
@@ -1351,7 +1352,7 @@ static id MTLR_MakeFunction( const unsigned char *air, size_t size, const char *
 			MTLR_SEL( "stringWithUTF8String:" ), name ) );
 	MTLR_Release( &library );
 	if ( !function )
-		ri.Printf( PRINT_WARNING, "Metal: no function %s in its library\n", name );
+		Com_RefPrintf( PRINT_WARNING, "Metal: no function %s in its library\n", name );
 	return function;
 }
 
@@ -1512,7 +1513,7 @@ static void MTLR_Destroy( void )
 	MTLR_FlushUploads();
 	if ( iface )
 		iface->set_texture( iface->handle, NULL );
-	ri.Printf( PRINT_ALL, "Metal: %u pipeline states, %u of them made at a draw\n", mtlr.numPipelines, mtlr.madeAtDraw );
+	Com_RefPrintf( PRINT_ALL, "Metal: %u pipeline states, %u of them made at a draw\n", mtlr.numPipelines, mtlr.madeAtDraw );
 	for ( i = 0; i < HWR_MAX_IMAGES; i++ )
 		MTLR_Release( &mtlr.images[i].texture );
 	MTLR_Release( &mtlr.worldVbo );
@@ -1587,7 +1588,7 @@ const hwr_backend_t *MTLR_Init( int width, int height )
 		return &mtlr_backend;
 	if ( !iface || !iface->device || !iface->command_queue )
 	{
-		ri.Printf( PRINT_WARNING, "Metal: the frontend gave no Metal interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "Metal: the frontend gave no Metal interface\n" );
 		return NULL;
 	}
 	memset( &mtlr, 0, sizeof( mtlr ) );
@@ -1605,19 +1606,19 @@ const hwr_backend_t *MTLR_Init( int width, int height )
 	/* the frame's clears: far depth alone, and with a colour */
 	ok = ok && MTLR_Pipeline( MTLR_KEY_NO_COLOR ) && MTLR_Pipeline( 0 );
 	name = ok ? MTLR_Send( mtlr.device, "name" ) : NULL;
-	Q_strncpyz( glConfig.renderer_string, name ? (const char *)MTLR_Send( name, "UTF8String" ) : "Metal",
-		sizeof( glConfig.renderer_string ) );
+	Q_strncpyz( hwr_game->rendererString, name ? (const char *)MTLR_Send( name, "UTF8String" ) : "Metal",
+		MAX_STRING_CHARS );
 	MTLR_PoolDrain( pool );
 	if ( !ok )
 	{
-		ri.Printf( PRINT_WARNING, "Metal: creating the renderer's objects failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "Metal: creating the renderer's objects failed\n" );
 		MTLR_Destroy();
 		return NULL;
 	}
-	Q_strncpyz( glConfig.version_string, "Metal", sizeof( glConfig.version_string ) );
-	Q_strncpyz( glConfig.vendor_string, "Apple", sizeof( glConfig.vendor_string ) );
-	glConfig.maxTextureSize = 4096;
-	ri.Printf( PRINT_ALL, "Metal renderer on %s: %u frame slots, %u pictures%s\n", glConfig.renderer_string,
+	Q_strncpyz( hwr_game->versionString, "Metal", MAX_STRING_CHARS );
+	Q_strncpyz( hwr_game->vendorString, "Apple", MAX_STRING_CHARS );
+	*hwr_game->maxTextureSize = 4096;
+	Com_RefPrintf( PRINT_ALL, "Metal renderer on %s: %u frame slots, %u pictures%s\n", hwr_game->rendererString,
 		mtlr.numSlots, mtlr.numTargets, mtlr.unified ? ", depth in the tiles' memory" : "" );
 	return &mtlr_backend;
 }

@@ -29,6 +29,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_D3D9
 
@@ -215,7 +216,7 @@ helpers
 
 static void D3D9R_Fail( const char *what, HRESULT hr )
 {
-	ri.Printf( PRINT_WARNING, "Direct3D 9: %s failed (0x%08lx)\n", what, (unsigned long)hr );
+	Com_RefPrintf( PRINT_WARNING, "Direct3D 9: %s failed (0x%08lx)\n", what, (unsigned long)hr );
 }
 
 /* A render state, set only when it is not what the device has */
@@ -616,7 +617,7 @@ static void D3D9R_FillImage( d3d9r_image_t *img, const byte *rgba )
 	D3D9R_WriteLevel( img->staging, 0, rgba, w, h, img->components );
 	if ( img->levels > 1 )
 	{
-		scratch = (byte *)ri.Hunk_AllocateTempMemory( (int)( (size_t)w * h * 2 ) );
+		scratch = (byte *)Hunk_AllocateTempMemory( (int)( (size_t)w * h * 2 ) );
 		a = (byte *)rgba;
 		b = scratch;
 		for ( level = 1; level < img->levels; level++ )
@@ -637,7 +638,7 @@ static void D3D9R_FillImage( d3d9r_image_t *img, const byte *rgba )
 	IDirect3DDevice9_UpdateTexture( d9.device, (IDirect3DBaseTexture9 *)img->staging,
 		(IDirect3DBaseTexture9 *)img->texture );
 	if ( scratch )
-		ri.Hunk_FreeTempMemory( scratch );
+		Hunk_FreeTempMemory( scratch );
 }
 
 static void D3D9R_UploadImage( int texnum, const byte *rgba, int width, int height,
@@ -1049,7 +1050,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	D3D9R_Lock();
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d9.images[i].texture )
-		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		i = hwr_game->DefaultTexnum();
 	img = &d9.images[i];
 	if ( !img->texture )
 		return;
@@ -1069,7 +1070,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d9.images[i].texture )
-			i = tr.whiteImage->texnum;
+			i = hwr_game->WhiteTexnum();
 		img = &d9.images[i];
 		if ( (IDirect3DBaseTexture9 *)img->texture != d9.boundLightmap )
 		{
@@ -1296,7 +1297,7 @@ static qboolean D3D9R_CheckDevice( void )
 	if ( caps.VertexShaderVersion < D3DVS_VERSION( 2, 0 ) || caps.PixelShaderVersion < D3DPS_VERSION( 2, 0 ) ||
 		caps.MaxVertexIndex <= 0xffff || !( caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET ) || caps.MaxStreams < 3 )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 9: shader model 2, 32-bit indexes and stream offsets needed "
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 9: shader model 2, 32-bit indexes and stream offsets needed "
 			"(shaders %lx/%lx, max index %lx)\n", (unsigned long)caps.VertexShaderVersion,
 			(unsigned long)caps.PixelShaderVersion, (unsigned long)caps.MaxVertexIndex );
 		return qfalse;
@@ -1304,10 +1305,10 @@ static qboolean D3D9R_CheckDevice( void )
 	d9.separateAlpha = ( caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND ) ? qtrue : qfalse;
 	d9.depthBias = ( caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS ) &&
 		( caps.RasterCaps & D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS ) ? qtrue : qfalse;
-	glConfig.maxTextureSize = (int)( caps.MaxTextureWidth < caps.MaxTextureHeight
+	*hwr_game->maxTextureSize = (int)( caps.MaxTextureWidth < caps.MaxTextureHeight
 		? caps.MaxTextureWidth : caps.MaxTextureHeight );
-	if ( glConfig.maxTextureSize > 4096 )
-		glConfig.maxTextureSize = 4096;
+	if ( *hwr_game->maxTextureSize > 4096 )
+		*hwr_game->maxTextureSize = 4096;
 
 	ok = SUCCEEDED( IDirect3DDevice9_GetDirect3D( d9.device, &d3d ) ) && d3d &&
 		SUCCEEDED( IDirect3DDevice9_GetCreationParameters( d9.device, &params ) ) &&
@@ -1328,7 +1329,7 @@ static qboolean D3D9R_CheckDevice( void )
 		IDirect3D9_Release( d3d );
 	if ( !ok || d9.depthFormat == D3DFMT_UNKNOWN )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 9: no render target or depth format\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 9: no render target or depth format\n" );
 		return qfalse;
 	}
 	/* a unit of polygon offset: the depth format's smallest step */
@@ -1522,7 +1523,7 @@ const hwr_backend_t *D3D9R_Init( int width, int height )
 	if ( !d9.di || !d9.di->device || !d9.di->lock_context || !d9.di->unlock_context || !d9.di->set_texture ||
 		!d9.di->get_sync_index || !d9.di->get_sync_index_mask || !d9.di->wait_sync_index )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 9: the frontend gave no Direct3D 9 interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 9: the frontend gave no Direct3D 9 interface\n" );
 		return NULL;
 	}
 	d9.device = d9.di->device;
@@ -1534,18 +1535,18 @@ const hwr_backend_t *D3D9R_Init( int width, int height )
 	D3D9R_Lock();
 	if ( !D3D9R_CheckDevice() || !D3D9R_MakeObjects() )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 9: creating the renderer's objects failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 9: creating the renderer's objects failed\n" );
 		D3D9R_Unlock();
 		D3D9R_Destroy();
 		return NULL;
 	}
 	D3D9R_Unlock();
 
-	Q_strncpyz( glConfig.renderer_string, "Direct3D 9", sizeof( glConfig.renderer_string ) );
-	Com_sprintf( glConfig.version_string, sizeof( glConfig.version_string ), "%s, interface %u",
+	Q_strncpyz( hwr_game->rendererString, "Direct3D 9", MAX_STRING_CHARS );
+	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "%s, interface %u",
 		d9.ex ? "Direct3D9Ex" : "Direct3D 9", d9.di->interface_version );
-	Q_strncpyz( glConfig.vendor_string, "Direct3D", sizeof( glConfig.vendor_string ) );
-	ri.Printf( PRINT_ALL, "Direct3D 9 renderer (%s), interface version %u\n",
+	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
+	Com_RefPrintf( PRINT_ALL, "Direct3D 9 renderer (%s), interface version %u\n",
 		d9.ex ? "Direct3D9Ex" : "Direct3D 9", d9.di->interface_version );
 	return &d3d9r_backend;
 }

@@ -9,6 +9,7 @@ ifneq ($(SANITIZER),)
    SANITIZE := -fsanitize=$(SANITIZER) -fno-omit-frame-pointer
 endif
 
+comma := ,
 INCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon \
 	-I$(CORE_DIR)/code/qcommon -I$(CORE_DIR)/code/client -I$(CORE_DIR)/code/libretro \
 	-I$(CORE_DIR)/code/libretro-common/include -I$(CORE_DIR)/code/sys
@@ -47,7 +48,8 @@ vm_call_test: vm_call_test.c core
 
 jpeg_test: jpeg_test.c core
 	$(CC) $(TEST_CFLAGS) -c jpeg_test.c -o jpeg_test.o
-	$(CC) $(SANITIZE) -o $@ jpeg_test.o \
+	$(CC) $(SANITIZE) $(foreach f,FS_ReadFile FS_FreeFile FS_WriteFile Z_TagMalloc Z_TagMallocDebug Z_Free Hunk_AllocateTempMemory Hunk_FreeTempMemory \
+		Com_RefPrintf Com_Error,-Wl$(comma)--wrap=$(f)) -o $@ jpeg_test.o \
 		$$(find $(CORE_DIR)/code -name '*.o' | grep -v 'renderergl2\|renderercommon_gl2\|glimp_gl2') \
 		-lGL -lm -lpthread -ldl
 

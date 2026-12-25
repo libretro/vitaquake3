@@ -199,7 +199,7 @@ static void InitOpenGL( void )
 	{
 		if ( glConfig.vidWidth == 0 )
 			GLimp_Init( qfalse );
-		if ( ( !hwr_active || !hwr_backend ) && !HWR_Init( glConfig.vidWidth, glConfig.vidHeight ) )
+		if ( ( !hwr_active || !hwr_backend ) && !RB_InitHwr() )
 			ri.Error( ERR_FATAL, "renderer: initialising the frontend's context failed" );
 		GL_SetDefaultState();
 		return;

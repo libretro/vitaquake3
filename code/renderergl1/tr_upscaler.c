@@ -34,6 +34,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_HWR
 
@@ -43,15 +44,6 @@ Public License, version 2 or later.
 /* Further than this, in world units, nothing is the same thing a frame
  * later; the camera too (a teleport) */
 #define UPS_FARTHEST       256.0f
-
-typedef struct
-{
-	uint32_t  signature;
-	vec3_t    origin;
-	vec3_t    axis[3];
-	int       frame, oldframe;
-	float     backlerp;
-} upsEntity_t;
 
 #define UPS_MAX_SKINS      512
 #define UPS_MAX_BONES      4096
@@ -94,8 +86,12 @@ static struct
 
 	/* entities: this frame's and the one before's, and for each of this
 	 * frame's its modelview last frame */
-	upsEntity_t entities[2][MAX_REFENTITIES];
+	hwr_entity_t entities[2][MAX_REFENTITIES];
 	int        numEntities[2];
+	/* where the renderer has them, and the one it is at */
+	const byte *first;
+	size_t     size;
+	const void *const *drawn;
 	int        current;
 	float      prevModelview[MAX_REFENTITIES][16];
 	int        matches[MAX_REFENTITIES];   /* the one before's it is, or -1 */
@@ -283,53 +279,22 @@ the main view
 ===============================================================================
 */
 
-static uint32_t UPS_Signature( const refEntity_t *e )
-{
-	uint32_t h = 2166136261u;
-	uint32_t words[6];
-	int i;
-
-	words[0] = (uint32_t)e->reType;
-	words[1] = (uint32_t)e->hModel;
-	words[2] = (uint32_t)e->customShader;
-	words[3] = (uint32_t)e->customSkin;
-	words[4] = (uint32_t)( e->renderfx & ( RF_FIRST_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK ) );
-	words[5] = 0;
-	for ( i = 0; i < 6; i++ )
-	{
-		h ^= words[i];
-		h *= 16777619u;
-	}
-	return h;
-}
-
 /* Last frame's modelview of each of this frame's entities: of the one it
  * matches, else its own now under last frame's view */
 static void UPS_MatchEntities( qboolean reset )
 {
-	upsEntity_t *now  = ups.entities[ups.current];
-	upsEntity_t *then = ups.entities[ups.current ^ 1];
+	hwr_entity_t *now  = ups.entities[ups.current];
+	hwr_entity_t *then = ups.entities[ups.current ^ 1];
 	int numThen = reset ? 0 : ups.numEntities[ups.current ^ 1];
-	int num = backEnd.refdef.num_entities;
+	int num = ups.numEntities[ups.current];
 	int i, j;
 
-	if ( num > MAX_REFENTITIES )
-		num = MAX_REFENTITIES;
 	for ( i = 0; i < num; i++ )
 	{
-		const refEntity_t *e = &backEnd.refdef.entities[i].e;
-		const upsEntity_t *match = NULL;
+		const hwr_entity_t *match = NULL;
 		int ordinal = 0;
 		float model[16];
 
-		now[i].signature = UPS_Signature( e );
-		VectorCopy( e->origin, now[i].origin );
-		VectorCopy( e->axis[0], now[i].axis[0] );
-		VectorCopy( e->axis[1], now[i].axis[1] );
-		VectorCopy( e->axis[2], now[i].axis[2] );
-		now[i].frame    = e->frame;
-		now[i].oldframe = e->oldframe;
-		now[i].backlerp = e->backlerp;
 		/* the how-manyth of its kind this is... */
 		for ( j = 0; j < i; j++ )
 			if ( now[j].signature == now[i].signature )
@@ -347,35 +312,30 @@ static void UPS_MatchEntities( qboolean reset )
 			UPS_ModelMatrix( now[i].origin, now[i].axis, model );
 		UPS_MatMul( ups.prevView, model, ups.prevModelview[i] );
 	}
-	ups.numEntities[ups.current] = num;
 	ups.numSkins[ups.current] = ups.numBones[ups.current] = 0;
 }
 
-void UPS_BeginView( void )
+hwr_entity_t *UPS_BeginView( const hwr_view_t *view, int numEntities )
 {
-	const viewParms_t *vp = &backEnd.viewParms;
+	if ( !ups.requested )
+		return NULL;
+
+	memcpy( ups.view, view->modelview, sizeof( ups.view ) );
+	memcpy( ups.proj, view->projection, sizeof( ups.proj ) );
+	memcpy( ups.viewport, view->viewport, sizeof( ups.viewport ) );
+	VectorCopy( view->origin, ups.viewOrigin );
+	ups.time  = view->time;
+	ups.world = view->world;
+	ups.first = (const byte *)view->entities;
+	ups.size  = view->entitySize;
+	ups.drawn = view->current;
+	ups.numEntities[ups.current] = numEntities;
+	return ups.entities[ups.current];
+}
+
+void UPS_ViewEntities( void )
+{
 	qboolean reset;
-
-	if ( !ups.requested || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
-		vp->isPortal || vp->isMirror )
-		return;
-#ifdef WOLF
-	/* (the sky that is another place is drawn before the main view, from a
-	 * camera of its own; the main view has nothing at its depth there, and so
-	 * it turns with the camera as a sky does) */
-	if ( backEnd.refdef.rdflags & RDF_SKYBOXPORTAL )
-		return;
-#endif
-
-	memcpy( ups.view, vp->world.modelMatrix, sizeof( ups.view ) );
-	memcpy( ups.proj, vp->projectionMatrix, sizeof( ups.proj ) );
-	ups.viewport[0] = vp->viewportX;
-	ups.viewport[1] = vp->viewportY;
-	ups.viewport[2] = vp->viewportWidth;
-	ups.viewport[3] = vp->viewportHeight;
-	VectorCopy( vp->or.origin, ups.viewOrigin );
-	ups.time  = backEnd.refdef.time;
-	ups.world = tr.world;
 
 	reset = ups.resetPending || !ups.havePrev || ups.prevWorld != ups.world ||
 		memcmp( ups.prevViewport, ups.viewport, sizeof( ups.viewport ) ) ||
@@ -417,18 +377,19 @@ static void UPS_ApiClip( const float *proj, const float *modelview, float *out )
 /* Which of this frame's entities is drawn, or -1 */
 static int UPS_CurrentEntity( void )
 {
-	int entity;
+	size_t at;
 
-	if ( !ups.inView || !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity )
+	if ( !ups.inView )
 		return -1;
-	entity = (int)( backEnd.currentEntity - backEnd.refdef.entities );
-	return entity >= 0 && entity < ups.numEntities[ups.current] ? entity : -1;
+	/* (the world, and what is drawn in 2D, are elsewhere) */
+	at = (size_t)( (const byte *)*ups.drawn - ups.first );
+	return at < (size_t)ups.numEntities[ups.current] * ups.size ? (int)( at / ups.size ) : -1;
 }
 
 void UPS_ModelPose( int framesAt, int frameSize, float scale )
 {
 	const int entity = UPS_CurrentEntity();
-	const upsEntity_t *now, *then;
+	const hwr_entity_t *now, *then;
 	float *lerps, back;
 
 	ups.posed = qfalse;

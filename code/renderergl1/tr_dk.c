@@ -29,6 +29,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_DEKO3D
 
@@ -726,7 +727,7 @@ static qboolean DKR_MakeImage( dkr_image_t *img )
 	align = dkImageLayoutGetAlignment( &layout );
 	if ( !DKR_ImageAlloc( size, align, &img->room ) )
 	{
-		ri.Printf( PRINT_WARNING, "deko3d: out of image memory\n" );
+		Com_RefPrintf( PRINT_WARNING, "deko3d: out of image memory\n" );
 		return qfalse;
 	}
 	dkImageInitialize( &img->image, &layout, img->room.block, img->room.at );
@@ -1045,7 +1046,7 @@ static void DKR_BeginFrame( void )
 		DKR_DestroySlots();
 		if ( !DKR_MakeSlots( mask ) )
 		{
-			ri.Printf( PRINT_WARNING, "deko3d: making the frame resources failed\n" );
+			Com_RefPrintf( PRINT_WARNING, "deko3d: making the frame resources failed\n" );
 			DKR_DestroySlots();
 			return;
 		}
@@ -1262,7 +1263,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	cmd = dk.slot->cmd;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !dk.images[i].valid )
-		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		i = hwr_game->DefaultTexnum();
 	img = &dk.images[i];
 	if ( !img->valid )
 		return;
@@ -1309,7 +1310,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !dk.images[i].valid )
-			i = tr.whiteImage->texnum;
+			i = hwr_game->WhiteTexnum();
 		handle = dkMakeTextureHandle( (uint32_t)i, (uint32_t)HWR_Sampler( i, dk.images[i].mipmap ) );
 		if ( handle != dk.boundLightmap )
 		{
@@ -1672,7 +1673,7 @@ const hwr_backend_t *DKR_Init( int width, int height )
 		return &dkr_backend;
 	if ( !dk.di || !dk.di->device )
 	{
-		ri.Printf( PRINT_WARNING, "deko3d: the frontend gave no deko3d interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "deko3d: the frontend gave no deko3d interface\n" );
 		return NULL;
 	}
 	dk.device = dk.di->device;
@@ -1683,15 +1684,15 @@ const hwr_backend_t *DKR_Init( int width, int height )
 	dk.queue = dkQueueCreate( &queue );
 	if ( !dk.queue || !DKR_MakeShaders() || !DKR_MakeData() || !DKR_MakeDepth() || !DKR_MakeUploads() )
 	{
-		ri.Printf( PRINT_WARNING, "deko3d: creating the renderer's objects failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "deko3d: creating the renderer's objects failed\n" );
 		DKR_Destroy();
 		return NULL;
 	}
-	Q_strncpyz( glConfig.renderer_string, "deko3d", sizeof( glConfig.renderer_string ) );
-	Q_strncpyz( glConfig.version_string, "deko3d", sizeof( glConfig.version_string ) );
-	Q_strncpyz( glConfig.vendor_string, "NVIDIA", sizeof( glConfig.vendor_string ) );
-	glConfig.maxTextureSize = 4096;
-	ri.Printf( PRINT_ALL, "deko3d renderer\n" );
+	Q_strncpyz( hwr_game->rendererString, "deko3d", MAX_STRING_CHARS );
+	Q_strncpyz( hwr_game->versionString, "deko3d", MAX_STRING_CHARS );
+	Q_strncpyz( hwr_game->vendorString, "NVIDIA", MAX_STRING_CHARS );
+	*hwr_game->maxTextureSize = 4096;
+	Com_RefPrintf( PRINT_ALL, "deko3d renderer\n" );
 	return &dkr_backend;
 }
 

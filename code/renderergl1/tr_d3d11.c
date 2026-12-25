@@ -23,6 +23,7 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_D3D11
 
@@ -250,7 +251,7 @@ helpers
 
 static void D3D11R_Fail( const char *what, HRESULT hr )
 {
-	ri.Printf( PRINT_WARNING, "Direct3D 11: %s failed (0x%08lx)\n", what, (unsigned long)hr );
+	Com_RefPrintf( PRINT_WARNING, "Direct3D 11: %s failed (0x%08lx)\n", what, (unsigned long)hr );
 }
 
 static ID3D11Buffer *D3D11R_MakeBuffer( UINT size, UINT bind, D3D11_USAGE usage, const void *data )
@@ -603,7 +604,7 @@ static const byte *D3D11R_Expand( const byte *rgba, int width, int height, int c
 			break;
 	if ( i == n )
 		return rgba;
-	out = (byte *)ri.Hunk_AllocateTempMemory( (int)( n * 4 ) );
+	out = (byte *)Hunk_AllocateTempMemory( (int)( n * 4 ) );
 	for ( i = 0; i < n; i++ )
 	{
 		out[i * 4 + 0] = rgba[i * 4 + 0];
@@ -626,7 +627,7 @@ static void D3D11R_FillImage( d3d11r_image_t *img, const byte *rgba )
 	if ( img->levels > 1 )
 		ID3D11DeviceContext_GenerateMips( d3d.ctx, img->srv );
 	if ( scratch )
-		ri.Hunk_FreeTempMemory( scratch );
+		Hunk_FreeTempMemory( scratch );
 }
 
 static qboolean D3D11R_MakeImage( d3d11r_image_t *img )
@@ -1163,7 +1164,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		return;
 	i = hwr.texnum > 0 && hwr.texnum < HWR_MAX_IMAGES ? hwr.texnum : 0;
 	if ( !d3d.images[i].srv )
-		i = tr.defaultImage ? tr.defaultImage->texnum : 0;
+		i = hwr_game->DefaultTexnum();
 	img = &d3d.images[i];
 	if ( !img->srv )
 		return;
@@ -1180,7 +1181,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	{
 		i = hwr.lightmapTexnum > 0 && hwr.lightmapTexnum < HWR_MAX_IMAGES ? hwr.lightmapTexnum : 0;
 		if ( !d3d.images[i].srv )
-			i = tr.whiteImage->texnum;
+			i = hwr_game->WhiteTexnum();
 		d->lightmap        = d3d.images[i].srv;
 		d->lightmapSampler = d3d.samplers[HWR_Sampler( i, d3d.images[i].mipmap )];
 	}
@@ -1315,7 +1316,7 @@ static void D3D11R_Clear( qboolean color, qboolean depth, float r, float g, floa
 	hwr.clipEnabled = qfalse;
 	HWR_SetViewport( 0, 0, d3d.width, d3d.height );
 	HWR_SetDepthRange( 0.0f, 1.0f );
-	hwr.texnum = tr.whiteImage ? tr.whiteImage->texnum : 0;
+	hwr.texnum = hwr_game->WhiteTexnum();
 	rgba[0] = (byte)( r * 255.0f + 0.5f );
 	rgba[1] = (byte)( g * 255.0f + 0.5f );
 	rgba[2] = (byte)( b * 255.0f + 0.5f );
@@ -1644,7 +1645,7 @@ const hwr_backend_t *D3D11R_Init( int width, int height )
 		return &d3d11r_backend;
 	if ( !d3d.di || !d3d.di->device || !d3d.di->context )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 11: the frontend gave no D3D11 interface\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 11: the frontend gave no D3D11 interface\n" );
 		return NULL;
 	}
 	d3d.device = d3d.di->device;
@@ -1660,19 +1661,19 @@ const hwr_backend_t *D3D11R_Init( int width, int height )
 	if ( !d3d.draws || !d3d.setups || !D3D11R_MakeDepth() || !D3D11R_MakeShaders() || !D3D11R_MakeSamplers() ||
 		!D3D11R_MakeRings( D3D11R_RING_SIZE, D3D11R_INDEX_RING_SIZE ) )
 	{
-		ri.Printf( PRINT_WARNING, "Direct3D 11: creating the renderer's objects failed\n" );
+		Com_RefPrintf( PRINT_WARNING, "Direct3D 11: creating the renderer's objects failed\n" );
 		D3D11R_Unlock();
 		D3D11R_Destroy();
 		return NULL;
 	}
 	D3D11R_Unlock();
 
-	Q_strncpyz( glConfig.renderer_string, "Direct3D 11", sizeof( glConfig.renderer_string ) );
-	Com_sprintf( glConfig.version_string, sizeof( glConfig.version_string ), "feature level %x, interface %u",
+	Q_strncpyz( hwr_game->rendererString, "Direct3D 11", MAX_STRING_CHARS );
+	Com_sprintf( hwr_game->versionString, MAX_STRING_CHARS, "feature level %x, interface %u",
 		(unsigned)d3d.di->featureLevel, d3d.di->interface_version );
-	Q_strncpyz( glConfig.vendor_string, "Direct3D", sizeof( glConfig.vendor_string ) );
-	glConfig.maxTextureSize = 4096;
-	ri.Printf( PRINT_ALL, "Direct3D 11 renderer, interface version %u\n", d3d.di->interface_version );
+	Q_strncpyz( hwr_game->vendorString, "Direct3D", MAX_STRING_CHARS );
+	*hwr_game->maxTextureSize = 4096;
+	Com_RefPrintf( PRINT_ALL, "Direct3D 11 renderer, interface version %u\n", d3d.di->interface_version );
 	return &d3d11r_backend;
 }
 

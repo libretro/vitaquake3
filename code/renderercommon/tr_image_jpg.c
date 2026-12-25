@@ -24,7 +24,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * the texture's memory; screenshots and motion JPEG frames through
  * rjpeg_encode, read from the caller's rows with no copy. */
 
-#include "tr_common.h"
+#include "tr_once.h"
+#include "../qcommon/qcommon.h"
 
 #include <formats/rjpeg.h>
 #include <formats/rjpeg_encode.h>
@@ -45,11 +46,11 @@ static bool R_JPGSize(void *user, unsigned width, unsigned height)
 
 	if (!width || !height || (uint64_t)width * height > 0x1FFFFFFF)
 	{
-		ri.Printf(PRINT_WARNING, "LoadJPG: %s has an invalid size %ux%u\n",
+		Com_RefPrintf(PRINT_WARNING, "LoadJPG: %s has an invalid size %ux%u\n",
 				l->name, width, height);
 		return false;
 	}
-	l->out   = ri.Malloc(width * height * 4);
+	l->out   = Z_TagMalloc( width * height * 4, TAG_RENDERER );
 	l->width = width;
 	return true;
 }
@@ -70,14 +71,14 @@ void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *heigh
 	r_jpg_load_t      l;
 	struct rjpeg_rows rows;
 	unsigned          w = 0, h = 0;
-	int               len = ri.FS_ReadFile((char *)filename, &fbuffer.v);
+	int               len = FS_ReadFile((char *)filename, &fbuffer.v);
 
 	if (!fbuffer.b || len < 0)
 		return;
 
 	if (!r_jpg_dec && !(r_jpg_dec = rjpeg_alloc()))
 	{
-		ri.FS_FreeFile(fbuffer.v);
+		FS_FreeFile(fbuffer.v);
 		return;
 	}
 
@@ -100,14 +101,14 @@ void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *heigh
 		/* a declined size has been reported already */
 		if (l.out)
 		{
-			ri.Free(l.out);
-			ri.Printf(PRINT_WARNING, "LoadJPG: %s is damaged\n", filename);
+			Z_Free(l.out);
+			Com_RefPrintf(PRINT_WARNING, "LoadJPG: %s is damaged\n", filename);
 		}
 		else if (!w)
-			ri.Printf(PRINT_WARNING, "LoadJPG: %s is not a JPEG\n", filename);
+			Com_RefPrintf(PRINT_WARNING, "LoadJPG: %s is not a JPEG\n", filename);
 	}
 
-	ri.FS_FreeFile(fbuffer.v);
+	FS_FreeFile(fbuffer.v);
 }
 
 void R_ShutdownJPG(void)
@@ -241,7 +242,7 @@ size_t RE_SaveJPGToBuffer(byte *buffer, size_t bufSize, int quality,
 	n = rjpeg_encode_blocks(&r_jpg_enc, buffer, bufSize,
 			s.width, s.height, &src);
 	if (!n)
-		ri.Printf(PRINT_WARNING, "SaveJPG: a %dx%d picture did not fit %u bytes\n",
+		Com_RefPrintf(PRINT_WARNING, "SaveJPG: a %dx%d picture did not fit %u bytes\n",
 				image_width, image_height, (unsigned)bufSize);
 	return n;
 }
@@ -255,11 +256,11 @@ void RE_SaveJPG(char * filename, int quality, int image_width, int image_height,
 		return;
 
 	bufSize = rjpeg_encode_bound((unsigned)image_width, (unsigned)image_height);
-	out     = ri.Hunk_AllocateTempMemory((int)bufSize);
+	out     = Hunk_AllocateTempMemory((int)bufSize);
 
 	bufSize = RE_SaveJPGToBuffer(out, bufSize, quality, image_width, image_height, image_buffer, padding);
 	if (bufSize)
-		ri.FS_WriteFile(filename, out, (int)bufSize);
+		FS_WriteFile(filename, out, (int)bufSize);
 
-	ri.Hunk_FreeTempMemory(out);
+	Hunk_FreeTempMemory(out);
 }

@@ -243,6 +243,29 @@ typedef struct
 
 extern hwr_state_t hwr;
 
+/* The renderer that draws: there are two, Quake III's and Return to Castle
+ * Wolfenstein's, with structures of their own (tr_hwr_game.c), and all that is
+ * behind this header is in the core once for them. That uses none of tr, tess,
+ * backEnd, glConfig and the shaders, but what is here of them. */
+typedef struct
+{
+	/* glConfig's: strings of MAX_STRING_CHARS */
+	char           *rendererString, *vendorString, *versionString;
+	int            *maxTextureSize;
+	/* tess's: where its vertexes and indexes are, and its own storage */
+	vec4_t        **xyz;
+	vec4_t         *xyzStorage;
+	glIndex_t     **indexes;
+	glIndex_t      *indexStorage;
+	int             maxVertexes, maxIndexes;
+	/* tr.defaultImage's or tr.whiteImage's; 0 with none yet */
+	int           (*DefaultTexnum)( void );
+	int           (*WhiteTexnum)( void );
+	int            *contextCount;        /* glimp_context_count */
+} hwr_game_t;
+
+extern const hwr_game_t *hwr_game;       /* set by HWR_Init */
+
 /* What a backend does. Every call is made with hwr_active set and the
  * backend's device present. */
 typedef struct
@@ -384,11 +407,38 @@ qboolean UPS_Active( void );
 /* Moves a perspective projection (GL's) by this frame's jitter, for the
  * current viewport */
 void     UPS_ApplyJitter( float *proj );
-/* Around the draw list of a view (RB_RenderDrawSurfList); only the main
- * 3D view's counts */
-void     UPS_BeginView( void );
+/* A view that is about to be drawn, and an entity of it */
+typedef struct
+{
+	const float       *modelview;        /* the world's */
+	const float       *projection;       /* unjittered */
+	const float       *origin;
+	int                viewport[4];
+	int                time;
+	const void        *world;
+	/* the entities, and which of them is being drawn */
+	const void        *entities;
+	size_t             entitySize;
+	const void *const *current;
+} hwr_view_t;
+
+typedef struct
+{
+	uint32_t  signature;                 /* what looks alike has the same */
+	vec3_t    origin;
+	vec3_t    axis[3];
+	int       frame, oldframe;
+	float     backlerp;
+} hwr_entity_t;
+
+/* Around the draw list of the main 3D view: where numEntities of them go, NULL
+ * when the frame is not for the upscaler; and once they are there */
+hwr_entity_t *UPS_BeginView( const hwr_view_t *view, int numEntities );
+void     UPS_ViewEntities( void );
+/* The two of them for a view (RB_RenderDrawSurfList), if it is that one */
+void     RB_BeginUpscalerView( void );
 void     UPS_EndView( void );
-/* Before a model of backEnd.currentEntity's is drawn from the GPU's memory: its
+/* Before a model of the current entity's is drawn from the GPU's memory: its
  * frames begin at framesAt, frameSize apart, and scale is what its positions
  * are multiplied by */
 void     UPS_ModelPose( int framesAt, int frameSize, float scale );
@@ -418,12 +468,16 @@ void     HWR_EndRun( void );
 
 /* ---- renderer life ---- */
 
-qboolean HWR_Init( int width, int height );
+qboolean HWR_Init( const hwr_game_t *game, int width, int height );
 void     HWR_Shutdown( void );
+/* HWR_Init with the hwr_game_t of the renderer that asks (tr_hwr_game.c) */
+qboolean RB_InitHwr( void );
 /* The backend's device went with the frontend's context: forget it. The
  * renderer stays in this mode, drawing nothing, until the restart. */
 void     HWR_Lost( void );
 void     HWR_SavePipelineCache( void );
+/* The pipelines for a state, and a cull as in shader_t.cullType, made now */
+void     HWR_PrecreateBits( unsigned long bits, int cullType, qboolean polygonOffset, int layout );
 /* The pipelines a shader's stages, and the fog and dynamic light passes
  * over it, can be drawn with: made when the shader is, not mid-game. */
 void     HWR_PrecreatePipelines( const shader_t *shader );

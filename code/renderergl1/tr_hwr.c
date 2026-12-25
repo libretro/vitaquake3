@@ -8,12 +8,14 @@ Public License, version 2 or later.
 */
 
 #include "tr_local.h"
+#include "tr_shared.h"
 
 #ifdef HAVE_HWR
 
 qboolean             hwr_active;
 hwr_state_t          hwr;
 const hwr_backend_t *hwr_backend;
+const hwr_game_t *hwr_game;
 
 /*
 ===============================================================================
@@ -420,7 +422,7 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 	return key;
 }
 
-static void HWR_PrecreateBits( unsigned long bits, int cullType, qboolean polygonOffset, int layout )
+void HWR_PrecreateBits( unsigned long bits, int cullType, qboolean polygonOffset, int layout )
 {
 	if ( cullType == CT_TWO_SIDED )
 	{
@@ -430,142 +432,6 @@ static void HWR_PrecreateBits( unsigned long bits, int cullType, qboolean polygo
 	/* a mirror view culls the other side */
 	hwr_backend->Precreate( HWR_Key( bits, HWR_CULL_FRONT, polygonOffset, layout, qfalse ) );
 	hwr_backend->Precreate( HWR_Key( bits, HWR_CULL_BACK, polygonOffset, layout, qfalse ) );
-}
-
-/* Whether shaders get the pipelines for models that bones move as well: from
- * the first such model on (HWR_PrecreateBones) */
-static qboolean hwr_bonesPrecreated;
-
-static unsigned long HWR_FogBits( const shader_t *shader )
-{
-	return GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-		( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 );
-}
-
-static void HWR_PrecreateBonesOf( const shader_t *shader )
-{
-	int i;
-
-	if ( !shader->modelGpu || shader->lightmapIndex != LIGHTMAP_NONE )
-		return;
-	for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
-		HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset,
-			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
-	if ( shader->fogPass )
-	{
-#ifdef WOLF
-		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
-			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
-#endif
-		HWR_PrecreateBits( HWR_FogBits( shader ), shader->cullType, shader->polygonOffset,
-			HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES | HWR_LAYOUT_FOG );
-	}
-}
-
-void HWR_PrecreateBones( void )
-{
-	int i;
-
-	if ( hwr_bonesPrecreated || !hwr_active || !hwr_backend || !hwr_backend->CreateModelVbo )
-		return;
-	hwr_bonesPrecreated = qtrue;
-	/* any of them can be a skin of it */
-	for ( i = 0; i < tr.numShaders; i++ )
-		HWR_PrecreateBonesOf( tr.shaders[i] );
-}
-
-void HWR_PrecreatePipelines( const shader_t *shader )
-{
-	int i;
-
-	if ( !hwr_active || !hwr_backend || !shader )
-		return;
-
-	if ( shader->optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitexture )
-	{
-		HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, HWR_LAYOUT_STREAM );
-		if ( shader->staticVbo )
-		{
-			HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse, HWR_LAYOUT_WORLD_CONST );
-			HWR_PrecreateBits( GLS_DEFAULT, shader->cullType, qfalse,
-				HWR_LAYOUT_WORLD_CONST | HWR_LAYOUT_TC_LIGHTMAP );
-		}
-	}
-
-	for ( i = 0; i < MAX_SHADER_STAGES; i++ )
-	{
-		const shaderStage_t *stage = shader->stages[i];
-
-		if ( !stage || !stage->active )
-			break;
-		HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
-		if ( shader->lightmappedPair && i < 2 )
-		{
-			/* RB_VboLightmapped draws both */
-			if ( i == 0 )
-				HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_LIGHTMAPPED |
-					( stage->vboVertexColor || shader->stages[1]->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST ) );
-		}
-		else if ( shader->staticVbo )
-		{
-			int layout = stage->vboVertexColor ? HWR_LAYOUT_WORLD : HWR_LAYOUT_WORLD_CONST;
-			int b;
-
-			/* each bundle drawn reads its own coordinates */
-			for ( b = 0; b < NUM_TEXTURE_BUNDLES; b++ )
-				if ( b == 0 || stage->bundle[b].image[0] )
-					HWR_PrecreateBits( stage->stateBits, shader->cullType, shader->polygonOffset,
-						layout | ( stage->bundle[b].tcGen == TCGEN_LIGHTMAP ? HWR_LAYOUT_TC_LIGHTMAP : 0 ) );
-		}
-	}
-
-	/* the models that have it: those of the world have lightmaps */
-	if ( shader->modelGpu && shader->lightmapIndex == LIGHTMAP_NONE && hwr_backend->CreateModelVbo )
-	{
-		for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
-			HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
-		if ( shader->fogPass )
-		{
-			const unsigned long fogBits = HWR_FogBits( shader );
-
-#ifdef WOLF
-			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
-#endif
-			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_FOG );
-		}
-		if ( hwr_bonesPrecreated )
-			HWR_PrecreateBonesOf( shader );
-	}
-
-	/* the dynamic light and fog passes drawn over it */
-	if ( shader->sort <= SS_OPAQUE )
-	{
-		HWR_PrecreateBits( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
-		HWR_PrecreateBits( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
-		if ( shader->staticVbo )
-		{
-			HWR_PrecreateBits( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-				shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_LIGHT );
-			HWR_PrecreateBits( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL,
-				shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_LIGHT );
-		}
-	}
-	if ( shader->fogPass )
-		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
-			shader->cullType, shader->polygonOffset, HWR_LAYOUT_STREAM );
-	if ( shader->fogPass && shader->staticVboFog )
-		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
-			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST | HWR_LAYOUT_FOG );
-#ifdef WOLF
-	if ( shader->fogPass && shader->staticVbo )
-		HWR_PrecreateBits( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
-			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 ),
-			shader->cullType, shader->polygonOffset, HWR_LAYOUT_WORLD_CONST );
-#endif
 }
 
 /* The ones drawn outside any shader's stages */
@@ -602,8 +468,11 @@ void HWR_RingReset( hwr_ring_t *ring, byte *mapped, size_t size )
 /* Nothing of tess may stay in a frame's memory once the frame is gone. */
 static void HWR_ForgetFrameMemory( void )
 {
-	tess.xyz     = tess.xyzStorage;
-	tess.indexes = tess.indexStorage;
+	if ( hwr_game )
+	{
+		*hwr_game->xyz     = hwr_game->xyzStorage;
+		*hwr_game->indexes = hwr_game->indexStorage;
+	}
 	memset( &hwr.xyz, 0, sizeof( hwr.xyz ) );
 	memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
 	memset( &hwr.scratchIndexes, 0, sizeof( hwr.scratchIndexes ) );
@@ -640,7 +509,7 @@ static byte *HWR_RingTake( hwr_ring_t *ring, size_t size, size_t align, size_t *
 		/* the backend grows it before this ring's next frame; this one
 		 * loses the draw */
 		if ( !ring->overflowed )
-			ri.Printf( PRINT_DEVELOPER, "%s: %s ring full (%u KB)\n", hwr_backend->name, what,
+			Com_RefPrintf( PRINT_DEVELOPER, "%s: %s ring full (%u KB)\n", hwr_backend->name, what,
 				(unsigned)( ring->size >> 10 ) );
 		ring->overflowed = qtrue;
 		return NULL;
@@ -735,14 +604,14 @@ static qboolean HWR_RoomUse( hwr_ring_t *ring, hwr_room_t *r, int count, size_t 
 
 void HWR_DropRooms( void )
 {
-	if ( hwr.xyz.ptr && !hwr.xyz.trimmed && tess.xyz == hwr.xyz.ptr )
+	if ( hwr.xyz.ptr && !hwr.xyz.trimmed && *hwr_game->xyz == hwr.xyz.ptr )
 	{
 		if ( hwr.vring->used == hwr.xyz.end )
 			HWR_RingGiveBack( hwr.vring, hwr.xyz.offset );
 		memset( &hwr.xyz, 0, sizeof( hwr.xyz ) );
-		tess.xyz = tess.xyzStorage;
+		*hwr_game->xyz = hwr_game->xyzStorage;
 	}
-	if ( hwr.tessIndexes.ptr && !hwr.tessIndexes.trimmed && tess.indexes == hwr.tessIndexes.ptr )
+	if ( hwr.tessIndexes.ptr && !hwr.tessIndexes.trimmed && *hwr_game->indexes == hwr.tessIndexes.ptr )
 	{
 		/* (a list drawn once before may have left its room there) */
 		if ( hwr.scratchIndexes.ptr && !hwr.scratchIndexes.trimmed && hwr.iring->used == hwr.scratchIndexes.end )
@@ -753,7 +622,7 @@ void HWR_DropRooms( void )
 		if ( hwr.iring->used == hwr.tessIndexes.end )
 			HWR_RingGiveBack( hwr.iring, hwr.tessIndexes.offset );
 		memset( &hwr.tessIndexes, 0, sizeof( hwr.tessIndexes ) );
-		tess.indexes = tess.indexStorage;
+		*hwr_game->indexes = hwr_game->indexStorage;
 	}
 }
 
@@ -797,7 +666,7 @@ void HWR_ArrayXyz( const float *xyz, int stride, int count )
 		return;
 	/* the stage iterators start here, after deforms and the sky have
 	 * rebuilt tess: its indexes are copied afresh */
-	if ( xyz == tess.xyz[0] )
+	if ( xyz == (*hwr_game->xyz)[0] )
 		hwr.batch++;
 	if ( xyz == hwr.xyz.ptr && stride == 16 && HWR_RoomUse( hwr.vring, &hwr.xyz, count, 16 ) )
 	{
@@ -828,14 +697,14 @@ void *HWR_ReserveXyz( void )
 {
 	if ( !HWR_Ready() )
 		return NULL;
-	return HWR_Room( hwr.vring, &hwr.xyz, SHADER_MAX_VERTEXES, 16, 16, "vertex" );
+	return HWR_Room( hwr.vring, &hwr.xyz, hwr_game->maxVertexes, 16, 16, "vertex" );
 }
 
 glIndex_t *HWR_ReserveIndexes( void )
 {
 	if ( !HWR_Ready() )
 		return NULL;
-	return (glIndex_t *)HWR_Room( hwr.iring, &hwr.tessIndexes, SHADER_MAX_INDEXES, 4, 4, "index" );
+	return (glIndex_t *)HWR_Room( hwr.iring, &hwr.tessIndexes, hwr_game->maxIndexes, 4, 4, "index" );
 }
 
 glIndex_t *HWR_ScratchIndexes( int count )
@@ -1110,7 +979,7 @@ static void HWR_DrawIndexed( const glIndex_t *indexes, int numIndexes, qboolean 
 	else if ( indexes && indexes == hwr.scratchIndexes.ptr &&
 		HWR_RoomUse( hwr.iring, &hwr.scratchIndexes, numIndexes, 4 ) )
 		offset = hwr.scratchIndexes.offset;
-	else if ( indexes == tess.indexes && hwr.indexBatch == hwr.batch && hwr.indexCount == numIndexes )
+	else if ( indexes == *hwr_game->indexes && hwr.indexBatch == hwr.batch && hwr.indexCount == numIndexes )
 		offset = hwr.indexOffset;
 	else
 	{
@@ -1118,7 +987,7 @@ static void HWR_DrawIndexed( const glIndex_t *indexes, int numIndexes, qboolean 
 		if ( !dst )
 			return;
 		memcpy( dst, indexes, (size_t)numIndexes * 4 );
-		if ( indexes == tess.indexes )
+		if ( indexes == *hwr_game->indexes )
 		{
 			hwr.indexBatch  = hwr.batch;
 			hwr.indexCount  = numIndexes;
@@ -1443,12 +1312,13 @@ qboolean HWR_HaveInterface( void )
 	return qfalse;
 }
 
-qboolean HWR_Init( int width, int height )
+qboolean HWR_Init( const hwr_game_t *game, int width, int height )
 {
 	const hwr_backend_t *b = NULL;
 
 	if ( hwr_active && hwr_backend )
 		return qtrue;
+	hwr_game = game;
 	HWR_ResetState( width, height );
 #ifdef HAVE_VULKAN
 	if ( !b && VKR_HaveInterface() )
@@ -1478,13 +1348,6 @@ qboolean HWR_Init( int width, int height )
 		return qfalse;
 	hwr_backend = b;
 	hwr_active  = qtrue;
-	/* Wolfenstein's and Elite Force's have skeletons, nearly all; another
-	 * game's when a mod brings one */
-#ifdef WOLF
-	hwr_bonesPrecreated = qtrue;
-#else
-	hwr_bonesPrecreated = com_stef != 0;
-#endif
 	HWR_PrecreateFixedPipelines();
 	return qtrue;
 }
@@ -1507,7 +1370,8 @@ void HWR_Shutdown( void )
 void HWR_Lost( void )
 {
 	/* images of it that wait for the next level are gone */
-	glimp_context_count++;
+	if ( hwr_game )
+		++*hwr_game->contextCount;
 	/* the backend releases its device itself after this */
 	if ( hwr_backend )
 	{
