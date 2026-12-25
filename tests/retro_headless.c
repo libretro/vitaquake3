@@ -22,7 +22,8 @@
  * false, as RetroArch does with driver switching off; =none does not
  * answer at all. Either way the core must still come up on Vulkan.
  * HEADLESS_CONTEXT_RESET=N then loses the device before frame N and gives
- * the core a new one, as a frontend reinitialising its video driver does.
+ * the core a new one, as a frontend reinitialising its video driver does; so
+ * it does with OpenGL's context.
  *
  * HEADLESS_DEKO3D offers a deko3d context, as RetroArch does on the Switch
  * and Switch 2, over a stand-in for deko3d that draws the shaders' GLSL and
@@ -1775,6 +1776,15 @@ static int make_context(void)
 	return 1;
 }
 #else
+static EGLDisplay gl_dpy;
+static EGLContext gl_ctx;
+
+static void destroy_gl_context(void)
+{
+	eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+	eglDestroyContext(gl_dpy, gl_ctx);
+}
+
 static int make_context(void)
 {
 	EGLDisplay dpy;
@@ -1823,6 +1833,8 @@ static int make_context(void)
 		fprintf(stderr, "context creation failed (%#x)\n", eglGetError());
 		return 1;
 	}
+	gl_dpy = dpy;
+	gl_ctx = ctx;
 
 	GLPROC(p_glGenFramebuffers, "glGenFramebuffers");
 	GLPROC(p_glBindFramebuffer, "glBindFramebuffer");
@@ -2410,6 +2422,18 @@ int main(int argc, char **argv)
 				hw.context_destroy();
 			destroy_d3d12_context();
 			if (make_d3d12_context())
+				return 1;
+			if (hw.context_reset)
+				hw.context_reset();
+			printf("context: reset before frame %u\n", frame_no);
+		}
+#endif
+#ifndef _WIN32
+		if (gl_ctx && reset_at && frame_no == reset_at && !ss_pass) {
+			if (hw.context_destroy)
+				hw.context_destroy();
+			destroy_gl_context();
+			if (make_context())
 				return 1;
 			if (hw.context_reset)
 				hw.context_reset();

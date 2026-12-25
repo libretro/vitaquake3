@@ -78,6 +78,8 @@ jobs:
           cp vitaquake3_libretro.so "$RUNNER_TEMP/gles.so"
           sh tests/render_smoke.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gles"
           sh tests/frontend_context.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/glesfc" "$RUNNER_TEMP/gles"
+          # the context lost and made again mid-map: nothing of it may be used after
+          HEADLESS_CONTEXT_RESET=100 sh tests/render_smoke.sh "$RUNNER_TEMP/gles.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/glesreset"
 
   vulkan-renderer:
     runs-on: ubuntu-24.04
