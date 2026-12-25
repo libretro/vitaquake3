@@ -11,6 +11,7 @@
  */
 
 #include "client.h"
+#include "../qcommon/engine.h"
 
 #define OSK_COLS	10
 #define OSK_ROWS	5

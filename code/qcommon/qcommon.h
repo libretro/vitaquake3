@@ -268,14 +268,12 @@ typedef struct {
 	// incoming fragment assembly buffer
 	int			fragmentSequence;
 	int			fragmentLength;	
-	byte		fragmentBuffer[MAX_MSGLEN];
 
 	// outgoing fragment buffer
 	// we need to space out the sending of large fragmented messages
 	qboolean	unsentFragments;
 	int			unsentFragmentStart;
 	int			unsentLength;
-	byte		unsentBuffer[MAX_MSGLEN];
 
 	int			challenge;
 	int		lastSentTime;
@@ -284,6 +282,10 @@ typedef struct {
 #ifdef LEGACY_PROTOCOL
 	qboolean	compat;
 #endif
+
+	// the incoming fragments, then the message going out: last, and found by
+	// net_chan.c alone, as MAX_MSGLEN is not the same for all games
+	byte		buffers[MAX_MSGLEN * 2];
 } netchan_t;
 
 void Netchan_Init( int qport );
@@ -423,7 +425,7 @@ void	VM_Debug( int level );
 
 void	*VM_ArgPtr( intptr_t intValue );
 void	*VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue );
-#ifdef WOLF
+// Wolfenstein's
 qboolean VM_IsNative( vm_t *vm );
 
 intptr_t VM_Alloc( int size );
@@ -431,7 +433,6 @@ intptr_t VM_Alloc( int size );
 // for making block of memory available for passing data to a qvm
 unsigned VM_GetTempMemory( vm_t *vm, int size, const void *initData );
 void VM_FreeTempMemory( vm_t *vm, unsigned qvmPointer, int size, void *outData );
-#endif
 
 #define	VMA(x) VM_ArgPtr(args[x])
 static ID_INLINE float _vmf(intptr_t x)
@@ -1108,6 +1109,8 @@ void CL_InitKeyCommands( void );
 
 void CL_Init( void );
 void CL_Disconnect( qboolean showMainMenu );
+
+void CIN_CloseAllVideos( void );
 void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit);
 void CL_Frame( int msec );
 qboolean CL_GameCommand( void );

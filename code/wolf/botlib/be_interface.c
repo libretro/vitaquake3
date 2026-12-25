@@ -891,6 +891,9 @@ botlib_export_t *GetBotLibAPI( int apiVersion, botlib_import_t *import ) {
 		return NULL;
 	}
 
+	// these names have their folder in them; Quake III's bots leave one set
+	PC_SetBaseFolder( "" );
+
 	Init_AAS_Export( &be_botlib_export.aas );
 	Init_EA_Export( &be_botlib_export.ea );
 	Init_AI_Export( &be_botlib_export.ai );

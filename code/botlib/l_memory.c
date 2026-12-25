@@ -30,18 +30,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#else
 #include "botlib.h"
-#endif
 #include "l_log.h"
 #include "l_memory.h"
-#ifdef WOLF
-#include "../wolf/botlib/be_interface.h"
-#else
 #include "be_interface.h"
-#endif
+#include "l_engine.h"
 
 //#define MEMDEBUG
 //#define MEMORYMANEGER

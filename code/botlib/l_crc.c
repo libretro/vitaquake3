@@ -34,13 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 
 #include "../qcommon/q_shared.h"
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#include "../wolf/botlib/be_interface.h"
-#else
 #include "botlib.h"
 #include "be_interface.h"			//for botimport.Print
-#endif
+#include "l_engine.h"
 #include "l_crc.h"
 
 

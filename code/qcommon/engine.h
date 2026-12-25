@@ -55,7 +55,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 	CALL( void, CL_JoystickEvent, ( int axis, int value, int time ) ) \
 	CALL( void, Key_KeynameCompletion, ( void(*callback)(const char *s) ) ) \
 	CALL( void, Key_WriteBindings, ( fileHandle_t f ) ) \
-	CALL( void, CIN_CloseAllVideos, ( void ) ) \
 	CALL( qboolean, CL_GameCommand, ( void ) ) \
 	CALL( qboolean, UI_GameCommand, ( void ) ) \
 	CALL( qboolean, SV_GameCommand, ( void ) ) \
@@ -68,20 +67,32 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 	CALL( void, SV_ShutdownGameProgs, ( void ) ) \
 	CALL( void, SV_BotFreeMemory, ( void ) ) \
 	CALL( void, BotDrawDebugPolygons, ( void (*drawPoly)(int color, int numPoints, float *points), int value ) ) \
-	CALL( void, VM_Init, ( void ) ) \
-	CALL( void, VM_Clear, ( void ) ) \
-	CALL( void, VM_Forced_Unload_Start, ( void ) ) \
-	CALL( void, VM_Forced_Unload_Done, ( void ) ) \
 	CALL( void, MSG_Init, ( msg_t *buf, byte *data, int length ) ) \
-	CALL( void, Netchan_Init, ( int qport ) ) \
-	CALL( void, NET_FlushPacketQueue, ( void ) ) \
-	CALL( qboolean, NET_GetLoopPacket, ( netsrc_t sock, netadr_t *net_from, msg_t *net_message ) ) \
 	CALL( void, NET_Poll, ( void ) ) \
 	CALL( void, NET_Restart_f, ( void ) ) \
 	CALL( void, SS_Clear, ( void ) ) \
 	CALL( qboolean, SS_Read, ( ssStream_t *s, void *dst, size_t len ) ) \
 	CALL( qboolean, SS_Skip, ( ssStream_t *s, size_t len ) ) \
 	CALL( void, SS_Write, ( ssStream_t *s, const void *src, size_t len ) ) \
+	CALL( int, CL_ScaledMilliseconds, ( void ) ) \
+	CALL( void, Con_Close, ( void ) ) \
+	CALL( void, SCR_AdjustFrom640, ( float *x, float *y, float *w, float *h ) ) \
+	CALL( void, SCR_FillRect, ( float x, float y, float width, float height, const float *color ) ) \
+	CALL( void, SCR_DrawStringExt, ( int x, int y, float size, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape ) ) \
+	CALL( void, MSG_InitOOB, ( msg_t *buf, byte *data, int length ) ) \
+	CALL( void, MSG_BeginReadingOOB, (msg_t *sb) ) \
+	CALL( int, MSG_ReadShort, (msg_t *sb) ) \
+	CALL( int, MSG_ReadLong, (msg_t *sb) ) \
+	CALL( void, MSG_WriteShort, (msg_t *sb, int c) ) \
+	CALL( void, MSG_WriteLong, (msg_t *sb, int c) ) \
+	CALL( void, MSG_WriteData, (msg_t *buf, const void *data, int length) ) \
+	CALL( qboolean, NETLINK_OnLink, ( void ) ) \
+	CALL( void, NETLINK_SendPacket, ( int length, const void *data, netadr_t to ) ) \
+	CALL( qboolean, NETLINK_StringToAdr, ( const char *s, netadr_t *adr ) ) \
+	CALL( const char	*, NET_AdrToString, (netadr_t a) ) \
+	CALL( void, Sys_SendPacket, ( int length, const void *data, netadr_t to ) ) \
+	CALL( qboolean, Sys_StringToAdr, ( const char *s, netadr_t *a, netadrtype_t family ) ) \
+	CALL( void, Sys_UnloadDll, ( void *dllHandle ) ) \
 	CALL( void, IN_Frame, ( void ) ) \
 	CALL( void, gp_layout_apply, ( void ) ) \
 	CALL( void, Sys_Init, ( void ) ) \
@@ -111,7 +122,23 @@ typedef struct {
 	void	(QDECL *Sys_Error)( const char *error, ... ) __attribute__ ((noreturn, format (printf, 1, 2)));
 	void	(*Sys_Quit)( void ) __attribute__ ((noreturn));
 	void	(*CL_EndgameMenu)( void );	/* NULL but for Wolfenstein */
+	void	*(QDECL *Sys_LoadGameDll)( const char *name, intptr_t (QDECL **entryPoint)( int, ... ),
+				intptr_t (QDECL *systemcalls)( intptr_t, ... ) );
 	int		maxMsgLen;
+
+	/* and what they look at, or set, where the engine has it */
+	int			*connState;			/* a connstate_t */
+	const int	*vidHeight, *maxTextureSize, *hardwareType;
+	const qhandle_t	*whiteShader;
+	cvar_t		**inGameVideo;
+	vm_t		**uivm;
+	int			uiSetActiveMenu;
+	const void	*botImport;			/* botlib/l_engine.h */
+	const float	*botTime;
+	void	(**SetColor)( const float *rgba );
+	void	(**DrawStretchPic)( float x, float y, float w, float h, float s1, float t1, float s2, float t2, qhandle_t hShader );
+	void	(**DrawStretchRaw)( int x, int y, int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty );
+	void	(**UploadCinematic)( int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty );
 } engineCalls_t;
 
 /* (names.h calls the other's the latter) */
@@ -142,7 +169,6 @@ void Engine_Select( qboolean wolf );
 #define CL_JoystickEvent			engine->CL_JoystickEvent
 #define Key_KeynameCompletion	engine->Key_KeynameCompletion
 #define Key_WriteBindings		engine->Key_WriteBindings
-#define CIN_CloseAllVideos		engine->CIN_CloseAllVideos
 #define CL_GameCommand			engine->CL_GameCommand
 #define UI_GameCommand			engine->UI_GameCommand
 #define SV_GameCommand			engine->SV_GameCommand
@@ -155,20 +181,33 @@ void Engine_Select( qboolean wolf );
 #define SV_ShutdownGameProgs		engine->SV_ShutdownGameProgs
 #define SV_BotFreeMemory			engine->SV_BotFreeMemory
 #define BotDrawDebugPolygons		engine->BotDrawDebugPolygons
-#define VM_Init					engine->VM_Init
-#define VM_Clear					engine->VM_Clear
-#define VM_Forced_Unload_Start	engine->VM_Forced_Unload_Start
-#define VM_Forced_Unload_Done	engine->VM_Forced_Unload_Done
 #define MSG_Init					engine->MSG_Init
-#define Netchan_Init				engine->Netchan_Init
-#define NET_FlushPacketQueue		engine->NET_FlushPacketQueue
-#define NET_GetLoopPacket		engine->NET_GetLoopPacket
 #define NET_Poll					engine->NET_Poll
 #define NET_Restart_f			engine->NET_Restart_f
 #define SS_Clear					engine->SS_Clear
 #define SS_Read					engine->SS_Read
 #define SS_Skip					engine->SS_Skip
 #define SS_Write					engine->SS_Write
+#define CL_ScaledMilliseconds	engine->CL_ScaledMilliseconds
+#define Con_Close				engine->Con_Close
+#define SCR_AdjustFrom640		engine->SCR_AdjustFrom640
+#define SCR_FillRect				engine->SCR_FillRect
+#define SCR_DrawStringExt		engine->SCR_DrawStringExt
+#define MSG_InitOOB				engine->MSG_InitOOB
+#define MSG_BeginReadingOOB		engine->MSG_BeginReadingOOB
+#define MSG_ReadShort			engine->MSG_ReadShort
+#define MSG_ReadLong				engine->MSG_ReadLong
+#define MSG_WriteShort			engine->MSG_WriteShort
+#define MSG_WriteLong			engine->MSG_WriteLong
+#define MSG_WriteData			engine->MSG_WriteData
+#define NETLINK_OnLink			engine->NETLINK_OnLink
+#define NETLINK_SendPacket		engine->NETLINK_SendPacket
+#define NETLINK_StringToAdr		engine->NETLINK_StringToAdr
+#define NET_AdrToString			engine->NET_AdrToString
+#define Sys_SendPacket			engine->Sys_SendPacket
+#define Sys_StringToAdr			engine->Sys_StringToAdr
+#define Sys_UnloadDll			engine->Sys_UnloadDll
+#define Sys_LoadGameDll			engine->Sys_LoadGameDll
 #define IN_Frame					engine->IN_Frame
 #define gp_layout_apply			engine->gp_layout_apply
 #define Sys_Init					engine->Sys_Init

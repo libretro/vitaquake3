@@ -23,13 +23,21 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * common (engine.h). Compiled for each of them. */
 
 #define ENGINE_NO_NAMES
-#include "q_shared.h"
+#include "../client/client.h"
 #include "engine.h"
+#include "../libretro/net_link.h"
+#ifdef WOLF
+#include "../wolf/botlib/botlib.h"
+#include "../wolf/botlib/be_interface.h"
+#else
+#include "../botlib/botlib.h"
+#include "../botlib/be_interface.h"
+#endif
 
 void CL_ShutdownCGame( void );
 void CL_ShutdownUI( void );
 qboolean CL_CDKeyValidate( const char *key, const char *checksum );
-void CIN_CloseAllVideos( void );
+int CL_ScaledMilliseconds( void );
 void SV_ShutdownGameProgs( void );
 void BotDrawDebugPolygons( void (*drawPoly)(int color, int numPoints, float *points), int value );
 void gp_layout_apply( void );
@@ -45,5 +53,20 @@ const engineCalls_t	engine_calls = {
 #else
 	NULL,
 #endif
-	MAX_MSGLEN
+	Sys_LoadGameDll,
+	MAX_MSGLEN,
+	(int *)&clc.state,
+	&cls.glconfig.vidHeight,
+	&cls.glconfig.maxTextureSize,
+	(const int *)&cls.glconfig.hardwareType,
+	&cls.whiteShader,
+	&cl_inGameVideo,
+	&uivm,
+	UI_SET_ACTIVE_MENU,
+	&botimport,
+	&botlibglobals.time,
+	&re.SetColor,
+	&re.DrawStretchPic,
+	&re.DrawStretchRaw,
+	&re.UploadCinematic
 };

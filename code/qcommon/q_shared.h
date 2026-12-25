@@ -419,20 +419,12 @@ void *Hunk_Alloc( int size, ha_pref preference );
 #define Com_Memset memset
 #define Com_Memcpy memcpy
 
-#ifdef WOLF
 #define CIN_system      0x01
 #define CIN_loop        0x02
 #define CIN_hold        0x04
 #define CIN_silent      0x08
 #define CIN_shader      0x10
 #define CIN_letterBox   0x20
-#else
-#define CIN_system	1
-#define CIN_loop	2
-#define	CIN_hold	4
-#define CIN_silent	8
-#define CIN_shader	16
-#endif
 
 /*
 ==============================================================

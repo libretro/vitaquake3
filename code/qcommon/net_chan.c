@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "../libretro/net_link.h"
+#include "engine.h"
 
 /*
 
@@ -77,6 +78,10 @@ void Netchan_Init( int port ) {
 	qport = Cvar_Get ("net_qport", va("%i", port), CVAR_INIT );
 }
 
+#define NETCHAN_INCOMING( chan )	( (byte *)( chan ) + offsetof( netchan_t, buffers ) )
+#define NETCHAN_OUTGOING( chan )	( NETCHAN_INCOMING( chan ) + engine->maxMsgLen )
+#define NETCHAN_SIZE				( offsetof( netchan_t, buffers ) + (size_t)engine->maxMsgLen * 2 )
+
 /*
 ==============
 Netchan_Setup
@@ -86,7 +91,7 @@ called to open a channel to a remote system
 */
 void Netchan_Setup(netsrc_t sock, netchan_t *chan, netadr_t adr, int qport, int challenge, qboolean compat)
 {
-	Com_Memset (chan, 0, sizeof(*chan));
+	Com_Memset (chan, 0, NETCHAN_SIZE);
 	
 	chan->sock = sock;
 	chan->remoteAddress = adr;
@@ -137,7 +142,7 @@ void Netchan_TransmitNextFragment( netchan_t *chan ) {
 
 	MSG_WriteShort( &send, chan->unsentFragmentStart );
 	MSG_WriteShort( &send, fragmentLength );
-	MSG_WriteData( &send, chan->unsentBuffer + chan->unsentFragmentStart, fragmentLength );
+	MSG_WriteData( &send, NETCHAN_OUTGOING( chan ) + chan->unsentFragmentStart, fragmentLength );
 
 	if ( com_stef && chan->compat ) {
 		STEF_ScramblePacket( &send, qfalse );
@@ -183,7 +188,7 @@ void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) {
 	msg_t		send;
 	byte		send_buf[MAX_PACKETLEN];
 
-	if ( length > MAX_MSGLEN ) {
+	if ( length > engine->maxMsgLen ) {
 		Com_Error( ERR_DROP, "Netchan_Transmit: length = %i", length );
 	}
 	chan->unsentFragmentStart = 0;
@@ -192,7 +197,7 @@ void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) {
 	if ( length >= FRAGMENT_SIZE ) {
 		chan->unsentFragments = qtrue;
 		chan->unsentLength = length;
-		Com_Memcpy( chan->unsentBuffer, data, length );
+		Com_Memcpy( NETCHAN_OUTGOING( chan ), data, length );
 
 		// only send the first fragment now
 		Netchan_TransmitNextFragment( chan );
@@ -368,7 +373,7 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 
 		// copy the fragment to the fragment buffer
 		if ( fragmentLength < 0 || msg->readcount + fragmentLength > msg->cursize ||
-			chan->fragmentLength + fragmentLength > sizeof( chan->fragmentBuffer ) ) {
+			chan->fragmentLength + fragmentLength > engine->maxMsgLen ) {
 			if ( showdrop->integer || showpackets->integer ) {
 				Com_Printf ("%s:illegal fragment length\n"
 				, NET_AdrToString (chan->remoteAddress ) );
@@ -376,7 +381,7 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 			return qfalse;
 		}
 
-		Com_Memcpy( chan->fragmentBuffer + chan->fragmentLength, 
+		Com_Memcpy( NETCHAN_INCOMING( chan ) + chan->fragmentLength, 
 			msg->data + msg->readcount, fragmentLength );
 
 		chan->fragmentLength += fragmentLength;
@@ -398,7 +403,7 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 		// make sure the sequence number is still there
 		*(int *)msg->data = LittleLong( sequence );
 
-		Com_Memcpy( msg->data + 4, chan->fragmentBuffer, chan->fragmentLength );
+		Com_Memcpy( msg->data + 4, NETCHAN_INCOMING( chan ), chan->fragmentLength );
 		msg->cursize = chan->fragmentLength + 4;
 		chan->fragmentLength = 0;
 		msg->readcount = 4;	// past the sequence number
@@ -598,7 +603,7 @@ Sends a text message in an out-of-band datagram
 */
 void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, ... ) {
 	va_list		argptr;
-	char		string[MAX_MSGLEN];
+	char		string[32768];	// the larger of the two engines' MAX_MSGLEN
 
 
 	// set the header
@@ -608,7 +613,7 @@ void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, 
 	string[3] = -1;
 
 	va_start( argptr, format );
-	Q_vsnprintf( string+4, sizeof(string)-4, format, argptr );
+	Q_vsnprintf( string+4, engine->maxMsgLen-4, format, argptr );
 	va_end( argptr );
 
 	// send the datagram
@@ -623,7 +628,7 @@ Sends a data message in an out-of-band datagram (only used for "connect")
 ================
 */
 void QDECL NET_OutOfBandData( netsrc_t sock, netadr_t adr, byte *format, int len ) {
-	byte		string[MAX_MSGLEN*2];
+	byte		string[32768*2];
 	int			i;
 	msg_t		mbuf;
 

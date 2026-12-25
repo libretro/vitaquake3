@@ -35,13 +35,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#include "../wolf/botlib/be_interface.h"
-#else
 #include "botlib.h"
 #include "be_interface.h"			//for botimport.Print
-#endif
+#include "l_engine.h"
 #include "l_libvar.h"
 #include "l_log.h"
 
@@ -143,11 +139,11 @@ void QDECL Log_WriteTimeStamped(char *fmt, ...)
 	if (!logfile.fp) return;
 	Q_fprintf(logfile.fp, "%d   %02d:%02d:%02d:%02d   ",
 					logfile.numwrites,
-					(int) (botlibglobals.time / 60 / 60),
-					(int) (botlibglobals.time / 60),
-					(int) (botlibglobals.time),
-					(int) ((int) (botlibglobals.time * 100)) -
-							((int) botlibglobals.time) * 100);
+					(int) ((*engine->botTime) / 60 / 60),
+					(int) ((*engine->botTime) / 60),
+					(int) ((*engine->botTime)),
+					(int) ((int) ((*engine->botTime) * 100)) -
+							((int) (*engine->botTime)) * 100);
 	va_start(ap, fmt);
 	Q_vfprintf(logfile.fp, fmt, ap);
 	va_end(ap);

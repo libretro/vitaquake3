@@ -123,11 +123,13 @@ WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
 # What both have in common is there once. A file can be one of these when it has
 # no WOLF, and calls what is there twice through qcommon/engine.h; names.sh is
 # to be run after.
-WOLF_COMMON := $(CORE_DIR)/code/botlib/l_crc.c \
+WOLF_COMMON := $(wildcard $(CORE_DIR)/code/botlib/l_*.c) \
+					$(CORE_DIR)/code/client/cl_cin.c \
+					$(CORE_DIR)/code/client/cl_osk.c \
 					$(CORE_DIR)/code/sys/con_log.c \
 					$(wildcard $(CORE_DIR)/code/client/snd_*.c) \
-					$(foreach f,cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar engine files huffman ioapi md4 md5 puff q_math q_shared unzip \
-						vm_aarch64 vm_armv7 vm_common vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
+					$(foreach f,cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar engine files huffman ioapi md4 md5 net_chan puff q_math q_shared unzip \
+						vm vm_aarch64 vm_armv7 vm_common vm_interpreted vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
 # and these are for one of them, or have to do with neither
 WOLF_ONCE   := $(WOLF_COMMON) \
 					$(CORE_DIR)/code/libretro/glsm.c \
