@@ -109,6 +109,51 @@ jobs:
           # the frontend's device lost and made again mid-map
           HEADLESS_VULKAN=2 HEADLESS_CONTEXT_RESET=150 sh tests/render_smoke.sh "$RUNNER_TEMP/vk.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/vkreset"
 
+  metal-renderer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Mesa (llvmpipe), GL headers, clang, LLVM and OpenArena data
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libegl-dev libegl-mesa0 libgl1-mesa-dri clang llvm openarena-data openarena-088-data
+      - name: Build OpenArena QVMs
+        run: sh tests/oa_qvms.sh "$RUNNER_TEMP/oa-vm.pk3"
+      - name: OpenGL's pictures, to hold Metal's against
+        run: |
+          make -j"$(nproc)"
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/gl1.so"
+          sh tests/render_smoke.sh "$RUNNER_TEMP/gl1.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/gl1"
+      # There is no Mac here: the core draws on a stand-in for Metal and the
+      # Objective-C runtime that runs its AIR and holds it to Metal's rules
+      # (tests/metal). The Apple workflow has Metal itself.
+      - name: GL1 renderer's Metal backend on the stand-in (ASan, UBSan, LeakSan)
+        run: |
+          make clean
+          make -j"$(nproc)" HAVE_VULKAN=0 HAVE_METAL=1 METAL_HEADERS=tests/metal SANITIZER=address,undefined
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/mtl.so"
+          sh tests/metal.sh "$RUNNER_TEMP/mtl.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/mtl" "$RUNNER_TEMP/gl1"
+          HEADLESS_METAL=3 sh tests/savestate.sh "$RUNNER_TEMP/mtl.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/mtlss"
+          sh tests/no_clock.sh "$RUNNER_TEMP/mtl.so"
+      - name: Beside the OpenGL ES renderer, as iOS and tvOS have it
+        run: |
+          make clean HAVE_METAL=1
+          make -j"$(nproc)" HAVE_GLES=1 HAVE_METAL=1 METAL_HEADERS=tests/metal
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/gles-mtl.so"
+          sh tests/metal.sh "$RUNNER_TEMP/gles-mtl.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/glesmtl" "$RUNNER_TEMP/gl1"
+      - name: A core with the Metal renderer alone links, and draws
+        run: |
+          make clean HAVE_GLES=1 HAVE_METAL=1
+          make -j"$(nproc)" HAVE_OPENGL=0 HAVE_VULKAN=0 HAVE_METAL=1 METAL_HEADERS=tests/metal
+          nm -D --undefined-only vitaquake3_libretro.so | awk '{print $2}' | grep -v '@' > undefined.txt
+          # the Objective-C runtime's, which the stand-in has, and nothing of OpenGL's or another renderer's
+          if grep -vE '^(objc_|sel_|dispatch_data_create$|_ITM_|__gmon_start__$)' undefined.txt; then
+            echo "the core wants what only another renderer has"; exit 1
+          fi
+          cp vitaquake3_libretro.so "$RUNNER_TEMP/only-mtl.so"
+          sh tests/metal.sh "$RUNNER_TEMP/only-mtl.so" "$RUNNER_TEMP/oa-vm.pk3" "$RUNNER_TEMP/onlymtl" "$RUNNER_TEMP/gl1"
+
   direct3d-renderers:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

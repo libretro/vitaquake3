@@ -4,12 +4,13 @@
 # Fails on a missing or blank frame and, for a sanitized core, on any report.
 #   render_smoke.sh <core.so> <oa-vm.pk3> <out-dir>
 # SMOKE_MENU_FRAMES and SMOKE_MAP_FRAMES shorten the runs for slow drivers.
+# OA_DATA says where OpenArena's paks are, if not where Debian has them.
 set -e
 menu_frames=${SMOKE_MENU_FRAMES:-120}
 map_frames=${SMOKE_MAP_FRAMES:-300}
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
 here=$(cd "$(dirname "$0")" && pwd)
-data=/usr/share/games/openarena/baseoa
+data=${OA_DATA:-/usr/share/games/openarena/baseoa}
 mkdir -p "$out/menu/baseoa" "$out/map/baseoa" "$out/cin/baseoa"
 . "$here/harness.sh"
 build_harness "$out"

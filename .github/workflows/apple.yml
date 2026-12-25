@@ -13,7 +13,7 @@ jobs:
   apple:
     # ARMv7 (ios9) is left to the buildbot: current Xcodes have no SDK for it
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: QVM compiler, signed as RetroArch is
@@ -22,7 +22,29 @@ jobs:
         run: |
           n=$(sysctl -n hw.ncpu)
           make -j"$n" platform=osx
+          # the Metal renderer links the Objective-C runtime, and not Metal
+          otool -L vitaquake3_libretro.dylib | tee imports.txt
+          grep -q libobjc imports.txt
+          ! grep -i 'Metal' imports.txt
+          cp vitaquake3_libretro.dylib "$RUNNER_TEMP/core.dylib"
+          make clean platform=osx
+          # without it
+          make -j"$n" platform=osx HAVE_METAL=0
           make clean platform=osx
           make -j"$n" platform=ios-arm64
           make clean platform=ios-arm64
           make -j"$n" platform=tvos-arm64
+      # Whether Apple's Metal takes the AIR in the tree, and draws with it: on
+      # the runner's GPU, under Metal's API validation. (tests/metal.sh holds
+      # the renderer to Metal's rules on a stand-in, in the Tests workflow.)
+      - name: The Metal renderer on the runner's GPU
+        run: sh tests/metal_mac.sh "$RUNNER_TEMP/core.dylib" "$RUNNER_TEMP/metal"
+      - name: Keep the frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metal-frames
+          path: |
+            ${{ runner.temp }}/metal/draw/*.ppm
+            ${{ runner.temp }}/metal/draw.log
+          if-no-files-found: ignore
