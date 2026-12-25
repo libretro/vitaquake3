@@ -54,12 +54,11 @@ vm_t	*currentVM = NULL;
 vm_t	*lastVM    = NULL;
 int		vm_debugLevel;
 
-/* When non-NULL, VM_LoadQVM reads the VM image from this in-memory buffer
- * instead of the filesystem. Used to load one of the ui.qvms baked into the
- * core (VM_UseEmbeddedUI). They are stored zlib-compressed; VM_ArmEmbeddedUI
- * inflates one here. */
+/* When non-NULL, VM_LoadQVM has the VM from this instead of the filesystem: one
+ * of the ui.qvms baked into the core (VM_UseEmbeddedUI), zlib-compressed. */
 static const unsigned char *vm_embeddedImage    = NULL;
-static int                  vm_embeddedImageLen  = 0;
+static int                  vm_embeddedImageLen = 0;
+static int                  vm_embeddedLen      = 0;	/* inflated */
 
 #ifndef WOLF
 /* The game directory of OpenArena; the other embedded menus are baseq3's */
@@ -73,9 +72,8 @@ static qboolean VM_IsOpenArena( void )
 ==============
 VM_ArmEmbeddedUI / VM_DisarmEmbeddedUI
 
-Inflate the game's compressed embedded ui.qvm into a temporary buffer and point the
-loader at it. Returns qtrue on success. The buffer is released by
-VM_DisarmEmbeddedUI after the VM has been loaded.
+Point the loader at the game's embedded ui.qvm, and away from it again after the
+VM has been loaded. Returns qtrue on success.
 ==============
 */
 #ifdef WOLF
@@ -94,49 +92,38 @@ static qboolean VM_ArmEmbeddedUI( void )
 	unsigned int   zlen     = oa ? embedded_ui_oa_qvm_z_len : embedded_ui_qvm_z_len;
 	unsigned int   len      = oa ? embedded_ui_oa_qvm_len : embedded_ui_qvm_len;
 #endif
-	unsigned char *buf      = (unsigned char *)Z_Malloc( len );
-	void          *inflater = rinflate_new( 15 ); /* zlib-wrapped */
-	size_t         wrote    = 0;
-	int            ret;
 
-	if ( !inflater )
-	{
-#ifdef WOLF
-		Com_Printf( S_COLOR_YELLOW "Warning: no memory to inflate embedded %s.qvm\n", module );
-#else
-		Com_Printf( S_COLOR_YELLOW "Warning: no memory to inflate embedded ui.qvm\n" );
-#endif
-		Z_Free( buf );
-		return qfalse;
-	}
-
-	rinflate_set_in( inflater, z, zlen );
-	rinflate_set_out( inflater, buf, len );
-	ret = rinflate_process( inflater, NULL, &wrote );
-	rinflate_free( inflater );
-
-	if ( ret != RDEFLATE_PROCESS_END || wrote != len )
-	{
-#ifdef WOLF
-		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded %s.qvm\n", module );
-#else
-		Com_Printf( S_COLOR_YELLOW "Warning: failed to inflate embedded ui.qvm\n" );
-#endif
-		Z_Free( buf );
-		return qfalse;
-	}
-
-	vm_embeddedImage    = (const unsigned char *)buf;
-	vm_embeddedImageLen = (int)len;
+	vm_embeddedImage    = z;
+	vm_embeddedImageLen = (int)zlen;
+	vm_embeddedLen      = (int)len;
 	return qtrue;
 }
 
 static void VM_DisarmEmbeddedUI( void )
 {
-	if ( vm_embeddedImage )
-		Z_Free( (void *)vm_embeddedImage );
-	vm_embeddedImage    = NULL;
-	vm_embeddedImageLen = 0;
+	vm_embeddedImage = NULL;
+}
+
+/* Into memory for FS_FreeFile, NULL if it fails */
+static void VM_InflateEmbedded( void **buffer )
+{
+	void          *inflater = rinflate_new( 15 ); /* zlib-wrapped */
+	size_t         wrote    = 0;
+	int            ret      = 0;
+
+	*buffer = FS_AllocateFile( vm_embeddedLen );
+	if ( inflater )
+	{
+		rinflate_set_in( inflater, vm_embeddedImage, vm_embeddedImageLen );
+		rinflate_set_out( inflater, (unsigned char *)*buffer, vm_embeddedLen );
+		ret = rinflate_process( inflater, NULL, &wrote );
+		rinflate_free( inflater );
+	}
+	if ( ret != RDEFLATE_PROCESS_END || wrote != (size_t)vm_embeddedLen )
+	{
+		FS_FreeFile( *buffer );
+		*buffer = NULL;
+	}
 }
 
 // used by Com_Error to get rid of running vm's before longjmp
@@ -466,6 +453,169 @@ intptr_t QDECL VM_DllSyscall( intptr_t arg, ... ) {
 }
 
 
+#ifndef NO_VM_COMPILED
+/*
+ * A VM's program and what it was compiled to stay when it goes, at the end of a
+ * level, for the next one of the same file. They are malloc's, not the hunk's
+ * or the zone's, which are cleared and cut up between levels.
+ */
+typedef struct vmImage_s {
+	qboolean	known;				/* below: what it is of */
+	unsigned	identity[3];		/* FS_FileIdentity's, */
+	const unsigned char	*embedded;	/* or the one of the core's own */
+#ifdef WOLF
+	int			hunkMegs;			/* vm_minQvmHunkMegs, which its dataMask goes by */
+#endif
+	char		name[MAX_QPATH];
+	vm_t		*user;
+
+	vmHeader_t	*header;			/* all of the file but its code */
+	intptr_t	*instructionPointers;
+	byte		*codeBase;
+	int			entryOfs;
+	void		(*destroy)( vm_t *self );
+} vmImage_t;
+
+static vmImage_t	vmImages[MAX_VM];
+
+/* Which program a VM is to have; not known if it is from a file of its own,
+ * which can change */
+static void VM_IdentifyImage( const vm_t *vm, const char *filename, qboolean unpure, vmImage_t *what ) {
+	Com_Memset( what, 0, sizeof( *what ) );
+	Q_strncpyz( what->name, vm->name, sizeof( what->name ) );
+#ifdef WOLF
+	what->hunkMegs = vm_minQvmHunkMegs->integer;
+#endif
+	what->embedded = vm_embeddedImage;
+	what->known = vm_embeddedImage || FS_FileIdentityDir( filename, vm->searchPath, unpure, what->identity ) > 0;
+}
+
+/* The one there is of it for vm, if any */
+static vmImage_t *VM_FindImage( const vm_t *vm, const vmImage_t *what ) {
+	int		i;
+
+	for ( i = 0 ; what->known && i < MAX_VM ; i++ ) {
+		vmImage_t	*image = &vmImages[i];
+
+		if ( image->header && ( !image->user || image->user == vm ) && image->embedded == what->embedded
+#ifdef WOLF
+				&& image->hunkMegs == what->hunkMegs
+#endif
+				&& !memcmp( image->identity, what->identity, sizeof( what->identity ) ) ) {
+			return image;
+		}
+	}
+	return NULL;
+}
+
+static void VM_EmptyImage( vmImage_t *image ) {
+	vm_t	vm;
+
+	if ( image->codeBase ) {
+		Com_Memset( &vm, 0, sizeof( vm ) );
+		vm.codeBase = image->codeBase;
+		image->destroy( &vm );
+	}
+	free( image->instructionPointers );
+	free( image->header );
+	Com_Memset( image, 0, sizeof( *image ) );
+}
+
+/* A new one, to be compiled to, with a copy of what a VM is started from. NULL
+ * if there is to be none. */
+static vmImage_t *VM_NewImage( const vmHeader_t *header, const vmImage_t *what ) {
+	const int	start = ( sizeof( vmHeader_t ) + 15 ) & ~15;
+	int			size = header->dataLength + header->litLength;
+	vmImage_t	*image = NULL;
+	int			i, score, best = 0;
+
+	if ( !what->known ) {
+		return NULL;
+	}
+	/* in place of the one before it, or where there is none, or of any other
+	 * that has no VM */
+	for ( i = 0 ; i < MAX_VM ; i++ ) {
+		if ( vmImages[i].user ) {
+			continue;
+		}
+		score = !Q_stricmp( vmImages[i].name, what->name ) ? 3 : !vmImages[i].header ? 2 : 1;
+		if ( score > best ) {
+			best = score;
+			image = &vmImages[i];
+		}
+	}
+	if ( !image ) {
+		return NULL;
+	}
+	VM_EmptyImage( image );
+	if ( header->vmMagic == VM_MAGIC_VER2 ) {
+		size += header->jtrgLength;
+	}
+	*image = *what;
+	image->header = (vmHeader_t *)malloc( start + size );
+	image->instructionPointers = (intptr_t *)calloc( header->instructionCount + 1, sizeof( intptr_t ) );
+	if ( !image->header || !image->instructionPointers ) {
+		VM_EmptyImage( image );
+		return NULL;
+	}
+	*image->header = *header;
+	image->header->dataOffset = start;
+	Com_Memcpy( (byte *)image->header + start, (const byte *)header + header->dataOffset, size );
+	return image;
+}
+
+static void VM_LeaveImage( vm_t *vm ) {
+	vm->image->user = NULL;
+}
+
+static void VM_UseImage( vm_t *vm, vmImage_t *image ) {
+	image->user = vm;
+	vm->image = image;
+	vm->instructionPointers = image->instructionPointers;
+	vm->codeBase = image->codeBase;
+	vm->entryOfs = image->entryOfs;
+	vm->destroy = VM_LeaveImage;
+	vm->compiled = qtrue;
+}
+#else
+typedef struct vmImage_s vmImage_t;		/* none are kept */
+#endif
+
+/* The kept program that header is of, if it is */
+static vmImage_t *VM_ImageOfHeader( const vmHeader_t *header ) {
+#ifndef NO_VM_COMPILED
+	int		i;
+
+	for ( i = 0 ; i < MAX_VM ; i++ ) {
+		if ( vmImages[i].header == header ) {
+			return &vmImages[i];
+		}
+	}
+#endif
+	return NULL;
+}
+
+/* Gives back what VM_LoadQVM returned */
+static void VM_FreeHeader( vmHeader_t *header ) {
+	if ( !VM_ImageOfHeader( header ) ) {
+		FS_FreeFile( header );
+	}
+}
+
+/* The programs that are kept, and the VMs that have them */
+void VM_FreeImages( void ) {
+#ifndef NO_VM_COMPILED
+	int		i;
+#endif
+
+	VM_Clear();
+#ifndef NO_VM_COMPILED
+	for ( i = 0 ; i < MAX_VM ; i++ ) {
+		VM_EmptyImage( &vmImages[i] );
+	}
+#endif
+}
+
 /*
 =================
 VM_LoadQVM
@@ -473,8 +623,13 @@ VM_LoadQVM
 Load a .qvm file
 =================
 */
-vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
+/* With what, a VM that is to be compiled: the program is noted there, and is the
+ * one that was kept if there is one */
+static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImage_t *what )
 {
+#ifndef NO_VM_COMPILED
+	vmImage_t			*image;
+#endif
 	int					dataLength;
 	int					i;
 	char				filename[MAX_QPATH];
@@ -491,9 +646,21 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 	Com_sprintf( filename, sizeof(filename), "vm/%s.qvm", vm->name );
 #endif
 
+#ifndef NO_VM_COMPILED
+	image = NULL;
+	if ( what ) {
+		VM_IdentifyImage( vm, filename, unpure, what );
+		image = VM_FindImage( vm, what );
+	}
+
+	if ( image ) {
+		Com_Printf( "Loading vm file %s (kept)...\n", filename );
+		header.h = image->header;
+	} else
+#endif
 	if ( vm_embeddedImage ) {
 		Com_Printf( "Loading vm file %s (embedded)...\n", filename );
-		FS_ReadEmbeddedFile( vm_embeddedImage, vm_embeddedImageLen, &header.v );
+		VM_InflateEmbedded( &header.v );
 	} else {
 		Com_Printf( "Loading vm file %s...\n", filename );
 		FS_ReadFileDir(filename, vm->searchPath, unpure, &header.v);
@@ -528,7 +695,7 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 			|| header.h->codeLength <= 0 )
 		{
 			VM_Free(vm);
-			FS_FreeFile(header.v);
+			VM_FreeHeader(header.h);
 			
 			Com_Printf(S_COLOR_YELLOW "Warning: %s has bad header\n", filename);
 			return NULL;
@@ -547,14 +714,14 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 			|| header.h->codeLength <= 0 )
 		{
 			VM_Free(vm);
-			FS_FreeFile(header.v);
+			VM_FreeHeader(header.h);
 
 			Com_Printf(S_COLOR_YELLOW "Warning: %s has bad header\n", filename);
 			return NULL;
 		}
 	} else {
 		VM_Free( vm );
-		FS_FreeFile(header.v);
+		VM_FreeHeader(header.h);
 
 		Com_Printf(S_COLOR_YELLOW "Warning: %s does not have a recognisable "
 				"magic number in its header\n", filename);
@@ -588,7 +755,7 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 		if(vm->dataAlloc != dataLength + 4)
 		{
 			VM_Free(vm);
-			FS_FreeFile(header.v);
+			VM_FreeHeader(header.h);
 
 			Com_Printf(S_COLOR_YELLOW "Warning: Data region size of %s not matching after "
 					"VM_Restart()\n", filename);
@@ -625,7 +792,7 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 			if(vm->numJumpTableTargets != previousNumJumpTableTargets)
 			{
 				VM_Free(vm);
-				FS_FreeFile(header.v);
+				VM_FreeHeader(header.h);
 
 				Com_Printf(S_COLOR_YELLOW "Warning: Jump table size of %s not matching after "
 						"VM_Restart()\n", filename);
@@ -734,6 +901,13 @@ even if the client is pure, so take "unpure" as argument.
 vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 {
 	vmHeader_t	*header;
+	vmImage_t	*kept = NULL;
+#ifndef NO_VM_COMPILED
+	vmImage_t	what;
+
+	if ( vm->image )
+		kept = &what;
+#endif
 
 	// DLL's can't be restarted in place
 	if ( vm->dllHandle ) {
@@ -766,7 +940,7 @@ vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 			return NULL;
 		}
 
-		header = VM_LoadQVM(vm, qfalse, unpure);
+		header = VM_LoadQVM(vm, qfalse, unpure, kept);
 
 		VM_DisarmEmbeddedUI();
 
@@ -776,14 +950,14 @@ vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 			return NULL;
 		}
 	}
-	else if(!(header = VM_LoadQVM(vm, qfalse, unpure)))
+	else if(!(header = VM_LoadQVM(vm, qfalse, unpure, kept)))
 	{
 		Com_Error(ERR_DROP, "VM_Restart failed");
 		return NULL;
 	}
 
 	// free the original file
-	FS_FreeFile(header);
+	VM_FreeHeader(header);
 
 	return vm;
 }
@@ -803,12 +977,22 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	int			i, remaining, retval;
 	char filename[MAX_OSPATH];
 	void *startSearch = NULL;
+	vmImage_t	*kept = NULL;
+#ifndef NO_VM_COMPILED
+	vmImage_t	what, *image;
+#endif
 
 	if ( !module || !module[0] || !systemCalls ) {
 		Com_Error( ERR_FATAL, "VM_Create: bad parms" );
 	}
 
 	Com_SavestateInvalidate();
+
+#ifndef NO_VM_COMPILED
+	what.known = qfalse;
+	if ( interpret != VMI_BYTECODE )
+		kept = &what;
+#endif
 
 	remaining = Hunk_MemoryRemaining();
 
@@ -849,7 +1033,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	{
 		vm->searchPath = NULL;
 
-		header = VM_LoadQVM( vm, qtrue, qfalse );
+		header = VM_LoadQVM( vm, qtrue, qfalse, kept );
 
 		VM_DisarmEmbeddedUI();
 
@@ -893,7 +1077,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		else if(retval == VMI_COMPILED)
 		{
 			vm->searchPath = startSearch;
-			if((header = VM_LoadQVM(vm, qtrue, qfalse)))
+			if((header = VM_LoadQVM(vm, qtrue, qfalse, kept)))
 				break;
 
 			// VM_Free overwrites the name on failed load
@@ -909,8 +1093,6 @@ vm_loaded:
 
 	// allocate space for the jump targets, which will be filled in by the compile/prep functions
 	vm->instructionCount = header->instructionCount;
-	vm->instructionPointers = Hunk_Alloc(vm->instructionCount * sizeof(*vm->instructionPointers), h_high);
-
 	// copy or compile the instructions
 	vm->codeLength = header->codeLength;
 
@@ -922,20 +1104,42 @@ vm_loaded:
 		interpret = VMI_BYTECODE;
 	}
 #else
-	if(interpret != VMI_BYTECODE)
+	image = VM_ImageOfHeader( header );
+	if ( image )
 	{
+		VM_UseImage( vm, image );
+	}
+	else if(interpret != VMI_BYTECODE)
+	{
+		image = VM_NewImage( header, &what );
+		vm->instructionPointers = image ? image->instructionPointers
+			: Hunk_Alloc(vm->instructionCount * sizeof(*vm->instructionPointers), h_high);
 		vm->compiled = qtrue;
 		VM_Compile( vm, header );
+		if ( image && vm->compiled )
+		{
+			image->codeBase = vm->codeBase;
+			image->entryOfs = vm->entryOfs;
+			image->destroy = vm->destroy;
+			VM_UseImage( vm, image );
+		}
+		else if ( image )
+		{
+			VM_EmptyImage( image );
+			vm->instructionPointers = NULL;
+		}
 	}
 #endif
 	// VM_Compile may have reset vm->compiled if compilation failed
 	if (!vm->compiled)
 	{
+		if ( !vm->instructionPointers )
+			vm->instructionPointers = Hunk_Alloc(vm->instructionCount * sizeof(*vm->instructionPointers), h_high);
 		VM_PrepareInterpreter( vm, header );
 	}
 
 	// free the original file
-	FS_FreeFile( header );
+	VM_FreeHeader( header );
 
 	// load the map file
 	VM_LoadSymbols( vm );
@@ -1298,7 +1502,8 @@ SS_REGIONS( SS_Vm ) {
 }
 
 /* A loaded VM's code is never written again; savestates skip it. A
- * compiled VM's code is not in the hunk; its instruction table is. */
+ * compiled VM's code is not in the hunk, nor is its instruction table if it
+ * is kept (vmImages). */
 void VM_StaticRegions( ssVisit_t visit, void *ctx ) {
 	int	i;
 
@@ -1310,8 +1515,9 @@ void VM_StaticRegions( ssVisit_t visit, void *ctx ) {
 		}
 		if ( !vm->compiled )
 			visit( ctx, vm->codeBase, (size_t)vm->codeLength * 4, 0 );
-		visit( ctx, vm->instructionPointers,
-			vm->instructionCount * sizeof( *vm->instructionPointers ), 0 );
+		if ( !vm->image )
+			visit( ctx, vm->instructionPointers,
+				vm->instructionCount * sizeof( *vm->instructionPointers ), 0 );
 		visit( ctx, vm->jumpTableTargets, (size_t)vm->numJumpTableTargets * 4, 0 );
 	}
 }

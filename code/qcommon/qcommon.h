@@ -427,6 +427,7 @@ vm_t	*VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 
 void	VM_Free( vm_t *vm );
 void	VM_Clear(void);
+void	VM_FreeImages( void );
 void	VM_Forced_Unload_Start(void);
 void	VM_Forced_Unload_Done(void);
 vm_t	*VM_Restart(vm_t *vm, qboolean unpure);
@@ -771,7 +772,7 @@ void	FS_FCloseFile( fileHandle_t f );
 long	FS_ReadFileKeep( const char *qpath, void **buffer );
 long	FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer);
 long	FS_ReadFile(const char *qpath, void **buffer);
-long	FS_ReadEmbeddedFile( const void *data, long len, void **buffer );
+void	*FS_AllocateFile( long len );
 // returns the length of the file
 // a null buffer will just return the file length without loading
 // as a quick check for existence. -1 length == not present

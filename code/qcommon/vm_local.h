@@ -210,6 +210,8 @@ struct vm_s {
 
 	byte		*jumpTableTargets;
 	int			numJumpTableTargets;
+
+	struct vmImage_s	*image;		/* what it shares with the next of its kind (vm.c) */
 };
 
 

@@ -2101,6 +2101,7 @@ static void core_teardown(void)
       VM_Forced_Unload_Start();
       SV_Shutdown("Server quit");
       CL_Shutdown("Client quit", qtrue, qtrue);
+      VM_FreeImages();
       VM_Forced_Unload_Done();
       Com_Shutdown();
       FS_Shutdown(qtrue);

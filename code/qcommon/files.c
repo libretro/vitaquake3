@@ -2151,15 +2151,13 @@ long FS_ReadFile(const char *qpath, void **buffer)
 
 /*
 ============
-FS_ReadEmbeddedFile
+FS_AllocateFile
 
-Loads a file image that is embedded in the executable (not on disk) into a
-temp-memory buffer, using the same load-stack bookkeeping as FS_ReadFileDir so
-the result can be released with the regular FS_FreeFile. Used for the ui.qvm
-baked into the core.
+The memory for a file that comes from elsewhere, to be given back with
+FS_FreeFile: the core's own ui.qvm.
 ============
 */
-long FS_ReadEmbeddedFile( const void *data, long len, void **buffer )
+void *FS_AllocateFile( long len )
 {
 	byte *buf;
 
@@ -2167,27 +2165,15 @@ long FS_ReadEmbeddedFile( const void *data, long len, void **buffer )
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
 
-	if ( !data || len < 0 ) {
-		if ( buffer )
-			*buffer = NULL;
-		return -1;
-	}
-
-	if ( !buffer )
-		return len;
-
 	fs_loadCount++;
 	fs_loadStack++;
 
 	buf = Hunk_AllocateTempMemory( len + 1 );
-	*buffer = buf;
-
-	Com_Memcpy( buf, data, len );
 
 	/* guarantee a trailing 0 for string operations */
 	buf[len] = 0;
 
-	return len;
+	return buf;
 }
 
 /*
