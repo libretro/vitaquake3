@@ -101,13 +101,10 @@ d9_vs_out d9_model_place(float4 position)
 	return o;
 }
 
-d9_vs_out vs_model(float4 newer : POSITION0, float4 newer_angles : COLOR0, float2 texcoord : TEXCOORD0,
-	float4 older : POSITION1, float4 older_angles : COLOR1)
+/* the light, the shine and the coordinates, the same for both kinds */
+d9_vs_out d9_model_shade(float4 position, float3 normal, float2 texcoord)
 {
-	float4 position = d9_model_position(newer, older);
 	d9_vs_out o     = d9_model_place(position);
-	float3 normal = normalize(d9_model_normal(newer_angles) * d9_model[0].z +
-		d9_model_normal(older_angles) * d9_model[0].w);
 	float3 eye    = normalize(d9_model[4].xyz - position.xyz);
 	float3 light  = normalize(d9_model[5].xyz - position.xyz * (1.0 - d9_model[5].w));
 	float  shine  = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);
@@ -122,15 +119,60 @@ d9_vs_out vs_model(float4 newer : POSITION0, float4 newer_angles : COLOR0, float
 	return o;
 }
 
-d9_vs_out vs_model_fog(float4 newer : POSITION0, float4 older : POSITION1)
+d9_vs_out vs_model(float4 newer : POSITION0, float4 newer_angles : COLOR0, float2 texcoord : TEXCOORD0,
+	float4 older : POSITION1, float4 older_angles : COLOR1)
 {
 	float4 position = d9_model_position(newer, older);
+	float3 normal = normalize(d9_model_normal(newer_angles) * d9_model[0].z +
+		d9_model_normal(older_angles) * d9_model[0].w);
+
+	return d9_model_shade(position, normal, texcoord);
+}
+
+/* the fog volume over it */
+d9_vs_out d9_model_fog(float4 position)
+{
 	d9_vs_out o     = d9_model_place(position);
 	float depth = dot(d9_model[7], position);
 	float part  = lerp(1.0, depth / max(depth - d9_model[4].x, 1.0), d9_model[4].y) * step(d9_model[4].y, depth);
 
 	o.texcoord = float2(dot(d9_model[6], position), 1.0 / 32.0 + 30.0 / 32.0 * part);
 	return o;
+}
+
+d9_vs_out vs_model_fog(float4 newer : POSITION0, float4 older : POSITION1)
+{
+	return d9_model_fog(d9_model_position(newer, older));
+}
+
+/* one whose vertexes bones move, as generic.hlsl's vs_bones; which they are is
+ * a D3DCOLOR too */
+float4 d9_bones[192] : register(c18);
+
+float3 d9_bone(float index, float4 v)
+{
+	int i = index * 765.0 + 0.5;
+
+	return float3(dot(d9_bones[i], v), dot(d9_bones[i + 1], v), dot(d9_bones[i + 2], v));
+}
+
+float4 d9_bones_position(float4 weight0, float4 weight1, float4 weight2, float4 weight3, float4 bones)
+{
+	return float4(d9_bone(bones.z, weight0) + d9_bone(bones.y, weight1) + d9_bone(bones.x, weight2) +
+		d9_bone(bones.w, weight3), 1.0);
+}
+
+d9_vs_out vs_bones(float4 weight0 : POSITION0, float4 weight1 : TEXCOORD1, float4 weight2 : TEXCOORD2,
+	float4 weight3 : TEXCOORD3, float3 normal : NORMAL0, float2 texcoord : TEXCOORD0, float4 bones : COLOR0)
+{
+	return d9_model_shade(d9_bones_position(weight0, weight1, weight2, weight3, bones),
+		d9_bone(bones.z, float4(normal, 0.0)), texcoord);
+}
+
+d9_vs_out vs_bones_fog(float4 weight0 : POSITION0, float4 weight1 : TEXCOORD1, float4 weight2 : TEXCOORD2,
+	float4 weight3 : TEXCOORD3, float4 bones : COLOR0)
+{
+	return d9_model_fog(d9_bones_position(weight0, weight1, weight2, weight3, bones));
 }
 
 float4 ps_main(float4 color : TEXCOORD1, float2 texcoord : TEXCOORD0) : COLOR0

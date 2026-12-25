@@ -57,6 +57,10 @@ extern qboolean hwr_active;
  * set for the whole draw (model.vert). With HWR_LAYOUT_FOG, the fog volume's
  * vertex shader over it. */
 #define HWR_LAYOUT_MODEL       32
+/* With HWR_LAYOUT_MODEL: its vertexes are moved by bones. src and offset 0 are
+ * hwr_skin_t, 1 and 2 nothing, and 3 the vectors; the bones are at
+ * hwr.bonesOffset of the ring (model.vert with BONES). */
+#define HWR_LAYOUT_BONES       64
 #define HWR_LAYOUT_BASE( l )   ( (l) & 3 )
 #define HWR_TC_LIGHTMAP_SHIFT  ( offsetof( worldVert_t, lightmap ) - offsetof( worldVert_t, st ) )
 
@@ -79,6 +83,7 @@ extern qboolean hwr_active;
 #define HWR_KEY_FOG            0x00100000u
 #define HWR_KEY_LIGHTMAPPED    0x00200000u
 #define HWR_KEY_MODEL          0x00400000u
+#define HWR_KEY_BONES          0x00800000u
 
 #define HWR_KEY_ATEST( key )   ( (int)( ( (key) >> HWR_KEY_ATEST_SHIFT ) & 3 ) )
 #define HWR_KEY_CULL( key )    ( (int)( ( (key) >> HWR_KEY_CULL_SHIFT ) & 3 ) )
@@ -113,6 +118,20 @@ extern qboolean hwr_active;
 #define HWR_MAX_IMAGES       ( MAX_DRAWIMAGES + 1 )
 
 #define HWR_MODEL_VECTORS    9
+/* Three rows of four floats for each: what is multiplied by a place in it and 1 */
+#define HWR_MAX_BONES        64
+#define HWR_BONES_SIZE       ( HWR_MAX_BONES * 48 )
+
+/* A vertex that bones move: where it is in each of up to four of them, times
+ * what of it is theirs, and that; its normal in the first; which they are of
+ * the surface's */
+typedef struct
+{
+	float           weights[4][4];
+	float           normal[3];
+	float           st[2];
+	byte            bones[4];
+} hwr_skin_t;
 
 /* What goes to "at" of the models' vertex buffer */
 typedef struct
@@ -193,6 +212,10 @@ typedef struct
 	size_t          offset[4];           /* the fourth with HWR_LAYOUT_MODEL */
 	int             layout;
 	const float    *modelVectors;        /* the same as at the fourth */
+	size_t          bonesOffset;         /* in the ring, HWR_BONES_SIZE of it */
+	const float    *bones;               /* the same */
+	int             numBones;
+	unsigned        bonesSerial;         /* another with each surface's */
 
 	/* in-place memory */
 	hwr_room_t      xyz;
@@ -413,6 +436,10 @@ void     HWR_ArrayWorldLightmapped( const byte *constColor );
 void     HWR_ArrayWorldFog( const float *distance, const float *depth, float eyeDepth, const byte *color );
 /* A model's surface, from the models' vertex buffer */
 void     HWR_ArrayModel( const float *vectors, int numVectors, int newer, int older, int st, qboolean fog );
+/* One that bones move: HWR_ModelBones first, once for all that is drawn with
+ * them, and they stay where they are until then; qfalse if it cannot be drawn */
+qboolean HWR_ModelBones( const float *bones, int numBones );
+void     HWR_ArrayAnim( const float *vectors, int numVectors, int at, qboolean fog );
 void     HWR_ArrayWorldLight( const float *origin, float radius, const float *color );
 void     HWR_Clear( qboolean color, qboolean depth, float r, float g, float b, float a );
 

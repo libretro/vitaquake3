@@ -199,7 +199,7 @@ typedef struct
 } dkr_deferred_t;
 
 /* dk.shaders: vertex shaders but for the second and the sixth */
-#define DKR_SHADERS 8
+#define DKR_SHADERS 10
 
 typedef struct
 {
@@ -232,6 +232,8 @@ static struct
 	DkShader                  shaders[DKR_SHADERS];
 	DkMemBlock                dataMemory;      /* constants, descriptors */
 	DkGpuAddr                 uboAddress;
+	DkGpuAddr                 bonesAddress;
+	unsigned                  boundBones;      /* hwr.bonesSerial, or 0 */
 	DkGpuAddr                 imageDescriptorAddress;
 	DkSamplerDescriptor      *samplerDescriptors;
 	DkGpuAddr                 samplerDescriptorAddress;
@@ -934,15 +936,31 @@ static qboolean DKR_MakeSlots( uint32_t mask )
 
 /* Position, colour, texture coordinates: one buffer each. With the lightmap's
  * coordinates the last has four. A model's are md3XyzNormal_t of two frames and
- * md3St_t. "of" is what of a pipeline key they are for. */
-#define DKR_KEY_ATTRIBS ( HWR_KEY_LIGHTMAPPED | HWR_KEY_MODEL )
+ * md3St_t, or hwr_skin_t. "of" is what of a pipeline key they are for. */
+#define DKR_KEY_ATTRIBS ( HWR_KEY_LIGHTMAPPED | HWR_KEY_MODEL | HWR_KEY_BONES )
 
 static void DKR_BindAttribs( DkCmdBuf cmd, uint32_t of )
 {
 	const qboolean lightmapped = ( of & HWR_KEY_LIGHTMAPPED ) != 0;
-	DkVtxAttribState attribs[5];
+	DkVtxAttribState attribs[7];
 
 	memset( attribs, 0, sizeof( attribs ) );
+	if ( of & HWR_KEY_BONES )
+	{
+		int i;
+
+		for ( i = 0; i < 4; i++ )
+		{
+			attribs[i].size   = DkVtxAttribSize_4x32;
+			attribs[i].type   = DkVtxAttribType_Float;
+			attribs[i].offset = i * 16;
+		}
+		attribs[4].size = DkVtxAttribSize_3x32; attribs[4].type = DkVtxAttribType_Float; attribs[4].offset = offsetof( hwr_skin_t, normal );
+		attribs[5].size = DkVtxAttribSize_2x32; attribs[5].type = DkVtxAttribType_Float; attribs[5].offset = offsetof( hwr_skin_t, st );
+		attribs[6].size = DkVtxAttribSize_4x8;  attribs[6].type = DkVtxAttribType_Uint;  attribs[6].offset = offsetof( hwr_skin_t, bones );
+		dkCmdBufBindVtxAttribState( cmd, attribs, 7 );
+		return;
+	}
 	if ( of & HWR_KEY_MODEL )
 	{
 		attribs[0].bufferId = attribs[1].bufferId = 0;
@@ -1021,6 +1039,7 @@ static void DKR_BeginFrame( void )
 	shaders[1] = &dk.shaders[1];
 	dkCmdBufBindShaders( s->cmd, DkStageFlag_GraphicsMask, shaders, 2 );
 	dkCmdBufBindUniformBuffer( s->cmd, DkStage_Vertex, 0, dk.uboAddress, DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT ) );
+	dkCmdBufBindUniformBuffer( s->cmd, DkStage_Vertex, 1, dk.bonesAddress, HWR_BONES_SIZE );
 	dkCmdBufBindImageDescriptorSet( s->cmd, dk.imageDescriptorAddress, DKR_IMAGE_DESCRIPTORS );
 	dkCmdBufBindSamplerDescriptorSet( s->cmd, dk.samplerDescriptorAddress, HWR_SAMPLERS );
 	dkMultisampleStateDefaults( &ms );
@@ -1156,6 +1175,8 @@ static void DKR_BindKey( DkCmdBuf cmd, uint32_t key )
 /* Which of dk.shaders a pipeline key's vertexes go through */
 static int DKR_VertexShader( uint32_t key )
 {
+	if ( key & HWR_KEY_BONES )
+		return ( key & HWR_KEY_FOG ) ? 9 : 8;
 	if ( key & HWR_KEY_MODEL )
 		return ( key & HWR_KEY_FOG ) ? 7 : 6;
 	return ( key & HWR_KEY_LIGHTMAPPED ) ? 4 : ( key & HWR_KEY_FOG ) ? 3 : HWR_KEY_LAYOUT( key ) == HWR_LAYOUT_WORLD_LIGHT ? 2 : 0;
@@ -1285,6 +1306,14 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
 		dkCmdBufPushConstants( cmd, dk.uboAddress, DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT ),
 			offsetof( dkr_constants_t, model ), HWR_MODEL_VECTORS * 16, hwr.modelVectors );
+	if ( ( hwr.layout & HWR_LAYOUT_BONES ) && hwr.bonesSerial != dk.boundBones )
+	{
+		/* a few at a time: they go into the commands */
+		for ( i = 0; i < hwr.numBones; i += 5 )
+			dkCmdBufPushConstants( cmd, dk.bonesAddress, HWR_BONES_SIZE, (uint32_t)i * 48,
+				(uint32_t)( hwr.numBones - i > 5 ? 5 : hwr.numBones - i ) * 48, hwr.bones + i * 12 );
+		dk.boundBones = hwr.bonesSerial;
+	}
 
 	for ( i = 0; i < 3; i++ )
 	{
@@ -1311,7 +1340,7 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		buffers[2].size -= (uint32_t)HWR_TC_LIGHTMAP_SHIFT;
 	}
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
-		strides[0] = strides[1] = strides[2] = 8;
+		strides[0] = strides[1] = strides[2] = ( hwr.layout & HWR_LAYOUT_BONES ) ? sizeof( hwr_skin_t ) : 8;
 	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
@@ -1404,7 +1433,9 @@ static qboolean DKR_MakeShaders( void )
 		{ dkr_dksh_lightmapped_vsh, sizeof( dkr_dksh_lightmapped_vsh ) },
 		{ dkr_dksh_lightmapped_fsh, sizeof( dkr_dksh_lightmapped_fsh ) },
 		{ dkr_dksh_model, sizeof( dkr_dksh_model ) },
-		{ dkr_dksh_model_fog, sizeof( dkr_dksh_model_fog ) }
+		{ dkr_dksh_model_fog, sizeof( dkr_dksh_model_fog ) },
+		{ dkr_dksh_bones, sizeof( dkr_dksh_bones ) },
+		{ dkr_dksh_bones_fog, sizeof( dkr_dksh_bones_fog ) }
 	};
 	uint32_t offsets[DKR_SHADERS], total = 0;
 	int i;
@@ -1447,7 +1478,7 @@ static qboolean DKR_MakeData( void )
 		{ DkFilter_Linear,  DkFilter_Linear,  DkMipFilter_None    }
 	};
 	uint32_t ubo = DKR_ALIGN( sizeof( dkr_constants_t ), DK_UNIFORM_BUF_ALIGNMENT );
-	uint32_t images = DKR_ALIGN( ubo, DK_IMAGE_DESCRIPTOR_ALIGNMENT );
+	uint32_t images = DKR_ALIGN( ubo + HWR_BONES_SIZE, DK_IMAGE_DESCRIPTOR_ALIGNMENT );
 	uint32_t samplers = DKR_ALIGN( images + DKR_IMAGE_DESCRIPTORS * sizeof( DkImageDescriptor ),
 		DK_SAMPLER_DESCRIPTOR_ALIGNMENT );
 	uint32_t total = samplers + HWR_SAMPLERS * sizeof( DkSamplerDescriptor );
@@ -1461,6 +1492,7 @@ static qboolean DKR_MakeData( void )
 	cpu = (byte *)dkMemBlockGetCpuAddr( dk.dataMemory );
 	gpu = dkMemBlockGetGpuAddr( dk.dataMemory );
 	dk.uboAddress               = gpu;
+	dk.bonesAddress             = gpu + ubo;
 	dk.imageDescriptorAddress   = gpu + images;
 	dk.samplerDescriptors       = (DkSamplerDescriptor *)( cpu + samplers );
 	dk.samplerDescriptorAddress = gpu + samplers;

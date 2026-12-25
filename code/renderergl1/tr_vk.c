@@ -57,6 +57,7 @@ typedef struct
 	VkFramebuffer   framebuffer;
 	vkr_ring_t      ring;
 	vkr_ring_t      indexRing;
+	VkDescriptorSet bonesSet;        /* somewhere in the ring */
 	struct retro_vulkan_image handoff;
 
 	/* for a frontend's temporal upscaler, made once it asks: this frame's
@@ -162,6 +163,9 @@ static struct
 	VkDescriptorSetLayout     texLayout;
 	VkDescriptorSetLayout     samplerLayout;
 	VkPipelineLayout          pipelineLayout;
+	/* for models that bones move, with those where a lightmap is otherwise */
+	VkDescriptorSetLayout     bonesLayout;
+	VkPipelineLayout          bonesPipelineLayout;
 	VkDescriptorPool          descPool;
 	VkSampler                 samplers[HWR_SAMPLERS];
 	VkDescriptorSet           samplerSets[HWR_SAMPLERS];
@@ -207,6 +211,8 @@ static struct
 	/* world VBO */
 	VkShaderModule            modelShader;
 	VkShaderModule            modelFogShader;
+	VkShaderModule            bonesShader;
+	VkShaderModule            bonesFogShader;
 	VkBuffer                  modelVbo;
 	VkDeviceMemory            modelVboMemory;
 	VkBuffer                  worldVbo;
@@ -216,6 +222,7 @@ static struct
 	VkPipeline                boundPipeline;
 	VkDescriptorSet           boundTex;
 	VkDescriptorSet           boundSampler;
+	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
 	VkDescriptorSet           boundLightmap;
 	VkDescriptorSet           boundLightmapSampler;
 	VkBuffer                  boundVertexBuffers[4];
@@ -460,6 +467,32 @@ static void VKR_ModelInput( VkPipelineVertexInputStateCreateInfo *input,
 	input->vertexAttributeDescriptionCount = 5 + HWR_MODEL_VECTORS;
 }
 
+/* The same with BONES: hwr_skin_t and the vectors */
+static void VKR_BonesInput( VkPipelineVertexInputStateCreateInfo *input,
+	VkVertexInputBindingDescription *bindings, VkVertexInputAttributeDescription *attribs )
+{
+	int i;
+
+	bindings[0].binding   = 0;
+	bindings[0].stride    = sizeof( hwr_skin_t );
+	bindings[0].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+	bindings[1].binding   = 3;
+	bindings[1].stride    = HWR_MODEL_VECTORS * 16;
+	bindings[1].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+	for ( i = 0; i < 7 + HWR_MODEL_VECTORS; i++ )
+	{
+		attribs[i].location = (uint32_t)i;
+		attribs[i].binding  = i < 7 ? 0 : 3;
+		attribs[i].format   = VK_FORMAT_R32G32B32A32_SFLOAT;
+		attribs[i].offset   = (uint32_t)( i < 7 ? i * 16 : ( i - 7 ) * 16 );
+	}
+	attribs[4].format = VK_FORMAT_R32G32B32_SFLOAT; attribs[4].offset = offsetof( hwr_skin_t, normal );
+	attribs[5].format = VK_FORMAT_R32G32_SFLOAT;    attribs[5].offset = offsetof( hwr_skin_t, st );
+	attribs[6].format = VK_FORMAT_R8G8B8A8_UINT;    attribs[6].offset = offsetof( hwr_skin_t, bones );
+	input->vertexBindingDescriptionCount   = 2;
+	input->vertexAttributeDescriptionCount = 7 + HWR_MODEL_VECTORS;
+}
+
 static VkPipeline VKR_CreatePipeline( uint32_t key )
 {
 	VkPipelineShaderStageCreateInfo        stages[2];
@@ -468,7 +501,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	int                                    alphaTest = HWR_KEY_ATEST( key );
 	int                                    layout    = HWR_KEY_LAYOUT( key );
 	VkVertexInputBindingDescription        bindings[4];
-	VkVertexInputAttributeDescription      attribs[5 + HWR_MODEL_VECTORS];
+	VkVertexInputAttributeDescription      attribs[7 + HWR_MODEL_VECTORS];
 	VkPipelineVertexInputStateCreateInfo   vertexInput;
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
 	VkPipelineViewportStateCreateInfo      viewportState;
@@ -493,7 +526,8 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	spec.pData           = &alphaTest;
 	stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = ( key & HWR_KEY_MODEL ) ? ( ( key & HWR_KEY_FOG ) ? vkr.modelFogShader : vkr.modelShader )
+	stages[0].module = ( key & HWR_KEY_BONES ) ? ( ( key & HWR_KEY_FOG ) ? vkr.bonesFogShader : vkr.bonesShader )
+		: ( key & HWR_KEY_MODEL ) ? ( ( key & HWR_KEY_FOG ) ? vkr.modelFogShader : vkr.modelShader )
 		: ( key & HWR_KEY_LIGHTMAPPED ) ? vkr.lightmappedVertShader : ( key & HWR_KEY_FOG ) ? vkr.fogShader
 		: layout == HWR_LAYOUT_WORLD_LIGHT ? vkr.lightShader : vkr.vertShader;
 	stages[0].pName  = "main";
@@ -532,7 +566,9 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	vertexInput.vertexAttributeDescriptionCount = 3;
 	vertexInput.pVertexAttributeDescriptions    = attribs;
 
-	if ( key & HWR_KEY_MODEL )
+	if ( key & HWR_KEY_BONES )
+		VKR_BonesInput( &vertexInput, bindings, attribs );
+	else if ( key & HWR_KEY_MODEL )
 		VKR_ModelInput( &vertexInput, bindings, attribs );
 
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
@@ -613,7 +649,7 @@ static VkPipeline VKR_CreatePipeline( uint32_t key )
 	info.pDepthStencilState  = &depthStencil;
 	info.pColorBlendState    = &blend;
 	info.pDynamicState       = &dynamic;
-	info.layout              = vkr.pipelineLayout;
+	info.layout              = ( key & HWR_KEY_BONES ) ? vkr.bonesPipelineLayout : vkr.pipelineLayout;
 	info.renderPass          = vkr.renderPass;
 	info.subpass             = 0;
 
@@ -1140,6 +1176,7 @@ static void VKR_DestroyImages( const byte *keep )
 	VKR_FreeImages( keep );
 	vkr.boundTex = vkr.boundSampler = VK_NULL_HANDLE;
 	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
+	vkr.boundBones = 0;
 }
 
 /*
@@ -1277,6 +1314,8 @@ static void VKR_DestroySlots( void )
 		if ( s->indexRing.memory )
 			vkUnmapMemory( vkr.device, s->indexRing.memory );
 		VKR_DestroyBuffer( &s->indexRing.buffer, &s->indexRing.memory );
+		if ( s->bonesSet )
+			vkFreeDescriptorSets( vkr.device, vkr.descPool, 1, &s->bonesSet );
 		if ( s->pool )
 			vkDestroyCommandPool( vkr.device, s->pool, NULL );
 		VKR_DestroyMotionSlot( s );
@@ -1295,10 +1334,12 @@ static qboolean VKR_MakeRing( vkr_ring_t *ring, VkDeviceSize size )
 
 	/* cached: the stages compute their colours and texture coordinates in
 	 * it and read them back as they go (alpha after colour, tcMods, fog) */
-	if ( !VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+	if ( !VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+			VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
 			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
 			VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &ring->buffer, &ring->memory, &mapped ) &&
-		!VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+		!VKR_CreateBuffer( size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+			VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
 			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 			&ring->buffer, &ring->memory, &mapped ) )
 	{
@@ -1306,6 +1347,39 @@ static qboolean VKR_MakeRing( vkr_ring_t *ring, VkDeviceSize size )
 		return qfalse;
 	}
 	HWR_RingReset( &ring->r, mapped, (size_t)size );
+	return qtrue;
+}
+
+/* The slot's ring, for the bones that are in it: what of it is a draw's own */
+static qboolean VKR_WriteBonesSet( vkr_slot_t *s )
+{
+	VkDescriptorBufferInfo buffer;
+	VkWriteDescriptorSet write;
+
+	if ( !s->ring.buffer )
+		return qfalse;
+	if ( !s->bonesSet )
+	{
+		VkDescriptorSetAllocateInfo alloc;
+
+		memset( &alloc, 0, sizeof( alloc ) );
+		alloc.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+		alloc.descriptorPool     = vkr.descPool;
+		alloc.descriptorSetCount = 1;
+		alloc.pSetLayouts        = &vkr.bonesLayout;
+		if ( vkAllocateDescriptorSets( vkr.device, &alloc, &s->bonesSet ) != VK_SUCCESS )
+			return qfalse;
+	}
+	buffer.buffer = s->ring.buffer;
+	buffer.offset = 0;
+	buffer.range  = HWR_BONES_SIZE;
+	memset( &write, 0, sizeof( write ) );
+	write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	write.dstSet          = s->bonesSet;
+	write.descriptorCount = 1;
+	write.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+	write.pBufferInfo     = &buffer;
+	vkUpdateDescriptorSets( vkr.device, 1, &write, 0, NULL );
 	return qtrue;
 }
 
@@ -1396,7 +1470,7 @@ static qboolean VKR_MakeSlots( uint32_t mask )
 			return qfalse;
 
 		if ( !VKR_MakeRing( &s->ring, VKR_RING_SIZE ) ||
-			!VKR_MakeRing( &s->indexRing, VKR_INDEX_RING_SIZE ) )
+			!VKR_MakeRing( &s->indexRing, VKR_INDEX_RING_SIZE ) || !VKR_WriteBonesSet( s ) )
 			return qfalse;
 		if ( vkr.motionReady && !VKR_MakeMotionSlot( s ) )
 			return qfalse;
@@ -1407,8 +1481,10 @@ static qboolean VKR_MakeSlots( uint32_t mask )
 }
 
 /* A ring that ran out last time this slot drew comes back twice the size. */
-static void VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
+static qboolean VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
 {
+	qboolean another = qfalse;
+
 	if ( ring->r.overflowed )
 	{
 		VkDeviceSize size = (VkDeviceSize)ring->r.size * 2;
@@ -1417,8 +1493,10 @@ static void VKR_RenewRing( vkr_ring_t *ring, VkDeviceSize initial )
 		VKR_DestroyBuffer( &ring->buffer, &ring->memory );
 		if ( !VKR_MakeRing( ring, size ) )
 			VKR_MakeRing( ring, initial );
+		another = qtrue;
 	}
 	HWR_RingReset( &ring->r, ring->r.mapped, ring->r.size );
+	return another;
 }
 
 static void VKR_FreeSamplerTable( VkSampler *samplers, VkDescriptorSet *sets )
@@ -1510,7 +1588,8 @@ static void VKR_BeginFrame( void )
 	VKR_RunDeferred( qfalse );
 
 	s = &vkr.slots[index];
-	VKR_RenewRing( &s->ring, VKR_RING_SIZE );
+	if ( VKR_RenewRing( &s->ring, VKR_RING_SIZE ) )
+		VKR_WriteBonesSet( s );
 	VKR_RenewRing( &s->indexRing, VKR_INDEX_RING_SIZE );
 
 	vkResetCommandPool( vkr.device, s->pool, 0 );
@@ -1545,6 +1624,7 @@ static void VKR_BeginFrame( void )
 	vkr.boundTex      = VK_NULL_HANDLE;
 	vkr.boundSampler  = VK_NULL_HANDLE;
 	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
+	vkr.boundBones = 0;
 	memset( vkr.boundVertexBuffers, 0, sizeof( vkr.boundVertexBuffers ) );
 	hwr.vring     = &s->ring.r;
 	hwr.iring     = &s->indexRing.r;
@@ -1643,7 +1723,19 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 				2, sets[1] != vkr.boundLightmapSampler ? 2 : 1, sets, 0, NULL );
 			vkr.boundLightmap        = sets[0];
 			vkr.boundLightmapSampler = sets[1];
+			vkr.boundBones           = 0;
 		}
+	}
+	else if ( ( hwr.layout & HWR_LAYOUT_BONES ) && hwr.bonesSerial != vkr.boundBones )
+	{
+		/* where the lightmap's are: those go (the sets before them, and the
+		 * constants, are the same in both layouts) */
+		const uint32_t at = (uint32_t)hwr.bonesOffset;
+
+		vkCmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkr.bonesPipelineLayout,
+			2, 1, &vkr.slot->bonesSet, 1, &at );
+		vkr.boundBones    = hwr.bonesSerial;
+		vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
 	}
 
 	if ( hwr.dirty )
@@ -2582,10 +2674,10 @@ static qboolean VKR_MakeLayouts( void )
 {
 	VkDescriptorSetLayoutBinding binding;
 	VkDescriptorSetLayoutCreateInfo setInfo;
-	VkDescriptorSetLayout sets[4];
+	VkDescriptorSetLayout sets[4], bones[3];
 	VkPushConstantRange push;
 	VkPipelineLayoutCreateInfo layout;
-	VkDescriptorPoolSize sizes[2];
+	VkDescriptorPoolSize sizes[3];
 	VkDescriptorPoolCreateInfo pool;
 	VkShaderModuleCreateInfo shader;
 
@@ -2619,6 +2711,18 @@ static qboolean VKR_MakeLayouts( void )
 	layout.pPushConstantRanges    = &push;
 	if ( vkCreatePipelineLayout( vkr.device, &layout, NULL, &vkr.pipelineLayout ) != VK_SUCCESS )
 		return qfalse;
+	/* (four sets are all that there have to be) */
+	binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+	binding.stageFlags     = VK_SHADER_STAGE_VERTEX_BIT;
+	if ( vkCreateDescriptorSetLayout( vkr.device, &setInfo, NULL, &vkr.bonesLayout ) != VK_SUCCESS )
+		return qfalse;
+	bones[0] = vkr.texLayout;
+	bones[1] = vkr.samplerLayout;
+	bones[2] = vkr.bonesLayout;
+	layout.setLayoutCount = 3;
+	layout.pSetLayouts    = bones;
+	if ( vkCreatePipelineLayout( vkr.device, &layout, NULL, &vkr.bonesPipelineLayout ) != VK_SUCCESS )
+		return qfalse;
 
 	/* every image a set, those remade while in use a second one */
 	sizes[0].type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -2626,11 +2730,14 @@ static qboolean VKR_MakeLayouts( void )
 	sizes[1].type            = VK_DESCRIPTOR_TYPE_SAMPLER;
 	/* the plain samplers, a biased set and the one it replaced */
 	sizes[1].descriptorCount = HWR_SAMPLERS * 3;
+	/* each slot's ring */
+	sizes[2].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+	sizes[2].descriptorCount = VKR_MAX_SLOTS;
 	memset( &pool, 0, sizeof( pool ) );
 	pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 	pool.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-	pool.maxSets       = HWR_MAX_IMAGES + VKR_MAX_DEFERRED + HWR_SAMPLERS * 3;
-	pool.poolSizeCount = 2;
+	pool.maxSets       = HWR_MAX_IMAGES + VKR_MAX_DEFERRED + HWR_SAMPLERS * 3 + VKR_MAX_SLOTS;
+	pool.poolSizeCount = 3;
 	pool.pPoolSizes    = sizes;
 	if ( vkCreateDescriptorPool( vkr.device, &pool, NULL, &vkr.descPool ) != VK_SUCCESS )
 		return qfalse;
@@ -2652,6 +2759,14 @@ static qboolean VKR_MakeLayouts( void )
 	shader.codeSize = sizeof( vkr_spirv_model_fog_vert );
 	shader.pCode    = vkr_spirv_model_fog_vert;
 	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.modelFogShader ) != VK_SUCCESS )
+		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_model_bones_vert );
+	shader.pCode    = vkr_spirv_model_bones_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.bonesShader ) != VK_SUCCESS )
+		return qfalse;
+	shader.codeSize = sizeof( vkr_spirv_model_bones_fog_vert );
+	shader.pCode    = vkr_spirv_model_bones_fog_vert;
+	if ( vkCreateShaderModule( vkr.device, &shader, NULL, &vkr.bonesFogShader ) != VK_SUCCESS )
 		return qfalse;
 	shader.codeSize = sizeof( vkr_spirv_fog_vert );
 	shader.pCode    = vkr_spirv_fog_vert;
@@ -2750,6 +2865,10 @@ static void VKR_Destroy( void )
 		vkDestroyDescriptorPool( vkr.device, vkr.descPool, NULL );
 	if ( vkr.pipelineLayout )
 		vkDestroyPipelineLayout( vkr.device, vkr.pipelineLayout, NULL );
+	if ( vkr.bonesPipelineLayout )
+		vkDestroyPipelineLayout( vkr.device, vkr.bonesPipelineLayout, NULL );
+	if ( vkr.bonesLayout )
+		vkDestroyDescriptorSetLayout( vkr.device, vkr.bonesLayout, NULL );
 	if ( vkr.texLayout )
 		vkDestroyDescriptorSetLayout( vkr.device, vkr.texLayout, NULL );
 	if ( vkr.samplerLayout )
@@ -2764,6 +2883,10 @@ static void VKR_Destroy( void )
 		vkDestroyShaderModule( vkr.device, vkr.modelShader, NULL );
 	if ( vkr.modelFogShader )
 		vkDestroyShaderModule( vkr.device, vkr.modelFogShader, NULL );
+	if ( vkr.bonesShader )
+		vkDestroyShaderModule( vkr.device, vkr.bonesShader, NULL );
+	if ( vkr.bonesFogShader )
+		vkDestroyShaderModule( vkr.device, vkr.bonesFogShader, NULL );
 	if ( vkr.lightShader )
 		vkDestroyShaderModule( vkr.device, vkr.lightShader, NULL );
 	if ( vkr.vertShader )

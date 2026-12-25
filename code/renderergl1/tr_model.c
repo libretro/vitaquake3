@@ -1328,6 +1328,7 @@ static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *mod_name ) {
 		} else {
 			surf->shaderIndex = 0;
 		}
+		*MDS_GPU( surf ) = 0;
 
 		if ( LittleLong( 1 ) != 1 ) {
 			// swap all the triangles

@@ -46,6 +46,8 @@ Public License, version 2 or later.
 #define d3d_dxil_vs_lightmapped d3d_dxbc_vs_lightmapped
 #define d3d_dxil_vs_model  d3d_dxbc_vs_model
 #define d3d_dxil_vs_model_fog d3d_dxbc_vs_model_fog
+#define d3d_dxil_vs_bones  d3d_dxbc_vs_bones
+#define d3d_dxil_vs_bones_fog d3d_dxbc_vs_bones_fog
 #define d3d_dxil_ps_lightmapped_atest0 d3d_dxbc_ps_lightmapped_atest0
 #define d3d_dxil_ps_lightmapped_atest1 d3d_dxbc_ps_lightmapped_atest1
 #define d3d_dxil_ps_lightmapped_atest2 d3d_dxbc_ps_lightmapped_atest2
@@ -261,6 +263,7 @@ static struct
 	int                       boundLightmap;
 	int                       boundLightmapSampler;
 	D3D12_VERTEX_BUFFER_VIEW  boundViews[4];
+	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
 	int                       boundTopology;
 } d3d;
 
@@ -528,6 +531,16 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		{ "POSITION", 1, DXGI_FORMAT_R16G16B16A16_SNORM, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 		{ "NORMAL",   1, DXGI_FORMAT_R8G8B8A8_UNORM,     1, 4, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
 	};
+	/* hwr_skin_t and the vectors */
+	D3D12_INPUT_ELEMENT_DESC elementsBones[7 + HWR_MODEL_VECTORS] = {
+		{ "WEIGHT",   0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof( hwr_skin_t, normal ), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof( hwr_skin_t, st ),     D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		{ "BONES",    0, DXGI_FORMAT_R8G8B8A8_UINT,      0, offsetof( hwr_skin_t, bones ),  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+	};
 	static const struct { const void *code; size_t size; } psLightmapped[4] = {
 		{ d3d_dxil_ps_lightmapped_atest0, sizeof( d3d_dxil_ps_lightmapped_atest0 ) },
 		{ d3d_dxil_ps_lightmapped_atest1, sizeof( d3d_dxil_ps_lightmapped_atest1 ) },
@@ -581,6 +594,16 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 			desc.VS.pShaderBytecode = d3d_dxil_vs_model_fog;
 			desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_model_fog );
 		}
+		if ( key & HWR_KEY_BONES )
+		{
+			desc.VS.pShaderBytecode = d3d_dxil_vs_bones;
+			desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_bones );
+			if ( key & HWR_KEY_FOG )
+			{
+				desc.VS.pShaderBytecode = d3d_dxil_vs_bones_fog;
+				desc.VS.BytecodeLength  = sizeof( d3d_dxil_vs_bones_fog );
+			}
+		}
 		for ( i = 0; i < HWR_MODEL_VECTORS; i++ )
 		{
 			D3D12_INPUT_ELEMENT_DESC *e = &elementsModel[5 + i];
@@ -593,6 +616,7 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 			e->AlignedByteOffset    = (UINT)( i * 16 );
 			e->InputSlotClass       = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
 			e->InstanceDataStepRate = 1;
+			elementsBones[7 + i]    = *e;
 		}
 	}
 	desc.SampleMask            = 0xffffffffu;
@@ -636,8 +660,10 @@ static ID3D12PipelineState *D3D12R_CreatePipeline( uint32_t key )
 		: D3D12_COMPARISON_FUNC_LESS_EQUAL;
 	if ( key & HWR_KEY_TC_LIGHTMAP )
 		elements[2].AlignedByteOffset = (UINT)HWR_TC_LIGHTMAP_SHIFT;
-	desc.InputLayout.pInputElementDescs = ( key & HWR_KEY_MODEL ) ? elementsModel : elements;
-	desc.InputLayout.NumElements        = ( key & HWR_KEY_MODEL ) ? 5 + HWR_MODEL_VECTORS : 3;
+	desc.InputLayout.pInputElementDescs = ( key & HWR_KEY_BONES ) ? elementsBones : ( key & HWR_KEY_MODEL ) ? elementsModel
+		: elements;
+	desc.InputLayout.NumElements        = ( key & HWR_KEY_BONES ) ? 7 + HWR_MODEL_VECTORS
+		: ( key & HWR_KEY_MODEL ) ? 5 + HWR_MODEL_VECTORS : 3;
 	desc.PrimitiveTopologyType = ( key & HWR_KEY_LINES ) ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
 		: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 	desc.NumRenderTargets = 1;
@@ -1346,6 +1372,7 @@ static void D3D12R_BeginFrame( void )
 	d3d.boundLightmap = d3d.boundLightmapSampler = -1;
 	d3d.boundTopology = -1;
 	memset( d3d.boundViews, 0, sizeof( d3d.boundViews ) );
+	d3d.boundBones = 0;
 	hwr.vring     = &s->vring.r;
 	hwr.iring     = &s->iring.r;
 	hwr.frameOpen = qtrue;
@@ -1541,7 +1568,14 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	}
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
 	{
-		views[0].StrideInBytes = views[1].StrideInBytes = views[2].StrideInBytes = 8;
+		views[0].StrideInBytes = views[1].StrideInBytes = views[2].StrideInBytes =
+			( hwr.layout & HWR_LAYOUT_BONES ) ? sizeof( hwr_skin_t ) : 8;
+		if ( ( hwr.layout & HWR_LAYOUT_BONES ) && hwr.bonesSerial != d3d.boundBones )
+		{
+			ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView( list, 5,
+				d3d.slot->vring.address + hwr.bonesOffset );
+			d3d.boundBones = hwr.bonesSerial;
+		}
 		views[3].SizeInBytes   = HWR_MODEL_VECTORS * 16;
 		views[3].StrideInBytes = HWR_MODEL_VECTORS * 16;
 	}
@@ -2021,7 +2055,7 @@ static qboolean D3D12R_MakeDepth( void )
 static qboolean D3D12R_MakeRootSignature( void )
 {
 	D3D12_DESCRIPTOR_RANGE ranges[4];
-	D3D12_ROOT_PARAMETER params[5];
+	D3D12_ROOT_PARAMETER params[6];
 	D3D12_ROOT_SIGNATURE_DESC desc;
 	ID3DBlob *blob = NULL, *errors = NULL;
 	d3d12r_serialize_root_signature_t serialize;
@@ -2057,8 +2091,12 @@ static qboolean D3D12R_MakeRootSignature( void )
 	params[3].DescriptorTable.pDescriptorRanges = &ranges[2];
 	params[4] = params[2];
 	params[4].DescriptorTable.pDescriptorRanges = &ranges[3];
+	/* the bones of a model that has them */
+	params[5].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_CBV;
+	params[5].Descriptor.ShaderRegister = 1;
+	params[5].ShaderVisibility          = D3D12_SHADER_VISIBILITY_VERTEX;
 	memset( &desc, 0, sizeof( desc ) );
-	desc.NumParameters = 5;
+	desc.NumParameters = 6;
 	desc.pParameters   = params;
 	desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 	hr = serialize( &desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors );

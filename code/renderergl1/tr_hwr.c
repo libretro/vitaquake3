@@ -413,6 +413,8 @@ uint32_t HWR_Key( unsigned long stateBits, int cull, qboolean polygonOffset, int
 		key |= HWR_KEY_LIGHTMAPPED;
 	if ( layout & HWR_LAYOUT_MODEL )
 		key |= HWR_KEY_MODEL;
+	if ( layout & HWR_LAYOUT_BONES )
+		key |= HWR_KEY_BONES;
 	if ( lines )
 		key |= HWR_KEY_LINES;
 	return key;
@@ -482,11 +484,20 @@ void HWR_PrecreatePipelines( const shader_t *shader )
 			( shader->fogPass == FP_EQUAL ? GLS_DEPTHFUNC_EQUAL : 0 );
 
 		for ( i = 0; i < MAX_SHADER_STAGES && shader->stages[i] && shader->stages[i]->active; i++ )
+		{
 			HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
+#ifdef WOLF
+			HWR_PrecreateBits( shader->stages[i]->stateBits, shader->cullType, shader->polygonOffset,
+				HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
+#endif
+		}
 		if ( shader->fogPass )
 		{
 #ifdef WOLF
 			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL );
+			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES );
+			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset,
+				HWR_LAYOUT_MODEL | HWR_LAYOUT_BONES | HWR_LAYOUT_FOG );
 #endif
 			HWR_PrecreateBits( fogBits, shader->cullType, shader->polygonOffset, HWR_LAYOUT_MODEL | HWR_LAYOUT_FOG );
 		}
@@ -986,6 +997,30 @@ void HWR_ArrayModel( const float *vectors, int numVectors, int newer, int older,
 	hwr.offset[2]    = (size_t)st;
 	hwr.offset[3]    = offset;
 	hwr.modelVectors = vectors;
+}
+
+qboolean HWR_ModelBones( const float *bones, int numBones )
+{
+	byte *dst;
+
+	if ( !HWR_Ready() )
+		return qfalse;
+	/* (aligned as a constant buffer has to be everywhere, and all of one, which
+	 * is what a backend binds) */
+	dst = HWR_RingTake( hwr.vring, HWR_BONES_SIZE, 256, &hwr.bonesOffset, "vertex" );
+	if ( !dst )
+		return qfalse;
+	memcpy( dst, bones, (size_t)numBones * 48 );
+	hwr.bones    = bones;
+	hwr.numBones = numBones;
+	hwr.bonesSerial++;
+	return qtrue;
+}
+
+void HWR_ArrayAnim( const float *vectors, int numVectors, int at, qboolean fog )
+{
+	HWR_ArrayModel( vectors, numVectors, at, at, at, fog );
+	hwr.layout |= HWR_LAYOUT_BONES;
 }
 
 void HWR_ArrayWorldLight( const float *origin, float radius, const float *color )

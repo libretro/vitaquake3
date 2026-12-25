@@ -130,6 +130,10 @@ static struct
 	IDirect3DVertexShader9     *vsModel;
 	IDirect3DVertexShader9     *vsModelFog;
 	IDirect3DVertexDeclaration9 *declModel;
+	IDirect3DVertexShader9     *vsBones;
+	IDirect3DVertexShader9     *vsBonesFog;
+	IDirect3DVertexDeclaration9 *declBones;
+	unsigned                   boundBones;     /* hwr.bonesSerial, or 0 */
 	IDirect3DVertexShader9     *vsLightmapped;
 	IDirect3DVertexShader9     *vsLightmappedConst;
 	IDirect3DPixelShader9      *psLightmapped;
@@ -163,6 +167,7 @@ static void D3D9R_ForgetBindings( void )
 	d9.boundVs      = NULL;
 	d9.boundFrame   = qfalse;
 	d9.boundColor[0] = -1.0f;
+	d9.boundBones   = 0;
 	hwr.dirty |= HWR_DIRTY_ALL;
 }
 
@@ -1122,6 +1127,15 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		v[0][1] *= 1.0f / 32767.0f;
 		IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 9, v[0], HWR_MODEL_VECTORS );
 		decl = d9.declModel;
+		if ( hwr.layout & HWR_LAYOUT_BONES )
+		{
+			decl = d9.declBones;
+			if ( hwr.bonesSerial != d9.boundBones )
+			{
+				IDirect3DDevice9_SetVertexShaderConstantF( d9.device, 18, hwr.bones, (UINT)hwr.numBones * 3 );
+				d9.boundBones = hwr.bonesSerial;
+			}
+		}
 	}
 	else if ( lightmapped )
 		decl = constColor ? d9.declLightmappedConst : d9.declLightmapped;
@@ -1137,6 +1151,8 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		vs = constColor ? d9.vsLightmappedConst : d9.vsLightmapped;
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
 		vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsModelFog : d9.vsModel;
+	if ( hwr.layout & HWR_LAYOUT_BONES )
+		vs = ( hwr.layout & HWR_LAYOUT_FOG ) ? d9.vsBonesFog : d9.vsBones;
 	if ( vs != d9.boundVs )
 	{
 		IDirect3DDevice9_SetVertexShader( d9.device, vs );
@@ -1151,7 +1167,7 @@ static void D3D9R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
 		offsets[2] += (UINT)HWR_TC_LIGHTMAP_SHIFT;
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
-		strides[0] = strides[1] = strides[2] = 8;
+		strides[0] = strides[1] = strides[2] = ( hwr.layout & HWR_LAYOUT_BONES ) ? sizeof( hwr_skin_t ) : 8;
 	else if ( hwr.layout == HWR_LAYOUT_STREAM )
 	{
 		strides[0] = 16;
@@ -1339,6 +1355,17 @@ static qboolean D3D9R_MakeObjects( void )
 		{ 2, 0, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
 		D3DDECL_END()
 	};
+	/* hwr_skin_t */
+	static const D3DVERTEXELEMENT9 bonesElements[] = {
+		{ 0, 0,  D3DDECLTYPE_FLOAT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
+		{ 0, 16, D3DDECLTYPE_FLOAT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1 },
+		{ 0, 32, D3DDECLTYPE_FLOAT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2 },
+		{ 0, 48, D3DDECLTYPE_FLOAT4,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 3 },
+		{ 0, offsetof( hwr_skin_t, normal ), D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0 },
+		{ 0, offsetof( hwr_skin_t, st ), D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
+		{ 0, offsetof( hwr_skin_t, bones ), D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
+		D3DDECL_END()
+	};
 	D3DVERTEXELEMENT9 lightmapped[4];
 	HRESULT hr;
 
@@ -1355,6 +1382,12 @@ static qboolean D3D9R_MakeObjects( void )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_model_fog, &d9.vsModelFog );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, modelElements, &d9.declModel );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_bones, &d9.vsBones );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_bones_fog, &d9.vsBonesFog );
+	if ( SUCCEEDED( hr ) )
+		hr = IDirect3DDevice9_CreateVertexDeclaration( d9.device, bonesElements, &d9.declBones );
 	if ( SUCCEEDED( hr ) )
 		hr = IDirect3DDevice9_CreateVertexShader( d9.device, (const DWORD *)d3d9_sm2_vs_lightmapped, &d9.vsLightmapped );
 	if ( SUCCEEDED( hr ) )
@@ -1429,6 +1462,9 @@ static void D3D9R_Destroy( void )
 	D3D9R_RELEASE( d9.vsModel );
 	D3D9R_RELEASE( d9.vsModelFog );
 	D3D9R_RELEASE( d9.declModel );
+	D3D9R_RELEASE( d9.vsBones );
+	D3D9R_RELEASE( d9.vsBonesFog );
+	D3D9R_RELEASE( d9.declBones );
 	D3D9R_RELEASE( d9.vsLightmapped );
 	D3D9R_RELEASE( d9.vsLightmappedConst );
 	D3D9R_RELEASE( d9.psLightmapped );

@@ -149,6 +149,82 @@ hwr_vs_out vs_model_fog(hwr_vs_model_in v)
 	return o;
 }
 
+/* A model whose vertexes bones move: hwr_skin_t, and the rest as above */
+cbuffer hwr_bones : register(b1)
+{
+	float4 hwr_bone_rows[3 * 64];
+};
+
+struct hwr_vs_bones_in
+{
+	/* where it is in each of four bones, times what of it is theirs, and that;
+	 * its normal in the first; which they are */
+	float4 weight0      : WEIGHT0;
+	float4 weight1      : WEIGHT1;
+	float4 weight2      : WEIGHT2;
+	float4 weight3      : WEIGHT3;
+	float3 normal       : NORMAL0;
+	float2 texcoord     : TEXCOORD0;
+	uint4  bones        : BONES0;
+	float4 lerps        : MODEL0;   /* (not for these) */
+	float4 color        : MODEL1;
+	float4 directed     : MODEL2;
+	float4 light_dir    : MODEL3;
+	float4 eye          : MODEL4;
+	float4 shine        : MODEL5;
+	float4 s_row        : MODEL6;
+	float4 t_row        : MODEL7;
+	float4 s_plane      : MODEL8;
+};
+
+float3 hwr_bone(uint index, float4 v)
+{
+	uint i = index * 3;
+
+	return float3(dot(hwr_bone_rows[i], v), dot(hwr_bone_rows[i + 1], v), dot(hwr_bone_rows[i + 2], v));
+}
+
+float4 hwr_bones_position(hwr_vs_bones_in v)
+{
+	return float4(hwr_bone(v.bones.x, v.weight0) + hwr_bone(v.bones.y, v.weight1) +
+		hwr_bone(v.bones.z, v.weight2) + hwr_bone(v.bones.w, v.weight3), 1.0);
+}
+
+hwr_vs_out vs_bones(hwr_vs_bones_in v)
+{
+	hwr_vs_out o;
+	precise float4 position = hwr_bones_position(v);
+	precise float4 place    = mul(hwr_mvp, position);
+	float3 normal = hwr_bone(v.bones.x, float4(v.normal, 0.0));
+	float3 eye    = normalize(v.eye.xyz - position.xyz);
+	float3 light  = normalize(v.shine.xyz - position.xyz * (1.0 - v.shine.w));
+	float  shine  = max(dot(normal * (2.0 * dot(normal, light)) - light, eye), 0.0);
+	float3 mirror = normal * (2.0 * dot(normal, eye)) - eye;
+	float3 st     = float3(lerp(v.texcoord, float2(0.5 + 0.5 * mirror.y, 0.5 - 0.5 * mirror.z), v.light_dir.w), 1.0);
+
+	shine *= shine;
+	shine *= shine;
+	o.position = place;
+	o.color    = float4(min(v.color.rgb + v.directed.rgb * max(dot(normal, v.light_dir.xyz), 0.0), 1.0),
+		lerp(v.color.a, min(shine, 1.0), v.directed.w));
+	o.texcoord = float2(dot(v.s_row.xyz, st) + dot(v.s_plane, position), dot(v.t_row.xyz, st));
+	return o;
+}
+
+hwr_vs_out vs_bones_fog(hwr_vs_bones_in v)
+{
+	hwr_vs_out o;
+	precise float4 position = hwr_bones_position(v);
+	precise float4 place    = mul(hwr_mvp, position);
+	float depth = dot(v.t_row, position);
+	float part  = lerp(1.0, depth / max(depth - v.eye.x, 1.0), v.eye.y) * step(v.eye.y, depth);
+
+	o.position = place;
+	o.color    = v.color;
+	o.texcoord = float2(dot(v.s_row, position), 1.0 / 32.0 + 30.0 / 32.0 * part);
+	return o;
+}
+
 float4 ps_main(hwr_vs_out v) : SV_Target
 {
 	float4 c = hwr_texture.Sample(hwr_sampler, v.texcoord) * v.color;

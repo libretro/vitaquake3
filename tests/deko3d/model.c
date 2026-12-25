@@ -124,7 +124,7 @@ typedef char shader_fits[sizeof(shader_t) <= sizeof(DkShader) ? 1 : -1];
 typedef enum op_type
 {
    OP_TARGETS, OP_VIEWPORT, OP_SCISSOR, OP_CLEAR_COLOR, OP_CLEAR_DEPTH, OP_SHADERS, OP_ATTRIBS, OP_STRIDE,
-   OP_VERTICES, OP_INDICES, OP_UNIFORM, OP_IMAGES, OP_SAMPLERS, OP_TEXTURE, OP_RASTER, OP_COLOR, OP_WRITES,
+   OP_VERTICES, OP_INDICES, OP_UNIFORM, OP_UNIFORM2, OP_IMAGES, OP_SAMPLERS, OP_TEXTURE, OP_RASTER, OP_COLOR, OP_WRITES,
    OP_BLEND, OP_DEPTH, OP_STENCIL, OP_PUSH, OP_COPY, OP_BARRIER, OP_DRAW, OP_BLIT, OP_ALPHA_REF, OP_BIAS
 } op_type;
 
@@ -197,16 +197,16 @@ static uint64_t serial_signalled, serial_flushed, serial_run;
 typedef struct bound_t
 {
    op_t targets, viewport, scissor, attribs, vertices, indices, images, samplers, textures[TEXTURES];
-   op_t raster, color, writes, blend, ds, stencil, uniforms, alpha_ref, bias;
+   op_t raster, color, writes, blend, ds, stencil, uniforms, uniforms2, alpha_ref, bias;
    uint32_t strides[MAX_BUFFERS], shaders[2];
    bool has_targets, has_viewport, has_scissor, has_shaders, has_attribs, has_vertices, has_indices;
    bool has_images, has_samplers, has_texture[TEXTURES], has_raster, has_color, has_writes, has_blend, has_ds, has_stencil;
-   bool has_strides, has_uniforms, has_alpha_ref, has_bias;
+   bool has_strides, has_uniforms, has_uniforms2, has_alpha_ref, has_bias;
 } bound_t;
 /* (a queue keeps its state from list to list) */
 static bound_t submitted, running;
 
-static GLuint framebuffer, uniform_buffer;
+static GLuint framebuffer, uniform_buffer, uniform_buffer2;
 static unsigned barriers, invalidations;
 
 /* The shaders there are: what uam made, and of what */
@@ -255,6 +255,7 @@ DkDevice dkDeviceCreate(DkDeviceMaker const *maker)
    glPixelStorei(GL_PACK_ALIGNMENT, 1);
    glGenFramebuffers(1, &framebuffer);
    glGenBuffers(1, &uniform_buffer);
+   glGenBuffers(1, &uniform_buffer2);
    }
    the_device.flags = maker->flags;
    device_live = true;
@@ -782,11 +783,11 @@ void dkCmdBufBindIdxBuffer(DkCmdBuf obj, DkIdxFormat format, DkGpuAddr addr)
 void dkCmdBufBindUniformBuffers(DkCmdBuf obj, DkStage stage, uint32_t first, DkBufExtents const b[], uint32_t count)
 {
    op_t *op;
-   CHECK(count == 1 && !first, "uniforms this stand-in has not");
+   CHECK(count == 1 && first < 2, "uniforms this stand-in has not");
    CHECK(stage == DkStage_Vertex, "uniforms this stand-in has not");
    CHECK(!(b[0].addr % DK_UNIFORM_BUF_ALIGNMENT) && b[0].size && b[0].size <= DK_UNIFORM_BUF_MAX_SIZE, "uniforms at %lx",
          (unsigned long)b[0].addr);
-   op = record_range(obj, OP_UNIFORM, 5, b[0].addr, b[0].size);
+   op = record_range(obj, first ? OP_UNIFORM2 : OP_UNIFORM, 5, b[0].addr, b[0].size);
    op->u.range.id = first & 1;
    op->u.range.stage = stage;
 }
@@ -983,6 +984,7 @@ static bool bind(bound_t *b, const op_t *op)
       BIND(OP_ALPHA_REF, alpha_ref, has_alpha_ref)
       BIND(OP_BIAS, bias, has_bias)
       BIND(OP_UNIFORM, uniforms, has_uniforms)
+      BIND(OP_UNIFORM2, uniforms2, has_uniforms2)
       BIND(OP_RASTER, raster, has_raster)
       BIND(OP_COLOR, color, has_color)
       BIND(OP_WRITES, writes, has_writes)
@@ -1243,6 +1245,13 @@ static void run_draw(const bound_t *b, const op_t *op)
    u = gpu_read(b->uniforms.u.range.addr, b->uniforms.u.range.size, 0, "uniforms");
    glBindBufferBase(GL_UNIFORM_BUFFER, 0, uniform_buffer);
    glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)b->uniforms.u.range.size, u, GL_STREAM_DRAW);
+   /* (only what bones move reads the second) */
+   if (b->has_uniforms2 && strstr(texts[b->shaders[0] - 1].path, "bones"))
+   {
+      u = gpu_read(b->uniforms2.u.range.addr, b->uniforms2.u.range.size, 0, "uniforms");
+      glBindBufferBase(GL_UNIFORM_BUFFER, 1, uniform_buffer2);
+      glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)b->uniforms2.u.range.size, u, GL_STREAM_DRAW);
+   }
    for (i = 0; i < (two_textures(b) ? 2u : 1u); i++)
    {
       static const GLint swizzles[6] = { GL_ZERO, GL_ONE, GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
@@ -1279,9 +1288,10 @@ static void run_draw(const bound_t *b, const op_t *op)
       const unsigned char *base = (const unsigned char *)gpu_read(e->addr, e->size, 0, "vertices");
       const uint32_t stride = b->strides[a->bufferId % MAX_BUFFERS];
       GLint n = a->size == DkVtxAttribSize_3x32 ? 3 : a->size == DkVtxAttribSize_2x32 ? 2 : 4;
-      CHECK(!a->isFixed && !a->isBgra && a->bufferId < MAX_BUFFERS && (a->size == DkVtxAttribSize_4x8) == (a->type == DkVtxAttribType_Unorm)
+      CHECK(!a->isFixed && !a->isBgra && a->bufferId < MAX_BUFFERS && (a->size == DkVtxAttribSize_4x8) == (a->type == DkVtxAttribType_Unorm || a->type == DkVtxAttribType_Uint)
             && (a->size == DkVtxAttribSize_4x16) == (a->type == DkVtxAttribType_Snorm)
-            && (a->type == DkVtxAttribType_Unorm || a->type == DkVtxAttribType_Snorm || a->type == DkVtxAttribType_Float),
+            && (a->type == DkVtxAttribType_Unorm || a->type == DkVtxAttribType_Uint || a->type == DkVtxAttribType_Snorm
+               || a->type == DkVtxAttribType_Float),
             "an attribute this stand-in has not");
       if (!stride)
       {
@@ -1292,6 +1302,11 @@ static void run_draw(const bound_t *b, const op_t *op)
          continue;
       }
       glEnableVertexAttribArray(i);
+      if (a->type == DkVtxAttribType_Uint)
+      {
+         glVertexAttribIPointer(i, n, GL_UNSIGNED_BYTE, (GLsizei)stride, base + a->offset);
+         continue;
+      }
       glVertexAttribPointer(i, n, a->type == DkVtxAttribType_Float ? GL_FLOAT : a->type == DkVtxAttribType_Snorm ? GL_SHORT
             : GL_UNSIGNED_BYTE, a->type != DkVtxAttribType_Float, (GLsizei)stride, base + a->offset);
    }

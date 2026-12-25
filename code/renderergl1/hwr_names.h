@@ -47,6 +47,8 @@
 #define RB_AddQuadStamp wolf_hwr_RB_AddQuadStamp
 #undef RB_AddQuadStampExt
 #define RB_AddQuadStampExt wolf_hwr_RB_AddQuadStampExt
+#undef RB_AnimIndexes
+#define RB_AnimIndexes wolf_hwr_RB_AnimIndexes
 #undef RB_BakeSprite
 #define RB_BakeSprite wolf_hwr_RB_BakeSprite
 #undef RB_BeginDrawingView
@@ -131,6 +133,8 @@
 #define RB_ColorMask wolf_hwr_RB_ColorMask
 #undef RB_DeformTessGeometry
 #define RB_DeformTessGeometry wolf_hwr_RB_DeformTessGeometry
+#undef RB_DrawAnimGpu
+#define RB_DrawAnimGpu wolf_hwr_RB_DrawAnimGpu
 #undef RB_DrawBuffer
 #define RB_DrawBuffer wolf_hwr_RB_DrawBuffer
 #undef RB_DrawModelGpu
@@ -1057,6 +1061,7 @@
 #define RB_AddFlare hwr_RB_AddFlare
 #define RB_AddQuadStamp hwr_RB_AddQuadStamp
 #define RB_AddQuadStampExt hwr_RB_AddQuadStampExt
+#define RB_AnimIndexes hwr_RB_AnimIndexes
 #define RB_BakeSprite hwr_RB_BakeSprite
 #define RB_BeginDrawingView hwr_RB_BeginDrawingView
 #define RB_BeginModels hwr_RB_BeginModels
@@ -1099,6 +1104,7 @@
 #define RB_ClipSkyPolygons hwr_RB_ClipSkyPolygons
 #define RB_ColorMask hwr_RB_ColorMask
 #define RB_DeformTessGeometry hwr_RB_DeformTessGeometry
+#define RB_DrawAnimGpu hwr_RB_DrawAnimGpu
 #define RB_DrawBuffer hwr_RB_DrawBuffer
 #define RB_DrawModelGpu hwr_RB_DrawModelGpu
 #define RB_DrawSun hwr_RB_DrawSun

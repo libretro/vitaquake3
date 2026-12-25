@@ -77,6 +77,8 @@ int dk_context_make(unsigned sync)
 		model_shader(dkr_dksh_lightmapped_fsh, sizeof(dkr_dksh_lightmapped_fsh), SHADERS "lightmapped_fsh.glsl");
 		model_shader(dkr_dksh_model, sizeof(dkr_dksh_model), SHADERS "model_vsh.glsl");
 		model_shader(dkr_dksh_model_fog, sizeof(dkr_dksh_model_fog), SHADERS "model_fog_vsh.glsl");
+		model_shader(dkr_dksh_bones, sizeof(dkr_dksh_bones), SHADERS "bones_vsh.glsl");
+		model_shader(dkr_dksh_bones_fog, sizeof(dkr_dksh_bones_fog), SHADERS "bones_fog_vsh.glsl");
 		known = true;
 	}
 	sync_count = sync < 1 || sync > MAX_SYNC ? 2 : sync;

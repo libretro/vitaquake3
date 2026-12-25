@@ -113,6 +113,9 @@ typedef struct
 	UINT                      numIndexes;
 	int                       topology;
 	int                       setup;
+	unsigned                  bones;             /* hwr.bonesSerial, or 0 for none */
+	size_t                    bonesOffset;       /* in the ring */
+	int                       numBones;
 } d3d11r_draw_t;
 
 static struct
@@ -144,8 +147,13 @@ static struct
 	ID3D11VertexShader       *vsModel;
 	ID3D11VertexShader       *vsModelFog;
 	ID3D11InputLayout        *layoutModel;
+	ID3D11VertexShader       *vsBones;
+	ID3D11VertexShader       *vsBonesFog;
+	ID3D11InputLayout        *layoutBones;
 	ID3D11InputLayout        *layout;
 	ID3D11Buffer             *constants;
+	ID3D11Buffer             *bones;
+	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
 	ID3D11BlendState         *blendStates[256];
 	ID3D11DepthStencilState  *depthStates[8];
@@ -517,6 +525,11 @@ static const d3d11r_state_t *D3D11R_State( uint32_t key )
 			{
 				s->vs     = ( key & HWR_KEY_FOG ) ? d3d.vsModelFog : d3d.vsModel;
 				s->layout = d3d.layoutModel;
+				if ( key & HWR_KEY_BONES )
+				{
+					s->vs     = ( key & HWR_KEY_FOG ) ? d3d.vsBonesFog : d3d.vsBones;
+					s->layout = d3d.layoutBones;
+				}
 			}
 			if ( !s->blend || !s->depth || !s->raster || !s->ps )
 				return NULL;
@@ -1059,6 +1072,16 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 		memcpy( d3d.boundOffsets, d->offsets, sizeof( d->offsets ) );
 		memcpy( d3d.boundStrides, d->strides, sizeof( d->strides ) );
 	}
+	if ( d->bones && d->bones != d3d.boundBones )
+	{
+		D3D11_MAPPED_SUBRESOURCE map;
+
+		if ( FAILED( ID3D11DeviceContext_Map( d3d.ctx, (ID3D11Resource *)d3d.bones, 0, D3D11_MAP_WRITE_DISCARD, 0, &map ) ) )
+			return;
+		memcpy( map.pData, d3d.rings.vring.mapped + d->bonesOffset, (size_t)d->numBones * 48 );
+		ID3D11DeviceContext_Unmap( d3d.ctx, (ID3D11Resource *)d3d.bones, 0 );
+		d3d.boundBones = d->bones;
+	}
 	ID3D11DeviceContext_DrawIndexed( d3d.ctx, d->numIndexes, d->firstIndex, 0 );
 }
 
@@ -1096,6 +1119,7 @@ static void D3D11R_Submit( void )
 		ID3D11DeviceContext_HSSetShader( d3d.ctx, NULL, NULL, 0 );
 		ID3D11DeviceContext_DSSetShader( d3d.ctx, NULL, NULL, 0 );
 		ID3D11DeviceContext_VSSetConstantBuffers( d3d.ctx, 0, 1, &d3d.constants );
+		ID3D11DeviceContext_VSSetConstantBuffers( d3d.ctx, 1, 1, &d3d.bones );
 		d3d.boundTargets = qtrue;
 	}
 	for ( i = 0; i < numDraws; i++ )
@@ -1160,11 +1184,14 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 	d->buffers[3] = d3d.rings.buffer;
 	d->offsets[3] = 0;
 	d->strides[3] = 0;
+	d->bones       = ( hwr.layout & HWR_LAYOUT_BONES ) ? hwr.bonesSerial : 0;
+	d->bonesOffset = hwr.bonesOffset;
+	d->numBones    = hwr.numBones;
 	if ( hwr.layout & HWR_LAYOUT_TC_LIGHTMAP )
 		d->offsets[2] += (UINT)HWR_TC_LIGHTMAP_SHIFT;
 	if ( hwr.layout & HWR_LAYOUT_MODEL )
 	{
-		d->strides[0] = d->strides[1] = d->strides[2] = 8;
+		d->strides[0] = d->strides[1] = d->strides[2] = ( hwr.layout & HWR_LAYOUT_BONES ) ? sizeof( hwr_skin_t ) : 8;
 		d->offsets[3] = (UINT)hwr.offset[3];
 	}
 	else if ( hwr.layout == HWR_LAYOUT_STREAM )
@@ -1369,6 +1396,16 @@ static qboolean D3D11R_MakeShaders( void )
 		{ "POSITION", 1, DXGI_FORMAT_R16G16B16A16_SNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 		{ "NORMAL",   1, DXGI_FORMAT_R8G8B8A8_UNORM,     1, 4, D3D11_INPUT_PER_VERTEX_DATA, 0 }
 	};
+	/* hwr_skin_t and the vectors */
+	D3D11_INPUT_ELEMENT_DESC elementsBones[7 + HWR_MODEL_VECTORS] = {
+		{ "WEIGHT",   0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "WEIGHT",   3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof( hwr_skin_t, normal ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof( hwr_skin_t, st ),     D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "BONES",    0, DXGI_FORMAT_R8G8B8A8_UINT,      0, offsetof( hwr_skin_t, bones ),  D3D11_INPUT_PER_VERTEX_DATA, 0 }
+	};
 	/* the last with the lightmap's coordinates */
 	D3D11_INPUT_ELEMENT_DESC elementsLightmapped[3];
 	HRESULT hr;
@@ -1389,6 +1426,12 @@ static qboolean D3D11R_MakeShaders( void )
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_model_fog, sizeof( d3d_dxbc_vs_model_fog ), NULL,
 			&d3d.vsModelFog );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_bones, sizeof( d3d_dxbc_vs_bones ), NULL,
+			&d3d.vsBones );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateVertexShader( d3d.device, d3d_dxbc_vs_bones_fog, sizeof( d3d_dxbc_vs_bones_fog ), NULL,
+			&d3d.vsBonesFog );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateVertexShader", hr );
@@ -1425,11 +1468,15 @@ static qboolean D3D11R_MakeShaders( void )
 		e->AlignedByteOffset    = (UINT)( i * 16 );
 		e->InputSlotClass       = D3D11_INPUT_PER_INSTANCE_DATA;
 		e->InstanceDataStepRate = 1;
+		elementsBones[7 + i]    = *e;
 	}
 	/* (vs_model_fog has the same input) */
 	if ( SUCCEEDED( hr ) )
 		hr = ID3D11Device_CreateInputLayout( d3d.device, elementsModel, 5 + HWR_MODEL_VECTORS, d3d_dxbc_vs_model,
 			sizeof( d3d_dxbc_vs_model ), &d3d.layoutModel );
+	if ( SUCCEEDED( hr ) )
+		hr = ID3D11Device_CreateInputLayout( d3d.device, elementsBones, 7 + HWR_MODEL_VECTORS, d3d_dxbc_vs_bones,
+			sizeof( d3d_dxbc_vs_bones ), &d3d.layoutBones );
 	if ( FAILED( hr ) )
 	{
 		D3D11R_Fail( "CreateInputLayout", hr );
@@ -1437,7 +1484,8 @@ static qboolean D3D11R_MakeShaders( void )
 	}
 	d3d.constants = D3D11R_MakeBuffer( sizeof( d3d11r_constants_t ), D3D11_BIND_CONSTANT_BUFFER,
 		D3D11_USAGE_DYNAMIC, NULL );
-	return d3d.constants != NULL;
+	d3d.bones = D3D11R_MakeBuffer( HWR_BONES_SIZE, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, NULL );
+	return d3d.constants != NULL && d3d.bones != NULL;
 }
 
 static qboolean D3D11R_MakeSamplers( void )
@@ -1525,6 +1573,10 @@ static void D3D11R_Destroy( void )
 	D3D11R_RELEASE( d3d.vsModel );
 	D3D11R_RELEASE( d3d.vsModelFog );
 	D3D11R_RELEASE( d3d.layoutModel );
+	D3D11R_RELEASE( d3d.vsBones );
+	D3D11R_RELEASE( d3d.vsBonesFog );
+	D3D11R_RELEASE( d3d.layoutBones );
+	D3D11R_RELEASE( d3d.bones );
 	for ( i = 0; i < 4; i++ )
 		D3D11R_RELEASE( d3d.psLightmapped[i] );
 	D3D11R_RELEASE( d3d.layout );

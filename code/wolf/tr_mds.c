@@ -36,11 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 
 static float frontlerp, backlerp;
 static float torsoFrontlerp, torsoBacklerp;
-static int *triangles;
-static glIndex_t *pIndexes;
-static int indexes;
-static int baseIndex, baseVertex, oldIndexes;
-static int numVerts;
+static int baseIndex, baseVertex;
 static mdsVertex_t     *v;
 static mdsBoneFrame_t bones[MDS_MAX_BONES], rawBones[MDS_MAX_BONES], oldBones[MDS_MAX_BONES];
 static char validBones[MDS_MAX_BONES];
@@ -64,9 +60,7 @@ static vec3_t vec, v2, dir;
 static float diff, a1, a2;
 static int render_count;
 static float lodRadius, lodScale;
-static int             *collapse_map, *pCollapseMap;
-static int collapse[ MDS_MAX_VERTS ], *pCollapse;
-static int p0, p1, p2;
+static int collapse[ MDS_MAX_VERTS ];
 static qboolean isTorso, fullTorso;
 static vec4_t m1[4], m2[4];
 //static  vec4_t m3[4], m4[4], tmp1[4], tmp2[4]; // TTimo: unused
@@ -1022,6 +1016,47 @@ void R_CalcBones( mdsHeader_t *header, const refEntity_t *refent, int *boneList,
 
 /*
 ==============
+RB_AnimIndexes
+
+The triangles that are left with renderCount vertexes, from "base" on; how many
+indexes they are
+==============
+*/
+int RB_AnimIndexes( const mdsSurface_t *surface, int renderCount, int base, glIndex_t *out ) {
+	const int	*collapseMap = (const int *)( (const byte *)surface + surface->ofsCollapseMap );
+	const int	*tri = (const int *)( (const byte *)surface + surface->ofsTriangles );
+	const int	numIndexes = surface->numTriangles * 3;
+	glIndex_t	*start = out;
+	int			j;
+
+	if ( renderCount == surface->numVerts ) {
+		for ( j = 0; j < numIndexes; j++ )
+			out[j] = tri[j] + base;
+		return numIndexes;
+	}
+
+	for ( j = 0; j < renderCount; j++ )
+		collapse[j] = j;
+	for ( ; j < surface->numVerts; j++ )
+		collapse[j] = collapse[ collapseMap[j] ];
+
+	for ( j = 0; j < numIndexes; j += 3 ) {
+		const int	p0 = collapse[ tri[j] ];
+		const int	p1 = collapse[ tri[j + 1] ];
+		const int	p2 = collapse[ tri[j + 2] ];
+
+		if ( p0 == p1 || p1 == p2 || p2 == p0 )
+			continue;
+		*out++ = base + p0;
+		*out++ = base + p1;
+		*out++ = base + p2;
+	}
+	return (int)( out - start );
+}
+
+
+/*
+==============
 RB_SurfaceAnim
 ==============
 */
@@ -1070,72 +1105,27 @@ void RB_SurfaceAnim( mdsSurface_t *surface ) {
 	}
 
 
+#ifndef RENDERER_GL2
+	if ( tess.modelGpu && RB_DrawAnimGpu( surface, bones, render_count ) ) {
+		return;
+	}
+#endif
+
 	//
 	// setup triangle list
 	//
 	RB_CHECKOVERFLOW( render_count, surface->numTriangles * 3 );
 
 
-	collapse_map   = ( int * )( ( byte * )surface + surface->ofsCollapseMap );
-	triangles = ( int * )( (byte *)surface + surface->ofsTriangles );
-	indexes = surface->numTriangles * 3;
 	baseIndex = tess.numIndexes;
 	baseVertex = tess.numVertexes;
-	oldIndexes = baseIndex;
-
 	tess.numVertexes += render_count;
-
-	pIndexes = (glIndex_t *)&tess.indexes[baseIndex];
-
-
-	if ( render_count == surface->numVerts ) {
-		for ( j = 0; j < indexes; j++ )
-			pIndexes[j] = triangles[j] + baseVertex;
-		tess.numIndexes += indexes;
-	} else
-	{
-		int *collapseEnd;
-
-		pCollapse = collapse;
-		for ( j = 0; j < render_count; pCollapse++, j++ )
-		{
-			*pCollapse = j;
-		}
-
-		pCollapseMap = &collapse_map[render_count];
-		for ( collapseEnd = collapse + surface->numVerts ; pCollapse < collapseEnd; pCollapse++, pCollapseMap++ )
-		{
-			*pCollapse = collapse[ *pCollapseMap ];
-		}
-
-		for ( j = 0 ; j < indexes ; j += 3 )
-		{
-			p0 = collapse[ *( triangles++ ) ];
-			p1 = collapse[ *( triangles++ ) ];
-			p2 = collapse[ *( triangles++ ) ];
-
-			// FIXME
-			// note:  serious optimization opportunity here,
-			//  by sorting the triangles the following "continue"
-			//  could have been made into a "break" statement.
-			if ( p0 == p1 || p1 == p2 || p2 == p0 ) {
-				continue;
-			}
-
-			*( pIndexes++ ) = baseVertex + p0;
-			*( pIndexes++ ) = baseVertex + p1;
-			*( pIndexes++ ) = baseVertex + p2;
-			tess.numIndexes += 3;
-		}
-
-		baseIndex = tess.numIndexes;
-	}
+	tess.numIndexes += RB_AnimIndexes( surface, render_count, baseVertex, (glIndex_t *)&tess.indexes[baseIndex] );
 
 
 	//
 	// deform the vertexes by the lerped bones
 	//
-	numVerts = surface->numVerts;
 	v = ( mdsVertex_t * )( (byte *)surface + surface->ofsVerts );
 	tempVert = ( float * )( tess.xyz + baseVertex );
 	tempNormal = tess.normal[baseVertex];

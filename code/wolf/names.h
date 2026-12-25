@@ -1174,6 +1174,7 @@
 #define GetScriptFlags wolf_GetScriptFlags
 #define GlobalVectorToLocal wolf_GlobalVectorToLocal
 #define GrappleState wolf_GrappleState
+#define HWR_ArrayAnim wolf_HWR_ArrayAnim
 #define HWR_ArrayColorConst wolf_HWR_ArrayColorConst
 #define HWR_ArrayColors wolf_HWR_ArrayColors
 #define HWR_ArrayModel wolf_HWR_ArrayModel
@@ -1210,6 +1211,7 @@
 #define HWR_Init wolf_HWR_Init
 #define HWR_Key wolf_HWR_Key
 #define HWR_Lost wolf_HWR_Lost
+#define HWR_ModelBones wolf_HWR_ModelBones
 #define HWR_NewBatch wolf_HWR_NewBatch
 #define HWR_PrecreatePipelines wolf_HWR_PrecreatePipelines
 #define HWR_Present wolf_HWR_Present
@@ -2002,6 +2004,7 @@
 #define RB_AddFlare wolf_RB_AddFlare
 #define RB_AddQuadStamp wolf_RB_AddQuadStamp
 #define RB_AddQuadStampExt wolf_RB_AddQuadStampExt
+#define RB_AnimIndexes wolf_RB_AnimIndexes
 #define RB_BakeSprite wolf_RB_BakeSprite
 #define RB_BeginDrawingView wolf_RB_BeginDrawingView
 #define RB_BeginModels wolf_RB_BeginModels
@@ -2055,6 +2058,7 @@
 #define RB_ClipSkyPolygons wolf_RB_ClipSkyPolygons
 #define RB_ColorMask wolf_RB_ColorMask
 #define RB_DeformTessGeometry wolf_RB_DeformTessGeometry
+#define RB_DrawAnimGpu wolf_RB_DrawAnimGpu
 #define RB_DrawBuffer wolf_RB_DrawBuffer
 #define RB_DrawModelGpu wolf_RB_DrawModelGpu
 #define RB_DrawSun wolf_RB_DrawSun

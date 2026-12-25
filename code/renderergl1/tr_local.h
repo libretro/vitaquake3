@@ -1038,6 +1038,10 @@ typedef struct {
 	int						modelVboSize, modelVboUsed;
 	GLuint					modelProgram;	/* OpenGL's vertex programs for it */
 	GLuint					modelFogProgram;
+#ifdef WOLF
+	GLuint					animProgram;	/* and those that bones move */
+	GLuint					animFogProgram;
+#endif
 	GLuint					streamIndexBuffer;	/* GL: each batch's indexes, uploaded once for all its draws */
 	GLuint					streamXyzBuffer;	/* GL: a multi-pass batch's positions, the same way */
 	image_t					*fogImage;
@@ -1528,6 +1532,13 @@ void R_AddToModelVbo( void );
 void R_FreeModelVbo( void );
 qboolean RB_BeginModels( const shader_t *shader, int fogNum );
 qboolean RB_DrawModelGpu( void *surface, float backlerp );
+#ifdef WOLF
+/* Where a surface of a .mds is on the GPU (R_BuildModelVbo), in the name of its
+ * shader, which is not needed any more once that is known */
+#define MDS_GPU( surf )		( (int *)(void *)(surf)->shader )
+qboolean RB_DrawAnimGpu( mdsSurface_t *surface, const mdsBoneFrame_t *bones, int renderCount );
+int RB_AnimIndexes( const mdsSurface_t *surface, int renderCount, int base, glIndex_t *out );
+#endif
 /* Also flushes a world VBO batch before CPU vertexes are added to it. */
 #define RB_CHECKOVERFLOW(v,i) if (tess.vboMode || tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
