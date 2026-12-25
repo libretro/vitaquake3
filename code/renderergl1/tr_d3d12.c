@@ -265,6 +265,7 @@ static struct
 	int                       boundLightmap;
 	int                       boundLightmapSampler;
 	D3D12_VERTEX_BUFFER_VIEW  boundViews[4];
+	int                       boundIndexSrc;    /* HWR_SRC_* */
 	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
 	int                       boundTopology;
 } d3d;
@@ -1177,6 +1178,9 @@ static qboolean D3D12R_HaveWorldVbo( void )
 	return d3d.worldVbo != NULL;
 }
 
+/* Vertexes, and the triangles that they are in */
+#define D3D12R_MODEL_READ	( D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER )
+
 static void D3D12R_DestroyModelVbo( void )
 {
 	if ( !d3d.modelVbo )
@@ -1185,6 +1189,7 @@ static void D3D12R_DestroyModelVbo( void )
 	D3D12R_FlushUploads();
 	D3D12R_WaitIdle();
 	D3D12R_RELEASE( d3d.modelVbo );
+	d3d.boundIndexSrc = -1;
 }
 
 static qboolean D3D12R_CreateModelVbo( int size )
@@ -1203,14 +1208,13 @@ static void D3D12R_WriteModelVbo( const hwr_part_t *parts, int numParts )
 	if ( !D3D12R_UploadBegin() )
 		return;
 	if ( d3d.modelVboRead )
-		D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+		D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12R_MODEL_READ,
 			D3D12_RESOURCE_STATE_COPY_DEST );
 	for ( i = 0; i < numParts; i++ )
 		D3D12R_FillBuffer( d3d.modelVbo, parts[i].at, parts[i].data, parts[i].size );
 	if ( !D3D12R_UploadBegin() )
 		return;
-	D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12_RESOURCE_STATE_COPY_DEST,
-		D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER );
+	D3D12R_Barrier( d3d.uploadList, d3d.modelVbo, D3D12_RESOURCE_STATE_COPY_DEST, D3D12R_MODEL_READ );
 	d3d.modelVboRead = qtrue;
 }
 
@@ -1303,6 +1307,22 @@ static qboolean D3D12R_MakeSlots( unsigned mask )
 	return qtrue;
 }
 
+/* From HWR_SRC_*: the frame's ring, or the models' buffer */
+static void D3D12R_BindIndexes( ID3D12GraphicsCommandList *list, const d3d12r_slot_t *s, int src )
+{
+	D3D12_INDEX_BUFFER_VIEW ib;
+
+	ib.BufferLocation = s->iring.address;
+	ib.SizeInBytes    = (UINT)s->iring.r.size;
+	ib.Format         = DXGI_FORMAT_R32_UINT;
+	if ( src == HWR_SRC_MODEL )
+	{
+		ib.BufferLocation = ID3D12Resource_GetGPUVirtualAddress( d3d.modelVbo );
+		ib.SizeInBytes    = (UINT)d3d.modelVboSize;
+	}
+	ID3D12GraphicsCommandList_IASetIndexBuffer( list, &ib );
+}
+
 static void D3D12R_BeginFrame( void )
 {
 	static const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -1356,15 +1376,8 @@ static void D3D12R_BeginFrame( void )
 	ID3D12GraphicsCommandList_SetGraphicsRootSignature( list, d3d.rootSignature );
 	/* the textures' level of detail bias, the frame's */
 	D3D12R_PickSamplers( hwr.lodBias );
-	{
-		/* every draw's indexes are in this one buffer */
-		D3D12_INDEX_BUFFER_VIEW ib;
-
-		ib.BufferLocation = s->iring.address;
-		ib.SizeInBytes    = (UINT)s->iring.r.size;
-		ib.Format         = DXGI_FORMAT_R32_UINT;
-		ID3D12GraphicsCommandList_IASetIndexBuffer( list, &ib );
-	}
+	D3D12R_BindIndexes( list, s, HWR_SRC_RING );
+	d3d.boundIndexSrc = HWR_SRC_RING;
 
 	d3d.slot          = s;
 	d3d.recording     = qtrue;
@@ -1599,6 +1612,11 @@ static void D3D12R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		memcpy( d3d.boundViews, views, sizeof( views ) );
 	}
 
+	if ( hwr.indexSrc != d3d.boundIndexSrc )
+	{
+		D3D12R_BindIndexes( list, d3d.slot, hwr.indexSrc );
+		d3d.boundIndexSrc = hwr.indexSrc;
+	}
 	ID3D12GraphicsCommandList_DrawIndexedInstanced( list, (UINT)numIndexes, 1, (UINT)( indexOffset >> 2 ), 0, 0 );
 }
 
@@ -1940,6 +1958,7 @@ static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index )
 		D3D12_VIEWPORT v;
 		D3D12_GPU_DESCRIPTOR_HANDLE h;
 		float camera[32];
+		int indexSrc = d3d.boundIndexSrc;
 
 		ID3D12GraphicsCommandList_SetGraphicsRootSignature( list, d3d.motionRootSignature );
 		ID3D12GraphicsCommandList_IASetPrimitiveTopology( list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
@@ -2011,6 +2030,11 @@ static void D3D12R_MotionPass( d3d12r_slot_t *s, unsigned index )
 				ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView( list, 3, s->vring.address + d->thenBonesOffset );
 			}
 			ID3D12GraphicsCommandList_IASetVertexBuffers( list, 0, d->kind == HWR_MOTION_MODEL ? 5 : 1, vb );
+			if ( d->indexSrc != indexSrc )
+			{
+				indexSrc = d->indexSrc;
+				D3D12R_BindIndexes( list, s, indexSrc );
+			}
 			ID3D12GraphicsCommandList_DrawIndexedInstanced( list, (UINT)d->numIndexes, 1,
 				(UINT)( d->indexOffset >> 2 ), 0, 0 );
 		}
@@ -2359,7 +2383,8 @@ static const hwr_backend_t d3d12r_backend = {
 	NULL,
 	D3D12R_UpscalerReady,
 	d3d12r_clipCorrection,
-	-1.0f
+	-1.0f,
+	qtrue
 };
 
 const hwr_backend_t *D3D12R_Init( int width, int height )

@@ -1197,6 +1197,7 @@
 #define HWR_DrawElements wolf_HWR_DrawElements
 #define HWR_DrawFan wolf_HWR_DrawFan
 #define HWR_DrawLines wolf_HWR_DrawLines
+#define HWR_DrawModelElements wolf_HWR_DrawModelElements
 #define HWR_DrawStrip wolf_HWR_DrawStrip
 #define HWR_DrawTriangleEdges wolf_HWR_DrawTriangleEdges
 #define HWR_DropRooms wolf_HWR_DropRooms
@@ -1212,6 +1213,7 @@
 #define HWR_Key wolf_HWR_Key
 #define HWR_Lost wolf_HWR_Lost
 #define HWR_ModelBones wolf_HWR_ModelBones
+#define HWR_ModelIndexes wolf_HWR_ModelIndexes
 #define HWR_NewBatch wolf_HWR_NewBatch
 #define HWR_PrecreatePipelines wolf_HWR_PrecreatePipelines
 #define HWR_Present wolf_HWR_Present

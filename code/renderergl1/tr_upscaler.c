@@ -518,6 +518,7 @@ void UPS_RecordDraw( size_t indexOffset, int numIndexes )
 	else
 		d->kind = HWR_LAYOUT_BASE( hwr.layout ) == HWR_LAYOUT_STREAM ? HWR_MOTION_STREAM : HWR_MOTION_WORLD;
 	d->indexOffset   = indexOffset;
+	d->indexSrc      = hwr.indexSrc;
 	d->numIndexes    = numIndexes;
 	d->posSrc        = hwr.src[0];
 	d->posOffset     = hwr.offset[0];

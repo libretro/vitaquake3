@@ -225,6 +225,7 @@ static struct
 	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
 	VkDescriptorSet           boundLightmap;
 	VkDescriptorSet           boundLightmapSampler;
+	int                       boundIndexSrc;    /* HWR_SRC_* */
 	VkBuffer                  boundVertexBuffers[4];
 	VkDeviceSize              boundVertexOffsets[4];
 
@@ -1213,7 +1214,7 @@ static void VKR_FillBuffer( VkBuffer buffer, int at, const void *data, int size 
 static qboolean VKR_MakeVbo( int size, VkBuffer *buffer, VkDeviceMemory *memory )
 {
 	return VKR_CreateBuffer( (VkDeviceSize)size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-		VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffer, memory, NULL );
+		VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffer, memory, NULL );
 }
 
 /* It is filled: draws read it from now on */
@@ -1224,7 +1225,7 @@ static void VKR_VboReady( VkBuffer buffer )
 	memset( &b, 0, sizeof( b ) );
 	b.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
 	b.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
-	b.dstAccessMask       = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+	b.dstAccessMask       = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
 	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	b.buffer              = buffer;
@@ -1261,6 +1262,7 @@ static qboolean VKR_CreateWorldVbo( const void *data, int size )
 static void VKR_DestroyModelVbo( void )
 {
 	VKR_DestroyVbo( &vkr.modelVbo, &vkr.modelVboMemory );
+	vkr.boundIndexSrc = -1;
 }
 
 static qboolean VKR_CreateModelVbo( int size )
@@ -1626,6 +1628,7 @@ static void VKR_BeginFrame( void )
 	vkr.boundSampler  = VK_NULL_HANDLE;
 	vkr.boundLightmap = vkr.boundLightmapSampler = VK_NULL_HANDLE;
 	vkr.boundBones = 0;
+	vkr.boundIndexSrc = HWR_SRC_RING;
 	memset( vkr.boundVertexBuffers, 0, sizeof( vkr.boundVertexBuffers ) );
 	hwr.vring     = &s->ring.r;
 	hwr.iring     = &s->indexRing.r;
@@ -1798,10 +1801,21 @@ static qboolean VKR_PrepareDraw( qboolean lines )
 	return qtrue;
 }
 
+/* From HWR_SRC_*: the frame's ring, or the models' buffer */
+static void VKR_BindIndexes( VkCommandBuffer cmd, vkr_slot_t *s, int src )
+{
+	vkCmdBindIndexBuffer( cmd, src == HWR_SRC_MODEL ? vkr.modelVbo : s->indexRing.buffer, 0, VK_INDEX_TYPE_UINT32 );
+}
+
 static void VKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 {
 	if ( !VKR_PrepareDraw( lines ) )
 		return;
+	if ( hwr.indexSrc != vkr.boundIndexSrc )
+	{
+		VKR_BindIndexes( vkr.slot->cmd, vkr.slot, hwr.indexSrc );
+		vkr.boundIndexSrc = hwr.indexSrc;
+	}
 	vkCmdDrawIndexed( vkr.slot->cmd, (uint32_t)numIndexes, 1, (uint32_t)( indexOffset >> 2 ), 0, 0 );
 }
 
@@ -2399,6 +2413,7 @@ static void VKR_MotionPass( vkr_slot_t *s )
 		VkViewport v;
 		VkRect2D r;
 		float camera[20];
+		int indexSrc = vkr.boundIndexSrc;
 
 		/* the camera's, over the view */
 		v.x        = m->viewport[0];
@@ -2469,6 +2484,11 @@ static void VKR_MotionPass( vkr_slot_t *s )
 			vkCmdPushConstants( cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 				0, sizeof( matrices ), matrices );
 			vkCmdBindVertexBuffers( cmd, 0, d->kind == HWR_MOTION_MODEL ? 5 : 1, buffers, offsets );
+			if ( d->indexSrc != indexSrc )
+			{
+				indexSrc = d->indexSrc;
+				VKR_BindIndexes( cmd, s, indexSrc );
+			}
 			vkCmdDrawIndexed( cmd, (uint32_t)d->numIndexes, 1, (uint32_t)( d->indexOffset >> 2 ), 0, 0 );
 		}
 	}
@@ -3000,7 +3020,8 @@ static const hwr_backend_t vkr_backend = {
 	NULL,
 	VKR_UpscalerReady,
 	vkr_clipCorrection,
-	1.0f
+	1.0f,
+	qtrue
 };
 
 const hwr_backend_t *VKR_Init( int width, int height )

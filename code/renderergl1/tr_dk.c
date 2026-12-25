@@ -234,6 +234,7 @@ static struct
 	DkGpuAddr                 uboAddress;
 	DkGpuAddr                 bonesAddress;
 	unsigned                  boundBones;      /* hwr.bonesSerial, or 0 */
+	int                       boundIndexSrc;   /* HWR_SRC_* */
 	DkGpuAddr                 imageDescriptorAddress;
 	DkSamplerDescriptor      *samplerDescriptors;
 	DkGpuAddr                 samplerDescriptorAddress;
@@ -864,6 +865,7 @@ static void DKR_DestroyModelVbo( void )
 	dkQueueWaitIdle( dk.queue );
 	DKR_FreeBlock( dk.modelVbo );
 	dk.modelVbo = NULL;
+	dk.boundIndexSrc = -1;
 }
 
 static qboolean DKR_CreateModelVbo( int size )
@@ -1092,13 +1094,13 @@ static void DKR_BeginFrame( void )
 	dkMultisampleStateDefaults( &ms );
 	dkCmdBufBindMultisampleState( s->cmd, &ms );
 	DKR_BindAttribs( s->cmd, 0 );
-	/* every draw's indexes are in this one buffer */
 	dkCmdBufBindIdxBuffer( s->cmd, DkIdxFormat_Uint32, s->iring.address );
 
 	dk.slot          = s;
 	dk.recording     = qtrue;
 	dk.boundTexture  = dk.boundLightmap = ~(DkResHandle)0;
 	dk.boundKeyValid = qfalse;
+	dk.boundIndexSrc = HWR_SRC_RING;
 	memset( dk.boundBuffers, 0, sizeof( dk.boundBuffers ) );
 	memset( dk.boundStrides, 0xff, sizeof( dk.boundStrides ) );
 	hwr.vring     = &s->vring.r;
@@ -1418,6 +1420,12 @@ static void DKR_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		memcpy( dk.boundBuffers, buffers, sizeof( buffers ) );
 	}
 
+	if ( hwr.indexSrc != dk.boundIndexSrc )
+	{
+		dkCmdBufBindIdxBuffer( cmd, DkIdxFormat_Uint32,
+			hwr.indexSrc == HWR_SRC_MODEL ? dkMemBlockGetGpuAddr( dk.modelVbo ) : dk.slot->iring.address );
+		dk.boundIndexSrc = hwr.indexSrc;
+	}
 	dkCmdBufDrawIndexed( cmd, lines ? DkPrimitive_Lines : DkPrimitive_Triangles, (uint32_t)numIndexes, 1,
 		(uint32_t)( indexOffset >> 2 ), 0, 0 );
 }
@@ -1649,7 +1657,11 @@ static const hwr_backend_t dkr_backend = {
 	DKR_Precreate,
 	DKR_SavePipelineCache,
 	DKR_Shutdown,
-	NULL
+	NULL,
+	NULL,
+	NULL,
+	0.0f,
+	qtrue
 };
 
 const hwr_backend_t *DKR_Init( int width, int height )

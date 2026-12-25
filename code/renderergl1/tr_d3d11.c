@@ -109,6 +109,7 @@ typedef struct
 	ID3D11Buffer             *buffers[4];
 	UINT                      offsets[4];
 	UINT                      strides[4];
+	int                       indexSrc;          /* HWR_SRC_* */
 	UINT                      firstIndex;
 	UINT                      numIndexes;
 	int                       topology;
@@ -154,6 +155,7 @@ static struct
 	ID3D11Buffer             *constants;
 	ID3D11Buffer             *bones;
 	unsigned                  boundBones;       /* hwr.bonesSerial, or 0 */
+	int                       boundIndexSrc;    /* HWR_SRC_* */
 	ID3D11SamplerState       *samplers[HWR_SAMPLERS];
 	ID3D11BlendState         *blendStates[256];
 	ID3D11DepthStencilState  *depthStates[8];
@@ -760,13 +762,15 @@ static void D3D11R_DestroyModelVbo( void )
 	D3D11R_Lock();
 	D3D11R_Submit();
 	D3D11R_RELEASE( d3d.modelVbo );
+	d3d.boundIndexSrc = -1;
 	memset( d3d.boundBuffers, 0, sizeof( d3d.boundBuffers ) );
 }
 
 static qboolean D3D11R_CreateModelVbo( int size )
 {
 	D3D11R_DestroyModelVbo();
-	d3d.modelVbo = D3D11R_MakeBuffer( (UINT)size, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_DEFAULT, NULL );
+	d3d.modelVbo = D3D11R_MakeBuffer( (UINT)size, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER,
+		D3D11_USAGE_DEFAULT, NULL );
 	return d3d.modelVbo != NULL;
 }
 
@@ -1082,6 +1086,15 @@ static void D3D11R_MakeDraw( const d3d11r_draw_t *d )
 		ID3D11DeviceContext_Unmap( d3d.ctx, (ID3D11Resource *)d3d.bones, 0 );
 		d3d.boundBones = d->bones;
 	}
+	if ( d->indexSrc != d3d.boundIndexSrc )
+	{
+		d3d.boundIndexSrc = d->indexSrc;
+		if ( d->indexSrc == HWR_SRC_MODEL )
+			ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.modelVbo, DXGI_FORMAT_R32_UINT, 0 );
+		else
+			ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
+				(UINT)d3d.rings.indexBase );
+	}
 	ID3D11DeviceContext_DrawIndexed( d3d.ctx, d->numIndexes, d->firstIndex, 0 );
 }
 
@@ -1112,6 +1125,7 @@ static void D3D11R_Submit( void )
 		ID3D11DeviceContext_OMSetRenderTargets( d3d.ctx, 1, &d3d.slot->rtv, d3d.dsv );
 		ID3D11DeviceContext_IASetIndexBuffer( d3d.ctx, d3d.rings.buffer, DXGI_FORMAT_R32_UINT,
 			(UINT)d3d.rings.indexBase );
+		d3d.boundIndexSrc = HWR_SRC_RING;
 		/* the stages this renderer has no shader for: a frontend that
 		 * draws with a geometry shader (RetroArch's, for its text and
 		 * menu) leaves it bound, and every draw would go through it */
@@ -1171,6 +1185,7 @@ static void D3D11R_Draw( size_t indexOffset, int numIndexes, qboolean lines )
 		d->lightmapSampler = d3d.samplers[HWR_Sampler( i, d3d.images[i].mipmap )];
 	}
 	d->topology   = lines ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	d->indexSrc   = hwr.indexSrc;
 	d->firstIndex = (UINT)( indexOffset >> 2 );
 	d->numIndexes = (UINT)numIndexes;
 	d->setup      = D3D11R_Setup();
@@ -1616,7 +1631,11 @@ static const hwr_backend_t d3d11r_backend = {
 	D3D11R_Precreate,
 	D3D11R_SavePipelineCache,
 	D3D11R_Shutdown,
-	D3D11R_EndRun
+	D3D11R_EndRun,
+	NULL,
+	NULL,
+	0.0f,
+	qtrue
 };
 
 const hwr_backend_t *D3D11R_Init( int width, int height )

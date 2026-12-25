@@ -1108,6 +1108,22 @@ void HWR_DrawElements( int numIndexes, const glIndex_t *indexes )
 	HWR_DrawIndexed( indexes, numIndexes, qfalse );
 }
 
+qboolean HWR_ModelIndexes( void )
+{
+	return hwr_active && hwr_backend && hwr_backend->modelIndexes;
+}
+
+void HWR_DrawModelElements( int numIndexes, int at )
+{
+	if ( !HWR_Ready() || numIndexes <= 0 || hwr.src[0] < 0 )
+		return;
+	hwr.indexSrc = HWR_SRC_MODEL;
+	hwr_backend->Draw( (size_t)at, numIndexes, qfalse );
+	hwr.drawn = qtrue;
+	UPS_RecordDraw( (size_t)at, numIndexes );
+	hwr.indexSrc = HWR_SRC_RING;
+}
+
 /* Strips and fans become lists: every pipeline draws lists, and a handful
  * of draws use them. */
 void HWR_DrawStrip( int numIndexes, const glIndex_t *indexes )

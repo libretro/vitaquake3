@@ -187,8 +187,17 @@ static void R_ModelSurface( modelSurface_t *s, void *surface ) {
 	s->stSize = s->st ? s->numVerts * (int)sizeof( md3St_t ) : 0;
 }
 
-/* From where a surface is: its triangles (not there with a backend, which has
- * its frames there), and its frames */
+/* Whether the triangles are in there with the vertexes: all but Direct3D 9
+ * take them from the same buffer */
+static qboolean R_ModelTrianglesThere( void ) {
+#ifdef HAVE_HWR
+	if ( hwr_active )
+		return HWR_ModelIndexes();
+#endif
+	return qtrue;
+}
+
+/* From where a surface is: its triangles, where they are there, and its frames */
 static int R_ModelTrianglesAt( const modelSurface_t *s ) {
 	return s->stSize;
 }
@@ -196,9 +205,7 @@ static int R_ModelTrianglesAt( const modelSurface_t *s ) {
 static int R_ModelFramesAt( const modelSurface_t *s ) {
 	int		at = R_ModelTrianglesAt( s );
 
-#ifdef HAVE_HWR
-	if ( !hwr_active )
-#endif
+	if ( R_ModelTrianglesThere() )
 		at += s->numTriangles * (int)sizeof( md3Triangle_t );
 	return ( at + 7 ) & ~7;
 }
@@ -707,9 +714,7 @@ static void R_FillModelVbo( void ) {
 		tr.modelVboUsed += R_ModelSize( &walk );
 		if ( s->st )
 			R_ModelPart( &parts[numParts++], at, s->st, s->stSize );
-#ifdef HAVE_HWR
-		if ( !hwr_active )
-#endif
+		if ( R_ModelTrianglesThere() )
 			R_ModelPart( &parts[numParts++], at + R_ModelTrianglesAt( s ), s->triangles,
 				s->numTriangles * (int)sizeof( md3Triangle_t ) );
 		R_ModelPart( &parts[numParts++], at + R_ModelFramesAt( s ), frames, framesSize );
@@ -844,7 +849,8 @@ be. Shader stages and fog in RB_StageIteratorGeneric's order.
 
 typedef struct {
 	int					numIndexes;
-	const glIndex_t		*indexes;
+	const glIndex_t		*indexes;			/* or from the start of tr.modelVbo */
+	qboolean			indexesThere;		/* they are in it */
 	qboolean			anim;				/* from tr.modelVbo + newer, moved by bones */
 	int					newer, older, st;	/* in tr.modelVbo */
 	vec4_t				v[MODEL_VECTORS];
@@ -871,7 +877,10 @@ static void RB_DrawModelPass( modelDraw_t *d, qboolean fog ) {
 			HWR_ArrayAnim( d->v[0], MODEL_VECTORS, d->newer, fog );
 		else
 		HWR_ArrayModel( d->v[0], MODEL_VECTORS, d->newer, d->older, d->st, fog );
-		HWR_DrawElements( numIndexes, d->indexes );
+		if ( d->indexesThere )
+			HWR_DrawModelElements( numIndexes, (int)(intptr_t)d->indexes );
+		else
+			HWR_DrawElements( numIndexes, d->indexes );
 	} else
 #endif
 	{
@@ -936,6 +945,7 @@ static void RB_ModelBegin( modelDraw_t *d ) {
 		RB_BeginSurface( tess.shader, tess.fogNum );
 	}
 	Com_Memset( d, 0, sizeof( *d ) );
+	d->indexesThere = R_ModelTrianglesThere();
 	GL_Cull( tess.shader->cullType );
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
@@ -1043,24 +1053,26 @@ qboolean RB_DrawModelGpu( void *surface, float backlerp ) {
 	d.older = at + R_ModelFramesAt( &s ) + ent->e.oldframe * frame;
 	d.st = at;
 	d.numIndexes = s.numTriangles * 3;
+	d.indexes = (const glIndex_t *)(intptr_t)( at + R_ModelTrianglesAt( &s ) );
 
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		glIndex_t	*room = HWR_ScratchIndexes( d.numIndexes );
+		if ( !d.indexesThere ) {
+			glIndex_t	*room = HWR_ScratchIndexes( d.numIndexes );
 
-		if ( !room ) {
-			RB_ModelEnd();
-			return qtrue;	/* no frame, or no room in it for anything */
+			if ( !room ) {
+				RB_ModelEnd();
+				return qtrue;	/* no frame, or no room in it for anything */
+			}
+			Com_Memcpy( room, s.triangles, d.numIndexes * sizeof( glIndex_t ) );
+			d.indexes = room;
 		}
-		Com_Memcpy( room, s.triangles, d.numIndexes * sizeof( glIndex_t ) );
-		d.indexes = room;
 		scale *= 32767.0f;	/* the GPU reads them as -1..1 */
 		if ( UPS_Active() )
 			UPS_ModelPose( at + R_ModelFramesAt( &s ), frame, scale );
 	} else
 #endif
 	{
-		d.indexes = (const glIndex_t *)(intptr_t)( at + R_ModelTrianglesAt( &s ) );
 		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, tr.modelVbo );
 		qglVertexPointer( 4, GL_SHORT, sizeof( md3XyzNormal_t ), (const void *)(intptr_t)d.newer );
 		qglTexCoordPointer( 2, GL_FLOAT, sizeof( md3St_t ), (const void *)(intptr_t)d.st );
@@ -1124,13 +1136,20 @@ static int RB_BonesIndexes( const modelSurface_t *s, const void *surface, int re
 static void RB_BonesDraw( modelDraw_t *d, const modelSurface_t *s, const void *surface, int numBones, int renderCount ) {
 	int		i;
 
+	/* all of its triangles, or those that are left */
+	d->indexesThere = d->indexesThere && renderCount == s->numVerts;
+	d->numIndexes = s->numTriangles * 3;
+	d->indexes = (const glIndex_t *)(intptr_t)( MODEL_AT( *s->flags ) + R_ModelTrianglesAt( s ) );
+
 #ifdef HAVE_HWR
 	if ( hwr_active ) {
-		glIndex_t	*room = HWR_ScratchIndexes( s->numTriangles * 3 );
+		glIndex_t	*room = d->indexesThere ? NULL : HWR_ScratchIndexes( d->numIndexes );
 
-		if ( room && HWR_ModelBones( rb_boneRows[0][0], numBones ) ) {
-			d->indexes = room;
-			d->numIndexes = RB_BonesIndexes( s, surface, renderCount, room );
+		if ( ( room || d->indexesThere ) && HWR_ModelBones( rb_boneRows[0][0], numBones ) ) {
+			if ( room ) {
+				d->indexes = room;
+				d->numIndexes = RB_BonesIndexes( s, surface, renderCount, room );
+			}
 			if ( UPS_Active() )
 				UPS_ModelBones( surface, rb_boneRows[0][0], numBones );
 			RB_ModelStages( d, renderCount );
@@ -1143,9 +1162,7 @@ static void RB_BonesDraw( modelDraw_t *d, const modelSurface_t *s, const void *s
 
 		for ( i = 0; i < numBones * 3; i++ )
 			qglProgramEnvParameter4fvARB( GL_VERTEX_PROGRAM_ARB, MODEL_VECTORS + i, rb_boneRows[i / 3][i % 3] );
-		if ( renderCount == s->numVerts ) {
-			d->numIndexes = s->numTriangles * 3;
-			d->indexes = (const glIndex_t *)(intptr_t)( MODEL_AT( *s->flags ) + R_ModelTrianglesAt( s ) );
+		if ( d->indexesThere ) {
 			qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, tr.modelVbo );
 		} else {
 			/* (tess has nothing in it) */

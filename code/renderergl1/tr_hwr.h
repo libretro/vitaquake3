@@ -212,6 +212,7 @@ typedef struct
 	size_t          offset[4];           /* the fourth with HWR_LAYOUT_MODEL */
 	int             layout;
 	const float    *modelVectors;        /* the same as at the fourth */
+	int             indexSrc;            /* HWR_SRC_*: where a draw's indexes are */
 	size_t          bonesOffset;         /* in the ring, HWR_BONES_SIZE of it */
 	const float    *bones;               /* the same */
 	int             numBones;
@@ -255,7 +256,8 @@ typedef struct
 	qboolean (*Present)( void );
 	/* Drops a frame recorded and not handed over. */
 	void     (*DiscardFrame)( void );
-	/* Draws numIndexes indexes from hwr.iring at byte offset indexOffset,
+	/* Draws numIndexes indexes from hwr.iring, or with hwr.indexSrc
+	 * HWR_SRC_MODEL from the models' buffer, at byte offset indexOffset,
 	 * with the state and streams in hwr. */
 	void     (*Draw)( size_t indexOffset, int numIndexes, qboolean lines );
 	/* Clears the scissor rectangle, as glClear does. */
@@ -289,6 +291,8 @@ typedef struct
 	 * y goes down them). NULL and 0 for the others. */
 	const float *clipCorrection;
 	float        motionYSign;
+	/* Whether it draws by indexes that are in the models' vertex buffer. */
+	qboolean     modelIndexes;
 } hwr_backend_t;
 
 extern const hwr_backend_t *hwr_backend;
@@ -335,7 +339,8 @@ typedef struct
 {
 	size_t   indexOffset;
 	int      numIndexes;
-	int      posSrc;           /* HWR_SRC_*: where its positions are */
+	int      indexSrc;         /* HWR_SRC_*: where its indexes are */
+	int      posSrc;           /* and its positions */
 	size_t   posOffset;
 	int      kind;             /* HWR_MOTION_*: what is at posOffset */
 	/* HWR_MOTION_MODEL: the frame before, both as last frame had them, and in
@@ -495,6 +500,10 @@ void     HWR_DropRooms( void );
 /* tess has new contents: what was copied of its indexes is stale */
 void     HWR_NewBatch( void );
 void     HWR_DrawElements( int numIndexes, const glIndex_t *indexes );
+/* The same by indexes at "at" of the models' vertex buffer, where the backend
+ * can (HWR_ModelIndexes) */
+qboolean HWR_ModelIndexes( void );
+void     HWR_DrawModelElements( int numIndexes, int at );
 void     HWR_DrawStrip( int numIndexes, const glIndex_t *indexes );
 void     HWR_DrawFan( int numVertexes );
 /* Lines: pairs of indexes, or with indexes NULL, of vertexes in order. */
