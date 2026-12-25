@@ -57,6 +57,7 @@ sv_main config: serverBans serverBansCount
 sv_main cvar: sv_allowDownload sv_banFile sv_dlRate sv_floodProtect sv_fps sv_gametype sv_hostname sv_killserver sv_lanForceRate sv_mapChecksum sv_mapname sv_master sv_maxPing sv_maxRate sv_maxclients sv_minPing sv_minRate sv_padPackets sv_privateClients sv_privatePassword sv_pure sv_rconPassword sv_reconnectlimit sv_serverid sv_showloss sv_strictAuth sv_timeout sv_zombietime
 sv_main io: bucket bucketHashes buckets outboundLeakyBucket dlNextRound
 sv_main scratch: adr string
+sv_snapshot scratch: sentEntities
 be_aas_cluster config: nofaceflood
 be_aas_debug debug: debuglines debuglinevisible debugpolygons index lastareanum lasttime numdebuglines reach
 be_aas_file scratch: AAS_WriteAASLump_offset

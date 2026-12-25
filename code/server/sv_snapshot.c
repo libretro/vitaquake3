@@ -318,6 +318,42 @@ static void SV_AddEntToSnapshot( svEntity_t *svEnt, sharedEntity_t *gEnt, snapsh
 	eNums->numSnapshotEntities++;
 }
 
+// The entities that a client can be sent at all, in their order. Each client's
+// snapshot goes through them, a bot's too: those of one frame share a list.
+static struct {
+	int				count;
+	sharedEntity_t	*ents[MAX_GENTITIES];
+} sentEntities;
+
+static void SV_ListSentEntities( void ) {
+	int				e;
+	sharedEntity_t	*ent;
+
+	sentEntities.count = 0;
+	if ( !sv.state ) {
+		return;
+	}
+	for ( e = 0 ; e < sv.num_entities ; e++ ) {
+		ent = SV_GentityNum( e );
+
+		// never send entities that aren't linked in
+		if ( !SV_R( ent )->linked ) {
+			continue;
+		}
+
+		if ( ent->s.number != e ) {
+			Com_DPrintf( "FIXING ENT->S.NUMBER!!!\n" );
+			ent->s.number = e;
+		}
+
+		// entities can be flagged to explicitly not be sent to the client
+		if ( SV_R( ent )->svFlags & SVF_NOCLIENT ) {
+			continue;
+		}
+		sentEntities.ents[ sentEntities.count++ ] = ent;
+	}
+}
+
 /*
 ===============
 SV_AddEntitiesVisibleFromPoint
@@ -361,21 +397,11 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 	playerEnt = SV_GentityNum( frame->ps.clientNum );
 #endif
 
-	for ( e = 0 ; e < sv.num_entities ; e++ ) {
-		ent = SV_GentityNum(e);
+	for ( e = 0 ; e < sentEntities.count ; e++ ) {
+		ent = sentEntities.ents[e];
 
-		// never send entities that aren't linked in
+		// this client's snapshot can have dropped another one
 		if ( !SV_R( ent )->linked ) {
-			continue;
-		}
-
-		if (ent->s.number != e) {
-			Com_DPrintf ("FIXING ENT->S.NUMBER!!!\n");
-			ent->s.number = e;
-		}
-
-		// entities can be flagged to explicitly not be sent to the client
-		if ( SV_R( ent )->svFlags & SVF_NOCLIENT ) {
 			continue;
 		}
 
@@ -787,7 +813,7 @@ Also called by SV_FinalMessage
 
 =======================
 */
-void SV_SendClientSnapshot( client_t *client ) {
+static void SV_SendSnapshot( client_t *client ) {
 	byte		msg_buf[MAX_MSGLEN];
 	msg_t		msg;
 #ifdef WOLF
@@ -836,6 +862,12 @@ void SV_SendClientSnapshot( client_t *client ) {
 }
 
 
+void SV_SendClientSnapshot( client_t *client ) {
+	SV_ListSentEntities();
+	SV_SendSnapshot( client );
+}
+
+
 /*
 =======================
 SV_SendClientMessages
@@ -845,6 +877,7 @@ void SV_SendClientMessages(void)
 {
 	int		i;
 	client_t	*c;
+	qboolean	listed = qfalse;
 
 	// send a message to each connected client
 	for(i=0; i < sv_maxclients->integer; i++)
@@ -885,7 +918,11 @@ void SV_SendClientMessages(void)
 		}
 
 		// generate and send a new message
-		SV_SendClientSnapshot(c);
+		if ( !listed ) {
+			SV_ListSentEntities();
+			listed = qtrue;
+		}
+		SV_SendSnapshot(c);
 		c->lastSnapshotTime = svs.time;
 		c->rateDelayed = qfalse;
 	}
