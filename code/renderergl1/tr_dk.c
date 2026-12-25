@@ -281,6 +281,17 @@ static struct
 	unsigned        frames;
 } dkr_leaving[DKR_MAX_SLOTS * 4];
 
+/* Every block, and the storage it is on, from malloc(): deko3d ends the
+ * process where it can't allocate any itself. Outlives dk with those. */
+typedef struct dkr_memory_s
+{
+	struct dkr_memory_s *next;
+	DkMemBlock      block;
+	void            *storage;
+} dkr_memory_t;
+
+static dkr_memory_t *dkr_memory;
+
 /*
 ===============================================================================
 memory
@@ -289,11 +300,47 @@ memory
 
 static DkMemBlock DKR_MakeBlock( uint32_t size, uint32_t flags )
 {
+	const size_t page = DK_MEMBLOCK_ALIGNMENT;
+	dkr_memory_t *m = (dkr_memory_t *)malloc( sizeof( *m ) );
 	DkMemBlockMaker maker;
 
-	dkMemBlockMakerDefaults( &maker, dk.device, DKR_ALIGN( size, DK_MEMBLOCK_ALIGNMENT ) );
-	maker.flags = flags;
-	return dkMemBlockCreate( &maker );
+	if ( !m )
+		return NULL;
+	size = DKR_ALIGN( size, DK_MEMBLOCK_ALIGNMENT );
+	m->storage = malloc( (size_t)size + page - 1 );
+	if ( !m->storage )
+	{
+		free( m );
+		return NULL;
+	}
+	dkMemBlockMakerDefaults( &maker, dk.device, size );
+	maker.flags   = flags;
+	maker.storage = (void *)( ( (size_t)m->storage + page - 1 ) & ~( page - 1 ) );
+	m->block = dkMemBlockCreate( &maker );
+	if ( !m->block )
+	{
+		free( m->storage );
+		free( m );
+		return NULL;
+	}
+	m->next = dkr_memory;
+	dkr_memory = m;
+	return m->block;
+}
+
+static void DKR_FreeBlock( DkMemBlock block )
+{
+	dkr_memory_t **at = &dkr_memory, *m;
+
+	while ( *at && (*at)->block != block )
+		at = &(*at)->next;
+	m = *at;
+	if ( !block || !m )
+		return;
+	*at = m->next;
+	dkMemBlockDestroy( block );
+	free( m->storage );
+	free( m );
 }
 
 /* deko3d's call for more command memory */
@@ -339,7 +386,7 @@ static void DKR_FreeCommands( dkr_commands_t *c )
 		dkCmdBufDestroy( c->cmd );
 	for ( i = 0; i < DKR_CMD_CHUNKS; i++ )
 		if ( c->memory[i] )
-			dkMemBlockDestroy( c->memory[i] );
+			DKR_FreeBlock( c->memory[i] );
 	memset( c, 0, sizeof( *c ) );
 }
 
@@ -359,7 +406,7 @@ static void DKR_Leave( DkMemBlock memory )
 			oldest = i;
 	}
 	if ( dkr_leaving[oldest].memory )
-		dkMemBlockDestroy( dkr_leaving[oldest].memory );
+		DKR_FreeBlock( dkr_leaving[oldest].memory );
 	dkr_leaving[oldest].memory = memory;
 	dkr_leaving[oldest].frames = DKR_MAX_SLOTS + 1;
 }
@@ -372,7 +419,7 @@ static void DKR_RunLeaving( qboolean all )
 	for ( i = 0; i < ARRAY_LEN( dkr_leaving ); i++ )
 		if ( dkr_leaving[i].memory && ( all || !--dkr_leaving[i].frames ) )
 		{
-			dkMemBlockDestroy( dkr_leaving[i].memory );
+			DKR_FreeBlock( dkr_leaving[i].memory );
 			dkr_leaving[i].memory = NULL;
 		}
 }
@@ -761,7 +808,7 @@ static void DKR_FreeImages( const byte *keep )
 			i++;
 			continue;
 		}
-		dkMemBlockDestroy( dk.imageBlocks[i].block );
+		DKR_FreeBlock( dk.imageBlocks[i].block );
 		dk.imageBlocks[i] = dk.imageBlocks[--dk.numImageBlocks];
 	}
 }
@@ -787,7 +834,7 @@ static void DKR_DestroyWorldVbo( void )
 	/* only at a map change or shutdown, the frame dropped first */
 	DKR_FlushUploads();
 	dkQueueWaitIdle( dk.queue );
-	dkMemBlockDestroy( dk.worldVbo );
+	DKR_FreeBlock( dk.worldVbo );
 	dk.worldVbo = NULL;
 }
 
@@ -815,7 +862,7 @@ static void DKR_DestroyModelVbo( void )
 	/* only at a map change or shutdown, the frame dropped first */
 	DKR_FlushUploads();
 	dkQueueWaitIdle( dk.queue );
-	dkMemBlockDestroy( dk.modelVbo );
+	DKR_FreeBlock( dk.modelVbo );
 	dk.modelVbo = NULL;
 }
 
@@ -863,7 +910,7 @@ static qboolean DKR_MakeRing( dkr_ring_t *ring, uint32_t size )
 static void DKR_FreeRing( dkr_ring_t *ring )
 {
 	if ( ring->block )
-		dkMemBlockDestroy( ring->block );
+		DKR_FreeBlock( ring->block );
 	memset( ring, 0, sizeof( *ring ) );
 }
 
@@ -1560,20 +1607,14 @@ static void DKR_Destroy( void )
 	}
 	DKR_DestroySlots();
 	DKR_FreeImages( NULL );
-	if ( dk.worldVbo )
-		dkMemBlockDestroy( dk.worldVbo );
-	if ( dk.modelVbo )
-		dkMemBlockDestroy( dk.modelVbo );
+	DKR_FreeBlock( dk.worldVbo );
+	DKR_FreeBlock( dk.modelVbo );
 	for ( i = 0; i < DKR_UPLOADS; i++ )
 		DKR_FreeCommands( &dk.uploads[i].commands );
-	if ( dk.stagingMemory )
-		dkMemBlockDestroy( dk.stagingMemory );
-	if ( dk.dataMemory )
-		dkMemBlockDestroy( dk.dataMemory );
-	if ( dk.codeMemory )
-		dkMemBlockDestroy( dk.codeMemory );
-	if ( dk.depthMemory )
-		dkMemBlockDestroy( dk.depthMemory );
+	DKR_FreeBlock( dk.stagingMemory );
+	DKR_FreeBlock( dk.dataMemory );
+	DKR_FreeBlock( dk.codeMemory );
+	DKR_FreeBlock( dk.depthMemory );
 	if ( dk.queue )
 		dkQueueDestroy( dk.queue );
 	{

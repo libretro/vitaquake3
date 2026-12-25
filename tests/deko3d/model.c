@@ -303,6 +303,8 @@ DkMemBlock dkMemBlockCreate(DkMemBlockMaker const *maker)
    uint32_t gpu = maker->flags & DkMemBlockFlags_GpuAccessMask;
    CHECK(maker->device == &the_device && device_live, "memory of no device");
    CHECK(maker->size && !(maker->size % DK_MEMBLOCK_ALIGNMENT), "memory of %u bytes", maker->size);
+   /* (deko3d ends the process where it can't allocate) */
+   CHECK(maker->storage, "no storage for %u bytes", maker->size);
    CHECK(!((uintptr_t)maker->storage % DK_MEMBLOCK_ALIGNMENT), "memory at %p", maker->storage);
    CHECK(gpu, "memory the GPU has no access to");
    CHECK(!(maker->flags & DkMemBlockFlags_Code) || cpu, "code memory the CPU has no access to");
