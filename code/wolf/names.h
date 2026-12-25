@@ -1383,6 +1383,10 @@
 #define MSG_WriteShort wolf_MSG_WriteShort
 #define MSG_WriteString wolf_MSG_WriteString
 #define MSG_initHuffman wolf_MSG_initHuffman
+#define MTLR_ContextDestroyed wolf_MTLR_ContextDestroyed
+#define MTLR_HaveInterface wolf_MTLR_HaveInterface
+#define MTLR_Init wolf_MTLR_Init
+#define MTLR_SetInterface wolf_MTLR_SetInterface
 #define Mat4Compare wolf_Mat4Compare
 #define Mat4Copy wolf_Mat4Copy
 #define Mat4Dump wolf_Mat4Dump

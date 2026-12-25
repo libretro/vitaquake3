@@ -80,6 +80,7 @@ else ifneq (,$(findstring osx,$(platform)))
    SHARED := -dynamiclib
    LDFLAGS += -framework OpenGL
    HAVE_VULKAN ?= 1
+   HAVE_METAL ?= 1
 
    ifeq ($(CROSS_COMPILE),1)
 		TARGET_RULE   = -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
@@ -120,6 +121,8 @@ ifeq ($(IOSSDK),)
 endif
 ifeq ($(platform),ios-arm64)
    APPLE_ARCH := arm64
+   # (the 64-bit devices have Metal)
+   HAVE_METAL ?= 1
 else
    APPLE_ARCH := armv7
 endif
@@ -129,6 +132,7 @@ else ifeq ($(platform), tvos-arm64)
    fpic := -fPIC
    SHARED := -dynamiclib -framework CoreFoundation
    HAVE_GLES = 1
+   HAVE_METAL ?= 1
    COREDEFINES += -DNO_VM_COMPILED
 ifeq ($(IOSSDK),)
    IOSSDK := $(shell xcodebuild -version -sdk appletvos Path)
@@ -195,6 +199,18 @@ else
 endif
 
 LDFLAGS += $(LIBM)
+
+# The Metal renderer sends its messages through the Objective-C runtime, and
+# links nothing else of Apple's. On the tests' stand-in for it (METAL_HEADERS)
+# the program that loads the core has that.
+comma := ,
+ifeq ($(HAVE_METAL), 1)
+ifneq ($(METAL_HEADERS),)
+   SHARED := $(filter-out -Wl$(comma)--no-undefined,$(SHARED))
+else
+   LDFLAGS += -lobjc
+endif
+endif
 
 ifeq ($(DEBUG), 1)
    CFLAGS += -O0 -g -DDEBUG

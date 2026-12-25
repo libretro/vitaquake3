@@ -33,7 +33,7 @@
 #ifndef RENDERER_GL2
 #include "glsm.h"
 #endif
-#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D) || defined(HAVE_METAL)
 #define HAVE_HWR
 #endif
 #ifdef HAVE_HWR
@@ -109,6 +109,12 @@ static struct retro_hw_render_context_negotiation_interface_d3d12 d3d12_negotiat
 void DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface );
 qboolean DKR_HaveLibrary( void );
 void DKR_ContextDestroyed( void );
+#endif
+#ifdef HAVE_METAL
+#include <libretro_metal.h>
+
+void MTLR_SetInterface( const struct retro_hw_render_interface_metal *iface );
+void MTLR_ContextDestroyed( void );
 #endif
 
 #define SAMPLE_RATE_DEFAULT	48000
@@ -833,6 +839,37 @@ static void dk_context_destroy(void)
 }
 #endif /* HAVE_DEKO3D */
 
+#ifdef HAVE_METAL
+static void mtl_context_reset(void)
+{
+	const struct retro_hw_render_interface_metal *mtl = NULL;
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void **)&mtl) || !mtl)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no Metal interface.\n");
+		return;
+	}
+	if (mtl->interface_type != RETRO_HW_RENDER_INTERFACE_METAL ||
+		mtl->interface_version < RETRO_HW_RENDER_INTERFACE_METAL_VERSION)
+	{
+		log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend's Metal interface is version %u, not %u.\n",
+			mtl->interface_version, RETRO_HW_RENDER_INTERFACE_METAL_VERSION);
+		return;
+	}
+	MTLR_SetInterface(mtl);
+	if (!first_reset)
+		CL_Vid_Restart_f();
+	first_reset = false;
+	context_needs_reinit = false;
+}
+
+static void mtl_context_destroy(void)
+{
+	MTLR_ContextDestroyed();
+	context_needs_reinit = true;
+}
+#endif /* HAVE_METAL */
+
 #ifdef HAVE_HWR
 /* The Renderer core option: the context it names, RETRO_HW_CONTEXT_OPENGL
  * for OpenGL, RETRO_HW_CONTEXT_NONE for Auto. */
@@ -866,6 +903,10 @@ static enum retro_hw_context_type renderer_option(void)
 	if (!strcmp(var.value, "deko3d"))
 		return RETRO_HW_CONTEXT_DEKO3D;
 #endif
+#ifdef HAVE_METAL
+	if (!strcmp(var.value, "metal"))
+		return RETRO_HW_CONTEXT_METAL;
+#endif
 	return RETRO_HW_CONTEXT_NONE;
 }
 
@@ -878,6 +919,7 @@ static const char *context_name(enum retro_hw_context_type type)
 	case RETRO_HW_CONTEXT_D3D11:  return "Direct3D 11";
 	case RETRO_HW_CONTEXT_D3D12:  return "Direct3D 12";
 	case RETRO_HW_CONTEXT_DEKO3D: return "deko3d";
+	case RETRO_HW_CONTEXT_METAL:  return "Metal";
 	default:                      return "?";
 	}
 }
@@ -954,6 +996,12 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 		hwr_hw_render.context_destroy    = dk_context_destroy;
 		break;
 #endif
+#ifdef HAVE_METAL
+	case RETRO_HW_CONTEXT_METAL:
+		hwr_hw_render.context_reset   = mtl_context_reset;
+		hwr_hw_render.context_destroy = mtl_context_destroy;
+		break;
+#endif
 	default:
 		return false;
 	}
@@ -982,6 +1030,9 @@ static bool request_context(enum retro_hw_context_type type, bool quiet)
 
 /* The contexts this build can draw with other than OpenGL */
 static const enum retro_hw_context_type hwr_contexts[] = {
+#ifdef HAVE_METAL
+	RETRO_HW_CONTEXT_METAL,
+#endif
 #ifdef HAVE_DEKO3D
 	RETRO_HW_CONTEXT_DEKO3D,
 #endif
@@ -1073,6 +1124,13 @@ bool initialize_opengl(void)
 #ifdef HAVE_HWR
 	if (initialize_hwr(false))
 		return true;
+#endif
+#ifdef HWR_ALONE
+	/* no OpenGL renderer in this core: any context it can draw with */
+	if (initialize_hwr(true))
+		return true;
+	log_cb(RETRO_LOG_ERROR, "vitaQuakeIII: the frontend gave no context this core draws with.\n");
+	return false;
 #endif
 	for (i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++)
 	{
@@ -2479,6 +2537,7 @@ void retro_run(void)
 	NETLINK_BeginRun();
 
 #ifdef RENDERER_GL2
+#ifndef HWR_ALONE
 #ifdef HAVE_HWR
 	if (!hwr_context)
 #endif
@@ -2492,6 +2551,7 @@ void retro_run(void)
 		extern void GLimp_BindDefaultFramebuffer(void);
 		GLimp_BindDefaultFramebuffer();
 	}
+#endif
 #else
 #ifdef HAVE_HWR
    if (!hwr_context)
@@ -3168,10 +3228,12 @@ qboolean Sys_DllExtension(const char *name)
     return qfalse;
 }
 
+#ifndef HWR_ALONE	/* (renderergl1 has its own there, in glimp_hwr.c) */
 void GLimp_Shutdown( void )
 {
 	ri.IN_Shutdown();
 }
+#endif
 
 /*
 ===============

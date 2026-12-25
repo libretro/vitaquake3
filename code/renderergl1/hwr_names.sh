@@ -2,7 +2,7 @@
 # Writes code/renderergl1/hwr_names.h: every global of renderergl1, where it
 # is compiled to go beside renderergl2 (HWR_BESIDE_GL2, Makefile.common), gets
 # a name of its own there, as code/wolf/names.sh does for Wolfenstein's
-# engine. What libretro.c calls of it by name keeps its own (HWR_, DKR_, UPS_).
+# engine. What libretro.c calls of it by name keeps its own (HWR_, DKR_, MTLR_, UPS_).
 # To be run again when a global is added to it (the linker then says "multiple
 # definition"). Names are only ever added.
 #   sh code/renderergl1/hwr_names.sh [make arguments]
@@ -24,7 +24,7 @@ if ! make -s -j"$(nproc)" "$@" $objs > "$tmp/log" 2>&1; then
 fi
 {
 	sed -n 's/^#undef //p' "$tmp/old"
-	nm $objs | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^__|^_GLOBAL|\.|^(wolf_)?(HWR|DKR|UPS)_/ { sub(/^wolf_/, "", $3); print $3 }'
+	nm $objs | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ && $3 !~ /^__|^_GLOBAL|\.|^(wolf_)?(HWR|DKR|MTLR|UPS)_/ { sub(/^wolf_/, "", $3); print $3 }'
 } | LC_ALL=C sort -u > "$tmp/names"
 # (what is compiled once for both games: tr_stef.c, as WOLF_ONCE has it)
 nm code/renderergl1/tr_stef.hwr.o | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ { sub(/^hwr_/, "", $3); print $3 }' | LC_ALL=C sort -u > "$tmp/once"

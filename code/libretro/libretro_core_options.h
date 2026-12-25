@@ -39,7 +39,7 @@ struct retro_core_option_v2_category option_cats_us[] = {
 };
 
 struct retro_core_option_v2_definition option_defs_us[] = {
-#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D)
+#if defined(HAVE_VULKAN) || defined(HAVE_D3D9) || defined(HAVE_D3D11) || defined(HAVE_D3D12) || defined(HAVE_DEKO3D) || defined(HAVE_METAL)
    {
       "vitaquakeiii_renderer",
       "Renderer (restart)",
@@ -64,6 +64,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #endif
 #ifdef HAVE_DEKO3D
          { "deko3d", "deko3d" },
+#endif
+#ifdef HAVE_METAL
+         { "metal",  "Metal" },
 #endif
          { NULL, NULL },
       },

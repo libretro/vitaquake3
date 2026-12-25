@@ -1408,6 +1408,10 @@ qboolean HWR_HaveInterface( void )
 	if ( DKR_HaveInterface() )
 		return qtrue;
 #endif
+#ifdef HAVE_METAL
+	if ( MTLR_HaveInterface() )
+		return qtrue;
+#endif
 	return qfalse;
 }
 
@@ -1437,6 +1441,10 @@ qboolean HWR_Init( int width, int height )
 #ifdef HAVE_DEKO3D
 	if ( !b && DKR_HaveInterface() )
 		b = DKR_Init( width, height );
+#endif
+#ifdef HAVE_METAL
+	if ( !b && MTLR_HaveInterface() )
+		b = MTLR_Init( width, height );
 #endif
 	if ( !b )
 		return qfalse;

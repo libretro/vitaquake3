@@ -5,7 +5,7 @@ RetroArch and other libretro frontends. It is based on ioquake3 by way of
 vitaQuakeIII, and shows up in the frontend as `vitaQuakeIII`.
 
 - Seven games in one core, picked by the file you load
-- OpenGL, OpenGL ES, Vulkan, Direct3D 9, 11 and 12, and deko3d
+- OpenGL, OpenGL ES, Vulkan, Direct3D 9, 11 and 12, Metal and deko3d
 - 50 to 360 fps, and up to 3840x2160
 - Savestates, rewind and run-ahead
 - Menus and text entry with nothing but a gamepad
@@ -105,10 +105,18 @@ open; opening it later joins the match.
 | Vulkan | yes | yes | yes | | | |
 | Direct3D 9, 11, 12 | yes | | | | | |
 | deko3d | | | | yes | yes | |
+| Metal | | | yes | | | iOS, tvOS |
 
 OpenGL ES 3 is best; version 2 works too. The other APIs share one renderer
 (`code/renderergl1`), and OpenGL ES has its own (`code/renderergl2`). All the games run
 in both.
+
+The Metal renderer draws on the frontend's device and hands each frame over as a
+texture, with no copy. Its shaders are in the tree as AIR, the bitcode that Metal's
+own compiler makes, built from the Vulkan renderer's shaders
+(`code/renderergl1/mtl_shaders`): no shader is compiled from source, and the core
+links the Objective-C runtime and nothing else of Apple's. It needs macOS 10.11, iOS 9
+or tvOS 9. It has no temporal upscaler.
 
 On Vulkan and Direct3D 12 the core gives the frontend what a temporal upscaler (DLSS,
 FSR, XeSS) needs, if the frontend has one. It is switched on there.
@@ -146,7 +154,8 @@ the OpenGL library besides a compiler.
 
 | Variable | |
 |---|---|
-| `HAVE_VULKAN=0`, `HAVE_D3D9=0`, `HAVE_D3D11=0`, `HAVE_D3D12=0`, `HAVE_DEKO3D=0` | leaves that API out |
+| `HAVE_VULKAN=0`, `HAVE_D3D9=0`, `HAVE_D3D11=0`, `HAVE_D3D12=0`, `HAVE_DEKO3D=0`, `HAVE_METAL=0` | leaves that API out |
+| `HAVE_OPENGL=0` | no OpenGL renderer at all: Metal (or deko3d) alone |
 | `HAVE_GLES=1` | the OpenGL ES renderer |
 | `RENDERER_GL2=1` | that renderer on desktop OpenGL 3.2 |
 | `DEBUG=1` | a debug build |
@@ -159,6 +168,8 @@ Run `make clean` before changing any of them.
 `make -C tests` runs the unit tests. The scripts in `tests` play a built core without a
 window and check what is drawn and heard, savestates, run-ahead, the menus, Link Play
 and more. The first lines of each say what it needs; for most that is OpenArena's data.
+`tests/metal.sh` draws with the Metal renderer where there is no Mac, on a stand-in for
+Metal that runs the core's AIR; `tests/metal_mac.sh` does on a Mac.
 
 ## Licence
 

@@ -32,7 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * OpenGL ES 2 has none of it.
  */
 
-#ifdef RENDERER_GL2
+#if defined(RENDERER_GL2) && !defined(HWR_ALONE)
 
 #include "../renderercommon_gl2/tr_common.h"
 #include "libretro.h"

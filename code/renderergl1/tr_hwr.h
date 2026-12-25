@@ -7,8 +7,8 @@ OpenGL path calls qgl*, the other backends' path calls HWR_* instead,
 chosen at run time by hwr_active. This layer keeps the state GL would keep
 (matrices, clip plane, viewport, scissor, state bits, the bound image) and
 the frame's memory: two rings, one for vertexes and one for indexes, that
-tess and the stages write straight into. A backend (Vulkan, Direct3D 11,
-Direct3D 12, deko3d) turns that into its API's objects and draws.
+tess and the stages write straight into. A backend (Vulkan, Direct3D 9, 11
+and 12, deko3d, Metal) turns that into its API's objects and draws.
 
 This file is part of Quake III Arena source code, under the GNU General
 Public License, version 2 or later.
@@ -18,7 +18,8 @@ Public License, version 2 or later.
 #ifndef TR_HWR_H
 #define TR_HWR_H
 
-#if defined( HAVE_VULKAN ) || defined( HAVE_D3D9 ) || defined( HAVE_D3D11 ) || defined( HAVE_D3D12 ) || defined( HAVE_DEKO3D )
+#if defined( HAVE_VULKAN ) || defined( HAVE_D3D9 ) || defined( HAVE_D3D11 ) || defined( HAVE_D3D12 ) || defined( HAVE_DEKO3D ) || \
+	defined( HAVE_METAL )
 #define HAVE_HWR
 #endif
 
@@ -605,6 +606,14 @@ void     DKR_SetInterface( const struct retro_hw_render_interface_deko3d *iface 
 qboolean DKR_HaveInterface( void );
 void     DKR_ContextDestroyed( void );
 const hwr_backend_t *DKR_Init( int width, int height );
+#endif
+
+#ifdef HAVE_METAL
+struct retro_hw_render_interface_metal;
+void     MTLR_SetInterface( const struct retro_hw_render_interface_metal *iface );
+qboolean MTLR_HaveInterface( void );
+void     MTLR_ContextDestroyed( void );
+const hwr_backend_t *MTLR_Init( int width, int height );
 #endif
 
 #endif /* HAVE_HWR */

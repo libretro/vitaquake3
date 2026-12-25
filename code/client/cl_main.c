@@ -3455,7 +3455,12 @@ void CL_InitRef( void ) {
 		ret = HWR_GetRefAPI( REF_API_VERSION, &ri );
 	else
 #endif
+#ifdef HWR_ALONE
+	/* (a core with no OpenGL renderer: the frontend gave no context it has one for) */
+	ret = NULL;
+#else
 	ret = GetRefAPI( REF_API_VERSION, &ri );
+#endif
 
 #ifndef WOLF
 #if defined __USEA3D && defined __A3D_GEOM

@@ -9,6 +9,14 @@ ifeq ($(HAVE_GLES), 1)
    RENDERER_GL2 = 1
    COREDEFINES += -DHAVE_OPENGLES
 endif
+# HAVE_OPENGL=0: a core with no OpenGL renderer at all, for a frontend that
+# has none either. renderergl1 is in it as it is beside renderergl2 (below),
+# with Metal or deko3d, and renderergl2 is not.
+ifeq ($(HAVE_OPENGL), 0)
+   RENDERER_GL2 = 1
+   HWR_ALONE    = 1
+   COREDEFINES += -DHWR_ALONE
+endif
 ifeq ($(RENDERER_GL2), 1)
    RENDERER_DIRS := $(CORE_DIR)/code/renderercommon_gl2 \
 					$(CORE_DIR)/code/renderergl2 \
@@ -22,6 +30,14 @@ ifeq ($(RENDERER_GL2), 1)
    ifeq ($(HAVE_DEKO3D), 1)
       HWR_BESIDE_GL2 = 1
       COREDEFINES   += -DHAVE_DEKO3D -DHWR_BESIDE_GL2 -I$(CORE_DIR)/code/deko3d/include
+   endif
+   # and so is Metal (tr_mtl.c): iOS and tvOS have OpenGL ES and Metal
+   ifeq ($(HAVE_METAL), 1)
+      HWR_BESIDE_GL2 = 1
+      COREDEFINES   += -DHAVE_METAL -DHWR_BESIDE_GL2
+   endif
+   ifeq ($(HWR_ALONE), 1)
+      RENDERER_DIRS :=
    endif
 else
    RENDERER_DIRS := $(CORE_DIR)/code/renderercommon \
@@ -60,6 +76,19 @@ else
    ifeq ($(HAVE_DEKO3D), 1)
       COREDEFINES   += -DHAVE_DEKO3D -I$(CORE_DIR)/code/deko3d/include
    endif
+   # Metal (tr_mtl.c), Apple's systems only: the frontend's device and command
+   # queue, through the Objective-C runtime, which is all that is linked. Its
+   # shaders come built, as AIR (tr_mtl_air.h).
+   ifeq ($(HAVE_METAL), 1)
+      COREDEFINES   += -DHAVE_METAL
+   endif
+endif
+# A build that is not for one of Apple's systems says where it has stand-ins
+# for the Objective-C runtime's headers, as the tests do (tests/metal)
+ifeq ($(HAVE_METAL), 1)
+ifneq ($(METAL_HEADERS),)
+   COREDEFINES += -isystem $(METAL_HEADERS)
+endif
 endif
 
 SOURCES    := 	$(RENDERER_DIRS) \
@@ -108,7 +137,9 @@ WOLF_ONCE   := $(WOLF_COMMON) \
 					$(CORE_DIR)/code/renderergl2/tr_stef.c \
 					$(wildcard $(CORE_DIR)/code/botlib/be_*.c)
 # the compressed models are drawn as they are, or go into vertex buffers
-ifeq ($(RENDERER_GL2), 1)
+ifeq ($(HWR_ALONE), 1)
+   WOLF_NOT := $(wildcard $(CORE_DIR)/code/wolf/tr_*.c)
+else ifeq ($(RENDERER_GL2), 1)
    WOLF_NOT := $(CORE_DIR)/code/wolf/tr_cmesh.c
 else
    WOLF_NOT := $(CORE_DIR)/code/wolf/tr_mdcmdv.c
