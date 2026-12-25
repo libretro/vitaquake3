@@ -35,12 +35,24 @@ static float identityMatrix[12] = {
 static qboolean IQM_CheckRange( iqmHeader_t *header, int offset,
 				int count, int size ) {
 	// return true if the range specified by offset, count and size
-	// doesn't fit into the file
+	// doesn't fit into the file (divided, for a large count not to wrap)
 	return ( count <= 0 ||
 		 offset <= 0 ||
-		 offset > header->filesize ||
-		 offset + count * size < 0 ||
-		 offset + count * size > header->filesize );
+		 offset > (int)header->filesize ||
+		 count > ( (int)header->filesize - offset ) / size );
+}
+
+// the vertexes' joints as one byte each, which is all that is read
+// of them, and none that the model does not have
+static void IQM_BlendIndexes( iqmHeader_t *header, byte *indexes, int format ) {
+	int		i;
+
+	for( i = 0; i < (int)header->num_vertexes * 4; i++ ) {
+		// (each is written before where the next is read)
+		const int	joint = format == IQM_INT ? ( (int *)indexes )[i] : indexes[i];
+
+		indexes[i] = joint >= 0 && joint < (int)header->num_joints ? joint : 0;
+	}
 }
 // "multiply" 3x4 matrices, these are assumed to be the top 3 rows
 // of a 4x4 matrix with the last row = (0 0 0 1)
@@ -142,6 +154,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 	float			jointInvMats[IQM_MAX_JOINTS * 12] = {0.0f};
 	float			*mat, *matInv;
 	size_t			size, joint_names;
+	unsigned		channels;
 	byte			*dataPtr;
 	iqmData_t		*iqmData;
 	srfIQModel_t		*surface;
@@ -205,6 +218,13 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 	if ( header->num_joints > IQM_MAX_JOINTS ) {
 		ri.Printf(PRINT_WARNING, "R_LoadIQM: %s has more than %d joints (%d).\n",
 				mod_name, IQM_MAX_JOINTS, header->num_joints);
+		return qfalse;
+	}
+
+	// every name is in the text, which ends one
+	if( ( header->num_meshes || header->num_joints ) &&
+	    ( IQM_CheckRange( header, header->ofs_text, header->num_text, sizeof(char) ) ||
+	      ( (char *)header )[header->ofs_text + header->num_text - 1] ) ) {
 		return qfalse;
 	}
 
@@ -328,6 +348,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 				ri.Printf( PRINT_WARNING, "R_LoadIQM: %s is missing IQM_BLENDINDEXES and/or IQM_BLENDWEIGHTS array.\n", mod_name );
 				return qfalse;
 			}
+			IQM_BlendIndexes( header, blendIndexes, vertexArrayFormat[IQM_BLENDINDEXES] );
 		} else {
 			// ignore blend arrays if present
 			vertexArrayFormat[IQM_BLENDINDEXES] = -1;
@@ -348,9 +369,9 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			LL( triangle->vertex[1] );
 			LL( triangle->vertex[2] );
 
-			if( triangle->vertex[0] > header->num_vertexes ||
-			    triangle->vertex[1] > header->num_vertexes ||
-			    triangle->vertex[2] > header->num_vertexes ) {
+			if( triangle->vertex[0] >= header->num_vertexes ||
+			    triangle->vertex[1] >= header->num_vertexes ||
+			    triangle->vertex[2] >= header->num_vertexes ) {
 				return qfalse;
 			}
 		}
@@ -438,6 +459,18 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 		return qfalse;
 	}
 
+	// the frames' poses, and what is allocated for them
+	if( header->num_poses && header->num_frames ) {
+		if( header->num_frames > ( 1 << 28 ) / ( header->num_poses * 12 * sizeof(float) ) ) {
+			return qfalse;
+		}
+		if( header->num_framechannels && ( header->num_framechannels > header->num_poses * 10
+			|| IQM_CheckRange( header, header->ofs_frames,
+					   header->num_frames * header->num_framechannels, sizeof(unsigned short) ) ) ) {
+			return qfalse;
+		}
+	}
+
 	joint_names = 0;
 
 	if ( header->num_joints )
@@ -464,12 +497,14 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 
 			if( joint->parent < -1 ||
 				joint->parent >= (int)header->num_joints ||
-				joint->name >= (int)header->num_text ) {
+				(unsigned)joint->name >= header->num_text ) {
 				return qfalse;
 			}
 			joint_names += strlen( (char *)header + header->ofs_text +
 						   joint->name ) + 1;
 		}
+		// (what comes after them is of four bytes each)
+		joint_names = ( joint_names + 3 ) & ~(size_t)3;
 	}
 
 	if ( header->num_poses )
@@ -480,9 +515,16 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			return qfalse;
 		}
 		pose = (iqmPose_t *)((byte *)header + header->ofs_poses);
+		channels = 0;
 		for( i = 0; i < header->num_poses; i++, pose++ ) {
 			LL( pose->parent );
 			LL( pose->mask );
+			if( pose->parent < -1 || pose->parent >= (int)header->num_joints ) {
+				return qfalse;
+			}
+			for( j = 0; j < 10; j++ ) {
+				channels += ( pose->mask >> j ) & 1;
+			}
 			LL( pose->channeloffset[0] );
 			LL( pose->channeloffset[1] );
 			LL( pose->channeloffset[2] );
@@ -503,6 +545,9 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			LL( pose->channelscale[7] );
 			LL( pose->channelscale[8] );
 			LL( pose->channelscale[9] );
+		}
+		if( channels > header->num_framechannels ) {
+			return qfalse;
 		}
 	}
 
@@ -1036,7 +1081,7 @@ void R_AddIQMSurfaces( trRefEntity_t *ent ) {
 	// don't add third_person objects if not in a portal
 	personalModel = (ent->e.renderfx & RF_THIRD_PERSON) && !tr.viewParms.isPortal;
 
-	if ( ent->e.renderfx & RF_WRAP_FRAMES ) {
+	if ( ( ent->e.renderfx & RF_WRAP_FRAMES ) && data->num_frames > 0 ) {
 		ent->e.frame %= data->num_frames;
 		ent->e.oldframe %= data->num_frames;
 	}
