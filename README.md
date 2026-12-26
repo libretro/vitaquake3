@@ -19,6 +19,8 @@ vitaQuakeIII, and shows up in the frontend as `vitaQuakeIII`.
 No game data comes with the core. Leave the paks as they are: they are not
 unpacked, and the core reads them from their folder.
 
+A game that is not installed is loaded as it is, see [Discs and archives](#discs-and-archives).
+
 | Game | Folder | Data needed |
 |---|---|---|
 | Quake III: Arena | `baseq3` | the retail game's |
@@ -34,6 +36,27 @@ unpacked, and the core reads them from their folder.
   replaces vitaVoyager.
 - **Return to Castle Wolfenstein** is its single-player half. Its multiplayer and
   Enemy Territory are not in the core.
+
+## Discs and archives
+
+These are loaded like a `.pk3`, and nothing of them is unpacked to the disk:
+
+- **Disc images**: `.iso`, `.img`, `.bin`, or the `.cue` or `.ccd` sheet of one. The
+  game may lie on the disc in the open or be in its setup program's InstallShield
+  cabinets.
+- **Archives**: a `.zip`, `.7z` or `.rar` of the game's folder or of such an image. A
+  RAR 5 may be in volumes (load `part1.rar`), and may not be solid. What is in a `.7z`
+  or `.rar` is held in memory, so the others are better for a large game.
+- **Games on several discs**: put the images together and give them the same name but
+  for the number, such as `Wolfenstein (Disc 1).iso` and `Wolfenstein (Disc 2).iso`,
+  and load any of them. Or list them in an `.m3u`.
+
+A patch or a map goes into a folder with the game's name beside the image, such as
+`baseq3`, and comes before what is on the disc. Saves and settings go to the
+frontend's save directory, or to that folder where there is none.
+
+Of a disc with several games the first of the table is played. `game.iso#missionpack`
+asks for another.
 
 ## Core options
 

@@ -166,6 +166,10 @@ SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \
 				$(LIBRETRO_COMM_DIR)/formats/jpeg/rjpeg_encode.c \
 				$(LIBRETRO_COMM_DIR)/formats/image/image_cms.c
 
+# A game out of a RAR or 7z (code/libretro/disc.c)
+SYSTEM += $(wildcard $(LIBRETRO_COMM_DIR)/formats/rar/*.c $(LIBRETRO_COMM_DIR)/formats/7z/*.c)
+COREDEFINES += -DHAVE_RAR -DHAVE_7ZIP
+
 # The symbol loader serves renderergl1 (with code/libretro/glsm.c);
 # renderergl2 loads its own functions (code/libretro/glimp_gl2.c).
 ifneq ($(RENDERER_GL2), 1)

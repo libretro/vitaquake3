@@ -90,7 +90,7 @@ cl_parse const: svc_strings
 cl_scrn cvar: cl_debuggraph cl_graphheight cl_graphscale cl_graphshift cl_timegraph
 cl_scrn debug: current values
 cl_scrn scratch: recursive scr_initialized
-libretro io: audio_batch_cb audio_batch_cb_float audio_buffer audio_buffer_f environ_cb input_cb log_cb poll_cb video_cb video_handed_over ip_socket localIP numIP socksBuf socksRelayAddr socks_socket usingSocks networkingEnabled net_dropsim net_enabled net_ip net_port net_socksEnabled net_socksPassword net_socksPort net_socksServer net_socksUsername
+libretro io: vfs_iface_info audio_batch_cb audio_batch_cb_float audio_buffer audio_buffer_f environ_cb input_cb log_cb poll_cb video_cb video_handed_over ip_socket localIP numIP socksBuf socksRelayAddr socks_socket usingSocks networkingEnabled net_dropsim net_enabled net_ip net_port net_socksEnabled net_socksPassword net_socksPort net_socksServer net_socksUsername
 libretro config: BASEGAME com_wolf is_oa is_standalone in_gp_menu_nav audio_sample_rate binaryPath classic classic_alt fdir framerate full_game_dir g_pak_path g_rom_dir g_save_dir gogPath gp_layoutp homePath installPath invert_y_axis is_missionpack is_rally is_urt modern nick option_cats_us option_defs_it option_defs_us options_intl options_it options_us quake_devices scr_height scr_width steamPath widescreen_enabled libretro_supports_bitmasks
 libretro const: gp_stef_binds
 libretro scratch: desc error list pak_fname port_1 ports s search

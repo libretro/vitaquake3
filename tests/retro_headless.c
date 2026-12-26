@@ -52,6 +52,7 @@
  * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
  * HEADLESS_OPTIONS="key=value ..." sets core options.
  * HEADLESS_THEN="content:content ..." loads others after it.
+ * HEADLESS_SAVES=DIR is the save directory; it is the content's otherwise.
  * HEADLESS_UNSEEN=1 says that no frame is shown: for a run whose pictures
  * nobody looks at.
  * HEADLESS_MOUSE="F:dx,dy ..." plugs a keyboard and mouse into port 0 and
@@ -1327,6 +1328,11 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_SET_GEOMETRY:
 		return true;
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+		if (getenv("HEADLESS_SAVES")) {
+			*(const char **)data = getenv("HEADLESS_SAVES");
+			return true;
+		}
+		/* fall through */
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
 		*(const char **)data = vfs_mode ? vfs_sys_dir : sys_dir;
 		return true;

@@ -18,6 +18,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgl-dev
       - name: Regression tests
         run: make -C tests -j"$(nproc)"
+      - name: Discs and archives (ASan, UBSan)
+        run: CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined" MINGW=none sh tests/disc.sh
+      - name: Discs read from several threads (TSan)
+        run: CFLAGS="-fsanitize=thread" MINGW=none DAMAGED=1 sh tests/disc.sh
       - name: Regression tests (ASan, UBSan, LeakSan)
         run: |
           make clean

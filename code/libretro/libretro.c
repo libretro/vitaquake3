@@ -27,6 +27,7 @@
 #include "../client/snd_public.h"
 #include "net_link.h"
 #define ENGINE_NO_NAMES
+#include "disc.h"
 #include "wolf_core.h"
 
 #ifndef RENDERER_GL2
@@ -1842,7 +1843,14 @@ void retro_get_system_info(struct retro_system_info *info)
    info->library_name     = "vitaQuakeIII";
    info->library_version  = "v0.8" ;
    info->need_fullpath    = true;
-   info->valid_extensions = "pk3";
+   info->valid_extensions = "pk3|iso|img|bin|cue|ccd|m3u|zip"
+#ifdef HAVE_RAR
+      "|rar"
+#endif
+#ifdef HAVE_7ZIP
+      "|7z"
+#endif
+      ;
 }
 
 void retro_get_system_av_info(struct retro_system_av_info *info)
@@ -1859,6 +1867,9 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    else
       info->geometry.aspect_ratio = (scr_width * 1.0f) / (scr_height * 1.0f);
 }
+
+/* the frontend's files; disc.c puts itself before them */
+static struct retro_vfs_interface_info vfs_iface_info;
 
 void retro_set_environment(retro_environment_t cb)
 {
@@ -1890,7 +1901,6 @@ void retro_set_environment(retro_environment_t cb)
     * too: on Android the content is a saf:// URI only the frontend's VFS
     * can open. A frontend without directories (v3) still gets files. */
    {
-      struct retro_vfs_interface_info vfs_iface_info;
       vfs_iface_info.required_interface_version = DIRENT_REQUIRED_VFS_VERSION;
       vfs_iface_info.iface                      = NULL;
       if (!cb(RETRO_ENVIRONMENT_GET_VFS_INTERFACE, &vfs_iface_info))
@@ -1987,6 +1997,7 @@ void retro_unload_game(void)
 {
    core_teardown();
    NETLINK_Unload();
+   Disc_Unmount();
 }
 
 unsigned retro_get_region(void)
@@ -2127,10 +2138,10 @@ char is_missionpack = false;
 char is_urt = false;
 char is_rally = false;
 
-bool retro_load_game(const struct retro_game_info *info)
+static bool load_game(const char *content)
 {
 	enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
-	com_wolf = info && info->path && wolf_content(info->path);
+	com_wolf = wolf_content(content);
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
 	{
 		if (log_cb)
@@ -2170,16 +2181,13 @@ bool retro_load_game(const struct retro_game_info *info)
 		| RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT
 		| RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
 
-	if (!info)
-		return false;
-
 	/* Reset the virtual clock so each load starts from t=0. */
 	frame_time_us      = 0;
 	frame_ms_remainder = 0;
 
-	/* info->path is frontend-supplied and may exceed sizeof(path_lower);
+	/* content is frontend-supplied and may exceed sizeof(path_lower);
 	 * bound the copy to avoid a stack buffer overflow. */
-	snprintf(path_lower, sizeof(path_lower), "%s", info->path);
+	snprintf(path_lower, sizeof(path_lower), "%s", content);
 	
 	for (i=0; path_lower[i]; ++i)
 		path_lower[i] = tolower(path_lower[i]);
@@ -2192,9 +2200,9 @@ bool retro_load_game(const struct retro_game_info *info)
 	if (!com_wolf)
 		NETLINK_Load(environ_cb, framerate);
 
-	extract_directory(g_rom_dir, info->path, sizeof(g_rom_dir));
+	extract_directory(g_rom_dir, content, sizeof(g_rom_dir));
 	
-	snprintf(g_pak_path, sizeof(g_pak_path), "%s", info->path);
+	snprintf(g_pak_path, sizeof(g_pak_path), "%s", content);
 	
 	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &base_save_dir) && base_save_dir)
 	{
@@ -2221,6 +2229,13 @@ bool retro_load_game(const struct retro_game_info *info)
 	{
 		// > Use ROM directory fallback...
 		snprintf(g_save_dir, sizeof(g_save_dir), "%s", g_rom_dir);
+		if (!strncmp(content, DISC_ROOT, sizeof(DISC_ROOT) - 1))
+		{
+			/* nothing is written to a disc: beside its image */
+			fill_pathname_join(g_save_dir, Disc_Beside(), g_rom_dir + sizeof(DISC_ROOT), sizeof(g_save_dir));
+			if (!path_is_directory(g_save_dir))
+				path_mkdir(g_save_dir);
+		}
 	}
 	else
 	{
@@ -2229,6 +2244,9 @@ bool retro_load_game(const struct retro_game_info *info)
 		use_external_savedir = (strcmp(g_save_dir, g_rom_dir) != 0);
 	}
 	
+
+	/* what the game writes to its own folder, where that is on a disc */
+	Disc_SetHome(g_save_dir);
 
 	/* Star Trek: Voyager - Elite Force's Holomatch. The folder is opened by
 	 * the name it has: Windows's "baseEF", or in lower case. */
@@ -2284,6 +2302,25 @@ bool retro_load_game(const struct retro_game_info *info)
     Sys_SetDefaultInstallPath(g_rom_dir);
 
 	return true;
+}
+
+bool retro_load_game(const struct retro_game_info *info)
+{
+	if (!info || !info->path)
+		return false;
+	if (!Disc_IsImage(info->path))
+		return load_game(info->path);
+	if (!Disc_Mount(info->path, &vfs_iface_info, log_cb))
+	{
+		struct retro_message msg = { Disc_Problem(), 600 };
+
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+		return false;
+	}
+	if (load_game(Disc_Pack()))
+		return true;
+	Disc_Unmount();
+	return false;
 }
 
 bool first_boot = true;
