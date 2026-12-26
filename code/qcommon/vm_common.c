@@ -19,11 +19,7 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-/* vm_common.c -- what the VMs of both of the engines in the core have in common
- *
- * Only one of the engines runs, and so do its VMs: which of them does is the
- * same variable for both, for the interpreter and the compilers to need no
- * other copy of themselves. */
+/* vm_common.c -- the VM that runs, for the interpreter and the compilers */
 
 #include "vm_local.h"
 

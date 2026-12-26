@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
-#include "engine.h"
+#include "../server/sv_bot.h"
 #include <setjmp.h>
 #ifndef _WIN32
 #include <netinet/in.h>
@@ -2475,10 +2475,10 @@ Returns last event time
 int Com_EventLoop( void ) {
 	sysEvent_t	ev;
 	netadr_t	evFrom;
-	byte		bufData[32768];	// the larger of the two engines' MAX_MSGLEN
+	byte		bufData[MOST_MSGLEN];
 	msg_t		buf;
 
-	MSG_Init( &buf, bufData, engine->maxMsgLen );
+	MSG_Init( &buf, bufData, MAX_MSGLEN );
 
 	while ( 1 ) {
 		ev = Com_GetEvent();

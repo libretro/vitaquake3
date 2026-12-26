@@ -22,18 +22,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "client.h"
 
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#else
 #include "../botlib/botlib.h"
-#endif
 
-extern	botlib_export_t	*botlib_export;
+/* botlib/l_precomp.c, which both games' bot libraries have */
+int PC_AddGlobalDefine( char *string );
+int PC_LoadSourceHandle( const char *filename );
+int PC_FreeSourceHandle( int handle );
+int PC_ReadTokenHandle( int handle, pc_token_t *pc_token );
+int PC_SourceFileAndLine( int handle, char *filename, int *line );
 
 vm_t *uivm;
-#ifdef WOLF
-extern char cl_cdkey[34];
-#endif
 
 /*
 ====================
@@ -46,7 +44,7 @@ static void GetClientState( uiClientState_t *state ) {
 	Q_strncpyz( state->servername, clc.servername, sizeof( state->servername ) );
 	Q_strncpyz( state->updateInfoString, cls.updateInfoString, sizeof( state->updateInfoString ) );
 	Q_strncpyz( state->messageString, clc.serverMessage, sizeof( state->messageString ) );
-	state->clientNum = cl.snap.ps.clientNum;
+	state->clientNum = GAME_PS( &cl.snap.ps, clientNum );
 }
 
 /*
@@ -110,7 +108,7 @@ static void LAN_ResetPings(int source) {
 		case AS_MPLAYER:
 		case AS_GLOBAL :
 			servers = &cls.globalServers[0];
-			count = MAX_GLOBAL_SERVERS;
+			count = GAME_MAX_GLOBAL_SERVERS;
 			break;
 		case AS_FAVORITES :
 			servers = &cls.favoriteServers[0];
@@ -143,7 +141,7 @@ static int LAN_AddServer(int source, const char *name, const char *address) {
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			max = MAX_GLOBAL_SERVERS;
+			max = GAME_MAX_GLOBAL_SERVERS;
 			count = &cls.numglobalservers;
 			servers = &cls.globalServers[0];
 			break;
@@ -249,7 +247,7 @@ static void LAN_GetServerAddressString( int source, int n, char *buf, int buflen
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 				Q_strncpyz(buf, NET_AdrToStringwPort( cls.globalServers[n].adr) , buflen );
 				return;
 			}
@@ -281,7 +279,7 @@ static void LAN_GetServerInfo( int source, int n, char *buf, int buflen ) {
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 				server = &cls.globalServers[n];
 			}
 			break;
@@ -304,16 +302,12 @@ static void LAN_GetServerInfo( int source, int n, char *buf, int buflen ) {
 		Info_SetValueForKey( info, "gametype", va("%i",server->gameType));
 		Info_SetValueForKey( info, "nettype", va("%i",server->netType));
 		Info_SetValueForKey( info, "addr", NET_AdrToStringwPort(server->adr));
-#ifdef WOLF
-
+		if ( com_wolf )
+			Info_SetValueForKey( info, "sv_allowAnonymous", va("%i", server->allowAnonymous));
+		else
+			Info_SetValueForKey( info, "punkbuster", va("%i", server->punkbuster));
 		Info_SetValueForKey( info, "g_needpass", va("%i", server->g_needpass));
 		Info_SetValueForKey( info, "g_humanplayers", va("%i", server->g_humanplayers));
-		Info_SetValueForKey( info, "sv_allowAnonymous", va( "%i", server->allowAnonymous ) );
-#else
-		Info_SetValueForKey( info, "punkbuster", va("%i", server->punkbuster));
-		Info_SetValueForKey( info, "g_needpass", va("%i", server->g_needpass));
-		Info_SetValueForKey( info, "g_humanplayers", va("%i", server->g_humanplayers));
-#endif
 		Q_strncpyz(buf, info, buflen);
 	} else {
 		if (buf) {
@@ -337,7 +331,7 @@ static int LAN_GetServerPing( int source, int n ) {
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 				server = &cls.globalServers[n];
 			}
 			break;
@@ -367,7 +361,7 @@ static serverInfo_t *LAN_GetServerPtr( int source, int n ) {
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 				return &cls.globalServers[n];
 			}
 			break;
@@ -511,7 +505,7 @@ static void LAN_MarkServerVisible(int source, int n, qboolean visible ) {
 			case AS_MPLAYER:
 			case AS_GLOBAL :
 				server = &cls.globalServers[0];
-				count = MAX_GLOBAL_SERVERS;
+				count = GAME_MAX_GLOBAL_SERVERS;
 				break;
 			case AS_FAVORITES :
 				server = &cls.favoriteServers[0];
@@ -532,7 +526,7 @@ static void LAN_MarkServerVisible(int source, int n, qboolean visible ) {
 				break;
 			case AS_MPLAYER:
 			case AS_GLOBAL :
-				if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+				if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 					cls.globalServers[n].visible = visible;
 				}
 				break;
@@ -560,7 +554,7 @@ static int LAN_ServerIsVisible(int source, int n ) {
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
-			if (n >= 0 && n < MAX_GLOBAL_SERVERS) {
+			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
 				return cls.globalServers[n].visible;
 			}
 			break;
@@ -593,15 +587,6 @@ int LAN_GetServerStatus( char *serverAddress, char *serverStatus, int maxLen ) {
 
 /*
 ====================
-CL_GetGlConfig
-====================
-*/
-static void CL_GetGlconfig( glconfig_t *config ) {
-	*config = cls.glconfig;
-}
-
-/*
-====================
 CL_GetClipboardData
 ====================
 */
@@ -626,11 +611,7 @@ Key_KeynumToStringBuf
 ====================
 */
 static void Key_KeynumToStringBuf( int keynum, char *buf, int buflen ) {
-#ifdef WOLF
 	Q_strncpyz( buf, Key_KeynumToString( keynum, qtrue ), buflen );
-#else
-	Q_strncpyz( buf, Key_KeynumToString( keynum ), buflen );
-#endif
 }
 
 /*
@@ -700,7 +681,7 @@ static int GetConfigString(int index, char *buf, int size)
 {
 	int		offset;
 
-	if (index < 0 || index >= MAX_CONFIGSTRINGS)
+	if (index < 0 || index >= GAME_MAX_CONFIGSTRINGS)
 		return qfalse;
 
 	offset = cl.gameState.stringOffsets[index];
@@ -735,7 +716,7 @@ The ui module is making a system call
 ====================
 */
 intptr_t CL_UISystemCalls( intptr_t *args ) {
-	const int trap = com_stef ? STEF_UiTrap( (int)args[0] ) : (int)args[0];
+	const int trap = com_wolf ? WOLF_UiTrap( (int)args[0] ) : com_stef ? STEF_UiTrap( (int)args[0] ) : (int)args[0];
 
 	switch( trap ) {
 	case UI_ERROR:
@@ -809,11 +790,6 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_FS_READ:
 		FS_Read( VMA(1), args[2], args[3] );
 		return 0;
-#ifdef WOLF
-	case UI_FS_SEEK:
-		FS_Seek( args[1], args[2], args[3] );
-		return 0;
-#endif
 
 	case UI_FS_WRITE:
 		FS_Write( VMA(1), args[2], args[3] );
@@ -822,18 +798,12 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_FS_FCLOSEFILE:
 		FS_FCloseFile( args[1] );
 		return 0;
-#ifdef WOLF
-	case UI_FS_DELETEFILE:
+	case WOLF_UI_FS_DELETEFILE:
 		return FS_Delete( VMA( 1 ) );
-#endif
 
 	case UI_FS_GETFILELIST:
 		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
 
-#ifndef WOLF
-	case UI_FS_SEEK:
-		return FS_Seek( args[1], args[2], args[3] );
-#endif
 	
 	case UI_R_REGISTERMODEL:
 		return re.RegisterModel( VMA(1) );
@@ -857,28 +827,20 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_R_ADDPOLYTOSCENE:
-#ifdef WOLF
-		re.AddPolyToScene( args[1], args[2], VMA( 3 ) );
-		return 0;
-
-		// Ridah
-	case UI_R_ADDPOLYSTOSCENE:
-		re.AddPolysToScene( args[1], args[2], VMA( 3 ), args[4] );
-#else
 		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
-#endif
+		return 0;
+	case WOLF_UI_R_ADDPOLYSTOSCENE:
+		re.AddPolyToScene( args[1], args[2], VMA(3), args[4] );
 		return 0;
 
 	case UI_R_ADDLIGHTTOSCENE:
-#ifdef WOLF
-		re.AddLightToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6] );
+		if ( com_wolf )
+			re.AddWolfLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
+		else
+			re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
-
-	case UI_R_ADDCORONATOSCENE:
-		re.AddCoronaToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
-#else
-		re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
-#endif
+	case WOLF_UI_R_ADDCORONATOSCENE:
+		re.AddCoronaToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6], args[7] );
 		return 0;
 
 	case UI_R_RENDERSCENE:
@@ -906,12 +868,10 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_CM_LERPTAG:
-#ifdef WOLF
-		return re.LerpTag( VMA( 1 ), VMA( 2 ), VMA( 3 ), args[4] );
-#else
+		if ( com_wolf )
+			return re.LerpEntityTag( VMA(1), VMA(2), VMA(3), args[4] );
 		re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
 		return 0;
-#endif
 
 	case UI_S_REGISTERSOUND:
 		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
@@ -919,15 +879,13 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_S_STARTLOCALSOUND:
 		S_StartLocalSound( args[1], args[2] );
 		return 0;
-#ifdef WOLF
-	case UI_S_FADESTREAMINGSOUND:
+	case WOLF_UI_S_FADESTREAMINGSOUND:
 		S_FadeBackgroundTrack( VMF( 1 ), args[2] );
 		return 0;
 
-	case UI_S_FADEALLSOUNDS:
+	case WOLF_UI_S_FADEALLSOUNDS:
 		S_FadeAllSounds( VMF( 1 ), args[2] );
 		return 0;
-#endif
 
 	case UI_KEY_KEYNUMTOSTRINGBUF:
 		Key_KeynumToStringBuf( args[1], VMA(2), args[3] );
@@ -975,7 +933,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		if ( com_stef ) {
 			CL_GetStefGlconfig( VMA(1) );
 		} else {
-			CL_GetGlconfig( VMA(1) );
+			re.GetConfig( VMA(1) );
 		}
 		return 0;
 
@@ -1056,15 +1014,10 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case UI_SET_CDKEY:
 		if (!is_standalone)
 			CLUI_SetCDKey( VMA(1) );
-#ifdef WOLF
-
-		return com_stef;	// (Elite Force asks whether it is a good one)
-#else
 		return com_stef;	// (Elite Force asks whether it is a good one)
 	
 	case UI_SET_PBCLSTATUS:
 		return 0;	
-#endif
 
 	case UI_R_REGISTERFONT:
 		re.RegisterFont( VMA(1), args[2], VMA(3));
@@ -1072,19 +1025,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	case UI_MEMSET:
 		Com_Memset( VMA(1), args[2], args[3] );
-#ifdef WOLF
-		return args[1];
-#else
-		return 0;
-#endif
+		return com_wolf ? args[1] : 0;
 
 	case UI_MEMCPY:
 		Com_Memcpy( VMA(1), VMA(2), args[3] );
-#ifdef WOLF
-		return args[1];
-#else
-		return 0;
-#endif
+		return com_wolf ? args[1] : 0;
 
 	case UI_STRNCPY:
 		strncpy( VMA(1), VMA(2), args[3] );
@@ -1109,25 +1054,24 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return FloatAsInt( ceil( VMF(1) ) );
 
 	case UI_PC_ADD_GLOBAL_DEFINE:
-		return botlib_export->PC_AddGlobalDefine( VMA(1) );
+		return PC_AddGlobalDefine( VMA(1) );
 	case UI_PC_LOAD_SOURCE:
-		return botlib_export->PC_LoadSourceHandle( VMA(1) );
+		return PC_LoadSourceHandle( VMA(1) );
 	case UI_PC_FREE_SOURCE:
-		return botlib_export->PC_FreeSourceHandle( args[1] );
+		return PC_FreeSourceHandle( args[1] );
 	case UI_PC_READ_TOKEN:
-		return botlib_export->PC_ReadTokenHandle( args[1], VMA(2) );
+		return PC_ReadTokenHandle( args[1], VMA(2) );
 	case UI_PC_SOURCE_FILE_AND_LINE:
-		return botlib_export->PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
+		return PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
 
 	case UI_S_STOPBACKGROUNDTRACK:
 		S_StopBackgroundTrack();
 		return 0;
 	case UI_S_STARTBACKGROUNDTRACK:
-#ifdef WOLF
-		S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
-#else
-		S_StartBackgroundTrack( VMA(1), VMA(2));
-#endif
+		if ( com_wolf )
+			S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
+		else
+			S_StartBackgroundTrack( VMA(1), VMA(2));
 		return 0;
 
 	case UI_REAL_TIME:
@@ -1159,17 +1103,6 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return CL_CDKeyValidate(VMA(1), VMA(2));
 		
 	// Elite Force
-#ifdef WOLF
-
-	case UI_CL_GETLIMBOSTRING:
-		return CL_GetLimboString( args[1], VMA( 2 ) );
-		// -NERVE - SMF
-
-	// New in IORTCW
-	case UI_ALLOC:
-		return VM_Alloc( args[1] );
-
-#else
 	case STEF_UI_LAN_GETLOCALSERVERCOUNT:
 		return LAN_GetServerCount( AS_LOCAL );
 	case STEF_UI_LAN_GETLOCALSERVERADDRESSSTRING:
@@ -1180,7 +1113,15 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	case STEF_UI_LAN_GETGLOBALSERVERADDRESSSTRING:
 		LAN_GetServerAddressString( AS_GLOBAL, args[1], VMA(2), args[3] );
 		return 0;
-#endif
+
+	// Wolfenstein
+	case WOLF_UI_CL_GETLIMBOSTRING:
+		return CL_GetLimboString( args[1], VMA( 2 ) );
+		// -NERVE - SMF
+
+	// New in IORTCW
+	case WOLF_UI_ALLOC:
+		return VM_Alloc( args[1] );
 
 	default:
 		Com_Error( ERR_DROP, "Bad UI system trap: %ld", (long int) args[0] );
@@ -1211,20 +1152,15 @@ void CL_ShutdownUI( void ) {
 CL_InitUI
 ====================
 */
-#ifndef WOLF
 #define UI_OLD_API_VERSION	4
-#endif
 
 void CL_InitUI( void ) {
 	int		v;
-#ifdef WOLF
-	uivm = VM_Create( "ui", CL_UISystemCalls, Cvar_VariableValue("vm_ui") );
-#else
 	vmInterpret_t		interpret;
 
 	// load the dll or bytecode
 	interpret = Cvar_VariableValue("vm_ui");
-	if(cl_connectedToPureServer)
+	if(cl_connectedToPureServer && !com_wolf)
 	{
 		// if sv_pure is set we only allow qvms to be loaded
 		if(interpret != VMI_COMPILED && interpret != VMI_BYTECODE)
@@ -1232,7 +1168,6 @@ void CL_InitUI( void ) {
 	}
 
 	uivm = VM_Create( "ui", CL_UISystemCalls, interpret );
-#endif
 	if ( !uivm ) {
 		Com_Error( ERR_FATAL, "VM_Create on UI failed" );
 	}
@@ -1244,25 +1179,18 @@ void CL_InitUI( void ) {
 
 	// sanity check
 	v = VM_Call( uivm, 0, UI_GETAPIVERSION );
-#ifdef WOLF
-	if (0) {
-#else
-	if (v == UI_OLD_API_VERSION) {
-#endif
+	if (v == UI_OLD_API_VERSION && !com_wolf) {
 //		Com_Printf(S_COLOR_YELLOW "WARNING: loading old Quake III Arena User Interface version %d\n", v );
 		// init for this gamestate
 		VM_Call( uivm, 1, UI_INIT, (clc.state >= CA_AUTHORIZING && clc.state < CA_ACTIVE));
 	}
-	else if (v != UI_API_VERSION) {
+	else if (v != ( com_wolf ? WOLF_UI_API_VERSION : UI_API_VERSION )) {
 		// Free uivm now, so UI_SHUTDOWN doesn't get called later.
-#ifdef WOLF
-		Com_Error( ERR_FATAL, "User Interface is version %d, expected %d", v, UI_API_VERSION );
-#else
 		VM_Free( uivm );
 		uivm = NULL;
 
-		Com_Error( ERR_DROP, "User Interface is version %d, expected %d", v, UI_API_VERSION );
-#endif
+		Com_Error( ERR_DROP, "User Interface is version %d, expected %d", v,
+			com_wolf ? WOLF_UI_API_VERSION : UI_API_VERSION );
 		cls.uiStarted = qfalse;
 	}
 	else {
@@ -1273,7 +1201,7 @@ void CL_InitUI( void ) {
 
 qboolean UI_usesUniqueCDKey( void ) {
 	if (uivm && !com_stef) {
-		return (VM_Call( uivm, 0, UI_HASUNIQUECDKEY) == qtrue);
+		return (VM_Call( uivm, 0, com_wolf ? WOLF_UI_HASUNIQUECDKEY : UI_HASUNIQUECDKEY ) == qtrue);
 	} else {
 		return qfalse;
 	}
@@ -1291,7 +1219,7 @@ qboolean UI_GameCommand( void ) {
 		return qfalse;
 	}
 
-	return VM_Call( uivm, 1, UI_CONSOLE_COMMAND, cls.realtime );
+	return VM_Call( uivm, 1, com_wolf ? WOLF_UI_CONSOLE_COMMAND : UI_CONSOLE_COMMAND, cls.realtime );
 }
 
 SS_REGIONS( SS_ClUi ) {

@@ -145,34 +145,17 @@ static client_t *SV_GetPlayerByNum( void ) {
 
 /*
 ==================
-SV_Map_f
+SV_WolfensteinMap
 
-Restart the server on a different map
+The map to start: that of a saved game, when it is the name of one. NULL when
+there is none to start.
 ==================
 */
-static void SV_Map_f( void ) {
-	char		*cmd;
-	char		*map;
-#ifdef WOLF
-	char smapname[MAX_QPATH];
-	char		mapname[MAX_QPATH];
-	qboolean killBots, cheat, buildScript;
-	char expanded[MAX_QPATH];
-#else
-	qboolean	killBots, cheat;
-	char		expanded[MAX_QPATH];
-	char		mapname[MAX_QPATH];
-#endif
+static const char *SV_WolfensteinMap( const char *map ) {
+	static char	smapname[MAX_QPATH];
 
-	map = Cmd_Argv(1);
-	if ( !map ) {
-		return;
-	}
-#ifdef WOLF
-	buildScript = Cvar_VariableIntegerValue( "com_buildScript" );
-
-	if ( !buildScript && sv_reloading->integer && sv_reloading->integer != RELOAD_NEXTMAP ) {  // game is in 'reload' mode, don't allow starting new maps yet.
-		return;
+	if ( !Cvar_VariableIntegerValue( "com_buildScript" ) && sv_reloading->integer && sv_reloading->integer != RELOAD_NEXTMAP ) {  // game is in 'reload' mode, don't allow starting new maps yet.
+		return NULL;
 	}
 
 	// Ridah: trap a savegame load
@@ -181,21 +164,19 @@ static void SV_Map_f( void ) {
 		char savemap[MAX_QPATH];
 		byte *buffer;
 		int size, csize;
-		//int savegameTime;
 
 		if ( !( strstr( map, "save/" ) == map ) ) {
 			Com_sprintf( savemap, sizeof( savemap ), "save/%s", map );
 		} else {
-			strcpy( savemap, map );
+			Q_strncpyz( savemap, map, sizeof( savemap ) );
 		}
 
 		size = FS_ReadFile( savemap, NULL );
 		if ( size < 0 ) {
 			Com_Printf( "Can't find savegame %s\n", savemap );
-			return;
+			return NULL;
 		}
 
-		//buffer = Hunk_AllocateTempMemory(size);
 		FS_ReadFile( savemap, (void **)&buffer );
 
 		if ( Q_stricmp( savemap, "save/current.svg" ) != 0 ) {
@@ -207,7 +188,7 @@ static void SV_Map_f( void ) {
 				Hunk_FreeTempMemory( buffer );
 				FS_Delete( "save/current.svg" );
 				Com_Error( ERR_DROP, "The game could not be saved.\n\nPlease check that there is room for it in the save directory." );
-				return;
+				return NULL;
 			}
 		}
 
@@ -221,21 +202,39 @@ static void SV_Map_f( void ) {
 		Q_strncpyz( smapname, savemap, sizeof( smapname ) );
 		map = smapname;
 
-#if 0 // cannot set before SV_SpawnServer clears sv.time
-		savegameTime = *( int * )( buffer + sizeof( int ) + MAX_QPATH );
-
-		if ( savegameTime >= 0 ) {
-			sv.time = savegameTime;
-		}
-#endif
-
 		Hunk_FreeTempMemory( buffer );
 	} else {
 		Cvar_Set( "savegame_loading", "0" );  // make sure it's turned off
 		// set the filename
 		Cvar_Set( "savegame_filename", "" );
 	}
-#endif
+	return map;
+}
+
+/*
+==================
+SV_Map_f
+
+Restart the server on a different map
+==================
+*/
+static void SV_Map_f( void ) {
+	char		*cmd;
+	const char	*map;
+	qboolean	killBots, cheat;
+	char		expanded[MAX_QPATH];
+	char		mapname[MAX_QPATH];
+
+	map = Cmd_Argv(1);
+	if ( !map ) {
+		return;
+	}
+	if ( com_wolf ) {
+		map = SV_WolfensteinMap( map );
+		if ( !map ) {
+			return;
+		}
+	}
 
 	// make sure the level exists before trying to change, so that
 	// a typo at the server console won't end the game
@@ -244,42 +243,35 @@ static void SV_Map_f( void ) {
 		Com_Printf ("Can't find map %s\n", expanded);
 		return;
 	}
-#ifdef WOLF
-	Cvar_Set( "r_mapFogColor", "0" );       //----(SA)	added
-	Cvar_Set( "r_waterFogColor", "0" );     //----(SA)	added
-	Cvar_Set( "r_savegameFogColor", "0" );      //----(SA)	added
-#endif
+	if ( com_wolf ) {
+		Cvar_Set( "r_mapFogColor", "0" );       //----(SA)	added
+		Cvar_Set( "r_waterFogColor", "0" );     //----(SA)	added
+		Cvar_Set( "r_savegameFogColor", "0" );      //----(SA)	added
+	}
 
 	// force latched values to get set
 	Cvar_Get ("g_gametype", "0", CVAR_SERVERINFO | CVAR_USERINFO | CVAR_LATCH );
-#ifdef WOLF
-	Cvar_Get( "g_gameskill", "1", CVAR_SERVERINFO | CVAR_LATCH );
-	// done
+	if ( com_wolf ) {
+		Cvar_Get( "g_gameskill", "1", CVAR_SERVERINFO | CVAR_LATCH );
+		// done
 
-	Cvar_SetValue( "g_episode", 0 ); //----(SA) added
-#endif
+		Cvar_SetValue( "g_episode", 0 ); //----(SA) added
+	}
 
 	cmd = Cmd_Argv(0);
 	if( Q_stricmpn( cmd, "sp", 2 ) == 0 ) {
 		Cvar_SetValue( "g_gametype", GT_SINGLE_PLAYER );
 		Cvar_SetValue( "g_doWarmup", 0 );
 		// may not set sv_maxclients directly, always set latched
-#ifdef WOLF
-		Cvar_SetLatched( "sv_maxclients", "32" ); // Ridah, modified this
+		// Ridah: 32 for the soldiers
+		Cvar_SetLatched( "sv_maxclients", com_wolf ? "32" : "8" );
 		cmd += 2;
-		killBots = qtrue;
-#else
-		Cvar_SetLatched( "sv_maxclients", "8" );
-		cmd += 2;
-#endif
 		if (!Q_stricmp( cmd, "devmap" ) ) {
 			cheat = qtrue;
 		} else {
 			cheat = qfalse;
 		}
-#ifndef WOLF
 		killBots = qtrue;
-#endif
 	}
 	else {
 		if ( !Q_stricmp( cmd, "devmap" ) ) {
@@ -325,11 +317,7 @@ static void SV_MapRestart_f( void ) {
 	client_t	*client;
 	char		*denied;
 	qboolean	isBot;
-#ifdef WOLF
-	int delay = 0;
-#else
 	int			delay;
-#endif
 
 	// make sure we aren't restarting twice in the same frame
 	if ( com_frameTime == sv.serverId ) {
@@ -345,21 +333,16 @@ static void SV_MapRestart_f( void ) {
 	if ( sv.restartTime ) {
 		return;
 	}
-#ifdef WOLF
-	if ( sv_gametype->integer == GT_SINGLE_PLAYER ) { // (SA) no pause by default in sp
+	// (SA) no pause by default in sp
+	if ( com_wolf && sv_gametype->integer == GT_SINGLE_PLAYER ) {
 		delay = 0;
-	} else {
-#endif
-
-	if (Cmd_Argc() > 1 ) {
+	}
+	else if (Cmd_Argc() > 1 ) {
 		delay = atoi( Cmd_Argv(1) );
 	}
 	else {
 		delay = 5;
 	}
-#ifdef WOLF
-	}
-#endif
 	if( delay && !Cvar_VariableValue("g_doWarmup") ) {
 		sv.restartTime = sv.time + delay * 1000;
 		SV_SetConfigstring( CS_WARMUP, va("%i", sv.restartTime) );
@@ -378,39 +361,15 @@ static void SV_MapRestart_f( void ) {
 		SV_SpawnServer( mapname, qfalse );
 		return;
 	}
-#ifdef WOLF
-	if ( Cvar_VariableIntegerValue( "savegame_loading" ) ) {
-		// open the current savegame, and find out what the time is, everything else we can ignore
-		char *savemap = "save/current.svg";
-		byte *buffer;
-		int size, savegameTime;
-
-		size = FS_ReadFile( savemap, NULL );
-		if ( size < 0 ) {
-			Com_Printf( "Can't find savegame %s\n", savemap );
-			return;
-		}
-
-		//buffer = Hunk_AllocateTempMemory(size);
-		FS_ReadFile( savemap, (void **)&buffer );
-
-		// the mapname is at the very start of the savegame file
-		savegameTime = *( int * )( buffer + sizeof( int ) + MAX_QPATH );
-
-		if ( savegameTime >= 0 ) {
-			sv.time = savegameTime;
-		}
-
-		Hunk_FreeTempMemory( buffer );
+	if ( com_wolf && !SV_TakeSavegameTime() ) {
+		return;
 	}
-#endif
 
 	// toggle the server bit so clients can detect that a
 	// map_restart has happened
 	svs.snapFlagServerBit ^= SNAPFLAG_SERVERCOUNT;
-#ifdef WOLF
-	sv.restartedServerId = sv.serverId;
-#endif
+	if ( com_wolf )
+		sv.restartedServerId = sv.serverId;
 
 	// generate a new serverid	
 	// TTimo - don't update restartedserverId there, otherwise we won't deal correctly with multiple map_restart
@@ -489,8 +448,13 @@ static void SV_MapRestart_f( void ) {
 	sv.time += 100;
 	svs.time += 100;
 }
-#ifdef WOLF
-void    SV_LoadGame_f( void ) {
+
+/*
+==================
+SV_LoadGame_f
+==================
+*/
+static void SV_LoadGame_f( void ) {
 	char filename[MAX_QPATH], mapname[MAX_QPATH];
 	byte *buffer;
 	int size;
@@ -501,7 +465,6 @@ void    SV_LoadGame_f( void ) {
 	}
 	if ( sv_reloading->integer ) {
 		// (SA) disabling
-//	if(sv_reloading->integer && sv_reloading->integer != RELOAD_FAILED )	// game is in 'reload' mode, don't allow starting new maps yet.
 		return;
 	}
 
@@ -528,7 +491,6 @@ void    SV_LoadGame_f( void ) {
 		return;
 	}
 
-	//buffer = Hunk_AllocateTempMemory(size);
 	FS_ReadFile( filename, (void **)&buffer );
 
 	// read the mapname, if it is the same as the current map, then do a fast load
@@ -564,7 +526,6 @@ void    SV_LoadGame_f( void ) {
 		Cbuf_ExecuteText( EXEC_APPEND, va( "spmap %s", filename ) );
 	}
 }
-#endif
 
 //===============================================================
 
@@ -586,11 +547,7 @@ static void SV_Kick_f( void ) {
 	}
 
 	if ( Cmd_Argc() != 2 ) {
-#ifdef WOLF
-		Com_Printf( "Usage: kick <player name>\nkick all = kick everyone\n" );
-#else
-		Com_Printf ("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n");
-#endif
+		Com_Printf ("Usage: kick <player name>\nkick all = kick everyone\n%s", com_wolf ? "" : "kick allbots = kick all bots\n");
 		return;
 	}
 
@@ -736,7 +693,6 @@ Ban a user from being able to play on this server through the auth
 server
 ==================
 */
-#ifndef WOLF
 static void SV_Ban_f( void ) {
 	client_t	*cl;
 
@@ -838,7 +794,6 @@ static void SV_BanNum_f( void ) {
 		Com_Printf("%s was banned from coming back\n", cl->name);
 	}
 }
-#endif
 
 /*
 ==================
@@ -1403,7 +1358,7 @@ static void SV_Status_f( void ) {
 			continue;
 		Com_Printf ("%2i ", i);
 		ps = SV_GameClientNum( i );
-		Com_Printf ("%5i ", ps->persistant[PERS_SCORE]);
+		Com_Printf ("%5i ", GAME_PS( ps, persistant[PERS_SCORE] ));
 
 		if (cl->state == CS_CONNECTED)
 			Com_Printf ("CON ");
@@ -1525,7 +1480,6 @@ static void SV_ConTell_f(void) {
 SV_ConSayto_f
 ==================
 */
-#ifndef WOLF
 static void SV_ConSayto_f(void) {
 	char		*p;
 	char		text[1024];
@@ -1585,7 +1539,6 @@ static void SV_ConSayto_f(void) {
 	Com_Printf("%s\n", text);
 	SV_SendServerCommand(saytocl, "chat \"%s\"", text);
 }
-#endif
 
 
 /*
@@ -1692,7 +1645,6 @@ static void SV_CompleteMapName( char *args, int argNum ) {
 	}
 }
 
-#ifndef WOLF
 /*
 ==================
 SV_CompletePlayerName
@@ -1700,8 +1652,8 @@ SV_CompletePlayerName
 */
 static void SV_CompletePlayerName( char *args, int argNum ) {
 	if( argNum == 2 ) {
-		char		names[MAX_CLIENTS][MAX_NAME_LENGTH];
-		const char	*namesPtr[MAX_CLIENTS];
+		char		names[MOST_CLIENTS][MAX_NAME_LENGTH];
+		const char	*namesPtr[MOST_CLIENTS];
 		client_t	*cl;
 		int			i;
 		int			nameCount;
@@ -1714,7 +1666,7 @@ static void SV_CompletePlayerName( char *args, int argNum ) {
 			if ( !cl->state ) {
 				continue;
 			}
-			if( i >= MAX_CLIENTS ) {
+			if( i >= GAME_MAX_CLIENTS ) {
 				break;
 			}
 			Q_strncpyz( names[nameCount], cl->name, sizeof(names[nameCount]) );
@@ -1729,8 +1681,6 @@ static void SV_CompletePlayerName( char *args, int argNum ) {
 		Field_CompletePlayerName( namesPtr, nameCount );
 	}
 }
-
-#endif
 qboolean	sv_operatorCommands;	// they have been added
 
 /*
@@ -1748,10 +1698,10 @@ void SV_AddOperatorCommands( void ) {
 	Cmd_AddCommand ("kick", SV_Kick_f);
 	if(!is_standalone && !com_standalone->integer)
 	{
-#ifndef WOLF
-		Cmd_AddCommand ("banUser", SV_Ban_f);
-		Cmd_AddCommand ("banClient", SV_BanNum_f);
-#endif
+		if ( !com_wolf ) {
+			Cmd_AddCommand ("banUser", SV_Ban_f);
+			Cmd_AddCommand ("banClient", SV_BanNum_f);
+		}
 	}
 	Cmd_AddCommand ("kickbots", SV_KickBots_f);
 	Cmd_AddCommand ("kickall", SV_KickAll_f);
@@ -1763,19 +1713,6 @@ void SV_AddOperatorCommands( void ) {
 	Cmd_AddCommand ("dumpuser", SV_DumpUser_f);
 	Cmd_AddCommand ("map_restart", SV_MapRestart_f);
 	Cmd_AddCommand ("sectorlist", SV_SectorList_f);
-#ifdef WOLF
-
-	Cmd_AddCommand ("spmap", SV_Map_f);
-	Cmd_SetCommandCompletionFunc( "spmap", SV_CompleteMapName );
-#ifndef WOLF_SP_DEMO
-	Cmd_AddCommand( "map", SV_Map_f );
-	Cmd_SetCommandCompletionFunc( "map", SV_CompleteMapName );
-	Cmd_AddCommand( "devmap", SV_Map_f );
-	Cmd_SetCommandCompletionFunc( "devmap", SV_CompleteMapName );
-	Cmd_AddCommand ("spdevmap", SV_Map_f);
-	Cmd_SetCommandCompletionFunc( "spdevmap", SV_CompleteMapName );
-#endif
-#else
 	Cmd_AddCommand ("map", SV_Map_f);
 	Cmd_SetCommandCompletionFunc( "map", SV_CompleteMapName );
 #ifndef PRE_RELEASE_DEMO
@@ -1786,18 +1723,17 @@ void SV_AddOperatorCommands( void ) {
 	Cmd_AddCommand ("spdevmap", SV_Map_f);
 	Cmd_SetCommandCompletionFunc( "spdevmap", SV_CompleteMapName );
 #endif
-#endif
-#ifdef WOLF
-	Cmd_AddCommand( "loadgame", SV_LoadGame_f );
-#endif
+	if ( com_wolf ) {
+		Cmd_AddCommand( "loadgame", SV_LoadGame_f );
+	}
 	Cmd_AddCommand ("killserver", SV_KillServer_f);
 	if( com_dedicated->integer ) {
 		Cmd_AddCommand ("say", SV_ConSay_f);
 		Cmd_AddCommand ("tell", SV_ConTell_f);
-#ifndef WOLF
-		Cmd_AddCommand ("sayto", SV_ConSayto_f);
-		Cmd_SetCommandCompletionFunc( "sayto", SV_CompletePlayerName );
-#endif
+		if ( !com_wolf ) {
+			Cmd_AddCommand ("sayto", SV_ConSayto_f);
+			Cmd_SetCommandCompletionFunc( "sayto", SV_CompletePlayerName );
+		}
 	}
 	
 	Cmd_AddCommand("rehashbans", SV_RehashBans_f);

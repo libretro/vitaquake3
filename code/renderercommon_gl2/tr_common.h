@@ -60,7 +60,7 @@ typedef struct image_s {
 
 	imgType_t   type;
 	imgFlags_t  flags;
-#if defined( WOLF ) || defined( TR_BOTH )
+#ifndef Q3_VM
 	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
 #endif
 
@@ -168,12 +168,8 @@ void		GLimp_Shutdown( void );
 void		GLimp_EndFrame( void );
 #ifdef __LIBRETRO__
 /* the core draws in the frontend's own context, not a shared one */
-#ifdef TR_BOTH
-#define glimp_frontend_context	( *engine->frontendContext )
-#else
 extern int glimp_frontend_context;
 extern int glimp_context_count;
-#endif
 /* the framebuffer the frontend has for the frame */
 GLuint GLimp_DefaultFramebuffer( void );
 #endif

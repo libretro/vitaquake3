@@ -104,11 +104,10 @@ COREDEFINES += -DRETRO_DISABLE_HOST_CLOCK
 
 INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
-# The renderers: each is there once for all the games, but for the functions that
-# the engine calls (tr_api.c), and RENDERER_ONCE is of both. GL1_RENDERER is
-# what draws with Vulkan, Direct3D, Metal and deko3d as well.
+# The renderers. RENDERER_ONCE is of both of them; GL1_RENDERER is what draws with
+# Vulkan, Direct3D, Metal and deko3d as well.
 RENDERER_ONCE := $(foreach f,image_bmp image_jpg image_pcx image_png image_tga noise,$(CORE_DIR)/code/renderercommon/tr_$(f).c)
-RENDERER_BOTH := $(foreach f,font vm,$(CORE_DIR)/code/renderercommon/tr_$(f).c) \
+RENDERER_BOTH := $(foreach f,api font vm,$(CORE_DIR)/code/renderercommon/tr_$(f).c) \
 					$(foreach f,glfog mds zombie,$(CORE_DIR)/code/wolf/tr_$(f).c)
 GL1_RENDERER  := $(wildcard $(CORE_DIR)/code/renderergl1/*.c) $(RENDERER_BOTH) \
 					$(CORE_DIR)/code/libretro/glimp_gl1.c \
@@ -117,7 +116,6 @@ GL2_RENDERER  := $(wildcard $(CORE_DIR)/code/renderergl2/*.c $(CORE_DIR)/code/re
 					$(CORE_DIR)/code/renderercommon_gl2/tr_image_pvr.c \
 					$(CORE_DIR)/code/libretro/glimp_gl2.c \
 					$(CORE_DIR)/code/wolf/tr_mdcmdv.c
-RENDERER_API  := $(CORE_DIR)/code/renderercommon/tr_api.c
 ifneq ($(RENDERER_GL2), 1)
 RENDERER := $(GL1_RENDERER)
 else ifneq ($(HWR_ALONE), 1)
@@ -125,44 +123,23 @@ RENDERER := $(GL2_RENDERER)
 endif
 SOURCES_C  := $(filter-out $(GL1_RENDERER) $(GL2_RENDERER), $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))) \
 					$(RENDERER_ONCE) $(RENDERER)
-ifneq ($(RENDERER),)
-SOURCES_C  += $(RENDERER_API)
-endif
+# (what only Return to Castle Wolfenstein has)
+SOURCES_C  += $(filter-out $(CORE_DIR)/code/wolf/tr_%, $(wildcard $(CORE_DIR)/code/wolf/*.c))
 
-# Return to Castle Wolfenstein: the same engine files compiled a second time
-# with WOLF defined, and what is in code/wolf, which has names of its own for
-# all that is global (code/wolf/names.h). Which of the two runs is up to the
-# content, in the one core (code/libretro/wolf_core.h): this is no option.
-WOLFDEFINES := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
-# What both have in common is there once. A file can be one of these when it has
-# no WOLF, and calls what is there twice through qcommon/engine.h; names.sh is
-# to be run after.
-WOLF_COMMON := $(RENDERER_ONCE) $(RENDERER) \
-					$(wildcard $(CORE_DIR)/code/botlib/l_*.c) \
-					$(CORE_DIR)/code/client/cl_cin.c \
-					$(CORE_DIR)/code/client/cl_osk.c \
-					$(CORE_DIR)/code/sys/con_log.c \
-					$(wildcard $(CORE_DIR)/code/client/snd_*.c) \
-					$(foreach f,cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar engine files huffman ioapi md4 md5 net_chan puff q_math q_shared unzip \
-						vm vm_aarch64 vm_armv7 vm_common vm_interpreted vm_jit vm_x86 vm_x86_64,$(CORE_DIR)/code/qcommon/$(f).c)
-# (what this build has of them, for names.sh)
-WOLF_SHARED := $(filter $(SOURCES_C), $(WOLF_COMMON))
-# and these are for one of them, or have to do with neither
-WOLF_ONCE   := $(WOLF_COMMON) \
-					$(CORE_DIR)/code/libretro/glsm.c \
-					$(CORE_DIR)/code/qcommon/stef.c \
-					$(CORE_DIR)/code/qcommon/stef_msg.c \
-					$(wildcard $(CORE_DIR)/code/botlib/be_*.c)
-SOURCES_WOLF := $(filter-out $(WOLF_ONCE), $(SOURCES_C)) \
-					$(filter-out $(CORE_DIR)/code/wolf/tr_%, $(wildcard $(CORE_DIR)/code/wolf/*.c)) \
+# The engine is in the core once for all the games, and asks which of them runs
+# where they differ (com_wolf, com_stef). Quake III and Return to Castle
+# Wolfenstein have a bot library each, though, with the same names in it:
+# Wolfenstein's gets names of its own (code/wolf/names.h), and so does its copy of
+# what is between it and the server (code/server/sv_bot.c).
+WOLFDEFINES  := -DWOLF -include $(CORE_DIR)/code/wolf/names.h
+SOURCES_WOLF := $(CORE_DIR)/code/server/sv_bot.c \
 					$(wildcard $(CORE_DIR)/code/wolf/botlib/*.c)
 
 # renderergl1 beside renderergl2, with names of its own (hwr_names.h)
 ifeq ($(HWR_BESIDE_GL2), 1)
 HWRINCLUDES := -I$(CORE_DIR)/code/renderergl1 -I$(CORE_DIR)/code/renderercommon
 HWRDEFINES  := -URENDERER_GL2 -UHAVE_OPENGLES -DRENDERER_HWR_ONLY -include $(CORE_DIR)/code/renderergl1/hwr_names.h
-SOURCES_HWR := $(GL1_RENDERER) $(RENDERER_API)
-SOURCES_HWR_WOLF := $(RENDERER_API)
+SOURCES_HWR := $(GL1_RENDERER)
 endif
 
 SYSTEM = 	$(LIBRETRO_COMM_DIR)/file/retro_dirent.c \

@@ -47,43 +47,38 @@ at the same time.
 */
 
 
-#ifdef WOLF
+typedef enum {
+	KB_LEFT,
+	KB_RIGHT,
+	KB_FORWARD,
+	KB_BACK,
+	KB_LOOKUP,
+	KB_LOOKDOWN,
+	KB_MOVELEFT,
+	KB_MOVERIGHT,
+	KB_STRAFE,
+	KB_SPEED,
+	KB_UP,
+	KB_DOWN,
+	KB_BUTTONS0,
+	KB_WBUTTONS0 = KB_BUTTONS0 + 16,	// Wolfenstein's
+	KB_MLOOK = KB_WBUTTONS0 + 8,
+	KB_KICK,
+	NUM_BUTTONS
+} kbuttons_t;
+
 static kbutton_t kb[NUM_BUTTONS];
-#else
-kbutton_t	in_left, in_right, in_forward, in_back;
-kbutton_t	in_lookup, in_lookdown, in_moveleft, in_moveright;
-kbutton_t	in_strafe, in_speed;
-kbutton_t	in_up, in_down;
-#endif
 
 #ifdef USE_VOIP
 kbutton_t	in_voiprecord;
 #endif
 
-#ifdef WOLF
-
-
-
 void IN_MLookDown( void ) {
 	kb[KB_MLOOK].active = qtrue;
-#else
-kbutton_t	in_buttons[16];
-
-
-qboolean	in_mlooking;
-
-
-void IN_MLookDown( void ) {
-	in_mlooking = qtrue;
-#endif
 }
 
 void IN_MLookUp( void ) {
-#ifdef WOLF
 	kb[KB_MLOOK].active = qfalse;
-#else
-	in_mlooking = qfalse;
-#endif
 	if ( !cl_freelook->integer ) {
 		IN_CenterView ();
 	}
@@ -210,7 +205,6 @@ float CL_KeyState( kbutton_t *key ) {
 
 
 
-#ifdef WOLF
 void IN_UpDown(void) {IN_KeyDown( &kb[KB_UP] );}
 void IN_UpUp(void) {IN_KeyUp( &kb[KB_UP] );}
 void IN_DownDown(void) {IN_KeyDown( &kb[KB_DOWN] );}
@@ -236,33 +230,6 @@ void IN_SpeedDown(void) {IN_KeyDown( &kb[KB_SPEED] );}
 void IN_SpeedUp(void) {IN_KeyUp( &kb[KB_SPEED] );}
 void IN_StrafeDown(void) {IN_KeyDown( &kb[KB_STRAFE] );}
 void IN_StrafeUp(void) {IN_KeyUp( &kb[KB_STRAFE] );}
-#else
-void IN_UpDown(void) {IN_KeyDown(&in_up);}
-void IN_UpUp(void) {IN_KeyUp(&in_up);}
-void IN_DownDown(void) {IN_KeyDown(&in_down);}
-void IN_DownUp(void) {IN_KeyUp(&in_down);}
-void IN_LeftDown(void) {IN_KeyDown(&in_left);}
-void IN_LeftUp(void) {IN_KeyUp(&in_left);}
-void IN_RightDown(void) {IN_KeyDown(&in_right);}
-void IN_RightUp(void) {IN_KeyUp(&in_right);}
-void IN_ForwardDown(void) {IN_KeyDown(&in_forward);}
-void IN_ForwardUp(void) {IN_KeyUp(&in_forward);}
-void IN_BackDown(void) {IN_KeyDown(&in_back);}
-void IN_BackUp(void) {IN_KeyUp(&in_back);}
-void IN_LookupDown(void) {IN_KeyDown(&in_lookup);}
-void IN_LookupUp(void) {IN_KeyUp(&in_lookup);}
-void IN_LookdownDown(void) {IN_KeyDown(&in_lookdown);}
-void IN_LookdownUp(void) {IN_KeyUp(&in_lookdown);}
-void IN_MoveleftDown(void) {IN_KeyDown(&in_moveleft);}
-void IN_MoveleftUp(void) {IN_KeyUp(&in_moveleft);}
-void IN_MoverightDown(void) {IN_KeyDown(&in_moveright);}
-void IN_MoverightUp(void) {IN_KeyUp(&in_moveright);}
-
-void IN_SpeedDown(void) {IN_KeyDown(&in_speed);}
-void IN_SpeedUp(void) {IN_KeyUp(&in_speed);}
-void IN_StrafeDown(void) {IN_KeyDown(&in_strafe);}
-void IN_StrafeUp(void) {IN_KeyUp(&in_strafe);}
-#endif
 
 #ifdef USE_VOIP
 void IN_VoipRecordDown(void)
@@ -278,85 +245,68 @@ void IN_VoipRecordUp(void)
 }
 #endif
 
-#ifdef WOLF
-void IN_Button0Down(void) {IN_KeyDown( &kb[KB_BUTTONS0] );}
-void IN_Button0Up(void) {IN_KeyUp( &kb[KB_BUTTONS0] );}
-void IN_Button1Down(void) {IN_KeyDown( &kb[KB_BUTTONS1] );}
-void IN_Button1Up(void) {IN_KeyUp( &kb[KB_BUTTONS1] );}
-void IN_UseItemDown( void ) {IN_KeyDown( &kb[KB_BUTTONS2] );}
-void IN_UseItemUp( void ) {IN_KeyUp( &kb[KB_BUTTONS2] );}
-void IN_Button3Down(void) {IN_KeyDown( &kb[KB_BUTTONS3] );}
-void IN_Button3Up(void) {IN_KeyUp( &kb[KB_BUTTONS3] );}
-void IN_Button4Down(void) {IN_KeyDown( &kb[KB_BUTTONS4] );}
-void IN_Button4Up(void) {IN_KeyUp( &kb[KB_BUTTONS4] );}
-void IN_ActivateDown( void ) {IN_KeyDown( &kb[KB_BUTTONS6] );}
-void IN_ActivateUp( void ) {IN_KeyUp( &kb[KB_BUTTONS6] );}
+void IN_Button0Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 0]);}
+void IN_Button0Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 0]);}
+void IN_Button1Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 1]);}
+void IN_Button1Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 1]);}
+void IN_Button2Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 2]);}
+void IN_Button2Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 2]);}
+void IN_Button3Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 3]);}
+void IN_Button3Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 3]);}
+void IN_Button4Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 4]);}
+void IN_Button4Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 4]);}
+void IN_Button5Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 5]);}
+void IN_Button5Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 5]);}
+void IN_Button6Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 6]);}
+void IN_Button6Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 6]);}
+void IN_Button7Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 7]);}
+void IN_Button7Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 7]);}
+void IN_Button8Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 8]);}
+void IN_Button8Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 8]);}
+void IN_Button9Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 9]);}
+void IN_Button9Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 9]);}
+void IN_Button10Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 10]);}
+void IN_Button10Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 10]);}
+void IN_Button11Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 11]);}
+void IN_Button11Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 11]);}
+void IN_Button12Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 12]);}
+void IN_Button12Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 12]);}
+void IN_Button13Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 13]);}
+void IN_Button13Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 13]);}
+void IN_Button14Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 14]);}
+void IN_Button14Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 14]);}
+void IN_Button15Down(void) {IN_KeyDown(&kb[KB_BUTTONS0 + 15]);}
+void IN_Button15Up(void) {IN_KeyUp(&kb[KB_BUTTONS0 + 15]);}
+
+// Wolfenstein's
 void IN_KickDown( void ) {IN_KeyDown( &kb[KB_KICK] );}
 void IN_KickUp( void ) {IN_KeyUp( &kb[KB_KICK] );}
-void IN_SprintDown( void ) {IN_KeyDown( &kb[KB_BUTTONS5] );}
-void IN_SprintUp( void ) {IN_KeyUp( &kb[KB_BUTTONS5] );}
-void IN_Wbutton0Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS0] );}
-void IN_Wbutton0Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS0] );}
-void IN_ZoomDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS1] );}
-void IN_ZoomUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS1] );}
-void IN_QuickGrenDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS2] );}
-void IN_QuickGrenUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS2] );}
-void IN_ReloadDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS3] );}
-void IN_ReloadUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS3] );}
-void IN_LeanLeftDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS4] );}
-void IN_LeanLeftUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS4] );}
-void IN_LeanRightDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS5] );}
-void IN_LeanRightUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS5] );}
-void IN_Wbutton6Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS6] );}
-void IN_Wbutton6Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS6] );}
-void IN_Wbutton7Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS7] );}
-void IN_Wbutton7Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS7] );}
-#else
-void IN_Button0Down(void) {IN_KeyDown(&in_buttons[0]);}
-void IN_Button0Up(void) {IN_KeyUp(&in_buttons[0]);}
-void IN_Button1Down(void) {IN_KeyDown(&in_buttons[1]);}
-void IN_Button1Up(void) {IN_KeyUp(&in_buttons[1]);}
-void IN_Button2Down(void) {IN_KeyDown(&in_buttons[2]);}
-void IN_Button2Up(void) {IN_KeyUp(&in_buttons[2]);}
-void IN_Button3Down(void) {IN_KeyDown(&in_buttons[3]);}
-void IN_Button3Up(void) {IN_KeyUp(&in_buttons[3]);}
-void IN_Button4Down(void) {IN_KeyDown(&in_buttons[4]);}
-void IN_Button4Up(void) {IN_KeyUp(&in_buttons[4]);}
-void IN_Button5Down(void) {IN_KeyDown(&in_buttons[5]);}
-void IN_Button5Up(void) {IN_KeyUp(&in_buttons[5]);}
-void IN_Button6Down(void) {IN_KeyDown(&in_buttons[6]);}
-void IN_Button6Up(void) {IN_KeyUp(&in_buttons[6]);}
-void IN_Button7Down(void) {IN_KeyDown(&in_buttons[7]);}
-void IN_Button7Up(void) {IN_KeyUp(&in_buttons[7]);}
-void IN_Button8Down(void) {IN_KeyDown(&in_buttons[8]);}
-void IN_Button8Up(void) {IN_KeyUp(&in_buttons[8]);}
-void IN_Button9Down(void) {IN_KeyDown(&in_buttons[9]);}
-void IN_Button9Up(void) {IN_KeyUp(&in_buttons[9]);}
-void IN_Button10Down(void) {IN_KeyDown(&in_buttons[10]);}
-void IN_Button10Up(void) {IN_KeyUp(&in_buttons[10]);}
-void IN_Button11Down(void) {IN_KeyDown(&in_buttons[11]);}
-void IN_Button11Up(void) {IN_KeyUp(&in_buttons[11]);}
-void IN_Button12Down(void) {IN_KeyDown(&in_buttons[12]);}
-void IN_Button12Up(void) {IN_KeyUp(&in_buttons[12]);}
-void IN_Button13Down(void) {IN_KeyDown(&in_buttons[13]);}
-void IN_Button13Up(void) {IN_KeyUp(&in_buttons[13]);}
-void IN_Button14Down(void) {IN_KeyDown(&in_buttons[14]);}
-void IN_Button14Up(void) {IN_KeyUp(&in_buttons[14]);}
-void IN_Button15Down(void) {IN_KeyDown(&in_buttons[15]);}
-void IN_Button15Up(void) {IN_KeyUp(&in_buttons[15]);}
-#endif
+void IN_Wbutton0Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 0] );}
+void IN_Wbutton0Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 0] );}
+void IN_ZoomDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 1] );}
+void IN_ZoomUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 1] );}
+void IN_QuickGrenDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 2] );}
+void IN_QuickGrenUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 2] );}
+void IN_ReloadDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 3] );}
+void IN_ReloadUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 3] );}
+void IN_LeanLeftDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 4] );}
+void IN_LeanLeftUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 4] );}
+void IN_LeanRightDown( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 5] );}
+void IN_LeanRightUp( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 5] );}
+void IN_Wbutton6Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 6] );}
+void IN_Wbutton6Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 6] );}
+void IN_Wbutton7Down( void ) {IN_KeyDown( &kb[KB_WBUTTONS0 + 7] );}
+void IN_Wbutton7Up( void ) {IN_KeyUp( &kb[KB_WBUTTONS0 + 7] );}
 
 void IN_CenterView (void) {
-	cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
+	cl.viewangles[PITCH] = -SHORT2ANGLE(GAME_PS( &cl.snap.ps, delta_angles[PITCH] ));
 }
-#ifdef WOLF
 void IN_Notebook( void ) {
 	if ( clc.state == CA_ACTIVE && !clc.demoplaying ) {
 		Cvar_Set( "cg_youGotMail", "0" ); // clear icon	//----(SA)	added
-		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_NOTEBOOK );    // startup notebook
+		VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_NOTEBOOK );    // startup notebook
 	}
 }
-#endif
 
 
 //==========================================================================
@@ -367,9 +317,7 @@ cvar_t	*cl_pitchspeed;
 cvar_t	*cl_run;
 
 cvar_t	*cl_anglespeedkey;
-#ifdef WOLF
 cvar_t  *cl_recoilPitch;
-#endif
 
 
 /*
@@ -382,17 +330,12 @@ Moves the local angle positions
 void CL_AdjustAngles( void ) {
 	float	speed;
 	
-#ifdef WOLF
 	if ( kb[KB_SPEED].active ) {
-#else
-	if ( in_speed.active ) {
-#endif
 		speed = 0.001 * cls.frametime * cl_anglespeedkey->value;
 	} else {
 		speed = 0.001 * cls.frametime;
 	}
 
-#ifdef WOLF
 	if ( !kb[KB_STRAFE].active ) {
 		cl.viewangles[YAW] -= speed * cl_yawspeed->value * CL_KeyState( &kb[KB_RIGHT] );
 		cl.viewangles[YAW] += speed * cl_yawspeed->value * CL_KeyState( &kb[KB_LEFT] );
@@ -400,15 +343,6 @@ void CL_AdjustAngles( void ) {
 
 	cl.viewangles[PITCH] -= speed * cl_pitchspeed->value * CL_KeyState( &kb[KB_LOOKUP] );
 	cl.viewangles[PITCH] += speed * cl_pitchspeed->value * CL_KeyState( &kb[KB_LOOKDOWN] );
-#else
-	if ( !in_strafe.active ) {
-		cl.viewangles[YAW] -= speed*cl_yawspeed->value*CL_KeyState (&in_right);
-		cl.viewangles[YAW] += speed*cl_yawspeed->value*CL_KeyState (&in_left);
-	}
-
-	cl.viewangles[PITCH] -= speed*cl_pitchspeed->value * CL_KeyState (&in_lookup);
-	cl.viewangles[PITCH] += speed*cl_pitchspeed->value * CL_KeyState (&in_lookdown);
-#endif
 }
 
 /*
@@ -427,19 +361,7 @@ void CL_KeyMove( usercmd_t *cmd ) {
 	// the walking flag is to keep animations consistent
 	// even during acceleration and develeration
 	//
-#ifdef WOLF
-	int kick;
-	// done
-
-	//
-	// adjust for speed key / running
-	// the walking flag is to keep animations consistant
-	// even during acceleration and develeration
-	//
 	if ( kb[KB_SPEED].active ^ cl_run->integer ) {
-#else
-	if ( in_speed.active ^ cl_run->integer ) {
-#endif
 		movespeed = 127;
 		cmd->buttons &= ~BUTTON_WALKING;
 	} else {
@@ -450,7 +372,6 @@ void CL_KeyMove( usercmd_t *cmd ) {
 	forward = 0;
 	side = 0;
 	up = 0;
-#ifdef WOLF
 	if ( kb[KB_STRAFE].active ) {
 		side += movespeed * CL_KeyState( &kb[KB_RIGHT] );
 		side -= movespeed * CL_KeyState( &kb[KB_LEFT] );
@@ -460,11 +381,11 @@ void CL_KeyMove( usercmd_t *cmd ) {
 	side -= movespeed * CL_KeyState( &kb[KB_MOVELEFT] );
 
 //----(SA)	added
-	if ( cmd->buttons & BUTTON_ACTIVATE ) {
+	if ( com_wolf && ( cmd->buttons & WOLF_BUTTON_ACTIVATE ) ) {
 		if ( side > 0 ) {
-			cmd->wbuttons |= WBUTTON_LEANRIGHT;
+			cmd->wbuttons |= WOLF_WBUTTON_LEANRIGHT;
 		} else if ( side < 0 ) {
-			cmd->wbuttons |= WBUTTON_LEANLEFT;
+			cmd->wbuttons |= WOLF_WBUTTON_LEANLEFT;
 		}
 
 		side = 0;   // disallow the strafe when holding 'activate'
@@ -477,37 +398,19 @@ void CL_KeyMove( usercmd_t *cmd ) {
 	forward += movespeed * CL_KeyState( &kb[KB_FORWARD] );
 	forward -= movespeed * CL_KeyState( &kb[KB_BACK] );
 
-	// Rafael Kick
-	kick = CL_KeyState( &kb[KB_KICK] );
-	// done
+	if ( com_wolf ) {
+		// Rafael Kick
+		const float	kick = CL_KeyState( &kb[KB_KICK] );
 
-	if ( !( cl.snap.ps.persistant[PERS_HWEAPON_USE] ) ) {
-#else
-	if ( in_strafe.active ) {
-		side += movespeed * CL_KeyState (&in_right);
-		side -= movespeed * CL_KeyState (&in_left);
+		if ( GAME_PS( &cl.snap.ps, persistant[WOLF_PERS_HWEAPON_USE] ) ) {
+			return;		// at a mounted gun
+		}
+		cmd->wolfkick = ClampChar( kick );
 	}
-
-	side += movespeed * CL_KeyState (&in_moveright);
-	side -= movespeed * CL_KeyState (&in_moveleft);
-
-
-	up += movespeed * CL_KeyState (&in_up);
-	up -= movespeed * CL_KeyState (&in_down);
-
-	forward += movespeed * CL_KeyState (&in_forward);
-	forward -= movespeed * CL_KeyState (&in_back);
-#endif
 
 	cmd->forwardmove = ClampChar( forward );
 	cmd->rightmove = ClampChar( side );
 	cmd->upmove = ClampChar( up );
-#ifdef WOLF
-		cmd->wolfkick = ClampChar( kick );
-		// done
-
-	}
-#endif
 }
 
 /*
@@ -555,34 +458,20 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 	float pitch   = j_pitch->value   * cl.joystickAxis[j_pitch_axis->integer];
 	float up      = j_up->value      * cl.joystickAxis[j_up_axis->integer];
 
-#ifdef WOLF
-
-	if ( !( kb[KB_SPEED].active ^ cl_run->integer ) )
-
+	if ( !(kb[KB_SPEED].active ^ cl_run->integer) ) {
 		cmd->buttons |= BUTTON_WALKING;
 		// walk at half speed, as the movement keys do
-
-	if ( kb[KB_SPEED].active )
- {
-#else
-	if ( !(in_speed.active ^ cl_run->integer) ) {
-		cmd->buttons |= BUTTON_WALKING;
-		// walk at half speed, as the movement keys do
-		move = 0.5f;
+		if ( !com_wolf )
+			move = 0.5f;
 	}
 
-	if ( in_speed.active ) {
-#endif
+	if ( kb[KB_SPEED].active ) {
 		anglespeed = 0.001 * cls.frametime * cl_anglespeedkey->value;
 	} else {
 		anglespeed = 0.001 * cls.frametime;
 	}
 
-#ifdef WOLF
 	if ( !kb[KB_STRAFE].active ) {
-#else
-	if ( !in_strafe.active ) {
-#endif
 		cl.viewangles[YAW] += anglespeed * yaw;
 		cmd->rightmove = ClampChar( cmd->rightmove + (int)(move * right) );
 	} else {
@@ -590,11 +479,7 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 		cmd->rightmove = ClampChar( cmd->rightmove + (int)(move * yaw) );
 	}
 
-#ifdef WOLF
 	if ( kb[KB_MLOOK].active ) {
-#else
-	if ( in_mlooking ) {
-#endif
 		cl.viewangles[PITCH] += anglespeed * forward;
 		cmd->forwardmove = ClampChar( cmd->forwardmove + (int)(move * pitch) );
 	} else {
@@ -672,41 +557,28 @@ void CL_MouseMove(usercmd_t *cmd)
 				Com_Printf("ratex: %f, ratey: %f, powx: %f, powy: %f\n", rate[0], rate[1], power[0], power[1]);
 		}
 	}
-	else
-#ifdef WOLF
+	else if ( com_wolf && GAME_PS( &cl.snap.ps, persistant[WOLF_PERS_HWEAPON_USE] ) )
 	{
-		if ( cl.snap.ps.persistant[PERS_HWEAPON_USE] ) {
-			mx *= 2.5; //(accelSensitivity * 0.1);
-			my *= 2; //(accelSensitivity * 0.075);
-		} else
-#endif
+		mx *= 2.5;	//(accelSensitivity * 0.1);
+		my *= 2;	//(accelSensitivity * 0.075);
+	}
+	else
 	{
 		mx *= cl_sensitivity->value;
 		my *= cl_sensitivity->value;
 	}
-#ifdef WOLF
-	}
-#endif
 
 	// ingame FOV
 	mx *= cl.cgameSensitivity;
 	my *= cl.cgameSensitivity;
 
 	// add mouse X/Y movement to cmd
-#ifdef WOLF
 	if ( kb[KB_STRAFE].active )
-#else
-	if(in_strafe.active)
-#endif
 		cmd->rightmove = ClampChar(cmd->rightmove + m_side->value * mx);
 	else
 		cl.viewangles[YAW] -= m_yaw->value * mx;
 
-#ifdef WOLF
 	if ( ( kb[KB_MLOOK].active || cl_freelook->integer ) && !kb[KB_STRAFE].active )
-#else
-	if ((in_mlooking || cl_freelook->integer) && !in_strafe.active)
-#endif
 		cl.viewangles[PITCH] += m_pitch->value * my;
 	else
 		cmd->forwardmove = ClampChar(cmd->forwardmove - m_forward->value * my);
@@ -726,26 +598,17 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 	// send a button bit even if the key was pressed and released in
 	// less than a frame
 	//	
-#ifdef WOLF
-	for ( i = 0 ; i < 7 ; i++ ) {
+	for ( i = 0 ; i < ( com_wolf ? 7 : 15 ) ; i++ ) {
 		if ( kb[KB_BUTTONS0 + i].active || kb[KB_BUTTONS0 + i].wasPressed ) {
 			cmd->buttons |= 1 << i;
 		}
 		kb[KB_BUTTONS0 + i].wasPressed = qfalse;
 	}
-
-	for ( i = 0 ; i < 7 ; i++ ) {
+	for ( i = 0 ; com_wolf && i < 7 ; i++ ) {
 		if ( kb[KB_WBUTTONS0 + i].active || kb[KB_WBUTTONS0 + i].wasPressed ) {
 			cmd->wbuttons |= 1 << i;
 		}
 		kb[KB_WBUTTONS0 + i].wasPressed = qfalse;
-#else
-	for (i = 0 ; i < 15 ; i++) {
-		if ( in_buttons[i].active || in_buttons[i].wasPressed ) {
-			cmd->buttons |= 1 << i;
-		}
-		in_buttons[i].wasPressed = qfalse;
-#endif
 	}
 
 	if ( com_stef ) {
@@ -759,7 +622,7 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 	// allow the game to know if any key at all is
 	// currently pressed, even if it isn't bound to anything
 	if ( anykeydown && Key_GetCatcher( ) == 0 ) {
-		cmd->buttons |= com_stef ? STEF_BUTTON_ANY : BUTTON_ANY;
+		cmd->buttons |= com_wolf ? WOLF_BUTTON_ANY : com_stef ? STEF_BUTTON_ANY : BUTTON_ANY;
 	}
 }
 
@@ -774,9 +637,7 @@ void CL_FinishMove( usercmd_t *cmd ) {
 
 	// copy the state that the cgame is currently sending
 	cmd->weapon = cl.cgameUserCmdValue;
-#ifdef WOLF
 	cmd->holdable = cl.cgameUserHoldableValue;  //----(SA)	modified
-#endif
 
 	// send the current server time so the amount of movement
 	// can be determined without allowing cheating
@@ -796,9 +657,7 @@ CL_CreateCmd
 usercmd_t CL_CreateCmd( void ) {
 	usercmd_t	cmd;
 	vec3_t		oldAngles;
-#ifdef WOLF
 	float recoilAdd;
-#endif
 
 	VectorCopy( cl.viewangles, oldAngles );
 
@@ -824,14 +683,14 @@ usercmd_t CL_CreateCmd( void ) {
 	} else if ( oldAngles[PITCH] - cl.viewangles[PITCH] > 90 ) {
 		cl.viewangles[PITCH] = oldAngles[PITCH] - 90;
 	} 
-#ifdef WOLF
-	recoilAdd = cl_recoilPitch->value;
-	if ( fabs( cl.viewangles[PITCH] + recoilAdd ) < 40 ) {
-		cl.viewangles[PITCH] += recoilAdd;
+	if ( com_wolf ) {
+		recoilAdd = cl_recoilPitch->value;
+		if ( fabs( cl.viewangles[PITCH] + recoilAdd ) < 40 ) {
+			cl.viewangles[PITCH] += recoilAdd;
+		}
+		// the recoilPitch has been used, so clear it out
+		cl_recoilPitch->value = 0;
 	}
-	// the recoilPitch has been used, so clear it out
-	cl_recoilPitch->value = 0;
-#endif
 
 	// store out the final values
 	CL_FinishMove( &cmd );
@@ -845,9 +704,7 @@ usercmd_t CL_CreateCmd( void ) {
 			SCR_DebugGraph( fabs(cl.viewangles[PITCH] - oldAngles[PITCH]) );
 		}
 	}
-#ifdef WOLF
 	cmd.cld = cl.cgameCld;          // NERVE - SMF
-#endif
 
 	return cmd;
 }
@@ -936,13 +793,8 @@ qboolean CL_ReadyToSendPacket( void ) {
 	}
 
 	// check for exceeding cl_maxpackets
-#ifdef WOLF
-	if ( cl_maxpackets->integer < 25 ) {
-		Cvar_Set( "cl_maxpackets", "25" );
-#else
-	if ( cl_maxpackets->integer < 15 ) {
-		Cvar_Set( "cl_maxpackets", "15" );
-#endif
+	if ( cl_maxpackets->integer < ( com_wolf ? 25 : 15 ) ) {
+		Cvar_Set( "cl_maxpackets", com_wolf ? "25" : "15" );
 	} else if ( cl_maxpackets->integer > 125 ) {
 		Cvar_Set( "cl_maxpackets", "125" );
 	}
@@ -979,7 +831,7 @@ During normal gameplay, a client packet will contain something like:
 */
 void CL_WritePacket( void ) {
 	msg_t		buf;
-	byte		data[MAX_MSGLEN];
+	byte		data[MOST_MSGLEN];
 	int			i, j;
 	usercmd_t	*cmd, *oldcmd;
 	usercmd_t	nullcmd;
@@ -995,7 +847,7 @@ void CL_WritePacket( void ) {
 	Com_Memset( &nullcmd, 0, sizeof(nullcmd) );
 	oldcmd = &nullcmd;
 
-	MSG_Init( &buf, data, sizeof(data) );
+	MSG_Init( &buf, data, MAX_MSGLEN );
 
 	MSG_Bitstream( &buf );
 	buf.compat = com_stef && clc.compat;
@@ -1055,7 +907,7 @@ void CL_WritePacket( void ) {
 			{
 				const int voipSize = clc.voipOutgoingDataSize;
 				msg_t fakemsg;
-				byte fakedata[MAX_MSGLEN];
+				byte fakedata[MOST_MSGLEN];
 				MSG_Init (&fakemsg, fakedata, sizeof (fakedata));
 				MSG_Bitstream (&fakemsg);
 				MSG_WriteLong (&fakemsg, clc.reliableAcknowledge);
@@ -1202,84 +1054,82 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-speed", IN_SpeedUp);
 	Cmd_AddCommand ("+attack", IN_Button0Down);
 	Cmd_AddCommand ("-attack", IN_Button0Up);
-#ifndef WOLF
 	if ( com_stef ) {
 		Cmd_AddCommand ("+altattack", IN_Button5Down);
 		Cmd_AddCommand ("-altattack", IN_Button5Up);
 		Cmd_AddCommand ("+use", IN_Button6Down);
 		Cmd_AddCommand ("-use", IN_Button6Up);
 	}
-#endif
 	Cmd_AddCommand ("+button0", IN_Button0Down);
 	Cmd_AddCommand ("-button0", IN_Button0Up);
 	Cmd_AddCommand ("+button1", IN_Button1Down);
 	Cmd_AddCommand ("-button1", IN_Button1Up);
-#ifdef WOLF
-	Cmd_AddCommand( "+useitem", IN_UseItemDown );
-	Cmd_AddCommand( "-useitem", IN_UseItemUp );
+	if ( com_wolf ) {
+		Cmd_AddCommand( "+useitem", IN_Button2Down );
+		Cmd_AddCommand( "-useitem", IN_Button2Up );
 
-	Cmd_AddCommand( "+salute",   IN_Button3Down ); //----(SA) salute
-	Cmd_AddCommand( "-salute",   IN_Button3Up );
-	Cmd_AddCommand ("+button4", IN_Button4Down);
-	Cmd_AddCommand ("-button4", IN_Button4Up);
-	Cmd_AddCommand( "+activate", IN_ActivateDown );
-	Cmd_AddCommand( "-activate", IN_ActivateUp );
-	// done.
+		Cmd_AddCommand( "+salute",   IN_Button3Down ); //----(SA) salute
+		Cmd_AddCommand( "-salute",   IN_Button3Up );
+		Cmd_AddCommand ("+button4", IN_Button4Down);
+		Cmd_AddCommand ("-button4", IN_Button4Up);
+		Cmd_AddCommand( "+activate", IN_Button6Down );
+		Cmd_AddCommand( "-activate", IN_Button6Up );
+		// done.
 
-	// Rafael Kick
-	Cmd_AddCommand( "+kick", IN_KickDown );
-	Cmd_AddCommand( "-kick", IN_KickUp );
-	// done
+		// Rafael Kick
+		Cmd_AddCommand( "+kick", IN_KickDown );
+		Cmd_AddCommand( "-kick", IN_KickUp );
+		// done
 
-	Cmd_AddCommand( "+sprint", IN_SprintDown );
-	Cmd_AddCommand( "-sprint", IN_SprintUp );
+		Cmd_AddCommand( "+sprint", IN_Button5Down );
+		Cmd_AddCommand( "-sprint", IN_Button5Up );
 
 
-	// wolf buttons
-	Cmd_AddCommand( "+attack2",      IN_Wbutton0Down );   //----(SA) secondary firing
-	Cmd_AddCommand( "-attack2",      IN_Wbutton0Up );
-	Cmd_AddCommand( "+zoom",     IN_ZoomDown );       //
-	Cmd_AddCommand( "-zoom",     IN_ZoomUp );
-	Cmd_AddCommand( "+quickgren",    IN_QuickGrenDown );  //
-	Cmd_AddCommand( "-quickgren",    IN_QuickGrenUp );
-	Cmd_AddCommand( "+reload",       IN_ReloadDown );     //
-	Cmd_AddCommand( "-reload",       IN_ReloadUp );
-	Cmd_AddCommand( "+leanleft", IN_LeanLeftDown );
-	Cmd_AddCommand( "-leanleft", IN_LeanLeftUp );
-	Cmd_AddCommand( "+leanright",    IN_LeanRightDown );
-	Cmd_AddCommand( "-leanright",    IN_LeanRightUp );
-	Cmd_AddCommand( "+wbutton6", IN_Wbutton6Down );   //
-	Cmd_AddCommand( "-wbutton6", IN_Wbutton6Up );
-	Cmd_AddCommand( "+wbutton7", IN_Wbutton7Down );   //
-	Cmd_AddCommand( "-wbutton7", IN_Wbutton7Up );
-#else
-	Cmd_AddCommand ("+button2", IN_Button2Down);
-	Cmd_AddCommand ("-button2", IN_Button2Up);
-	Cmd_AddCommand ("+button3", IN_Button3Down);
-	Cmd_AddCommand ("-button3", IN_Button3Up);
-	Cmd_AddCommand ("+button4", IN_Button4Down);
-	Cmd_AddCommand ("-button4", IN_Button4Up);
-	Cmd_AddCommand ("+button5", IN_Button5Down);
-	Cmd_AddCommand ("-button5", IN_Button5Up);
-	Cmd_AddCommand ("+button6", IN_Button6Down);
-	Cmd_AddCommand ("-button6", IN_Button6Up);
-	Cmd_AddCommand ("+button7", IN_Button7Down);
-	Cmd_AddCommand ("-button7", IN_Button7Up);
-	Cmd_AddCommand ("+button8", IN_Button8Down);
-	Cmd_AddCommand ("-button8", IN_Button8Up);
-	Cmd_AddCommand ("+button9", IN_Button9Down);
-	Cmd_AddCommand ("-button9", IN_Button9Up);
-	Cmd_AddCommand ("+button10", IN_Button10Down);
-	Cmd_AddCommand ("-button10", IN_Button10Up);
-	Cmd_AddCommand ("+button11", IN_Button11Down);
-	Cmd_AddCommand ("-button11", IN_Button11Up);
-	Cmd_AddCommand ("+button12", IN_Button12Down);
-	Cmd_AddCommand ("-button12", IN_Button12Up);
-	Cmd_AddCommand ("+button13", IN_Button13Down);
-	Cmd_AddCommand ("-button13", IN_Button13Up);
-	Cmd_AddCommand ("+button14", IN_Button14Down);
-	Cmd_AddCommand ("-button14", IN_Button14Up);
-#endif
+		// wolf buttons
+		Cmd_AddCommand( "+attack2",      IN_Wbutton0Down );   //----(SA) secondary firing
+		Cmd_AddCommand( "-attack2",      IN_Wbutton0Up );
+		Cmd_AddCommand( "+zoom",     IN_ZoomDown );       //
+		Cmd_AddCommand( "-zoom",     IN_ZoomUp );
+		Cmd_AddCommand( "+quickgren",    IN_QuickGrenDown );  //
+		Cmd_AddCommand( "-quickgren",    IN_QuickGrenUp );
+		Cmd_AddCommand( "+reload",       IN_ReloadDown );     //
+		Cmd_AddCommand( "-reload",       IN_ReloadUp );
+		Cmd_AddCommand( "+leanleft", IN_LeanLeftDown );
+		Cmd_AddCommand( "-leanleft", IN_LeanLeftUp );
+		Cmd_AddCommand( "+leanright",    IN_LeanRightDown );
+		Cmd_AddCommand( "-leanright",    IN_LeanRightUp );
+		Cmd_AddCommand( "+wbutton6", IN_Wbutton6Down );   //
+		Cmd_AddCommand( "-wbutton6", IN_Wbutton6Up );
+		Cmd_AddCommand( "+wbutton7", IN_Wbutton7Down );   //
+		Cmd_AddCommand( "-wbutton7", IN_Wbutton7Up );
+	} else {
+		Cmd_AddCommand ("+button2", IN_Button2Down);
+		Cmd_AddCommand ("-button2", IN_Button2Up);
+		Cmd_AddCommand ("+button3", IN_Button3Down);
+		Cmd_AddCommand ("-button3", IN_Button3Up);
+		Cmd_AddCommand ("+button4", IN_Button4Down);
+		Cmd_AddCommand ("-button4", IN_Button4Up);
+		Cmd_AddCommand ("+button5", IN_Button5Down);
+		Cmd_AddCommand ("-button5", IN_Button5Up);
+		Cmd_AddCommand ("+button6", IN_Button6Down);
+		Cmd_AddCommand ("-button6", IN_Button6Up);
+		Cmd_AddCommand ("+button7", IN_Button7Down);
+		Cmd_AddCommand ("-button7", IN_Button7Up);
+		Cmd_AddCommand ("+button8", IN_Button8Down);
+		Cmd_AddCommand ("-button8", IN_Button8Up);
+		Cmd_AddCommand ("+button9", IN_Button9Down);
+		Cmd_AddCommand ("-button9", IN_Button9Up);
+		Cmd_AddCommand ("+button10", IN_Button10Down);
+		Cmd_AddCommand ("-button10", IN_Button10Up);
+		Cmd_AddCommand ("+button11", IN_Button11Down);
+		Cmd_AddCommand ("-button11", IN_Button11Up);
+		Cmd_AddCommand ("+button12", IN_Button12Down);
+		Cmd_AddCommand ("-button12", IN_Button12Up);
+		Cmd_AddCommand ("+button13", IN_Button13Down);
+		Cmd_AddCommand ("-button13", IN_Button13Up);
+		Cmd_AddCommand ("+button14", IN_Button14Down);
+		Cmd_AddCommand ("-button14", IN_Button14Up);
+	}
 	Cmd_AddCommand ("+mlook", IN_MLookDown);
 	Cmd_AddCommand ("-mlook", IN_MLookUp);
 
@@ -1287,9 +1137,9 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("+voiprecord", IN_VoipRecordDown);
 	Cmd_AddCommand ("-voiprecord", IN_VoipRecordUp);
 #endif
-#ifdef WOLF
-	Cmd_AddCommand( "notebook", IN_Notebook );
-#endif
+	if ( com_wolf ) {
+		Cmd_AddCommand( "notebook", IN_Notebook );
+	}
 
 	cl_nodelta = Cvar_Get ("cl_nodelta", "0", 0);
 	cl_debugMove = Cvar_Get ("cl_debugMove", "0", 0);
@@ -1340,67 +1190,67 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-button0");
 	Cmd_RemoveCommand("+button1");
 	Cmd_RemoveCommand("-button1");
-#ifdef WOLF
-	Cmd_RemoveCommand("+useitem");
-	Cmd_RemoveCommand("-useitem");
+	if ( com_wolf ) {
+		Cmd_RemoveCommand("+useitem");
+		Cmd_RemoveCommand("-useitem");
 
-	Cmd_RemoveCommand("+salute");
-	Cmd_RemoveCommand("-salute");
-	Cmd_RemoveCommand("+button4");
-	Cmd_RemoveCommand("-button4");
-	Cmd_RemoveCommand("+activate");
-	Cmd_RemoveCommand("-activate");
+		Cmd_RemoveCommand("+salute");
+		Cmd_RemoveCommand("-salute");
+		Cmd_RemoveCommand("+button4");
+		Cmd_RemoveCommand("-button4");
+		Cmd_RemoveCommand("+activate");
+		Cmd_RemoveCommand("-activate");
 
-	Cmd_RemoveCommand("+kick");
-	Cmd_RemoveCommand("-kick");
+		Cmd_RemoveCommand("+kick");
+		Cmd_RemoveCommand("-kick");
 
-	Cmd_RemoveCommand("+sprint");
-	Cmd_RemoveCommand("-sprint");
+		Cmd_RemoveCommand("+sprint");
+		Cmd_RemoveCommand("-sprint");
 
-	Cmd_RemoveCommand("+attack2");
-	Cmd_RemoveCommand("-attack2");
-	Cmd_RemoveCommand("+zoom");
-	Cmd_RemoveCommand("-zoom");
-	Cmd_RemoveCommand("+quickgren");
-	Cmd_RemoveCommand("-quickgren");
-	Cmd_RemoveCommand("+reload");
-	Cmd_RemoveCommand("-reload");
-	Cmd_RemoveCommand("+leanleft");
-	Cmd_RemoveCommand("-leanleft");
-	Cmd_RemoveCommand("+leanright");
-	Cmd_RemoveCommand("-leanright");
-	Cmd_RemoveCommand("+wbutton6");
-	Cmd_RemoveCommand("-wbutton6");
-	Cmd_RemoveCommand("+wbutton7");
-	Cmd_RemoveCommand("-wbutton7");
-#else
-	Cmd_RemoveCommand("+button2");
-	Cmd_RemoveCommand("-button2");
-	Cmd_RemoveCommand("+button3");
-	Cmd_RemoveCommand("-button3");
-	Cmd_RemoveCommand("+button4");
-	Cmd_RemoveCommand("-button4");
-	Cmd_RemoveCommand("+button5");
-	Cmd_RemoveCommand("-button5");
-	Cmd_RemoveCommand("+button6");
-	Cmd_RemoveCommand("-button6");
-	Cmd_RemoveCommand("+button7");
-	Cmd_RemoveCommand("-button7");
-	Cmd_RemoveCommand("+button8");
-	Cmd_RemoveCommand("-button8");
-	Cmd_RemoveCommand("+button9");
-	Cmd_RemoveCommand("-button9");
-	Cmd_RemoveCommand("+button10");
-	Cmd_RemoveCommand("-button10");
-	Cmd_RemoveCommand("+button11");
-	Cmd_RemoveCommand("-button11");
-	Cmd_RemoveCommand("+button12");
-	Cmd_RemoveCommand("-button12");
-	Cmd_RemoveCommand("+button13");
-	Cmd_RemoveCommand("-button13");
-	Cmd_RemoveCommand("+button14");
-	Cmd_RemoveCommand("-button14");
-#endif
+		Cmd_RemoveCommand("+attack2");
+		Cmd_RemoveCommand("-attack2");
+		Cmd_RemoveCommand("+zoom");
+		Cmd_RemoveCommand("-zoom");
+		Cmd_RemoveCommand("+quickgren");
+		Cmd_RemoveCommand("-quickgren");
+		Cmd_RemoveCommand("+reload");
+		Cmd_RemoveCommand("-reload");
+		Cmd_RemoveCommand("+leanleft");
+		Cmd_RemoveCommand("-leanleft");
+		Cmd_RemoveCommand("+leanright");
+		Cmd_RemoveCommand("-leanright");
+		Cmd_RemoveCommand("+wbutton6");
+		Cmd_RemoveCommand("-wbutton6");
+		Cmd_RemoveCommand("+wbutton7");
+		Cmd_RemoveCommand("-wbutton7");
+	} else {
+		Cmd_RemoveCommand("+button2");
+		Cmd_RemoveCommand("-button2");
+		Cmd_RemoveCommand("+button3");
+		Cmd_RemoveCommand("-button3");
+		Cmd_RemoveCommand("+button4");
+		Cmd_RemoveCommand("-button4");
+		Cmd_RemoveCommand("+button5");
+		Cmd_RemoveCommand("-button5");
+		Cmd_RemoveCommand("+button6");
+		Cmd_RemoveCommand("-button6");
+		Cmd_RemoveCommand("+button7");
+		Cmd_RemoveCommand("-button7");
+		Cmd_RemoveCommand("+button8");
+		Cmd_RemoveCommand("-button8");
+		Cmd_RemoveCommand("+button9");
+		Cmd_RemoveCommand("-button9");
+		Cmd_RemoveCommand("+button10");
+		Cmd_RemoveCommand("-button10");
+		Cmd_RemoveCommand("+button11");
+		Cmd_RemoveCommand("-button11");
+		Cmd_RemoveCommand("+button12");
+		Cmd_RemoveCommand("-button12");
+		Cmd_RemoveCommand("+button13");
+		Cmd_RemoveCommand("-button13");
+		Cmd_RemoveCommand("+button14");
+		Cmd_RemoveCommand("-button14");
+	}
 	Cmd_RemoveCommand("+mlook");
 	Cmd_RemoveCommand("-mlook");
 
@@ -1408,40 +1258,13 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("+voiprecord");
 	Cmd_RemoveCommand("-voiprecord");
 #endif
-#ifdef WOLF
-	Cmd_RemoveCommand( "notebook" );
-
+	if ( com_wolf )
+		Cmd_RemoveCommand( "notebook" );
 }
 
-/*
-============
-CL_ClearKeys
-============
-*/
-void CL_ClearKeys( void ) {
-	Com_Memset( kb, 0, sizeof( kb ) );
-#endif
-}
 
 SS_REGIONS( SS_ClInput ) {
 	SS_VAR( frame_msec );
 	SS_VAR( old_com_frameTime );
-#ifdef WOLF
 	SS_VAR( kb );
-#else
-	SS_VAR( in_left );
-	SS_VAR( in_right );
-	SS_VAR( in_forward );
-	SS_VAR( in_back );
-	SS_VAR( in_lookup );
-	SS_VAR( in_lookdown );
-	SS_VAR( in_moveleft );
-	SS_VAR( in_moveright );
-	SS_VAR( in_strafe );
-	SS_VAR( in_speed );
-	SS_VAR( in_up );
-	SS_VAR( in_down );
-	SS_VAR( in_buttons );
-	SS_VAR( in_mlooking );
-#endif
 }

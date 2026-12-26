@@ -19,38 +19,25 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-/* tr_api.c -- the renderer's functions for the engine that calls: this is
- * compiled for Quake III's and for Wolfenstein's, with refexport_t and the types
- * in it as each has them. The renderer itself is in the core once (tr_api.h). */
+/* tr_api.c -- a renderer's functions for the engine, which are the same for both
+ * renderers */
 
-#include "tr_api.h"
+#include "tr_local.h"
 
-static void API_BeginRegistration( glconfig_t *config ) {
-	RE_BeginRegistration( config );
-}
+void		RE_EndRegistration( void );
 
-static void API_AddRefEntityToScene( const refEntity_t *re ) {
-	RE_AddRefEntityToScene( re );
-}
-
-static void API_RenderScene( const refdef_t *fd ) {
-	RE_RenderScene( fd );
-}
-
-#ifdef WOLF
-static int API_LerpTag( orientation_t *tag, const refEntity_t *refent, const char *tagName, int startIndex ) {
-	return RE_LerpEntityTag( tag, refent, tagName, startIndex );
-}
-
-static void API_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts ) {
-	RE_AddPolyToScene( hShader, numVerts, verts, 1 );
-}
-#else
 static int API_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
 		float frac, const char *tagName ) {
-	return RE_LerpTag( tag, handle, startFrame, endFrame, frac, tagName ) >= 0;
+	return R_LerpTag( tag, handle, startFrame, endFrame, frac, tagName, 0, NULL ) >= 0;
 }
-#endif
+
+/* its place in the model, or -1 */
+static int API_LerpEntityTag( orientation_t *tag, const void *wolfEntity, const char *tagName, int startIndex ) {
+	const refEntity_t	*refent = (const refEntity_t *)wolfEntity;
+
+	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame, 1.0 - refent->backlerp,
+		tagName, startIndex, refent );
+}
 
 /*
 @@@@@@@@@@@@@@@@@@@@@
@@ -61,7 +48,7 @@ GetRefAPI
 refexport_t *GetRefAPI( int apiVersion, refimport_t *rimp ) {
 	static refexport_t	re;
 
-	R_SetImports( rimp );
+	ri = *rimp;
 
 	Com_Memset( &re, 0, sizeof( re ) );
 
@@ -75,7 +62,7 @@ refexport_t *GetRefAPI( int apiVersion, refimport_t *rimp ) {
 
 	re.Shutdown = RE_Shutdown;
 
-	re.BeginRegistration = API_BeginRegistration;
+	re.BeginRegistration = RE_BeginRegistration;
 	re.RegisterModel = RE_RegisterModel;
 	re.RegisterSkin = RE_RegisterSkin;
 	re.RegisterShader = RE_RegisterShader;
@@ -88,12 +75,14 @@ refexport_t *GetRefAPI( int apiVersion, refimport_t *rimp ) {
 	re.EndFrame = RE_EndFrame;
 
 	re.LerpTag = API_LerpTag;
+	re.LerpEntityTag = API_LerpEntityTag;
 	re.ModelBounds = R_ModelBounds;
 
 	re.ClearScene = RE_ClearScene;
-	re.AddRefEntityToScene = API_AddRefEntityToScene;
+	re.AddRefEntityToScene = RE_AddRefEntityToScene;
 	re.LightForPoint = R_LightForPoint;
-	re.RenderScene = API_RenderScene;
+	re.RenderScene = RE_RenderScene;
+	re.GetConfig = R_GetConfig;
 
 	re.SetColor = RE_SetColor;
 	re.DrawStretchPic = RE_StretchPic;
@@ -105,26 +94,24 @@ refexport_t *GetRefAPI( int apiVersion, refimport_t *rimp ) {
 	re.GetEntityToken = R_GetEntityToken;
 	re.TakeVideoFrame = RE_TakeVideoFrame;
 
-#ifdef WOLF
-	re.MarkFragments = R_WolfMarkFragments;
-	re.AddPolyToScene = API_AddPolyToScene;
-	re.AddPolysToScene = RE_AddPolyToScene;
-	re.AddLightToScene = RE_AddWolfLightToScene;
+	re.AddPolyToScene = RE_AddPolyToScene;
+	re.AddLightToScene = RE_AddLightToScene;
+	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
+	re.inPVS = R_inPVS;
+
+	// Elite Force
+	re.RegisterShader3D = RE_RegisterShader3D;
+	re.AddStefRefEntityToScene = RE_AddStefRefEntityToScene;
+
+	// Wolfenstein
+	re.MarkFragments = com_wolf ? R_WolfMarkFragments : R_MarkFragments;
+	re.AddWolfLightToScene = RE_AddWolfLightToScene;
 	re.AddCoronaToScene = RE_AddCoronaToScene;
 	re.GetSkinModel = RE_GetSkinModel;
 	re.GetShaderFromModel = RE_GetShaderFromModel;
 	re.SetFog = R_SetFog;
 	re.ZombieFXAddNewHit = RB_ZombieFXAddNewHit;
 	re.DrawStretchPicGradient = RE_StretchPicGradient;
-#else
-	re.MarkFragments = R_MarkFragments;
-	re.AddPolyToScene = RE_AddPolyToScene;
-	re.AddLightToScene = RE_AddLightToScene;
-	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
-	re.RegisterShader3D = RE_RegisterShader3D;
-	re.AddStefRefEntityToScene = RE_AddStefRefEntityToScene;
-	re.inPVS = R_inPVS;
-#endif
 
 	return &re;
 }

@@ -24,20 +24,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "../renderercommon/tr_public.h"
-#ifdef WOLF
-#include "../wolf/ui_public.h"
-#else
+#include "../wolf/wolf_engine.h"
 #include "../ui/ui_public.h"
-#endif
 #include "keys.h"
 #include "snd_public.h"
-#ifdef WOLF
-#include "../wolf/cg_public.h"
-#include "../wolf/bg_public.h"
-#else
 #include "../cgame/cg_public.h"
 #include "../game/bg_public.h"
-#endif
 
 #ifdef USE_CURL
 #include "cl_curl.h"
@@ -48,18 +40,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 // file full of random crap that gets used to create cl_guid
-#ifdef WOLF
-#define QKEY_FILE "wkey"
-#else
-#define QKEY_FILE "qkey"
-#endif
+#define QKEY_FILE	( com_wolf ? "wkey" : "qkey" )
 #define QKEY_SIZE 2048
 
 #define	RETRANSMIT_TIMEOUT	3000	// time between connection packet retransmits
-#ifdef WOLF
 #define LIMBOCHAT_WIDTH		140     // NERVE - SMF
 #define LIMBOCHAT_HEIGHT	7       // NERVE - SMF
-#endif
 
 // snapshots are a view of the server at a given time
 typedef struct {
@@ -100,6 +86,13 @@ typedef struct {
 	int		p_realtime;			// cls.realtime when packet was sent
 } outPacket_t;
 
+// a gameState_t with room for any game's configstrings
+typedef struct {
+	int			stringOffsets[MOST_CONFIGSTRINGS];
+	char		stringData[MAX_GAMESTATE_CHARS];
+	int			dataCount;
+} clGameState_t;
+
 // the parseEntities array must be large enough to hold PACKET_BACKUP frames of
 // entities, so that when a delta compressed message arives from the server
 // it can be un-deltad from the original 
@@ -122,7 +115,7 @@ typedef struct {
 									// cleared when CL_AdjustTimeDelta looks at it
 	qboolean	newSnapshots;		// set on parse of any valid packet
 
-	gameState_t	gameState;			// configstrings
+	clGameState_t	gameState;		// configstrings
 	char		mapname[MAX_QPATH];	// extracted from CS_SERVERINFO
 
 	int			parseEntitiesNum;	// index (not anded off) into cl_parse_entities[]
@@ -133,13 +126,9 @@ typedef struct {
 
 	// cgame communicates a few values to the client system
 	int			cgameUserCmdValue;	// current weapon to add to usercmd_t
-#ifdef WOLF
 	int cgameUserHoldableValue;         // current holdable item to add to usercmd_t	//----(SA)	added
 	float		cgameSensitivity;
 	int cgameCld;                       // NERVE - SMF
-#else
-	float		cgameSensitivity;
-#endif
 
 	// cmds[cmdNumber] is the predicted command, [cmdNumber-1] is the last
 	// properly generated command
@@ -165,14 +154,10 @@ typedef struct {
 
 	entityState_t	parseEntities[MAX_PARSE_ENTITIES];
 	int			parseEntitiesCleared;	// those before this index, no snapshot has: all zeros
-#ifdef WOLF
 	char limboChatMsgs[LIMBOCHAT_HEIGHT][LIMBOCHAT_WIDTH * 3 + 1];
 	int limboChatPos;
-	// -NERVE - SMF
 
 	qboolean cameraMode;    //----(SA)	added for control of input while watching cinematics
-
-#endif
 } clientActive_t;
 
 extern	clientActive_t		cl;
@@ -211,11 +196,7 @@ typedef struct {
 	// these are our reliable messages that go to the server
 	int			reliableSequence;
 	int			reliableAcknowledge;		// the last one the server has executed
-#ifdef WOLF
-	char reliableCommands[MAX_RELIABLE_COMMANDS][MAX_TOKEN_CHARS];
-#else
-	char		reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
-#endif
+	char		reliableCommands[MOST_RELIABLE_COMMANDS][MAX_STRING_CHARS];
 
 	// server message (unreliable) and command (reliable) sequence
 	// numbers are NOT cleared at level changes, but continue to
@@ -228,11 +209,7 @@ typedef struct {
 	// reliable messages received from server
 	int			serverCommandSequence;
 	int			lastExecutedServerCommand;		// last server command grabbed or executed with CL_GetServerCommand
-#ifdef WOLF
-	char serverCommands[MAX_RELIABLE_COMMANDS][MAX_TOKEN_CHARS];
-#else
-	char		serverCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
-#endif
+	char		serverCommands[MOST_RELIABLE_COMMANDS][MAX_STRING_CHARS];
 
 	// file transfer from server
 	fileHandle_t download;
@@ -257,9 +234,7 @@ typedef struct {
 
 	// demo information
 	char		demoName[MAX_QPATH];
-#ifndef WOLF
 	qboolean	spDemoRecording;
-#endif
 	qboolean	demorecording;
 	qboolean	demoplaying;
 	qboolean	demowaiting;	// don't record until a non-delta message is received
@@ -280,17 +255,17 @@ typedef struct {
 
 	// incoming data...
 	// !!! FIXME: convert from parallel arrays to array of a struct.
-	OpusDecoder *opusDecoder[MAX_CLIENTS];
-	byte voipIncomingGeneration[MAX_CLIENTS];
-	int voipIncomingSequence[MAX_CLIENTS];
-	float voipGain[MAX_CLIENTS];
-	qboolean voipIgnore[MAX_CLIENTS];
+	OpusDecoder *opusDecoder[MOST_CLIENTS];
+	byte voipIncomingGeneration[MOST_CLIENTS];
+	int voipIncomingSequence[MOST_CLIENTS];
+	float voipGain[MOST_CLIENTS];
+	qboolean voipIgnore[MOST_CLIENTS];
 	qboolean voipMuteAll;
 
 	// outgoing data...
 	// if voipTargets[i / 8] & (1 << (i % 8)),
 	// then we are sending to clientnum i.
-	uint8_t voipTargets[(MAX_CLIENTS + 7) / 8];
+	uint8_t voipTargets[(MOST_CLIENTS + 7) / 8];
 	uint8_t voipFlags;
 	OpusEncoder *opusEncoder;
 	int voipOutgoingDataSize;
@@ -341,20 +316,15 @@ typedef struct {
 	int			maxPing;
 	int			ping;
 	qboolean	visible;
-#ifdef WOLF
-	int allowAnonymous;
-#else
 	int			punkbuster;
-#endif
+	int			allowAnonymous;		// Wolfenstein's
 	int			g_humanplayers;
 	int			g_needpass;
 } serverInfo_t;
 
 typedef struct {
 	qboolean	cddialog;			// bring up the cd needed dialog next frame
-#ifdef WOLF
 	qboolean endgamemenu;           // bring up the end game credits menu next frame
-#endif
 
 	// when the server clears the hunk, all of these must be restarted
 	qboolean	rendererStarted;
@@ -397,9 +367,7 @@ typedef struct {
 	qhandle_t	charSetShader;
 	qhandle_t	whiteShader;
 	qhandle_t	consoleShader;
-#ifdef WOLF
 	qhandle_t consoleShader2;   //----(SA)	added
-#endif
 } clientStatic_t;
 
 extern	clientStatic_t		cls;
@@ -433,9 +401,7 @@ extern	cvar_t	*cl_yawspeed;
 extern	cvar_t	*cl_pitchspeed;
 extern	cvar_t	*cl_run;
 extern	cvar_t	*cl_anglespeedkey;
-#ifdef WOLF
 extern cvar_t  *cl_recoilPitch;     // RF
-#endif
 
 extern	cvar_t	*cl_sensitivity;
 extern	cvar_t	*cl_freelook;
@@ -501,13 +467,11 @@ extern	cvar_t	*cl_voip;
 #define VOIP_MAX_PACKET_FRAMES		3
 #define VOIP_MAX_PACKET_SAMPLES		( VOIP_MAX_FRAME_SAMPLES * VOIP_MAX_PACKET_FRAMES )
 #endif
-#ifdef WOLF
 extern cvar_t  *cl_missionStats;
 extern cvar_t  *cl_waitForFire;
 
 // NERVE - SMF - localization
 extern cvar_t  *cl_language;
-#endif
 
 //=================================================
 
@@ -543,10 +507,8 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum );
 int CL_ServerStatus( char *serverAddress, char *serverStatusString, int maxLen );
 
 qboolean CL_CheckPaused(void);
-#ifdef WOLF
 void CL_AddToLimboChat( const char *str );                  // NERVE - SMF
 qboolean CL_GetLimboString( int index, char *buf );         // NERVE - SMF
-#endif
 
 //
 // cl_input
@@ -558,44 +520,6 @@ typedef struct {
 	qboolean	active;			// current state
 	qboolean	wasPressed;		// set when down, not cleared when up
 } kbutton_t;
-#ifdef WOLF
-typedef enum {
-	KB_LEFT,
-	KB_RIGHT,
-	KB_FORWARD,
-	KB_BACK,
-	KB_LOOKUP,
-	KB_LOOKDOWN,
-	KB_MOVELEFT,
-	KB_MOVERIGHT,
-	KB_STRAFE,
-	KB_SPEED,
-	KB_UP,
-	KB_DOWN,
-	KB_BUTTONS0,
-	KB_BUTTONS1,
-	KB_BUTTONS2,
-	KB_BUTTONS3,
-	KB_BUTTONS4,
-	KB_BUTTONS5,
-	KB_BUTTONS6,
-	KB_BUTTONS7,
-	KB_WBUTTONS0,
-	KB_WBUTTONS1,
-	KB_WBUTTONS2,
-	KB_WBUTTONS3,
-	KB_WBUTTONS4,
-	KB_WBUTTONS5,
-	KB_WBUTTONS6,
-	KB_WBUTTONS7,
-	KB_MLOOK,
-	KB_KICK,
-	NUM_BUTTONS
-} kbuttons_t;
-
-
-void CL_ClearKeys( void );
-#endif
 
 void CL_InitInput(void);
 void CL_ShutdownInput(void);
@@ -605,23 +529,13 @@ void CL_ReadPackets (void);
 
 void CL_WritePacket( void );
 void IN_CenterView (void);
-#ifdef WOLF
 void IN_Notebook( void );
-void IN_Help( void );
-
-//----(SA) salute
-void IN_Salute( void );
-#endif
 
 void CL_VerifyCode( void );
 
 float CL_KeyState (kbutton_t *key);
 int Key_StringToKeynum( char *str );
-#ifdef WOLF
 char *Key_KeynumToString( int keynum, qboolean bTranslate );
-#else
-char *Key_KeynumToString (int keynum);
-#endif
 
 //
 // cl_parse.c
@@ -730,9 +644,7 @@ void CL_CGameRendering( stereoFrame_t stereo );
 void CL_SetCGameTime( void );
 void CL_FirstSnapshot( void );
 void CL_ShaderStateChanged(void);
-#ifdef WOLF
 void CL_UpdateLevelHunkUsage( void );
-#endif
 
 //
 // cl_ui.c

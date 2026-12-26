@@ -1,47 +1,6 @@
-/* wolf_core.h - the engine is in the core twice: as Quake III's, which the
- * frontend talks to, and as Return to Castle Wolfenstein's, whose libretro.c
- * is the same file compiled with WOLF, its functions named wolf_retro_*
- * (code/wolf/names.h). Content of the latter selects it (qcommon/engine.c), and each call is
- * passed on until it is unloaded. */
+/* wolf_core.h - whether content is Return to Castle Wolfenstein's (com_wolf) */
 #ifndef WOLF_CORE_H
 #define WOLF_CORE_H
-
-#ifndef WOLF
-
-void wolf_retro_init(void);
-void wolf_retro_deinit(void);
-void wolf_retro_set_environment(retro_environment_t cb);
-void wolf_retro_set_video_refresh(retro_video_refresh_t cb);
-void wolf_retro_set_audio_sample(retro_audio_sample_t cb);
-void wolf_retro_set_audio_sample_batch(retro_audio_sample_batch_t cb);
-void wolf_retro_set_input_poll(retro_input_poll_t cb);
-void wolf_retro_set_input_state(retro_input_state_t cb);
-void wolf_retro_set_controller_port_device(unsigned port, unsigned device);
-void wolf_retro_get_system_av_info(struct retro_system_av_info *info);
-bool wolf_retro_load_game(const struct retro_game_info *info);
-void wolf_retro_unload_game(void);
-void wolf_retro_reset(void);
-void wolf_retro_run(void);
-size_t wolf_retro_serialize_size(void);
-bool wolf_retro_serialize(void *data, size_t size);
-bool wolf_retro_unserialize(const void *data, size_t size);
-
-#define WOLF_PASS(call) \
-   do { \
-      if (com_wolf) \
-      { \
-         wolf_retro_##call; \
-         return; \
-      } \
-   } while (0)
-#define WOLF_PASS_RETURN(call) \
-   do { \
-      if (com_wolf) \
-         return wolf_retro_##call; \
-   } while (0)
-
-/* what the frontend sets goes to both, whenever it does so */
-#define WOLF_SET(call)	wolf_retro_##call
 
 /* Whether the pak at path has files that only this game's do: its directory is
  * read, at the end of the zip, and nothing else. */
@@ -139,11 +98,5 @@ static bool wolf_content(const char *path)
    }
    return wolf_pak(path);
 }
-
-#else
-#define WOLF_PASS(call)
-#define WOLF_PASS_RETURN(call)
-#define WOLF_SET(call)
-#endif
 
 #endif

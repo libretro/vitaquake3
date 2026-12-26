@@ -60,7 +60,7 @@ typedef struct image_s {
 
 	imgType_t   type;
 	imgFlags_t  flags;
-#if defined( WOLF ) || defined( TR_BOTH )
+#ifndef Q3_VM
 	qboolean	characterMIP;	// has a picmip of its own, r_picmip2
 #endif
 
@@ -74,9 +74,7 @@ typedef struct image_s {
 
 /* the graphics contexts and devices there have been (libretro.c): what was
  * made in one is gone in the next */
-#ifndef TR_BOTH		/* (tr_local.h) */
 extern int glimp_context_count;
-#endif
 
 // any change in the LIGHTMAP_* defines here MUST be reflected in
 // R_FindShader() in tr_bsp.c

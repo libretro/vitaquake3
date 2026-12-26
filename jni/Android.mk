@@ -22,8 +22,8 @@ COREFLAGS := -D__LIBRETRO__ -DANDROID -DARCH_STRING=\"$(COMPILE_ARCH)\" -DBOTLIB
              -DPRODUCT_VERSION=\"1.36_GIT_ba68b99c-2018-01-23\" \
              $(COREDEFINES) $(INCFLAGS)
 
-# Return to Castle Wolfenstein: the engine's files once more (Makefile.common),
-# which ndk-build does not do within one module
+# Return to Castle Wolfenstein's bot library (Makefile.common), a file of which is
+# Quake III's as well: ndk-build does not compile one twice within a module
 include $(CLEAR_VARS)
 LOCAL_MODULE    := retro_wolf
 LOCAL_SRC_FILES := $(SOURCES_WOLF)

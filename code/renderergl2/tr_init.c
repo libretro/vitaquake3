@@ -1683,8 +1683,3 @@ void RE_EndRegistration( void ) {
 	/* the level has all that it takes from the one before */
 	R_EmptyImagePool();
 }
-
-/* What tr_api.c has from the engine */
-void R_SetImports( const refimport_t *imports ) {
-	ri = *imports;
-}

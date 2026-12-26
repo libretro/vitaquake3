@@ -68,7 +68,7 @@ QGL_EXT_direct_state_access_PROCS;
 
 void *GLimp_GetProcAddress( const char *name )
 {
-	return engine->Retro_GetProcAddress( name );
+	return Retro_GetProcAddress( name );
 }
 
 static void APIENTRY GLimp_GLES_ClearDepth( GLclampd depth ) {
@@ -218,13 +218,13 @@ void GLimp_Init( qboolean fixedFunction )
 
 	ri.Printf( PRINT_ALL, "Initializing the frontend's OpenGL context\n" );
 
-	glConfig.vidWidth = *engine->screenWidth;
-	glConfig.vidHeight = *engine->screenHeight;
+	glConfig.vidWidth = scr_width;
+	glConfig.vidHeight = scr_height;
 	glConfig.windowAspect = (float)glConfig.vidWidth / (float)glConfig.vidHeight;
 	glConfig.colorBits = 32;
 	glConfig.depthBits = 24;
 	glConfig.stencilBits = 8;
-	glConfig.displayFrequency = *engine->frameRate;
+	glConfig.displayFrequency = framerate;
 	glConfig.stereoEnabled = qfalse;
 	glConfig.isFullscreen = qtrue;
 	glConfig.driverType = GLDRV_ICD;
@@ -268,7 +268,7 @@ void GLimp_Init( qboolean fixedFunction )
 
 GLuint GLimp_DefaultFramebuffer( void )
 {
-	return engine->Retro_DefaultFramebuffer();
+	return Retro_DefaultFramebuffer();
 }
 
 /* A core has neither a window nor a log of its own */
@@ -288,7 +288,7 @@ void GLimp_Shutdown( void )
 
 void GLimp_EndFrame( void )
 {
-	engine->Retro_ShowFrame();
+	Retro_ShowFrame();
 }
 
 #endif // RENDERER_GL2

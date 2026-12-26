@@ -142,12 +142,7 @@ typedef struct {
 
 /* Elite Force's entityState_t is Quake III's without the last word,
  * generic1 */
-#define STEF_ENTITYSTATE_SIZE		( sizeof( entityState_t ) - sizeof( int ) )
-
-/* and its game's shared entity has no spare entityState_t in it, so what
- * the server shares starts that much earlier: this many bytes from where
- * sharedEntity_t has it */
-#define STEF_ENTSHARED_SHIFT		( -(int)sizeof( int ) - (int)sizeof( entityState_t ) )
+#define STEF_ENTITYSTATE_SIZE		( offsetof( entityState_t, wolfRoom ) - sizeof( int ) )
 
 /* server flags of entities that are numbered differently */
 #define STEF_SVF_SHIELD_BBOX		0x00000002

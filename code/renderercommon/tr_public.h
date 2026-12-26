@@ -53,10 +53,8 @@ typedef struct {
 	qhandle_t (*RegisterShader3D)( const char *name );
 	void	(*AddStefRefEntityToScene)( const void *vmEntity );
 	void	(*LoadWorld)( const char *name );
-#ifdef WOLF
 	qboolean ( *GetSkinModel )( qhandle_t skinid, const char *type, char *name );    //----(SA)	added
 	qhandle_t ( *GetShaderFromModel )( qhandle_t modelid, int surfnum, int withlightmap );                //----(SA)	added
-#endif
 
 	// the vis data is a large enough block of data that we go to the trouble
 	// of sharing it with the clipmodel subsystem
@@ -69,33 +67,23 @@ typedef struct {
 	// a scene is built up by calls to R_ClearScene and the various R_Add functions.
 	// Nothing is drawn until R_RenderScene is called.
 	void	(*ClearScene)( void );
-	void	(*AddRefEntityToScene)( const refEntity_t *re );
-#ifdef WOLF
-
-	int		(*LightForPoint)( vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec3_t lightDir );
-	void ( *AddPolyToScene )( qhandle_t hShader, int numVerts, const polyVert_t *verts );
-	// Ridah
-	void ( *AddPolysToScene )( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys );
-	// done.
-	void ( *AddLightToScene )( const vec3_t org, float intensity, float r, float g, float b, int overdraw );
-//----(SA)
-	void ( *AddCoronaToScene )( const vec3_t org, float r, float g, float b, float scale, int id, int flags );
-	void ( *SetFog )( int fogvar, int var1, int var2, float r, float g, float b, float density );
-#else
+	void	(*AddRefEntityToScene)( const void *re );	// as the game has it
 	void	(*AddPolyToScene)( qhandle_t hShader , int numVerts, const polyVert_t *verts, int num );
 	int		(*LightForPoint)( vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec3_t lightDir );
 	void	(*AddLightToScene)( const vec3_t org, float intensity, float r, float g, float b );
 	void	(*AddAdditiveLightToScene)( const vec3_t org, float intensity, float r, float g, float b );
-#endif
-	void	(*RenderScene)( const refdef_t *fd );
+	// Wolfenstein's
+	void ( *AddWolfLightToScene )( const vec3_t org, float intensity, float r, float g, float b, int overdraw );
+	void ( *AddCoronaToScene )( const vec3_t org, float r, float g, float b, float scale, int id, int flags );
+	void ( *SetFog )( int fogvar, int var1, int var2, float r, float g, float b, float density );
+	void	(*RenderScene)( const void *fd );			// as the game has it
+	void	(*GetConfig)( void *client );				// glconfig_t as the game has it
 
 	void	(*SetColor)( const float *rgba );	// NULL = 1,1,1,1
 	void	(*DrawStretchPic) ( float x, float y, float w, float h, 
 		float s1, float t1, float s2, float t2, qhandle_t hShader );	// 0 = white
-#ifdef WOLF
 	void ( *DrawStretchPicGradient )( float x, float y, float w, float h,
 									  float s1, float t1, float s2, float t2, qhandle_t hShader, const float *gradientColor, int gradientType );
-#endif
 
 	// Draw images for cinematic rendering, pass as 32 bit rgba
 	void	(*DrawStretchRaw) (int x, int y, int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty);
@@ -110,19 +98,10 @@ typedef struct {
 	int		(*MarkFragments)( int numPoints, const vec3_t *points, const vec3_t projection,
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
 
-#ifdef WOLF
-	int ( *LerpTag )( orientation_t *tag,  const refEntity_t *refent, const char *tagName, int startIndex );
-	void	(*ModelBounds)( qhandle_t model, vec3_t mins, vec3_t maxs );
-
-
-	void	(*RegisterFont)(const char *fontName, int pointSize, fontInfo_t *font);
-	void	(*RemapShader)(const char *oldShader, const char *newShader, const char *offsetTime);
-	void ( *ZombieFXAddNewHit )( int entityNum, const vec3_t hitPos, const vec3_t hitDir );
-	qboolean (*GetEntityToken)( char *buffer, int size );
-
-#else
+	// (how the three of a skeleton of Wolfenstein's are turned is in its entity)
 	int		(*LerpTag)( orientation_t *tag,  qhandle_t model, int startFrame, int endFrame, 
 					 float frac, const char *tagName );
+	int		(*LerpEntityTag)( orientation_t *tag, const void *wolfEntity, const char *tagName, int startIndex );
 	void	(*ModelBounds)( qhandle_t model, vec3_t mins, vec3_t maxs );
 
 #ifdef __USEA3D
@@ -132,7 +111,7 @@ typedef struct {
 	void	(*RemapShader)(const char *oldShader, const char *newShader, const char *offsetTime);
 	qboolean (*GetEntityToken)( char *buffer, int size );
 	qboolean (*inPVS)( const vec3_t p1, const vec3_t p2 );
-#endif
+	void ( *ZombieFXAddNewHit )( int entityNum, const vec3_t hitPos, const vec3_t hitDir );
 
 	void (*TakeVideoFrame)( int h, int w, byte* captureBuffer, byte *encodeBuffer, qboolean motionJpeg );
 } refexport_t;

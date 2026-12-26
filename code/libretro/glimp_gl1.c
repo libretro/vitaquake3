@@ -165,12 +165,12 @@ void GLimp_Init( qboolean coreContext )
 	if ( r_mode->integer < 0 )
 		r_mode->integer = 3;
 
-	glConfig.vidWidth         = *engine->screenWidth;
-	glConfig.vidHeight        = *engine->screenHeight;
+	glConfig.vidWidth         = scr_width;
+	glConfig.vidHeight        = scr_height;
 	glConfig.colorBits        = 32;
 	glConfig.depthBits        = 32;
 	glConfig.stencilBits      = 8;
-	glConfig.displayFrequency = *engine->frameRate;
+	glConfig.displayFrequency = framerate;
 	glConfig.stereoEnabled    = qfalse;
 
 	glConfig.driverType             = GLDRV_ICD;
@@ -215,7 +215,7 @@ void GLimp_Shutdown( void )
 
 void GLimp_EndFrame( void )
 {
-	engine->Retro_ShowFrame();
+	Retro_ShowFrame();
 }
 
 #endif

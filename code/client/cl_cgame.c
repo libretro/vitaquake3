@@ -23,48 +23,42 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "client.h"
 
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#else
 #include "../botlib/botlib.h"
-#endif
 
 #ifdef USE_MUMBLE
 #include "libmumblelink.h"
 #endif
 
-extern	botlib_export_t	*botlib_export;
+/* botlib/l_precomp.c, which both games' bot libraries have */
+int PC_AddGlobalDefine( char *string );
+int PC_LoadSourceHandle( const char *filename );
+int PC_FreeSourceHandle( int handle );
+int PC_ReadTokenHandle( int handle, pc_token_t *pc_token );
+int PC_SourceFileAndLine( int handle, char *filename, int *line );
 
-#ifdef WOLF
 extern qboolean loadCamera( int camNum, const char *name );
 extern void startCamera( int camNum, int time );
 extern qboolean getCameraInfo( int camNum, int time, vec3_t *origin, vec3_t *angles, float *fov );
 
 // RF, this is only used when running a local server
 extern void SV_SendMoveSpeedsToGame( int entnum, char *text );
-extern qboolean SV_GetModelInfo( int clientNum, char *modelName, animModelInfo_t **modelInfo );
-#else
-extern qboolean loadCamera(const char *name);
-extern void startCamera(int time);
-extern qboolean getCameraInfo(int time, vec3_t *origin, vec3_t *angles);
-#endif
+extern qboolean SV_GetModelInfo( int clientNum, char *modelName, void *modelInfo );
 
 /*
 ====================
 CL_GetGameState
 ====================
 */
-void CL_GetGameState( gameState_t *gs ) {
-	*gs = cl.gameState;
-}
+void CL_GetGameState( void *vmGameState ) {
+	// a gameState_t, with as many as the game has
+	const size_t	offsets = GAME_MAX_CONFIGSTRINGS * sizeof( cl.gameState.stringOffsets[0] );
+	byte			*to = (byte *)vmGameState;
 
-/*
-====================
-CL_GetGlconfig
-====================
-*/
-void CL_GetGlconfig( glconfig_t *glconfig ) {
-	*glconfig = cls.glconfig;
+	Com_Memcpy( to, cl.gameState.stringOffsets, offsets );
+	to += offsets;
+	Com_Memcpy( to, cl.gameState.stringData, sizeof( cl.gameState.stringData ) );
+	to += sizeof( cl.gameState.stringData );
+	*(int *)to = cl.gameState.dataCount;
 }
 
 /*
@@ -148,27 +142,6 @@ int CL_GetCurrentCmdNumber( void ) {
 
 /*
 ====================
-CL_GetParseEntityState
-====================
-*/
-qboolean	CL_GetParseEntityState( int parseEntityNumber, entityState_t *state ) {
-	// can't return anything that hasn't been parsed yet
-	if ( parseEntityNumber >= cl.parseEntitiesNum ) {
-		Com_Error( ERR_DROP, "CL_GetParseEntityState: %i >= %i",
-			parseEntityNumber, cl.parseEntitiesNum );
-	}
-
-	// can't return anything that has been overwritten in the circular buffer
-	if ( parseEntityNumber <= cl.parseEntitiesNum - MAX_PARSE_ENTITIES ) {
-		return qfalse;
-	}
-
-	*state = cl.parseEntities[ parseEntityNumber & ( MAX_PARSE_ENTITIES - 1 ) ];
-	return qtrue;
-}
-
-/*
-====================
 CL_GetCurrentSnapshotNumber
 ====================
 */
@@ -177,14 +150,8 @@ void	CL_GetCurrentSnapshotNumber( int *snapshotNumber, int *serverTime ) {
 	*serverTime = cl.snap.serverTime;
 }
 
-/*
-====================
-CL_GetSnapshot
-====================
-*/
-qboolean	CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
-	clSnapshot_t	*clSnap;
-	int				i, count;
+static const clSnapshot_t *CL_FindSnapshot( int snapshotNumber ) {
+	const clSnapshot_t	*clSnap;
 
 	if ( snapshotNumber > cl.snap.messageNum ) {
 		Com_Error( ERR_DROP, "CL_GetSnapshot: snapshotNumber > cl.snapshot.messageNum" );
@@ -192,89 +159,74 @@ qboolean	CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
 
 	// if the frame has fallen out of the circular buffer, we can't return it
 	if ( cl.snap.messageNum - snapshotNumber >= PACKET_BACKUP ) {
-		return qfalse;
+		return NULL;
 	}
 
 	// if the frame is not valid, we can't return it
 	clSnap = &cl.snapshots[snapshotNumber & PACKET_MASK];
 	if ( !clSnap->valid ) {
-		return qfalse;
+		return NULL;
 	}
 
 	// if the entities in the frame have fallen out of their
 	// circular buffer, we can't return it
 	if ( cl.parseEntitiesNum - clSnap->parseEntitiesNum >= MAX_PARSE_ENTITIES ) {
+		return NULL;
+	}
+	return clSnap;
+}
+
+/*
+====================
+CL_GetSnapshot
+
+A snapshot_t for the cgame that runs: the states in it are as long as that has
+them, and Elite Force's are other ones
+====================
+*/
+qboolean	CL_GetSnapshot( int snapshotNumber, void *vmSnapshot ) {
+	const clSnapshot_t	*clSnap = CL_FindSnapshot( snapshotNumber );
+	const size_t		entitySize = GAME_ENTITYSTATE_SIZE;
+	byte				*to = (byte *)vmSnapshot;
+	int					i, count;
+
+	if ( !clSnap ) {
 		return qfalse;
 	}
 
-	// write the snapshot
-	snapshot->snapFlags = clSnap->snapFlags;
-	snapshot->serverCommandSequence = clSnap->serverCommandNum;
-	snapshot->ping = clSnap->ping;
-	snapshot->serverTime = clSnap->serverTime;
-	Com_Memcpy( snapshot->areamask, clSnap->areamask, sizeof( snapshot->areamask ) );
-	snapshot->ps = clSnap->ps;
+	// what is before the player's state is the same for all
+	( (snapshot_t *)vmSnapshot )->snapFlags = clSnap->snapFlags;
+	( (snapshot_t *)vmSnapshot )->ping = clSnap->ping;
+	( (snapshot_t *)vmSnapshot )->serverTime = clSnap->serverTime;
+	Com_Memcpy( ( (snapshot_t *)vmSnapshot )->areamask, clSnap->areamask, sizeof( clSnap->areamask ) );
+	to += offsetof( snapshot_t, ps );
+
+	if ( com_stef ) {
+		STEF_PlayerStateToVM( (stefPlayerState_t *)to, &clSnap->ps );
+		to += sizeof( stefPlayerState_t );
+	} else {
+		Com_Memcpy( to, &clSnap->ps, GAME_PLAYERSTATE_SIZE );
+		to += GAME_PLAYERSTATE_SIZE;
+	}
+
 	count = clSnap->numEntities;
 	if ( count > MAX_ENTITIES_IN_SNAPSHOT ) {
 		Com_DPrintf( "CL_GetSnapshot: truncated %i entities to %i\n", count, MAX_ENTITIES_IN_SNAPSHOT );
 		count = MAX_ENTITIES_IN_SNAPSHOT;
 	}
-	snapshot->numEntities = count;
+	*(int *)to = count;
+	to += sizeof( int );
 	for ( i = 0 ; i < count ; i++ ) {
-		snapshot->entities[i] = 
-			cl.parseEntities[ ( clSnap->parseEntitiesNum + i ) & (MAX_PARSE_ENTITIES-1) ];
+		Com_Memcpy( to + i * entitySize,
+			&cl.parseEntities[ ( clSnap->parseEntitiesNum + i ) & (MAX_PARSE_ENTITIES-1) ], entitySize );
 	}
+	to += MAX_ENTITIES_IN_SNAPSHOT * entitySize;
+
+	// (numServerCommands is not used)
+	( (int *)to )[1] = clSnap->serverCommandNum;
 
 	// FIXME: configstring changes and server commands!!!
 
-	return qtrue;
-}
-
-/*
-====================
-CL_GetStefSnapshot
-
-The same for Elite Force's cgame, whose snapshot_t has its structures in it
-====================
-*/
-#ifdef WOLF
-
-void CL_SetUserCmdValue( int userCmdValue, int holdableValue, float sensitivityScale, int cld )
- {
-	cl.cgameUserCmdValue = userCmdValue;
-	cl.cgameUserHoldableValue   = holdableValue;
-	cl.cgameSensitivity = sensitivityScale;
-	cl.cgameCld                 = cld;
-#else
-typedef struct {
-	int					snapFlags;
-	int					ping;
-	int					serverTime;
-	byte				areamask[MAX_MAP_AREA_BYTES];
-	stefPlayerState_t	ps;
-	int					numEntities;
-	byte				entities[MAX_ENTITIES_IN_SNAPSHOT][STEF_ENTITYSTATE_SIZE];
-	int					numServerCommands;
-	int					serverCommandSequence;
-} stefSnapshot_t;
-
-static qboolean CL_GetStefSnapshot( int snapshotNumber, stefSnapshot_t *to ) {
-	snapshot_t	snapshot;
-	int			i;
-
-	if ( !CL_GetSnapshot( snapshotNumber, &snapshot ) ) {
-		return qfalse;
-	}
-	to->snapFlags = snapshot.snapFlags;
-	to->ping = snapshot.ping;
-	to->serverTime = snapshot.serverTime;
-	Com_Memcpy( to->areamask, snapshot.areamask, sizeof( to->areamask ) );
-	STEF_PlayerStateToVM( &to->ps, &snapshot.ps );
-	to->numEntities = snapshot.numEntities;
-	for ( i = 0 ; i < snapshot.numEntities ; i++ ) {
-		Com_Memcpy( to->entities[i], &snapshot.entities[i], STEF_ENTITYSTATE_SIZE );
-	}
-	to->serverCommandSequence = snapshot.serverCommandSequence;
 	return qtrue;
 }
 
@@ -286,7 +238,12 @@ CL_SetUserCmdValue
 void CL_SetUserCmdValue( int userCmdValue, float sensitivityScale ) {
 	cl.cgameUserCmdValue = userCmdValue;
 	cl.cgameSensitivity = sensitivityScale;
-#endif
+}
+
+static void CL_SetWolfUserCmdValue( int userCmdValue, int holdableValue, float sensitivityScale, int cld ) {
+	CL_SetUserCmdValue( userCmdValue, sensitivityScale );
+	cl.cgameUserHoldableValue = holdableValue;
+	cl.cgameCld = cld;
 }
 
 /*
@@ -308,11 +265,11 @@ void CL_ConfigstringModified( void ) {
 	char		*old, *s;
 	int			i, index;
 	char		*dup;
-	gameState_t	oldGs;
+	clGameState_t	oldGs;
 	int			len;
 
 	index = atoi( Cmd_Argv(1) );
-	if ( index < 0 || index >= MAX_CONFIGSTRINGS ) {
+	if ( index < 0 || index >= GAME_MAX_CONFIGSTRINGS ) {
 		Com_Error( ERR_DROP, "CL_ConfigstringModified: bad index %i", index );
 	}
 	// get everything after "cs <num>"
@@ -331,7 +288,7 @@ void CL_ConfigstringModified( void ) {
 	// leave the first 0 for uninitialized strings
 	cl.gameState.dataCount = 1;
 		
-	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
+	for ( i = 0 ; i < GAME_MAX_CONFIGSTRINGS ; i++ ) {
 		if ( i == index ) {
 			dup = s;
 		} else {
@@ -373,10 +330,6 @@ Set up argc/argv for the given command
 qboolean CL_GetServerCommand( int serverCommandNumber ) {
 	char	*s;
 	char	*cmd;
-#ifdef WOLF
-
-	static char bigConfigString[BIG_INFO_STRING];
-#endif
 	int argc;
 
 	// if we have irretrievably lost a reliable command, drop the connection
@@ -456,8 +409,7 @@ rescan:
 		Com_Memset( cl.cmds, 0, sizeof( cl.cmds ) );
 		return qtrue;
 	}
-#ifdef WOLF
-	if ( !strcmp( cmd, "popup" ) ) { // direct server to client popup request, bypassing cgame
+	if ( com_wolf && !strcmp( cmd, "popup" ) ) { // direct server to client popup request, bypassing cgame
 //		trap_UI_Popup(Cmd_Argv(1));
 //		if ( cls.state == CA_ACTIVE && !clc.demoplaying ) {
 //			VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_CLIPBOARD);
@@ -465,7 +417,6 @@ rescan:
 //		}
 		return qfalse;
 	}
-#endif
 
 	// the clientLevelShot command is used during development
 	// to generate 128*128 screenshots from the intermission
@@ -537,7 +488,7 @@ The cgame module is making a system call
 ====================
 */
 intptr_t CL_CgameSystemCalls( intptr_t *args ) {
-	const int trap = com_stef ? STEF_CgameTrap( (int)args[0] ) : (int)args[0];
+	const int trap = com_wolf ? WOLF_CgameTrap( (int)args[0] ) : com_stef ? STEF_CgameTrap( (int)args[0] ) : (int)args[0];
 
 	switch( trap ) {
 	case CG_PRINT:
@@ -574,19 +525,16 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		FS_Read( VMA(1), args[2], args[3] );
 		return 0;
 	case CG_FS_WRITE:
-#ifdef WOLF
-		return FS_Write( VMA( 1 ), args[2], args[3] );
-#else
-		FS_Write( VMA(1), args[2], args[3] );
-		return 0;
-#endif
+		{
+			int written = FS_Write( VMA(1), args[2], args[3] );
+
+			return com_wolf ? written : 0;
+		}
 	case CG_FS_FCLOSEFILE:
 		FS_FCloseFile( args[1] );
 		return 0;
-#ifndef WOLF
 	case CG_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
-#endif
 	case CG_SENDCONSOLECOMMAND:
 		Cbuf_AddText( VMA(1) );
 		return 0;
@@ -625,19 +573,12 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_CM_BOXTRACE:
 		CM_BoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qfalse );
 		return 0;
-#ifndef WOLF
 	case CG_CM_CAPSULETRACE:
 		CM_BoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qtrue );
 		return 0;
-#endif
 	case CG_CM_TRANSFORMEDBOXTRACE:
 		CM_TransformedBoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qfalse );
 		return 0;
-#ifdef WOLF
-	case CG_CM_CAPSULETRACE:
-		CM_BoxTrace( VMA( 1 ), VMA( 2 ), VMA( 3 ), VMA( 4 ), VMA( 5 ), args[6], args[7], /*int capsule*/ qtrue );
-		return 0;
-#endif
 	case CG_CM_TRANSFORMEDCAPSULETRACE:
 		CM_TransformedBoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qtrue );
 		return 0;
@@ -646,12 +587,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_S_STARTSOUND:
 		S_StartSound( VMA(1), args[2], args[3], args[4] );
 		return 0;
-#ifdef WOLF
-	case CG_S_STARTSOUNDEX:
+	case WOLF_CG_S_STARTSOUNDEX:
 		if ( clc.state == CA_ACTIVE || clc.state == CA_DISCONNECTED )
 			S_StartSoundEx( VMA( 1 ), args[2], args[3], args[4], args[5] );
 		return 0;
-#endif
 	case CG_S_STARTLOCALSOUND:
 		S_StartLocalSound( args[1], args[2] );
 		return 0;
@@ -659,52 +598,47 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		S_ClearLoopingSounds(com_stef ? qfalse : args[1]);
 		return 0;
 	case CG_S_ADDLOOPINGSOUND:
-#ifdef WOLF
-		if ( clc.state == CA_ACTIVE )
-			S_AddLoopingSound( args[1], VMA( 2 ), VMA( 3 ), args[4], args[5], args[6] );
-		return 0;
-	case CG_S_STOPSTREAMINGSOUND:
-		// nothing starts one
-		return 0;
-	case CG_S_STOPLOOPINGSOUND:
-
-#else
+		if ( com_wolf ) {
+			if ( clc.state == CA_ACTIVE )
+				S_AddLoopingSound( args[1], VMA( 2 ), VMA( 3 ), args[4], args[5], args[6] );
+			return 0;
+		}
 		S_AddLoopingSound( args[1], VMA(2), VMA(3), 0, args[4], 255 );
 		return 0;
 	case CG_S_ADDREALLOOPINGSOUND:
 		S_AddRealLoopingSound( args[1], VMA(2), VMA(3), 0, args[4] );
 		return 0;
+	case WOLF_CG_S_STOPSTREAMINGSOUND:
+		// nothing starts one
+		return 0;
 	case CG_S_STOPLOOPINGSOUND:
-		S_StopLoopingSound( args[1] );
-#endif
+		if ( !com_wolf )
+			S_StopLoopingSound( args[1] );
 		return 0;
 	case CG_S_UPDATEENTITYPOSITION:
 		S_UpdateEntityPosition( args[1], VMA(2) );
 		return 0;
-#ifdef WOLF
-	case CG_S_GETVOICEAMPLITUDE:
+	case WOLF_CG_S_GETVOICEAMPLITUDE:
 		return S_GetVoiceAmplitude( args[1] );
-#endif
 	case CG_S_RESPATIALIZE:
 		S_Respatialize( args[1], VMA(2), VMA(3), args[4] );
 		return 0;
 	case CG_S_REGISTERSOUND:
 		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
 	case CG_S_STARTBACKGROUNDTRACK:
-#ifdef WOLF
-		S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
+		if ( com_wolf )
+			S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
+		else
+			S_StartBackgroundTrack( VMA(1), VMA(2) );
 		return 0;
-	case CG_S_FADESTREAMINGSOUND:
+	case WOLF_CG_S_FADESTREAMINGSOUND:
 		S_FadeBackgroundTrack( VMF( 1 ), args[2] );	// (args[3] is 0, the music)
 		return 0;
-	case CG_S_STARTSTREAMINGSOUND:
+	case WOLF_CG_S_STARTSTREAMINGSOUND:
 		// nothing calls it
 		return 0;
-	case CG_S_FADEALLSOUNDS:
+	case WOLF_CG_S_FADEALLSOUNDS:
 		S_FadeAllSounds( VMF( 1 ), args[2] );   //----(SA)	added
-#else
-		S_StartBackgroundTrack( VMA(1), VMA(2) );
-#endif
 		return 0;
 	case CG_R_LOADWORLDMAP:
 		re.LoadWorld( VMA(1) );
@@ -713,27 +647,17 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return re.RegisterModel( VMA(1) );
 	case CG_R_REGISTERSKIN:
 		return re.RegisterSkin( VMA(1) );
-#ifdef WOLF
-	case CG_R_GETSKINMODEL:
+	case WOLF_CG_R_GETSKINMODEL:
 		return re.GetSkinModel( args[1], VMA( 2 ), VMA( 3 ) );
-	case CG_R_GETMODELSHADER:
+	case WOLF_CG_R_GETMODELSHADER:
 		return re.GetShaderFromModel( args[1], args[2], args[3] );
-	case CG_R_REGISTERSHADER:
-		return re.RegisterShader( VMA(1) );
-
-#else
 	case CG_R_REGISTERSHADER:
 		return re.RegisterShader( VMA(1) );
 	case CG_R_REGISTERSHADERNOMIP:
 		return re.RegisterShaderNoMip( VMA(1) );
-#endif
 	case CG_R_REGISTERFONT:
 		re.RegisterFont( VMA(1), args[2], VMA(3));
 		return 0;
-#ifdef WOLF
-	case CG_R_REGISTERSHADERNOMIP:
-		return re.RegisterShaderNoMip( VMA( 1 ) );
-#endif
 	case CG_R_CLEARSCENE:
 		re.ClearScene();
 		return 0;
@@ -745,25 +669,6 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		}
 		return 0;
 	case CG_R_ADDPOLYTOSCENE:
-#ifdef WOLF
-		re.AddPolyToScene( args[1], args[2], VMA( 3 ) );
-		return 0;
-	case CG_R_ADDPOLYSTOSCENE:
-		re.AddPolysToScene( args[1], args[2], VMA( 3 ), args[4] );
-		return 0;
-	case CG_RB_ZOMBIEFXADDNEWHIT:
-		re.ZombieFXAddNewHit( args[1], VMA( 2 ), VMA( 3 ) );
-		return 0;
-
-	case CG_R_ADDLIGHTTOSCENE:
-		re.AddLightToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6] );
-		return 0;
-	case CG_R_ADDCORONATOSCENE:
-		re.AddCoronaToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
-		return 0;
-	case CG_R_SETFOG:
-		re.SetFog( args[1], args[2], args[3], VMF( 4 ), VMF( 5 ), VMF( 6 ), VMF( 7 ) );
-#else
 		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
 		return 0;
 	case CG_R_ADDPOLYSTOSCENE:
@@ -772,11 +677,24 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_R_LIGHTFORPOINT:
 		return re.LightForPoint( VMA(1), VMA(2), VMA(3), VMA(4) );
 	case CG_R_ADDLIGHTTOSCENE:
+		if ( com_wolf ) {
+			re.AddWolfLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
+			return 0;
+		}
 		re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
 	case CG_R_ADDADDITIVELIGHTTOSCENE:
 		re.AddAdditiveLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
-#endif
+		return 0;
+	case WOLF_CG_RB_ZOMBIEFXADDNEWHIT:
+		re.ZombieFXAddNewHit( args[1], VMA( 2 ), VMA( 3 ) );
+		return 0;
+
+	case WOLF_CG_R_ADDCORONATOSCENE:
+		re.AddCoronaToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
+		return 0;
+	case WOLF_CG_R_SETFOG:
+		re.SetFog( args[1], args[2], args[3], VMF( 4 ), VMF( 5 ), VMF( 6 ), VMF( 7 ) );
 		return 0;
 	case CG_R_RENDERSCENE:
 		if ( com_stef ) {
@@ -791,25 +709,22 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_R_DRAWSTRETCHPIC:
 		re.DrawStretchPic( VMF(1), VMF(2), VMF(3), VMF(4), VMF(5), VMF(6), VMF(7), VMF(8), args[9] );
 		return 0;
-#ifdef WOLF
-	case CG_R_DRAWSTRETCHPIC_GRADIENT:
+	case WOLF_CG_R_DRAWSTRETCHPIC_GRADIENT:
 		re.DrawStretchPicGradient( VMF( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), VMF( 6 ), VMF( 7 ), VMF( 8 ), args[9], VMA( 10 ), args[11] );
 		return 0;
-#endif
 	case CG_R_MODELBOUNDS:
 		re.ModelBounds( args[1], VMA(2), VMA(3) );
 		return 0;
 	case CG_R_LERPTAG:
-#ifdef WOLF
-		return re.LerpTag( VMA( 1 ), VMA( 2 ), VMA( 3 ), args[4] );
-#else
+		if ( com_wolf ) {
+			return re.LerpEntityTag( VMA(1), VMA(2), VMA(3), args[4] );
+		}
 		return re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
-#endif
 	case CG_GETGLCONFIG:
 		if ( com_stef ) {
 			CL_GetStefGlconfig( VMA(1) );
 		} else {
-			CL_GetGlconfig( VMA(1) );
+			re.GetConfig( VMA(1) );
 		}
 		return 0;
 	case CG_GETGAMESTATE:
@@ -819,33 +734,32 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		CL_GetCurrentSnapshotNumber( VMA(1), VMA(2) );
 		return 0;
 	case CG_GETSNAPSHOT:
-#ifndef WOLF
-		if ( com_stef ) {
-			return CL_GetStefSnapshot( args[1], VMA(2) );
-		}
-#endif
 		return CL_GetSnapshot( args[1], VMA(2) );
 	case CG_GETSERVERCOMMAND:
 		return CL_GetServerCommand( args[1] );
 	case CG_GETCURRENTCMDNUMBER:
 		return CL_GetCurrentCmdNumber();
 	case CG_GETUSERCMD:
-		if ( com_stef ) {
+		{
 			usercmd_t cmd;
 
 			if ( !CL_GetUserCmd( args[1], &cmd ) ) {
 				return qfalse;
 			}
-			STEF_UsercmdToVM( VMA(2), &cmd );
+			if ( com_stef )
+				STEF_UsercmdToVM( VMA(2), &cmd );
+			else if ( com_wolf )
+				WOLF_UsercmdToVM( VMA(2), &cmd );
+			else
+				Com_Memcpy( VMA(2), &cmd, GAME_USERCMD_SIZE );
 			return qtrue;
 		}
-		return CL_GetUserCmd( args[1], VMA(2) );
 	case CG_SETUSERCMDVALUE:
-#ifdef WOLF
-		CL_SetUserCmdValue( args[1], args[2], VMF( 3 ), args[4] );    //----(SA)	modified	// NERVE - SMF - added fourth arg [cld]
-#else
+		if ( com_wolf ) {
+			CL_SetWolfUserCmdValue( args[1], args[2], VMF(3), args[4] );
+			return 0;
+		}
 		CL_SetUserCmdValue( args[1], VMF(2) );
-#endif
 		return 0;
 	case CG_MEMORY_REMAINING:
 		return Hunk_MemoryRemaining();
@@ -864,17 +778,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 	case CG_MEMSET:
 		Com_Memset( VMA(1), args[2], args[3] );
-#ifdef WOLF
-		return args[1];
+		return com_wolf ? args[1] : 0;
 	case CG_MEMCPY:
 		Com_Memcpy( VMA(1), VMA(2), args[3] );
-		return args[1];
-#else
-		return 0;
-	case CG_MEMCPY:
-		Com_Memcpy( VMA(1), VMA(2), args[3] );
-		return 0;
-#endif
+		return com_wolf ? args[1] : 0;
 	case CG_STRNCPY:
 		strncpy( VMA(1), VMA(2), args[3] );
 		return args[1];
@@ -894,15 +801,15 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return FloatAsInt( Q_acos( VMF(1) ) );
 
 	case CG_PC_ADD_GLOBAL_DEFINE:
-		return botlib_export->PC_AddGlobalDefine( VMA(1) );
+		return PC_AddGlobalDefine( VMA(1) );
 	case CG_PC_LOAD_SOURCE:
-		return botlib_export->PC_LoadSourceHandle( VMA(1) );
+		return PC_LoadSourceHandle( VMA(1) );
 	case CG_PC_FREE_SOURCE:
-		return botlib_export->PC_FreeSourceHandle( args[1] );
+		return PC_FreeSourceHandle( args[1] );
 	case CG_PC_READ_TOKEN:
-		return botlib_export->PC_ReadTokenHandle( args[1], VMA(2) );
+		return PC_ReadTokenHandle( args[1], VMA(2) );
 	case CG_PC_SOURCE_FILE_AND_LINE:
-		return botlib_export->PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
+		return PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
 
 	case CG_S_STOPBACKGROUNDTRACK:
 		S_StopBackgroundTrack();
@@ -913,11 +820,9 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_SNAPVECTOR:
 		Q_SnapVector(VMA(1));
 		return 0;
-#ifdef WOLF
-	case CG_SENDMOVESPEEDSTOGAME:
+	case WOLF_CG_SENDMOVESPEEDSTOGAME:
 		SV_SendMoveSpeedsToGame( args[1], VMA( 2 ) );
 		return 0;
-#endif
 
 	case CG_CIN_PLAYCINEMATIC:
 	  return CIN_PlayCinematic(VMA(1), args[2], args[3], args[4], args[5], args[6]);
@@ -939,18 +844,27 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_R_REMAP_SHADER:
 		re.RemapShader( VMA(1), VMA(2), VMA(3) );
 		return 0;
-#ifdef WOLF
-	case CG_TESTPRINTINT:
-//		Com_Printf( "%s%i\n", (const char*)VMA( 1 ), args[2] );
-		return 0;
-	case CG_TESTPRINTFLOAT:
-//		Com_Printf( "%s%f\n", (const char*)VMA( 1 ), VMF( 2 ) );
-		return 0;
+	case CG_GET_ENTITY_TOKEN:
+		return re.GetEntityToken( VMA(1), args[2] );
+	case CG_R_INPVS:
+		return re.inPVS( VMA(1), VMA(2) );
 
-	case CG_LOADCAMERA:
+	// Elite Force
+	case STEF_TRAP_NONE:
+		return 0;
+	case STEF_CG_R_REGISTERSHADER3D:
+		return re.RegisterShader3D( VMA(1) );
+
+	// Wolfenstein
+	case CG_TESTPRINTINT:
+	case CG_TESTPRINTFLOAT:
+		if ( com_wolf )
+			return 0;
+		goto unknown;
+	case WOLF_CG_LOADCAMERA:
 		return loadCamera( args[1], VMA( 2 ) );
 
-	case CG_STARTCAMERA:
+	case WOLF_CG_STARTCAMERA:
 		if ( args[1] == 0 ) {  // CAM_PRIMARY
 			cl.cameraMode = qtrue;  //----(SA)	added
 		}
@@ -958,7 +872,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 
 //----(SA)	added
-	case CG_STOPCAMERA:
+	case WOLF_CG_STOPCAMERA:
 		if ( args[1] == 0 ) {  // CAM_PRIMARY
 			cl.cameraMode = qfalse;
 		}
@@ -966,57 +880,54 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 //----(SA)	end
 
-	case CG_GETCAMERAINFO:
+	case WOLF_CG_GETCAMERAINFO:
 		return getCameraInfo( args[1], args[2], VMA( 3 ), VMA( 4 ), VMA( 5 ) );
 
-	case CG_GET_ENTITY_TOKEN:
-		return re.GetEntityToken( VMA(1), args[2] );
-
-	case CG_INGAME_POPUP:
+	case WOLF_CG_INGAME_POPUP:
 		if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "briefing" ) ) {  //----(SA) added
-			VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_BRIEFING );
+			VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_BRIEFING );
 			return 0;
 		}
 
 		if ( clc.state == CA_ACTIVE && !clc.demoplaying ) {
 			// NERVE - SMF
 			if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "UIMENU_WM_PICKTEAM" ) ) {
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_WM_PICKTEAM );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_WM_PICKTEAM );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "UIMENU_WM_PICKPLAYER" ) )    {
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_WM_PICKPLAYER );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_WM_PICKPLAYER );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "UIMENU_WM_QUICKMESSAGE" ) )    {
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_WM_QUICKMESSAGE );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_WM_QUICKMESSAGE );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "UIMENU_WM_LIMBO" ) )    {
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_WM_LIMBO );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_WM_LIMBO );
 			}
 			// -NERVE - SMF
 			else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "hbook1" ) ) {   //----(SA)
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_BOOK1 );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_BOOK1 );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "hbook2" ) )    { //----(SA)
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_BOOK2 );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_BOOK2 );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "hbook3" ) )    { //----(SA)
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_BOOK3 );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_BOOK3 );
 			} else if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "pregame" ) )    { //----(SA) added
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_PREGAME );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_PREGAME );
 			} else {
-				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, UIMENU_CLIPBOARD );
+				VM_Call( uivm, 1, UI_SET_ACTIVE_MENU, WOLF_UIMENU_CLIPBOARD );
 			}
 		}
 		return 0;
 
 		// NERVE - SMF
-	case CG_INGAME_CLOSEPOPUP:
+	case WOLF_CG_INGAME_CLOSEPOPUP:
 		VM_Call( uivm, 2, UI_KEY_EVENT, K_ESCAPE, qtrue );
 		return 0;
 
-	case CG_LIMBOCHAT:
+	case WOLF_CG_LIMBOCHAT:
 		if ( VMA( 1 ) ) {
 			CL_AddToLimboChat( VMA( 1 ) );
 		}
 		return 0;
 		// - NERVE - SMF
 
-	case CG_GETMODELINFO:
+	case WOLF_CG_GETMODELINFO:
 		if ( VM_IsNative( cgvm ) ) {
 			return SV_GetModelInfo( args[1], VMA( 2 ), VMA( 3 ) );
 		} else {
@@ -1031,44 +942,17 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		}
 
 	// New in IORTCW
-	case CG_ALLOC:
+	case WOLF_CG_ALLOC:
 		return VM_Alloc( args[1] );
 
 
 	default:
-
-#else
-
-/*
-	case CG_LOADCAMERA:
-		return loadCamera(VMA(1));
-
-	case CG_STARTCAMERA:
-		startCamera(args[1]);
-		return 0;
-
-	case CG_GETCAMERAINFO:
-		return getCameraInfo(args[1], VMA(2), VMA(3));
-*/
-	case CG_GET_ENTITY_TOKEN:
-		return re.GetEntityToken( VMA(1), args[2] );
-	case CG_R_INPVS:
-		return re.inPVS( VMA(1), VMA(2) );
-
-	// Elite Force
-	case STEF_TRAP_NONE:
-		return 0;
-	case STEF_CG_R_REGISTERSHADER3D:
-		return re.RegisterShader3D( VMA(1) );
-
-	default:
-	        assert(0);
-#endif
+	unknown:
+		assert(0);
 		Com_Error( ERR_DROP, "Bad cgame system trap: %ld", (long int) args[0] );
 	}
 	return 0;
 }
-#ifdef WOLF
 void CL_UpdateLevelHunkUsage( void ) {
 	int handle;
 	char *memlistfile = "hunkusage.dat";
@@ -1148,7 +1032,6 @@ void CL_UpdateLevelHunkUsage( void ) {
 		FS_FCloseFile( handle );
 	}
 }
-#endif
 
 
 /*
@@ -1219,9 +1102,9 @@ void CL_InitCGame( void ) {
 
 	// clear anything that got printed
 	Con_ClearNotify ();
-#ifdef WOLF
-	CL_UpdateLevelHunkUsage();
-#endif
+	if ( com_wolf ) {
+		CL_UpdateLevelHunkUsage();
+	}
 }
 
 
@@ -1371,7 +1254,7 @@ void CL_FirstSnapshot( void ) {
 			return;
 		}
 
-		for (i = 0; i < MAX_CLIENTS; i++) {
+		for (i = 0; i < GAME_MAX_CLIENTS; i++) {
 			clc.opusDecoder[i] = opus_decoder_create(48000, 1, &error);
 			if ( error ) {
 				Com_DPrintf("VoIP: Error opus_decoder_create(%d) %d\n", i, error);
@@ -1429,22 +1312,14 @@ void CL_SetCGameTime( void ) {
 		return;
 	}
 
-#ifdef WOLF
-	if ( cl.snap.serverTime < cl.oldFrameServerTime )
-{
+	if ( cl.snap.serverTime < cl.oldFrameServerTime ) {
 		// Ridah, if this is a localhost, then we are probably loading a savegame
-		if ( !Q_stricmp( clc.servername, "localhost" ) ) {
-			// do nothing?
+		if ( com_wolf && !Q_stricmp( clc.servername, "localhost" ) ) {
 			CL_FirstSnapshot();
 		} else {
-		Com_Error( ERR_DROP, "cl.snap.serverTime < cl.oldFrameServerTime" );
+			Com_Error( ERR_DROP, "cl.snap.serverTime < cl.oldFrameServerTime" );
+		}
 	}
-	}
-#else
-	if ( cl.snap.serverTime < cl.oldFrameServerTime ) {
-		Com_Error( ERR_DROP, "cl.snap.serverTime < cl.oldFrameServerTime" );
-	}
-#endif
 	cl.oldFrameServerTime = cl.snap.serverTime;
 
 
@@ -1552,14 +1427,13 @@ void CL_SetCGameTime( void ) {
 SS_REGIONS( SS_ClCgame ) {
 	SS_VAR( bigConfigString );
 }
-#ifdef WOLF
 qboolean CL_GetTag( int clientNum, char *tagname, orientation_t *or ) {
 	if ( !cgvm ) {
 		return qfalse;
 	}
 
 	if ( VM_IsNative( cgvm ) ) {
-		return VM_Call( cgvm, 3, CG_GET_TAG, clientNum, tagname, or );
+		return VM_Call( cgvm, 3, WOLF_CG_GET_TAG, clientNum, tagname, or );
 	} else {
 		qboolean foundTag;
 		unsigned cgOr;
@@ -1577,7 +1451,7 @@ qboolean CL_GetTag( int clientNum, char *tagname, orientation_t *or ) {
 			return qfalse;
 		}
 
-		foundTag = VM_Call( cgvm, 3, CG_GET_TAG, clientNum, cgTagname, cgOr );
+		foundTag = VM_Call( cgvm, 3, WOLF_CG_GET_TAG, clientNum, cgTagname, cgOr );
 
 		// copy result back to game memory and free temp in reverse order
 		// tagname isn't copied back because it might be a static string.
@@ -1587,5 +1461,3 @@ qboolean CL_GetTag( int clientNum, char *tagname, orientation_t *or ) {
 		return foundTag;
 	}
 }
-
-#endif

@@ -1,7 +1,6 @@
 #!/bin/sh
 # Every writable global of the game translation units must be in an
-# SS_REGIONS list (saved) or in savestate_globals.txt (left out, with why), or
-# in savestate_globals_wolf.txt for what only Return to Castle Wolfenstein has.
+# SS_REGIONS list (saved) or in savestate_globals.txt (left out, with why).
 # Needs the core's objects built.
 #   savestate_globals.sh [core-dir]
 set -e
@@ -15,8 +14,8 @@ trap 'rm -rf "$tmp"' EXIT
 for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.o \
 	"$core"/code/client/cl_*.o "$core"/code/client/snd_*.o "$core"/code/libretro/libretro*.o "$core"/code/libretro/net_link*.o \
 	"$core"/code/wolf/cl_*.o "$core"/code/wolf/botlib/*.o; do
-	# the same file compiled for Return to Castle Wolfenstein counts as one
-	# with it; its globals are the same but for the wolf_ (code/wolf/names.h)
+	# Return to Castle Wolfenstein's bot library counts as one with Quake III's;
+	# its globals are the same but for the wolf_ (code/wolf/names.h)
 	stem=$(basename "$o" .o); stem=${stem%.wolf}
 	src=${o%.o}; src=${src%.wolf}.c
 	case $stem in files|unzip|ioapi|cl_cin|cl_avi|cl_curl) continue ;; esac
@@ -33,8 +32,7 @@ for o in "$core"/code/qcommon/*.o "$core"/code/server/*.o "$core"/code/botlib/*.
 done | sort -u > "$tmp/globals"
 touch "$tmp/saved" "$tmp/constant"
 sort -u "$tmp/constant" -o "$tmp/constant"
-lists="$list $here/savestate_globals_wolf.txt"
-awk '!/^#/ && NF > 2 { for (i = 3; i <= NF; i++) print $1, $i }' $lists | sort -u > "$tmp/listed"
+awk '!/^#/ && NF > 2 { for (i = 3; i <= NF; i++) print $1, $i }' $list | sort -u > "$tmp/listed"
 sort -u "$tmp/saved" "$tmp/listed" "$tmp/constant" > "$tmp/known"
 
 missing=$(comm -23 "$tmp/globals" "$tmp/known")

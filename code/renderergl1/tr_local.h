@@ -24,12 +24,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef TR_LOCAL_H
 #define TR_LOCAL_H
 
-/* This renderer is in the core once for Quake III, Elite Force and Return to
- * Castle Wolfenstein: its types have what any of them has (tr_types.h), and what
- * is different for one goes by com_wolf and com_stef. tr_api.c is what the
- * engine of each calls. */
-#define TR_BOTH
-
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qfiles.h"
 #include "../qcommon/qcommon.h"
@@ -37,12 +31,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../renderercommon/tr_common.h"
 #include "../renderercommon/iqm.h"
 #include "../renderercommon/qgl.h"
-#include "../renderercommon/tr_api.h"
-
-/* the engine's own, of the two that there are */
-#define ENGINE_NO_NAMES
-#include "../qcommon/engine.h"
-#define glimp_context_count	( *engine->contextCount )
 
 #define GL_INDEX_TYPE		GL_UNSIGNED_INT
 typedef unsigned int glIndex_t;
@@ -1300,8 +1288,9 @@ void	RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 void	RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty);
 
 void		RE_BeginFrame( stereoFrame_t stereoFrame );
-void		RE_BeginRegistration( void *glconfig );
+void		RE_BeginRegistration( glconfig_t *glconfig );
 /* tr_vm.c */
+void		R_GetConfig( void *client );
 void		R_VmEntity( refEntity_t *to, const void *vmEntity );
 void		RE_LoadWorldMap( const char *mapname );
 void		RE_SetWorldVisData( const byte *vis );

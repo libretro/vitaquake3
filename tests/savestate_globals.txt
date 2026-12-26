@@ -19,7 +19,7 @@ cm_patch scratch: facets numFacets numPlanes planes
 cm_polylib debug: c_active_windings c_peak_windings c_removed c_winding_allocs c_winding_points
 cmd scratch: cmd_argc cmd_args cmd_argv cmd_cmd cmd_tokenized
 common alloc: hunk_high hunk_low hunk_permanent hunk_temp hunkblocks mainzone s_hunkData s_hunkMalloc s_hunkTotal s_zoneTotal smallzone com_ssGeneration com_ahead com_aheadHeld com_aheadRunning com_frameUnseen
-common cvar: cl_packetdelay cl_paused com_abnormalExit com_altivec com_ansiColor com_basegame com_blood com_buildScript com_cameraMode com_cl_running com_dedicated com_developer com_fixedtime com_gamename com_homepath com_introPlayed com_journal com_legacyprotocol com_logfile com_maxfps com_maxfpsMinimized com_maxfpsUnfocused com_minimized com_pipefile com_protocol com_showtrace com_speeds com_standalone com_sv_running com_timedemo com_timescale com_unfocused com_version con_autochat sv_packetdelay sv_paused
+common cvar: cl_packetdelay cl_paused com_abnormalExit com_altivec com_ansiColor com_basegame com_blood com_buildScript com_cameraMode com_cl_running com_dedicated com_developer com_fixedtime com_gamename com_homepath com_introPlayed com_journal com_legacyprotocol com_logfile com_maxfps com_maxfpsMinimized com_maxfpsUnfocused com_minimized com_pipefile com_protocol com_showtrace com_speeds com_standalone com_sv_running com_timedemo com_timescale com_unfocused com_version con_autochat sv_packetdelay sv_paused cl_notebook com_hunkused
 common config: cl_cdkey com_argc com_argv com_consoleLines com_numConsoleLines demo_protocols
 common const: emptystring numberstring Q_VMftol
 common debug: time_backend time_frontend time_game errorCount lastErrorTime printedWarning
@@ -39,24 +39,26 @@ net_chan cvar: qport showdrop showpackets
 puff const: distcode lencode virgin
 puff scratch: distcnt distsym lencnt lensym
 q_math const: axisDefault bytedirs colorBlack colorBlue colorCyan colorDkGrey colorGreen colorLtGrey colorMagenta colorMdGrey colorRed colorWhite colorYellow g_color_table vec3_origin
-q_shared scratch: com_lines com_parsename com_token com_tokenline index string value valueindex
+q_shared scratch: com_lines com_parsename com_token com_tokenline index string value valueindex backup_lines backup_text vecs
 savestate alloc: ss_nonce ss_numStatic ss_regions ss_sizeHigh ss_static
 vm config: vm_debugLevel vm_embeddedImage vm_embeddedImageLen vm_embeddedLen
 vm session: vmImages
 vm scratch: callnum f forced_unload nullSym text
+vm cvar: vm_minQvmHunkMegs
 vm_interpreted const: dispatch
 stef config: com_stef
-engine config: BASEGAME com_wolf engine is_oa is_standalone
 stef_msg const: stef_entityStateFields stef_playerStateFields
 sv_bot cvar: bot_debug bot_enable bot_groundonly bot_highlightarea bot_maxdebugpolys bot_reachability
 sv_bot debug: debugpolygons
+sv_bot const: botlib_export
 vm_common saved: currentVM lastVM
 sv_ccmds saved: sv_operatorCommands
+sv_ccmds scratch: smapname
 sv_client const: ucmds
-sv_game const: botlib_export
+sv_game saved: sv_gameShared
 sv_game scratch: converted
 sv_main config: serverBans serverBansCount
-sv_main cvar: sv_allowDownload sv_banFile sv_dlRate sv_floodProtect sv_fps sv_gametype sv_hostname sv_killserver sv_lanForceRate sv_mapChecksum sv_mapname sv_master sv_maxPing sv_maxRate sv_maxclients sv_minPing sv_minRate sv_padPackets sv_privateClients sv_privatePassword sv_pure sv_rconPassword sv_reconnectlimit sv_serverid sv_showloss sv_strictAuth sv_timeout sv_zombietime
+sv_main cvar: sv_allowDownload sv_banFile sv_dlRate sv_floodProtect sv_fps sv_gametype sv_hostname sv_killserver sv_lanForceRate sv_mapChecksum sv_mapname sv_master sv_maxPing sv_maxRate sv_maxclients sv_minPing sv_minRate sv_padPackets sv_privateClients sv_privatePassword sv_pure sv_rconPassword sv_reconnectlimit sv_serverid sv_showloss sv_strictAuth sv_timeout sv_zombietime sv_allowAnonymous sv_gameskill sv_reloading
 sv_main io: bucket bucketHashes buckets outboundLeakyBucket dlNextRound
 sv_main scratch: adr string
 sv_snapshot scratch: sentEntities
@@ -67,18 +69,19 @@ be_ai_goal const: iteminfo_fields iteminfo_struct
 be_ai_move cvar: cmd_grappleoff cmd_grappleon entitytypemissile offhandgrapple sv_gravity sv_maxbarrier sv_maxstep weapindex_bfg10k weapindex_grapple weapindex_rocketlauncher
 be_ai_weap const: projectileinfo_fields projectileinfo_struct weaponinfo_fields weaponinfo_struct
 be_interface const: be_botlib_export botimport
+be_interface scratch: recursive
 l_crc const: crctable
 l_log io: logfile
 l_precomp const: directives dollardirectives
 l_script config: basefolder
 l_script const: default_punctuations
-cl_console cvar: con_autoclear con_conspeed con_notifytime
+cl_console cvar: con_autoclear con_conspeed con_notifytime con_debug
 cl_console config: g_console_field_width
-cl_input cvar: cl_anglespeedkey cl_pitchspeed cl_run cl_yawspeed
-cl_keys const: keynames
+cl_input cvar: cl_anglespeedkey cl_pitchspeed cl_run cl_yawspeed cl_recoilPitch
+cl_keys const: keynames keynames_d keynames_f keynames_i keynames_s
 cl_osk const: osk_bottom_label
-cl_keys scratch: consoleSaveBuffer consoleSaveBufferSize tinystr
-cl_main cvar: cl_activeAction cl_allowDownload cl_autoRecordDemo cl_conXOffset cl_consoleKeys cl_debugMove cl_forceavidemo cl_freelook cl_freezeDemo cl_guidServerUniq cl_inGameVideo cl_lanForcePackets cl_maxpackets cl_motd cl_motdString cl_mouseAccel cl_mouseAccelOffset cl_mouseAccelStyle cl_nodelta cl_noprint cl_packetdup cl_rate cl_sensitivity cl_serverStatusResendTime cl_showMouseRate cl_showSend cl_showTimeDelta cl_shownet cl_timeNudge cl_timedemo cl_timedemoLog cl_timeout j_forward j_forward_axis j_pitch j_pitch_axis j_side j_side_axis j_up j_up_axis j_yaw j_yaw_axis m_filter m_forward m_pitch m_side m_yaw rconAddress rcon_client_password
+cl_keys scratch: consoleSaveBuffer consoleSaveBufferSize tinystr chat_limbo
+cl_main cvar: cl_activeAction cl_allowDownload cl_autoRecordDemo cl_conXOffset cl_consoleKeys cl_debugMove cl_forceavidemo cl_freelook cl_freezeDemo cl_guidServerUniq cl_inGameVideo cl_lanForcePackets cl_maxpackets cl_motd cl_motdString cl_mouseAccel cl_mouseAccelOffset cl_mouseAccelStyle cl_nodelta cl_noprint cl_packetdup cl_rate cl_sensitivity cl_serverStatusResendTime cl_showMouseRate cl_showSend cl_showTimeDelta cl_shownet cl_timeNudge cl_timedemo cl_timedemoLog cl_timeout j_forward j_forward_axis j_pitch j_pitch_axis j_side j_side_axis j_up j_up_axis j_yaw j_yaw_axis m_filter m_forward m_pitch m_side m_yaw rconAddress rcon_client_password cl_debugTranslation cl_language cl_missionStats cl_waitForFire
 cl_main config: cl_oldGame cl_oldGameSet cl_reconnectArgs noGameRestart
 cl_main const: re
 cl_main io: cl_pinglist cl_serverStatusList demoName
@@ -88,7 +91,7 @@ cl_scrn cvar: cl_debuggraph cl_graphheight cl_graphscale cl_graphshift cl_timegr
 cl_scrn debug: current values
 cl_scrn scratch: recursive scr_initialized
 libretro io: audio_batch_cb audio_batch_cb_float audio_buffer audio_buffer_f environ_cb input_cb log_cb poll_cb video_cb video_handed_over ip_socket localIP numIP socksBuf socksRelayAddr socks_socket usingSocks networkingEnabled net_dropsim net_enabled net_ip net_port net_socksEnabled net_socksPassword net_socksPort net_socksServer net_socksUsername
-libretro config: in_gp_menu_nav audio_sample_rate binaryPath classic classic_alt fdir framerate full_game_dir g_pak_path g_rom_dir g_save_dir gogPath gp_layoutp homePath installPath invert_y_axis is_missionpack is_rally is_urt modern nick option_cats_us option_defs_it option_defs_us options_intl options_it options_us quake_devices scr_height scr_width steamPath widescreen_enabled libretro_supports_bitmasks
+libretro config: BASEGAME com_wolf is_oa is_standalone in_gp_menu_nav audio_sample_rate binaryPath classic classic_alt fdir framerate full_game_dir g_pak_path g_rom_dir g_save_dir gogPath gp_layoutp homePath installPath invert_y_axis is_missionpack is_rally is_urt modern nick option_cats_us option_defs_it option_defs_us options_intl options_it options_us quake_devices scr_height scr_width steamPath widescreen_enabled libretro_supports_bitmasks
 libretro const: gp_stef_binds
 libretro scratch: desc error list pak_fname port_1 ports s search
 libretro session: glimp_context_count glimp_frontend_context context_needs_reinit core_initialized first_boot first_reset initial_resolution_set libretro_shared_context hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp
@@ -99,8 +102,10 @@ snd_main alloc: s_numWalks s_walks s_knownSfx s_numSfx s_sfxHash
 snd_main heard: s_heard
 snd_main scratch: frame
 snd_mem alloc: s_pcmBytes
-snd_stream heard: s_music s_musicIntro s_musicLoop s_musicLooping s_musicPadding s_musicStart s_musicStream s_raw s_rawPlaying
+snd_stream heard: s_music s_musicIntro s_musicLoop s_musicLooping s_musicPadding s_musicStart s_musicStream s_raw s_rawPlaying s_musicFade s_musicNext s_musicNextType
 snd_codec const: s_codecs
 snd_codec_mp3 const: mp3_codec
 snd_codec_ogg const: ogg_codec
 snd_codec_wav const: wav_codec
+be_aas_entity const: defaultaasworld
+be_aas_move const: MOVEDIR_DOWN MOVEDIR_UP VEC_DOWN VEC_UP

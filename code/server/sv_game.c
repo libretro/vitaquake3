@@ -23,15 +23,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 
-#ifdef WOLF
-#include "../wolf/botlib/botlib.h"
-#include "../wolf/botlib/be_ai_chat.h"
-#else
-#include "../botlib/botlib.h"
-#include "../botlib/be_ai_chat.h"
-#endif
 
-botlib_export_t	*botlib_export;
+int		sv_gameShared;	// server.h
 
 // these functions must be used instead of pointer arithmetic, because
 // the game allocates gentities with private information after the server shared part
@@ -73,17 +66,15 @@ void SV_SetGameClientPing( int num, int ping ) {
 	if ( com_stef ) {
 		( (stefPlayerState_t *)ps )->ping = ping;
 	} else {
-		( (playerState_t *)ps )->ping = ping;
+		GAME_PS( (playerState_t *)ps, ping ) = ping;
 	}
 }
 
 // Elite Force's game has something else after its shorter entityState_t
 void SV_CopyEntityState( entityState_t *to, const sharedEntity_t *from ) {
-	*to = from->s;
+	Com_Memcpy( to, &from->s, com_stef ? offsetof( entityState_t, wolfRoom ) : GAME_ENTITYSTATE_SIZE );
 	if ( com_stef ) {
-#ifndef WOLF
 		to->generic1 = 0;
-#endif
 	}
 }
 
@@ -155,9 +146,9 @@ void SV_SetBrushModel( sharedEntity_t *ent, const char *name ) {
 	}
 
 
-	ent->s.modelindex = atoi( name + 1 );
+	GAME_ES( &ent->s, modelindex ) = atoi( name + 1 );
 
-	h = CM_InlineModel( ent->s.modelindex );
+	h = CM_InlineModel( GAME_ES( &ent->s, modelindex ) );
 	CM_ModelBounds( h, mins, maxs );
 	VectorCopy (mins, SV_R( ent )->mins);
 	VectorCopy (maxs, SV_R( ent )->maxs);
@@ -248,11 +239,7 @@ void SV_AdjustAreaPortalState( sharedEntity_t *ent, qboolean open ) {
 SV_EntityContact
 ==================
 */
-#ifdef WOLF
-qboolean    SV_EntityContact( const vec3_t mins, const vec3_t maxs, const sharedEntity_t *gEnt, const int capsule ) {
-#else
-qboolean	SV_EntityContact( vec3_t mins, vec3_t maxs, const sharedEntity_t *gEnt, int capsule ) {
-#endif
+qboolean	SV_EntityContact( const vec3_t mins, const vec3_t maxs, const sharedEntity_t *gEnt, int capsule ) {
 	const float	*origin, *angles;
 	clipHandle_t	ch;
 	trace_t			trace;
@@ -280,6 +267,16 @@ void SV_GetServerinfo( char *buffer, int bufferSize ) {
 		Com_Error( ERR_DROP, "SV_GetServerinfo: bufferSize == %i", bufferSize );
 	}
 	Q_strncpyz( buffer, Cvar_InfoString( CVAR_SERVERINFO ), bufferSize );
+}
+
+/*
+===============
+SV_SetGameShared
+===============
+*/
+void SV_SetGameShared( void ) {
+	// Elite Force's has no spare entityState_t, nor a generic1 in its own
+	sv_gameShared = com_stef ? STEF_ENTITYSTATE_SIZE : 2 * GAME_ENTITYSTATE_SIZE;
 }
 
 /*
@@ -328,7 +325,7 @@ The module is making a system call
 ====================
 */
 intptr_t SV_GameSystemCalls( intptr_t *args ) {
-	const int trap = com_stef ? STEF_GameTrap( (int)args[0] ) : (int)args[0];
+	const int trap = com_wolf ? WOLF_GameTrap( (int)args[0] ) : com_stef ? STEF_GameTrap( (int)args[0] ) : (int)args[0];
 
 	switch( trap ) {
 	case G_PRINT:
@@ -337,11 +334,9 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case G_ERROR:
 		Com_Error( ERR_DROP, "%s", (const char*)VMA(1) );
 		return 0;
-#ifdef WOLF
-	case G_ENDGAME:
+	case WOLF_G_ENDGAME:
 		Com_Error( ERR_ENDGAME, "endgame" );  // no message, no error print
 		return 0;
-#endif
 	case G_MILLISECONDS:
 		return com_frameTime;
 	case G_CVAR_REGISTER:
@@ -373,30 +368,24 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		FS_Read( VMA(1), args[2], args[3] );
 		return 0;
 	case G_FS_WRITE:
-#ifdef WOLF
-		return FS_Write( VMA( 1 ), args[2], args[3] );
-	case G_FS_RENAME:
+		{
+			int written = FS_Write( VMA(1), args[2], args[3] );
+
+			return com_wolf ? written : 0;
+		}
+	case WOLF_G_FS_RENAME:
 		FS_Rename( VMA( 1 ), VMA( 2 ) );
-#else
-		FS_Write( VMA(1), args[2], args[3] );
-#endif
 		return 0;
 	case G_FS_FCLOSE_FILE:
 		FS_FCloseFile( args[1] );
 		return 0;
-#ifdef WOLF
-	case G_FS_COPY_FILE:
+	case WOLF_G_FS_COPY_FILE:
 		FS_CopyFileOS( VMA( 1 ), VMA( 2 ) );    //DAJ
 		return 0;
 	case G_FS_GETFILELIST:
 		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
-
-#else
-	case G_FS_GETFILELIST:
-		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
 	case G_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
-#endif
 
 	case G_LOCATE_GAME_DATA:
 		SV_LocateGameData( VMA(1), args[2], args[3], VMA(4), args[5] );
@@ -469,7 +458,13 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 			SV_GetUsercmd( args[1], &cmd );
 			STEF_UsercmdToVM( VMA(2), &cmd );
 		} else {
-			SV_GetUsercmd( args[1], VMA(2) );
+			usercmd_t cmd;
+
+			SV_GetUsercmd( args[1], &cmd );
+			if ( com_wolf )
+				WOLF_UsercmdToVM( VMA(2), &cmd );
+			else
+				Com_Memcpy( VMA(2), &cmd, GAME_USERCMD_SIZE );
 		}
 		return 0;
 	case G_GET_ENTITY_TOKEN:
@@ -495,526 +490,17 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case G_SNAPVECTOR:
 		Q_SnapVector(VMA(1));
 		return 0;
-#ifdef WOLF
-	case G_GETTAG:
+	case WOLF_G_GETTAG:
 		return SV_GetTag( args[1], VMA( 2 ), VMA( 3 ) );
-#endif
 
-		//====================================
-
-	case BOTLIB_SETUP:
-		return SV_BotLibSetup();
-	case BOTLIB_SHUTDOWN:
-		return SV_BotLibShutdown();
-	case BOTLIB_LIBVAR_SET:
-		return botlib_export->BotLibVarSet( VMA(1), VMA(2) );
-	case BOTLIB_LIBVAR_GET:
-		return botlib_export->BotLibVarGet( VMA(1), VMA(2), args[3] );
-
-	case BOTLIB_PC_ADD_GLOBAL_DEFINE:
-		return botlib_export->PC_AddGlobalDefine( VMA(1) );
-	case BOTLIB_PC_LOAD_SOURCE:
-		return botlib_export->PC_LoadSourceHandle( VMA(1) );
-	case BOTLIB_PC_FREE_SOURCE:
-		return botlib_export->PC_FreeSourceHandle( args[1] );
-	case BOTLIB_PC_READ_TOKEN:
-		return botlib_export->PC_ReadTokenHandle( args[1], VMA(2) );
-	case BOTLIB_PC_SOURCE_FILE_AND_LINE:
-		return botlib_export->PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
-
-	case BOTLIB_START_FRAME:
-		return botlib_export->BotLibStartFrame( VMF(1) );
-	case BOTLIB_LOAD_MAP:
-		return botlib_export->BotLibLoadMap( VMA(1) );
-	case BOTLIB_UPDATENTITY:
-		return botlib_export->BotLibUpdateEntity( args[1], VMA(2) );
-	case BOTLIB_TEST:
-		return botlib_export->Test( args[1], VMA(2), VMA(3), VMA(4) );
-
-	case BOTLIB_GET_SNAPSHOT_ENTITY:
-		return SV_BotGetSnapshotEntity( args[1], args[2] );
-	case BOTLIB_GET_CONSOLE_MESSAGE:
-		return SV_BotGetConsoleMessage( args[1], VMA(2), args[3] );
-	case BOTLIB_USER_COMMAND:
-		{
-			int clientNum = args[1];
-
-			if ( clientNum >= 0 && clientNum < sv_maxclients->integer ) {
-				if ( com_stef ) {
-					usercmd_t cmd;
-
-					STEF_UsercmdFromVM( &cmd, VMA(2) );
-					SV_ClientThink( &svs.clients[clientNum], &cmd );
-				} else {
-					SV_ClientThink( &svs.clients[clientNum], VMA(2) );
-				}
-			}
-		}
-		return 0;
-
-#ifndef WOLF
-	case BOTLIB_AAS_BBOX_AREAS:
-		return botlib_export->aas.AAS_BBoxAreas( VMA(1), VMA(2), VMA(3), args[4] );
-	case BOTLIB_AAS_AREA_INFO:
-		return botlib_export->aas.AAS_AreaInfo( args[1], VMA(2) );
-	case BOTLIB_AAS_ALTERNATIVE_ROUTE_GOAL:
-		return botlib_export->aas.AAS_AlternativeRouteGoals( VMA(1), args[2], VMA(3), args[4], args[5], VMA(6), args[7], args[8] );
-#endif
-	case BOTLIB_AAS_ENTITY_INFO:
-		botlib_export->aas.AAS_EntityInfo( args[1], VMA(2) );
-		return 0;
-
-	case BOTLIB_AAS_INITIALIZED:
-		return botlib_export->aas.AAS_Initialized();
-	case BOTLIB_AAS_PRESENCE_TYPE_BOUNDING_BOX:
-		botlib_export->aas.AAS_PresenceTypeBoundingBox( args[1], VMA(2), VMA(3) );
-		return 0;
-	case BOTLIB_AAS_TIME:
-		return FloatAsInt( botlib_export->aas.AAS_Time() );
-#ifdef WOLF
-	case BOTLIB_AAS_SETCURRENTWORLD:
-		botlib_export->aas.AAS_SetCurrentWorld( args[1] );
-		return 0;
-#endif
-
-	case BOTLIB_AAS_POINT_AREA_NUM:
-		return botlib_export->aas.AAS_PointAreaNum( VMA(1) );
-#ifndef WOLF
-	case BOTLIB_AAS_POINT_REACHABILITY_AREA_INDEX:
-		return botlib_export->aas.AAS_PointReachabilityAreaIndex( VMA(1) );
-#endif
-	case BOTLIB_AAS_TRACE_AREAS:
-		return botlib_export->aas.AAS_TraceAreas( VMA(1), VMA(2), VMA(3), VMA(4), args[5] );
-
-	case BOTLIB_AAS_POINT_CONTENTS:
-		return botlib_export->aas.AAS_PointContents( VMA(1) );
-	case BOTLIB_AAS_NEXT_BSP_ENTITY:
-		return botlib_export->aas.AAS_NextBSPEntity( args[1] );
-	case BOTLIB_AAS_VALUE_FOR_BSP_EPAIR_KEY:
-		return botlib_export->aas.AAS_ValueForBSPEpairKey( args[1], VMA(2), VMA(3), args[4] );
-	case BOTLIB_AAS_VECTOR_FOR_BSP_EPAIR_KEY:
-		return botlib_export->aas.AAS_VectorForBSPEpairKey( args[1], VMA(2), VMA(3) );
-	case BOTLIB_AAS_FLOAT_FOR_BSP_EPAIR_KEY:
-		return botlib_export->aas.AAS_FloatForBSPEpairKey( args[1], VMA(2), VMA(3) );
-	case BOTLIB_AAS_INT_FOR_BSP_EPAIR_KEY:
-		return botlib_export->aas.AAS_IntForBSPEpairKey( args[1], VMA(2), VMA(3) );
-
-	case BOTLIB_AAS_AREA_REACHABILITY:
-		return botlib_export->aas.AAS_AreaReachability( args[1] );
-
-	case BOTLIB_AAS_AREA_TRAVEL_TIME_TO_GOAL_AREA:
-		return botlib_export->aas.AAS_AreaTravelTimeToGoalArea( args[1], VMA(2), args[3], args[4] );
-#ifndef WOLF
-	case BOTLIB_AAS_ENABLE_ROUTING_AREA:
-		return botlib_export->aas.AAS_EnableRoutingArea( args[1], args[2] );
-	case BOTLIB_AAS_PREDICT_ROUTE:
-		return botlib_export->aas.AAS_PredictRoute( VMA(1), args[2], VMA(3), args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11] );
-#endif
-
-	case BOTLIB_AAS_SWIMMING:
-		return botlib_export->aas.AAS_Swimming( VMA(1) );
-	case BOTLIB_AAS_PREDICT_CLIENT_MOVEMENT:
-		return botlib_export->aas.AAS_PredictClientMovement( VMA(1), args[2], VMA(3), args[4], args[5],
-			VMA(6), VMA(7), args[8], args[9], VMF(10), args[11], args[12], args[13] );
-#ifdef WOLF
-	case BOTLIB_AAS_RT_SHOWROUTE:
-		// drew the table of routes
-		return 0;
-
-	case BOTLIB_AAS_RT_GETHIDEPOS:
-		return botlib_export->aas.AAS_RT_GetHidePos( VMA( 1 ), args[2], args[3], VMA( 4 ), args[5], args[6], VMA( 7 ) );
-
-	case BOTLIB_AAS_FINDATTACKSPOTWITHINRANGE:
-		return botlib_export->aas.AAS_FindAttackSpotWithinRange( args[1], args[2], args[3], VMF( 4 ), args[5], VMA( 6 ) );
-
-	case BOTLIB_AAS_GETROUTEFIRSTVISPOS:
-		return botlib_export->aas.AAS_GetRouteFirstVisPos( VMA( 1 ), VMA( 2 ), args[3], VMA( 4 ) );
-
-	case BOTLIB_AAS_SETAASBLOCKINGENTITY:
-		botlib_export->aas.AAS_SetAASBlockingEntity( VMA( 1 ), VMA( 2 ), args[3] );
-		return 0;
-#endif
-
-	case BOTLIB_EA_SAY:
-		botlib_export->ea.EA_Say( args[1], VMA(2) );
-		return 0;
-	case BOTLIB_EA_SAY_TEAM:
-		botlib_export->ea.EA_SayTeam( args[1], VMA(2) );
-		return 0;
-#ifdef WOLF
-	case BOTLIB_EA_USE_ITEM:
-		botlib_export->ea.EA_UseItem( args[1], VMA( 2 ) );
-		return 0;
-
-	case BOTLIB_EA_DROP_ITEM:
-		botlib_export->ea.EA_DropItem( args[1], VMA( 2 ) );
-		return 0;
-	case BOTLIB_EA_USE_INV:
-		botlib_export->ea.EA_UseInv( args[1], VMA( 2 ) );
-		return 0;
-	case BOTLIB_EA_DROP_INV:
-		botlib_export->ea.EA_DropInv( args[1], VMA( 2 ) );
-		return 0;
-	case BOTLIB_EA_GESTURE:
-		botlib_export->ea.EA_Gesture( args[1] );
-		return 0;
-#endif
-	case BOTLIB_EA_COMMAND:
-		botlib_export->ea.EA_Command( args[1], VMA(2) );
-		return 0;
-
-#ifdef WOLF
-	case BOTLIB_EA_SELECT_WEAPON:
-		botlib_export->ea.EA_SelectWeapon( args[1], args[2] );
-#else
-	case BOTLIB_EA_ACTION:
-		botlib_export->ea.EA_Action( args[1], args[2] );
-		return 0;
-	case BOTLIB_EA_GESTURE:
-		botlib_export->ea.EA_Gesture( args[1] );
-#endif
-		return 0;
-	case BOTLIB_EA_TALK:
-		botlib_export->ea.EA_Talk( args[1] );
-		return 0;
-	case BOTLIB_EA_ATTACK:
-		botlib_export->ea.EA_Attack( args[1] );
-		return 0;
-#ifdef WOLF
-	case BOTLIB_EA_RELOAD:
-		botlib_export->ea.EA_Reload( args[1] );
-		return 0;
-#endif
-	case BOTLIB_EA_USE:
-		botlib_export->ea.EA_Use( args[1] );
-		return 0;
-	case BOTLIB_EA_RESPAWN:
-		botlib_export->ea.EA_Respawn( args[1] );
-		return 0;
-#ifdef WOLF
-	case BOTLIB_EA_JUMP:
-		botlib_export->ea.EA_Jump( args[1] );
-		return 0;
-	case BOTLIB_EA_DELAYED_JUMP:
-		botlib_export->ea.EA_DelayedJump( args[1] );
-		return 0;
-#endif
-	case BOTLIB_EA_CROUCH:
-		botlib_export->ea.EA_Crouch( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_UP:
-		botlib_export->ea.EA_MoveUp( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_DOWN:
-		botlib_export->ea.EA_MoveDown( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_FORWARD:
-		botlib_export->ea.EA_MoveForward( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_BACK:
-		botlib_export->ea.EA_MoveBack( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_LEFT:
-		botlib_export->ea.EA_MoveLeft( args[1] );
-		return 0;
-	case BOTLIB_EA_MOVE_RIGHT:
-		botlib_export->ea.EA_MoveRight( args[1] );
-		return 0;
-
-#ifndef WOLF
-	case BOTLIB_EA_SELECT_WEAPON:
-		botlib_export->ea.EA_SelectWeapon( args[1], args[2] );
-		return 0;
-	case BOTLIB_EA_JUMP:
-		botlib_export->ea.EA_Jump( args[1] );
-		return 0;
-	case BOTLIB_EA_DELAYED_JUMP:
-		botlib_export->ea.EA_DelayedJump( args[1] );
-		return 0;
-#endif
-	case BOTLIB_EA_MOVE:
-		botlib_export->ea.EA_Move( args[1], VMA(2), VMF(3) );
-		return 0;
-	case BOTLIB_EA_VIEW:
-		botlib_export->ea.EA_View( args[1], VMA(2) );
-		return 0;
-
-	case BOTLIB_EA_END_REGULAR:
-		botlib_export->ea.EA_EndRegular( args[1], VMF(2) );
-		return 0;
-	case BOTLIB_EA_GET_INPUT:
-		botlib_export->ea.EA_GetInput( args[1], VMF(2), VMA(3) );
-		if ( com_stef ) {
-			bot_input_t *input = VMA(3);
-
-			input->actionflags = STEF_BotActions( input->actionflags );
-		}
-		return 0;
-	case BOTLIB_EA_RESET_INPUT:
-#ifdef WOLF
-		botlib_export->ea.EA_ResetInput( args[1], VMA( 2 ) );
-#else
-		botlib_export->ea.EA_ResetInput( args[1] );
-#endif
-		return 0;
-
-	case BOTLIB_AI_LOAD_CHARACTER:
-		// Elite Force's game has the skill as an integer
-#ifdef WOLF
-
-		return botlib_export->ai.BotLoadCharacter( VMA( 1 ), args[2] );
-
-#else
-		return botlib_export->ai.BotLoadCharacter( VMA(1), com_stef ? (float)args[2] : VMF(2) );
-#endif
-	case BOTLIB_AI_FREE_CHARACTER:
-		botlib_export->ai.BotFreeCharacter( args[1] );
-		return 0;
-	case BOTLIB_AI_CHARACTERISTIC_FLOAT:
-		return FloatAsInt( botlib_export->ai.Characteristic_Float( args[1], args[2] ) );
-	case BOTLIB_AI_CHARACTERISTIC_BFLOAT:
-		return FloatAsInt( botlib_export->ai.Characteristic_BFloat( args[1], args[2], VMF(3), VMF(4) ) );
-	case BOTLIB_AI_CHARACTERISTIC_INTEGER:
-		return botlib_export->ai.Characteristic_Integer( args[1], args[2] );
-	case BOTLIB_AI_CHARACTERISTIC_BINTEGER:
-		return botlib_export->ai.Characteristic_BInteger( args[1], args[2], args[3], args[4] );
-	case BOTLIB_AI_CHARACTERISTIC_STRING:
-		botlib_export->ai.Characteristic_String( args[1], args[2], VMA(3), args[4] );
-		return 0;
-
-	case BOTLIB_AI_ALLOC_CHAT_STATE:
-		return botlib_export->ai.BotAllocChatState();
-	case BOTLIB_AI_FREE_CHAT_STATE:
-		botlib_export->ai.BotFreeChatState( args[1] );
-		return 0;
-	case BOTLIB_AI_QUEUE_CONSOLE_MESSAGE:
-		botlib_export->ai.BotQueueConsoleMessage( args[1], args[2], VMA(3) );
-		return 0;
-	case BOTLIB_AI_REMOVE_CONSOLE_MESSAGE:
-		botlib_export->ai.BotRemoveConsoleMessage( args[1], args[2] );
-		return 0;
-	case BOTLIB_AI_NEXT_CONSOLE_MESSAGE:
-		{
-			/* VM memory is only 4-byte aligned and the VM's struct has 4-byte
-			 * pointers: fill a native one and copy the fields both share. */
-			bot_consolemessage_t cm;
-			int ret = botlib_export->ai.BotNextConsoleMessage( args[1], &cm );
-
-			if ( ret ) {
-				Com_Memcpy( VMA(2), &cm, offsetof( bot_consolemessage_t, prev ) );
-			}
-			return ret;
-		}
-	case BOTLIB_AI_NUM_CONSOLE_MESSAGE:
-		return botlib_export->ai.BotNumConsoleMessages( args[1] );
-	case BOTLIB_AI_INITIAL_CHAT:
-		botlib_export->ai.BotInitialChat( args[1], VMA(2), args[3], VMA(4), VMA(5), VMA(6), VMA(7), VMA(8), VMA(9), VMA(10), VMA(11) );
-		return 0;
-	case BOTLIB_AI_NUM_INITIAL_CHATS:
-		return botlib_export->ai.BotNumInitialChats( args[1], VMA(2) );
-	case BOTLIB_AI_REPLY_CHAT:
-		return botlib_export->ai.BotReplyChat( args[1], VMA(2), args[3], args[4], VMA(5), VMA(6), VMA(7), VMA(8), VMA(9), VMA(10), VMA(11), VMA(12) );
-	case BOTLIB_AI_CHAT_LENGTH:
-		return botlib_export->ai.BotChatLength( args[1] );
-	case BOTLIB_AI_ENTER_CHAT:
-#ifndef WOLF
-		// Elite Force's bot library is not told whose chat state it is
-		// before now
-		if ( com_stef ) {
-			botlib_export->ai.BotSetChatClient( args[1], args[2] );
-		}
-#endif
-		botlib_export->ai.BotEnterChat( args[1], args[2], args[3] );
-		return 0;
-	case BOTLIB_AI_GET_CHAT_MESSAGE:
-		botlib_export->ai.BotGetChatMessage( args[1], VMA(2), args[3] );
-		return 0;
-	case BOTLIB_AI_STRING_CONTAINS:
-		return botlib_export->ai.StringContains( VMA(1), VMA(2), args[3] );
-	case BOTLIB_AI_FIND_MATCH:
-		return botlib_export->ai.BotFindMatch( VMA(1), VMA(2), args[3] );
-	case BOTLIB_AI_MATCH_VARIABLE:
-		botlib_export->ai.BotMatchVariable( VMA(1), args[2], VMA(3), args[4] );
-		return 0;
-	case BOTLIB_AI_UNIFY_WHITE_SPACES:
-		botlib_export->ai.UnifyWhiteSpaces( VMA(1) );
-		return 0;
-	case BOTLIB_AI_REPLACE_SYNONYMS:
-		botlib_export->ai.BotReplaceSynonyms( VMA(1), args[2] );
-		return 0;
-	case BOTLIB_AI_LOAD_CHAT_FILE:
-		return botlib_export->ai.BotLoadChatFile( args[1], VMA(2), VMA(3) );
-	case BOTLIB_AI_SET_CHAT_GENDER:
-		botlib_export->ai.BotSetChatGender( args[1], args[2] );
-		return 0;
-	case BOTLIB_AI_SET_CHAT_NAME:
-#ifdef WOLF
-
-		botlib_export->ai.BotSetChatName( args[1], VMA( 2 ) );
-
-#else
-		botlib_export->ai.BotSetChatName( args[1], VMA(2), com_stef ? -1 : args[3] );
-#endif
-		return 0;
-
-	case BOTLIB_AI_RESET_GOAL_STATE:
-		botlib_export->ai.BotResetGoalState( args[1] );
-		return 0;
-	case BOTLIB_AI_RESET_AVOID_GOALS:
-		botlib_export->ai.BotResetAvoidGoals( args[1] );
-		return 0;
-	case BOTLIB_AI_REMOVE_FROM_AVOID_GOALS:
-		botlib_export->ai.BotRemoveFromAvoidGoals( args[1], args[2] );
-		return 0;
-	case BOTLIB_AI_PUSH_GOAL:
-		botlib_export->ai.BotPushGoal( args[1], VMA(2) );
-		return 0;
-	case BOTLIB_AI_POP_GOAL:
-		botlib_export->ai.BotPopGoal( args[1] );
-		return 0;
-	case BOTLIB_AI_EMPTY_GOAL_STACK:
-		botlib_export->ai.BotEmptyGoalStack( args[1] );
-		return 0;
-	case BOTLIB_AI_DUMP_AVOID_GOALS:
-		botlib_export->ai.BotDumpAvoidGoals( args[1] );
-		return 0;
-	case BOTLIB_AI_DUMP_GOAL_STACK:
-		botlib_export->ai.BotDumpGoalStack( args[1] );
-		return 0;
-	case BOTLIB_AI_GOAL_NAME:
-		botlib_export->ai.BotGoalName( args[1], VMA(2), args[3] );
-		return 0;
-	case BOTLIB_AI_GET_TOP_GOAL:
-		return botlib_export->ai.BotGetTopGoal( args[1], VMA(2) );
-	case BOTLIB_AI_GET_SECOND_GOAL:
-		return botlib_export->ai.BotGetSecondGoal( args[1], VMA(2) );
-	case BOTLIB_AI_CHOOSE_LTG_ITEM:
-#ifdef WOLF
-		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4] );
-	case BOTLIB_AI_CHOOSE_NBG_ITEM:
-		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6) );
-#else
-		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4], com_stef ? args[5] : qfalse );
-	case BOTLIB_AI_CHOOSE_NBG_ITEM:
-		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6),
-			com_stef ? args[7] : qfalse );
-#endif
-	case BOTLIB_AI_TOUCHING_GOAL:
-		return botlib_export->ai.BotTouchingGoal( VMA(1), VMA(2) );
-	case BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE:
-		return botlib_export->ai.BotItemGoalInVisButNotVisible( args[1], VMA(2), VMA(3), VMA(4) );
-	case BOTLIB_AI_GET_LEVEL_ITEM_GOAL:
-		return botlib_export->ai.BotGetLevelItemGoal( args[1], VMA(2), VMA(3) );
-	case BOTLIB_AI_GET_NEXT_CAMP_SPOT_GOAL:
-		return botlib_export->ai.BotGetNextCampSpotGoal( args[1], VMA(2) );
-	case BOTLIB_AI_GET_MAP_LOCATION_GOAL:
-		return botlib_export->ai.BotGetMapLocationGoal( VMA(1), VMA(2) );
-	case BOTLIB_AI_AVOID_GOAL_TIME:
-		return FloatAsInt( botlib_export->ai.BotAvoidGoalTime( args[1], args[2] ) );
-#ifndef WOLF
-	case BOTLIB_AI_SET_AVOID_GOAL_TIME:
-		botlib_export->ai.BotSetAvoidGoalTime( args[1], args[2], VMF(3));
-		return 0;
-#endif
-	case BOTLIB_AI_INIT_LEVEL_ITEMS:
-		botlib_export->ai.BotInitLevelItems();
-		return 0;
-	case BOTLIB_AI_UPDATE_ENTITY_ITEMS:
-		botlib_export->ai.BotUpdateEntityItems();
-		return 0;
-	case BOTLIB_AI_LOAD_ITEM_WEIGHTS:
-		return botlib_export->ai.BotLoadItemWeights( args[1], VMA(2) );
-	case BOTLIB_AI_FREE_ITEM_WEIGHTS:
-		botlib_export->ai.BotFreeItemWeights( args[1] );
-		return 0;
-	case BOTLIB_AI_INTERBREED_GOAL_FUZZY_LOGIC:
-		botlib_export->ai.BotInterbreedGoalFuzzyLogic( args[1], args[2], args[3] );
-		return 0;
-	case BOTLIB_AI_SAVE_GOAL_FUZZY_LOGIC:
-		botlib_export->ai.BotSaveGoalFuzzyLogic( args[1], VMA(2) );
-		return 0;
-	case BOTLIB_AI_MUTATE_GOAL_FUZZY_LOGIC:
-		botlib_export->ai.BotMutateGoalFuzzyLogic( args[1], VMF(2) );
-		return 0;
-	case BOTLIB_AI_ALLOC_GOAL_STATE:
-		return botlib_export->ai.BotAllocGoalState( args[1] );
-	case BOTLIB_AI_FREE_GOAL_STATE:
-		botlib_export->ai.BotFreeGoalState( args[1] );
-		return 0;
-
-	case BOTLIB_AI_RESET_MOVE_STATE:
-		botlib_export->ai.BotResetMoveState( args[1] );
-		return 0;
-#ifndef WOLF
-	case BOTLIB_AI_ADD_AVOID_SPOT:
-		botlib_export->ai.BotAddAvoidSpot( args[1], VMA(2), VMF(3), args[4] );
-		return 0;
-#endif
-	case BOTLIB_AI_MOVE_TO_GOAL:
-		botlib_export->ai.BotMoveToGoal( VMA(1), args[2], VMA(3), args[4] );
-		return 0;
-	case BOTLIB_AI_MOVE_IN_DIRECTION:
-		return botlib_export->ai.BotMoveInDirection( args[1], VMA(2), VMF(3), args[4] );
-	case BOTLIB_AI_RESET_AVOID_REACH:
-		botlib_export->ai.BotResetAvoidReach( args[1] );
-		return 0;
-	case BOTLIB_AI_RESET_LAST_AVOID_REACH:
-		botlib_export->ai.BotResetLastAvoidReach( args[1] );
-		return 0;
-	case BOTLIB_AI_REACHABILITY_AREA:
-		return botlib_export->ai.BotReachabilityArea( VMA(1), args[2] );
-	case BOTLIB_AI_MOVEMENT_VIEW_TARGET:
-		return botlib_export->ai.BotMovementViewTarget( args[1], VMA(2), args[3], VMF(4), VMA(5) );
-	case BOTLIB_AI_PREDICT_VISIBLE_POSITION:
-		return botlib_export->ai.BotPredictVisiblePosition( VMA(1), args[2], VMA(3), args[4], VMA(5) );
-	case BOTLIB_AI_ALLOC_MOVE_STATE:
-		return botlib_export->ai.BotAllocMoveState();
-	case BOTLIB_AI_FREE_MOVE_STATE:
-		botlib_export->ai.BotFreeMoveState( args[1] );
-		return 0;
-	case BOTLIB_AI_INIT_MOVE_STATE:
-		botlib_export->ai.BotInitMoveState( args[1], VMA(2) );
-		return 0;
-#ifdef WOLF
-	case BOTLIB_AI_INIT_AVOID_REACH:
-		botlib_export->ai.BotInitAvoidReach( args[1] );
-		return 0;
-#endif
-
-	case BOTLIB_AI_CHOOSE_BEST_FIGHT_WEAPON:
-		return botlib_export->ai.BotChooseBestFightWeapon( args[1], VMA(2) );
-	case BOTLIB_AI_GET_WEAPON_INFO:
-		botlib_export->ai.BotGetWeaponInfo( args[1], args[2], VMA(3) );
-		return 0;
-	case BOTLIB_AI_LOAD_WEAPON_WEIGHTS:
-		return botlib_export->ai.BotLoadWeaponWeights( args[1], VMA(2) );
-	case BOTLIB_AI_ALLOC_WEAPON_STATE:
-		return botlib_export->ai.BotAllocWeaponState();
-	case BOTLIB_AI_FREE_WEAPON_STATE:
-		botlib_export->ai.BotFreeWeaponState( args[1] );
-		return 0;
-	case BOTLIB_AI_RESET_WEAPON_STATE:
-		botlib_export->ai.BotResetWeaponState( args[1] );
-		return 0;
-
-	case BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION:
-		return botlib_export->ai.GeneticParentsAndChildSelection(args[1], VMA(2), VMA(3), VMA(4), VMA(5));
 
 	case TRAP_MEMSET:
 		Com_Memset( VMA(1), args[2], args[3] );
-#ifdef WOLF
-		return args[1];
-#else
-		return 0;
-#endif
+		return com_wolf ? args[1] : 0;
 
 	case TRAP_MEMCPY:
 		Com_Memcpy( VMA(1), VMA(2), args[3] );
-#ifdef WOLF
-		return args[1];
-#else
-		return 0;
-#endif
+		return com_wolf ? args[1] : 0;
 
 	case TRAP_STRNCPY:
 		strncpy( VMA(1), VMA(2), args[3] );
@@ -1052,33 +538,16 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 
 
 	// Elite Force
-#ifdef WOLF
-
-	case G_ALLOC:
-		return VM_Alloc( args[1] );
-
-#else
 	case STEF_TRAP_NONE:
 		return 0;
-	case STEF_BOTLIB_EA_USE_ITEM:
-		botlib_export->ea.EA_Command( args[1], va( "use %s", (const char *)VMA(2) ) );
-		return 0;
-	case STEF_BOTLIB_EA_DROP_ITEM:
-		botlib_export->ea.EA_Command( args[1], va( "drop %s", (const char *)VMA(2) ) );
-		return 0;
-	case STEF_BOTLIB_EA_USE_INV:
-		botlib_export->ea.EA_Command( args[1], va( "invuse %s", (const char *)VMA(2) ) );
-		return 0;
-	case STEF_BOTLIB_EA_DROP_INV:
-		botlib_export->ea.EA_Command( args[1], va( "invdrop %s", (const char *)VMA(2) ) );
-		return 0;
-	case STEF_BOTLIB_EA_ALT_ATTACK:
-		botlib_export->ea.EA_Action( args[1], ACTION_ALT_ATTACK );
-		return 0;
-#endif
+
+	// Wolfenstein
+	case WOLF_G_ALLOC:
+		return VM_Alloc( args[1] );
 
 	default:
-		Com_Error( ERR_DROP, "Bad game system trap: %ld", (long int) args[0] );
+		// the bots'
+		return SV_BotSystemCall( trap, args );
 	}
 	return 0;
 }
@@ -1159,16 +628,9 @@ Called on a normal map change, not on a map_restart
 */
 void SV_InitGameProgs( void ) {
 	cvar_t	*var;
-	//FIXME these are temp while I make bots run in vm
-	extern int	bot_enable;
 
 	var = Cvar_Get( "bot_enable", "1", CVAR_LATCH );
-	if ( var ) {
-		bot_enable = var->integer;
-	}
-	else {
-		bot_enable = 0;
-	}
+	SV_BotEnable( var ? var->integer : 0 );
 
 	// load the dll or bytecode
 	gvm = VM_Create( "qagame", SV_GameSystemCalls, Cvar_VariableValue( "vm_game" ) );
@@ -1194,14 +656,19 @@ qboolean SV_GameCommand( void ) {
 
 	return VM_Call( gvm, 0, GAME_CONSOLE_COMMAND );
 }
-#ifdef WOLF
+
+/*
+====================
+SV_SendMoveSpeedsToGame
+====================
+*/
 void SV_SendMoveSpeedsToGame( int entnum, char *text ) {
 	if ( !gvm ) {
 		return;
 	}
 
 	if ( VM_IsNative( gvm ) ) {
-		VM_Call( gvm, 2, GAME_RETRIEVE_MOVESPEEDS_FROM_CLIENT, entnum, text );
+		VM_Call( gvm, 2, WOLF_GAME_RETRIEVE_MOVESPEEDS_FROM_CLIENT, entnum, text );
 	} else {
 		unsigned gText = 0;
 		int	textLen = 0;
@@ -1218,7 +685,7 @@ void SV_SendMoveSpeedsToGame( int entnum, char *text ) {
 			}
 		}
 
-		VM_Call( gvm, 2, GAME_RETRIEVE_MOVESPEEDS_FROM_CLIENT, entnum, gText );
+		VM_Call( gvm, 2, WOLF_GAME_RETRIEVE_MOVESPEEDS_FROM_CLIENT, entnum, gText );
 
 		// copy text back to cgame memory and free temp
 		if ( gText ) {
@@ -1255,13 +722,13 @@ SV_GetModelInfo
   request this modelinfo from the game
 ===================
 */
-qboolean SV_GetModelInfo( int clientNum, char *modelName, animModelInfo_t **modelInfo ) {
+qboolean SV_GetModelInfo( int clientNum, char *modelName, void *modelInfo ) {
 	if ( !gvm ) {
 		return qfalse;
 	}
 
 	if ( VM_IsNative( gvm ) ) {
-		return VM_Call( gvm, 3, GAME_GETMODELINFO, clientNum, modelName, modelInfo );
+		return VM_Call( gvm, 3, WOLF_GAME_GETMODELINFO, clientNum, modelName, modelInfo );
 	} else {
 		// Setting a pointer to Game QVM animModelInfo_t struct won't work
 		// as it contains pointers (offset in QVM memory block) that will
@@ -1280,5 +747,4 @@ qboolean SV_GetModelInfo( int clientNum, char *modelName, animModelInfo_t **mode
 		return qfalse;
 	}
 }
-#endif
 

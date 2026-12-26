@@ -40,7 +40,6 @@ and one exported function: Perform
 #include "embedded_ui_qvm.h"
 #include "embedded_ui_oa_qvm.h"
 #define VM_FILE	( com_wolf ? "vm/%s.sp.qvm" : "vm/%s.qvm" )
-#include "engine.h"
 static cvar_t	*vm_minQvmHunkMegs;	/* Wolfenstein's */
 
 

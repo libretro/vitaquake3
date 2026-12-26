@@ -40,11 +40,7 @@ char *svc_strings[256] = {
 
 void SHOWNET( msg_t *msg, char *s) {
 	if ( cl_shownet->integer >= 2) {
-#ifdef WOLF
 		Com_Printf( "%3i %3i:%s\n", msg->readcount - 1, msg->cursize, s );
-#else
-		Com_Printf ("%3i:%s\n", msg->readcount-1, s);
-#endif
 	}
 }
 
@@ -291,15 +287,9 @@ void CL_ParseSnapshot( msg_t *msg ) {
 		} else if ( old->messageNum != newSnap.deltaNum ) {
 			// The frame that the server did the delta from
 			// is too old, so we can't reconstruct it properly.
-#ifdef WOLF
-			Com_DPrintf( "Delta frame too old.\n" );
-		} else if ( cl.parseEntitiesNum - old->parseEntitiesNum > MAX_PARSE_ENTITIES - MAX_SNAPSHOT_ENTITIES ) {
-			Com_DPrintf( "Delta parseEntitiesNum too old.\n" );
-#else
 			Com_Printf ("Delta frame too old.\n");
 		} else if ( cl.parseEntitiesNum - old->parseEntitiesNum > MAX_PARSE_ENTITIES - MAX_SNAPSHOT_ENTITIES ) {
 			Com_Printf ("Delta parseEntitiesNum too old.\n");
-#endif
 		} else {
 			newSnap.valid = qtrue;	// valid delta parse
 		}
@@ -310,11 +300,7 @@ void CL_ParseSnapshot( msg_t *msg ) {
 	
 	if(len > sizeof(newSnap.areamask))
 	{
-#ifdef WOLF
-		Com_Error( ERR_DROP,"CL_ParseSnapshot: Invalid size %d for areamask.", len );
-#else
 		Com_Error (ERR_DROP,"CL_ParseSnapshot: Invalid size %d for areamask", len);
-#endif
 		return;
 	}
 	
@@ -468,11 +454,7 @@ void CL_SystemInfoChanged( void ) {
 				if(is_standalone || (Q_stricmp(key, "g_synchronousClients") && Q_stricmp(key, "pmove_fixed") &&
 				   Q_stricmp(key, "pmove_msec")))
 				{
-#ifdef WOLF
-					Com_DPrintf(S_COLOR_YELLOW "WARNING: server is not allowed to set %s=%s\n", key, value);
-#else
 					Com_Printf(S_COLOR_YELLOW "WARNING: server is not allowed to set %s=%s\n", key, value);
-#endif
 					continue;
 				}
 			}
@@ -544,7 +526,7 @@ void CL_ParseGamestate( msg_t *msg ) {
 			int		len;
 
 			i = MSG_ReadShort( msg );
-			if ( i < 0 || i >= MAX_CONFIGSTRINGS ) {
+			if ( i < 0 || i >= GAME_MAX_CONFIGSTRINGS ) {
 				Com_Error( ERR_DROP, "configstring > MAX_CONFIGSTRINGS" );
 			}
 			s = MSG_ReadBigString( msg );
@@ -621,7 +603,7 @@ A download message has been received from the server
 */
 void CL_ParseDownload ( msg_t *msg ) {
 	int		size;
-	unsigned char data[MAX_MSGLEN];
+	unsigned char data[MOST_MSGLEN];
 	uint16_t block;
 
 	if (!*clc.downloadTempName) {
@@ -648,7 +630,7 @@ void CL_ParseDownload ( msg_t *msg ) {
 	}
 
 	size = MSG_ReadShort ( msg );
-	if (size < 0 || size > sizeof(data))
+	if (size < 0 || size > MAX_MSGLEN)
 	{
 		Com_Error(ERR_DROP, "CL_ParseDownload: Invalid size %d for download chunk", size);
 		return;
@@ -745,7 +727,7 @@ static void CL_PlayVoip(int sender, int samplecnt, const byte *data, int flags)
 
 	if(flags & VOIP_SPATIAL)
 	{
-		S_RawSamples(sender + MAX_CLIENTS + 1, samplecnt, 48000, 2, 1,
+		S_RawSamples(sender + GAME_MAX_CLIENTS + 1, samplecnt, 48000, 2, 1,
 	             data, 1.0f, sender);
 	}
 }
@@ -804,7 +786,7 @@ void CL_ParseVoip ( msg_t *msg, qboolean ignoreData ) {
 		return; // just ignore legacy speex voip data
 	} else if (!clc.voipCodecInitialized) {
 		return;   // can't handle VoIP without libopus!
-	} else if (sender >= MAX_CLIENTS) {
+	} else if (sender >= GAME_MAX_CLIENTS) {
 		return;   // bogus sender.
 	} else if (CL_ShouldIgnoreVoipSender(sender)) {
 		return;   // Channel is muted, bail.

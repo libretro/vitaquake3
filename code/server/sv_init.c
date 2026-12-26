@@ -22,6 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 
+// don't send CS_SERVERINFO updates to this client
+#define SV_NOSERVERINFO		( com_wolf ? 0x00001000 : SVF_NOSERVERINFO )
+
 
 /*
 ===============
@@ -82,14 +85,14 @@ void SV_UpdateConfigstrings(client_t *client)
 {
 	int index;
 
-	for( index = 0; index < MAX_CONFIGSTRINGS; index++ ) {
+	for( index = 0; index < GAME_MAX_CONFIGSTRINGS; index++ ) {
 		// if the CS hasn't changed since we went to CS_PRIMED, ignore
 		if(!client->csUpdated[index])
 			continue;
 
 		// do not always send server info to all clients
 		if ( index == CS_SERVERINFO && client->gentity &&
-			(SV_R( client->gentity )->svFlags & SVF_NOSERVERINFO) ) {
+			(SV_R( client->gentity )->svFlags & SV_NOSERVERINFO) ) {
 			continue;
 		}
 		SV_SendConfigstring(client, index);
@@ -107,7 +110,7 @@ void SV_SetConfigstring (int index, const char *val) {
 	int		i;
 	client_t	*client;
 
-	if ( index < 0 || index >= MAX_CONFIGSTRINGS ) {
+	if ( index < 0 || index >= GAME_MAX_CONFIGSTRINGS ) {
 		Com_Error (ERR_DROP, "SV_SetConfigstring: bad index %i", index);
 	}
 
@@ -136,14 +139,12 @@ void SV_SetConfigstring (int index, const char *val) {
 				continue;
 			}
 			// do not always send server info to all clients
-			if ( index == CS_SERVERINFO && client->gentity && (SV_R( client->gentity )->svFlags & SVF_NOSERVERINFO) ) {
+			if ( index == CS_SERVERINFO && client->gentity && (SV_R( client->gentity )->svFlags & SV_NOSERVERINFO) ) {
 				continue;
 			}
-#ifdef WOLF
-			if ( client->gentity && ( SV_R( client->gentity )->svFlags & SVF_CASTAI ) ) {
+			if ( com_wolf && client->gentity && ( SV_R( client->gentity )->svFlags & WOLF_SVF_CASTAI ) ) {
 				continue;
 			}
-#endif
 		
 			SV_SendConfigstring(client, index);
 		}
@@ -160,7 +161,7 @@ void SV_GetConfigstring( int index, char *buffer, int bufferSize ) {
 	if ( bufferSize < 1 ) {
 		Com_Error( ERR_DROP, "SV_GetConfigstring: bufferSize == %i", bufferSize );
 	}
-	if ( index < 0 || index >= MAX_CONFIGSTRINGS ) {
+	if ( index < 0 || index >= GAME_MAX_CONFIGSTRINGS ) {
 		Com_Error (ERR_DROP, "SV_GetConfigstring: bad index %i", index);
 	}
 	if ( !sv.configstrings[index] ) {
@@ -252,11 +253,52 @@ static void SV_BoundMaxClients( int minimum ) {
 
 	if ( sv_maxclients->integer < minimum ) {
 		Cvar_Set( "sv_maxclients", va("%i", minimum) );
-	} else if ( sv_maxclients->integer > MAX_CLIENTS ) {
-		Cvar_Set( "sv_maxclients", va("%i", MAX_CLIENTS) );
+	} else if ( sv_maxclients->integer > GAME_MAX_CLIENTS ) {
+		Cvar_Set( "sv_maxclients", va("%i", GAME_MAX_CLIENTS) );
 	}
 }
 
+
+/*
+===============
+SV_SetReliableCommands
+
+Where a client's are: Wolfenstein's soldiers are sent none
+===============
+*/
+void SV_SetReliableCommands( client_t *client ) {
+	const int	num = client - svs.clients;
+
+	if ( com_wolf ) {
+		client->reliableCommands = num ? NULL : sv_reliableCommands;
+	} else {
+		client->reliableCommands = svs.reliableCommands + num * MAX_RELIABLE_COMMANDS;
+		Com_Memset( client->reliableCommands, 0, MAX_RELIABLE_COMMANDS * sizeof( client->reliableCommands[0] ) );
+	}
+}
+
+/*
+===============
+SV_AllocateReliableCommands
+
+For all the clients, count of them with what was in old, which is freed
+===============
+*/
+static void SV_AllocateReliableCommands( char (*old)[MAX_STRING_CHARS], int count ) {
+	const size_t	size = MAX_RELIABLE_COMMANDS * sizeof( *svs.reliableCommands );
+	int				i;
+
+	svs.reliableCommands = com_wolf ? NULL : Z_Malloc( sv_maxclients->integer * size );
+	for ( i = 0 ; i < sv_maxclients->integer ; i++ ) {
+		SV_SetReliableCommands( &svs.clients[i] );
+	}
+	if ( old ) {
+		if ( svs.reliableCommands ) {
+			Com_Memcpy( svs.reliableCommands, old, count * size );
+		}
+		Z_Free( old );
+	}
+}
 
 /*
 ===============
@@ -275,16 +317,13 @@ static void SV_Startup( void ) {
 	SV_BoundMaxClients( 1 );
 
 	svs.clients = Z_Malloc (sizeof(client_t) * sv_maxclients->integer );
+	SV_AllocateReliableCommands( NULL, 0 );
 	if ( com_dedicated->integer ) {
 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
 	} else {
 		// we don't need nearly as many when playing locally
-#ifdef WOLF
-		// the AI's clients are sent none
-		svs.numSnapshotEntities = 4 * MAX_SNAPSHOT_ENTITIES;
-#else
-		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
-#endif
+		// (none for Wolfenstein's soldiers: they are sent nothing)
+		svs.numSnapshotEntities = ( com_wolf ? 1 : sv_maxclients->integer ) * 4 * MAX_SNAPSHOT_ENTITIES;
 	}
 	svs.initialized = qtrue;
 
@@ -310,6 +349,7 @@ void SV_ChangeMaxClients( void ) {
 	int		i;
 	client_t	*oldClients;
 	int		count;
+	char	(*oldReliableCommands)[MAX_STRING_CHARS] = svs.reliableCommands;
 
 	// get the highest client number in use
 	count = 0;
@@ -353,6 +393,7 @@ void SV_ChangeMaxClients( void ) {
 			svs.clients[i] = oldClients[i];
 		}
 	}
+	SV_AllocateReliableCommands( oldReliableCommands, count );
 
 	// free the old clients on the hunk
 	Hunk_FreeTempMemory( oldClients );
@@ -362,16 +403,10 @@ void SV_ChangeMaxClients( void ) {
 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
 	} else {
 		// we don't need nearly as many when playing locally
-#ifdef WOLF
-		// the AI's clients are sent none
-		svs.numSnapshotEntities = 4 * MAX_SNAPSHOT_ENTITIES;
-#else
-		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
-#endif
+		// (none for Wolfenstein's soldiers: they are sent nothing)
+		svs.numSnapshotEntities = ( com_wolf ? 1 : sv_maxclients->integer ) * 4 * MAX_SNAPSHOT_ENTITIES;
 	}
 }
-
-#ifdef WOLF
 
 /*
 ====================
@@ -380,7 +415,7 @@ SV_SetExpectedHunkUsage
   Sets com_expectedhunkusage, so the client knows how to draw the percentage bar
 ====================
 */
-void SV_SetExpectedHunkUsage( char *mapname ) {
+static void SV_SetExpectedHunkUsage( char *mapname ) {
 	int handle;
 	char *memlistfile = "hunkusage.dat";
 	char *buf;
@@ -417,8 +452,41 @@ void SV_SetExpectedHunkUsage( char *mapname ) {
 	// just set it to a negative number,so the cgame knows not to draw the percent bar
 	Cvar_Set( "com_expectedhunkusage", "-1" );
 }
+/*
+================
+SV_TakeSavegameTime
 
-#endif
+Wolfenstein: the server goes on from the time of the saved game that is being
+loaded, if one is. qfalse when it is not there.
+================
+*/
+qboolean SV_TakeSavegameTime( void ) {
+	if ( Cvar_VariableIntegerValue( "savegame_loading" ) ) {
+		// open the current savegame, and find out what the time is, everything else we can ignore
+		char *savemap = "save/current.svg";
+		byte *buffer;
+		int size, savegameTime;
+
+		size = FS_ReadFile( savemap, NULL );
+		if ( size < 0 ) {
+			Com_Printf( "Can't find savegame %s\n", savemap );
+			return qfalse;
+		}
+
+		FS_ReadFile( savemap, (void **)&buffer );
+
+		// the mapname is at the very start of the savegame file
+		savegameTime = *( int * )( buffer + sizeof( int ) + MAX_QPATH );
+
+		if ( savegameTime >= 0 ) {
+			sv.time = savegameTime;
+		}
+
+		Hunk_FreeTempMemory( buffer );
+	}
+	return qtrue;
+}
+
 /*
 ================
 SV_ClearServer
@@ -427,12 +495,13 @@ SV_ClearServer
 static void SV_ClearServer(void) {
 	int i;
 
-	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
+	for ( i = 0 ; i < GAME_MAX_CONFIGSTRINGS ; i++ ) {
 		if ( sv.configstrings[i] ) {
 			Z_Free( sv.configstrings[i] );
 		}
 	}
 	Com_Memset (&sv, 0, sizeof(sv));
+	SV_SetGameShared();
 }
 
 /*
@@ -466,8 +535,7 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	const char	*p;
 
 	Com_AheadHold();
-#ifdef WOLF
-	{
+	if ( com_wolf ) {
 		// (asked for each time: with another game loaded, those of the last are gone)
 		cvar_t	*g_gametype, *bot_enable;
 
@@ -479,7 +547,7 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 				// it's been modified, so grab the new value
 				Cvar_Get( "sv_maxclients", "8", 0 );
 			}
-			if ( sv_maxclients->integer < MAX_CLIENTS ) {
+			if ( sv_maxclients->integer < GAME_MAX_CLIENTS ) {
 				Cvar_SetValue( "sv_maxclients", MAX_SP_CLIENTS );
 			}
 			if ( !bot_enable->integer ) {
@@ -487,8 +555,6 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 			}
 		}
 	}
-
-#endif
 
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
@@ -523,7 +589,7 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	FS_ClearPakReferences(0);
 
 	// allocate the snapshot entities on the hunk
-	svs.snapshotEntities = Hunk_Alloc( sizeof(entityState_t)*svs.numSnapshotEntities, h_high );
+	svs.snapshotEntities = Hunk_Alloc( GAME_ENTITYSTATE_SIZE*svs.numSnapshotEntities, h_high );
 	svs.nextSnapshotEntities = 0;
 
 	// toggle the server bit so clients can detect that a
@@ -544,43 +610,20 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 
 	// wipe the entire per-level structure
 	SV_ClearServer();
-#ifdef WOLF
-	if ( Cvar_VariableIntegerValue( "savegame_loading" ) ) {
-		// open the current savegame, and find out what the time is, everything else we can ignore
-		char *savemap = "save/current.svg";
-		byte *buffer;
-		int size, savegameTime;
-
-		size = FS_ReadFile( savemap, NULL );
-		if ( size < 0 ) {
-			Com_Printf( "Can't find savegame %s\n", savemap );
-			return;
-		}
-
-		//buffer = Hunk_AllocateTempMemory(size);
-		FS_ReadFile( savemap, (void **)&buffer );
-
-		// the mapname is at the very start of the savegame file
-		savegameTime = *( int * )( buffer + sizeof( int ) + MAX_QPATH );
-
-		if ( savegameTime >= 0 ) {
-			sv.time = savegameTime;
-		}
-
-		Hunk_FreeTempMemory( buffer );
+	if ( com_wolf && !SV_TakeSavegameTime() ) {
+		return;
 	}
-#endif
-	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
+	for ( i = 0 ; i < GAME_MAX_CONFIGSTRINGS ; i++ ) {
 		sv.configstrings[i] = CopyString("");
 	}
-#ifdef WOLF
-	if ( sv_gametype->integer == GT_SINGLE_PLAYER ) {
-		SV_SetExpectedHunkUsage( va( "maps/%s.bsp", server ) );
-	} else {
-		// just set it to a negative number,so the cgame knows not to draw the percent bar
-		Cvar_Set( "com_expectedhunkusage", "-1" );
+	if ( com_wolf ) {
+		if ( sv_gametype->integer == GT_SINGLE_PLAYER ) {
+			SV_SetExpectedHunkUsage( va( "maps/%s.bsp", server ) );
+		} else {
+			// just set it to a negative number,so the cgame knows not to draw the percent bar
+			Cvar_Set( "com_expectedhunkusage", "-1" );
+		}
 	}
-#endif
 
 	// make sure we are not paused
 	Cvar_Set("cl_paused", "0");
@@ -599,9 +642,7 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 	// serverid should be different each time
 	sv.serverId = com_frameTime;
 	sv.restartedServerId = sv.serverId; // I suppose the init here is just to be safe
-#ifndef WOLF
 	sv.checksumFeedServerId = sv.serverId;
-#endif
 	Cvar_Set( "sv_serverid", va("%i", sv.serverId ) );
 
 	// clear physics interaction links
@@ -636,13 +677,12 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 			char	*denied;
 
 			if ( svs.clients[i].netchan.remoteAddress.type == NA_BOT ) {
-#ifdef WOLF
-				if ( killBots || Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER ) {
+				if ( com_wolf && Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER ) {
 					SV_DropClient( &svs.clients[i], " gametype is Single Player" );      //DAJ added message
-#else
+					continue;
+				}
 				if ( killBots ) {
 					SV_DropClient( &svs.clients[i], "" );
-#endif
 					continue;
 				}
 				isBot = qtrue;
@@ -735,14 +775,12 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 
 	Hunk_SetMark();
 
-#ifndef WOLF
 #ifndef DEDICATED
 	if ( com_dedicated->integer ) {
 		// restart renderer in order to show console for dedicated servers
 		// launched through the regular binary
 		CL_StartHunkUsers( qtrue );
 	}
-#endif
 #endif
 
 	Com_Printf ("-----------------------------------\n");
@@ -766,9 +804,9 @@ void SV_Init (void)
 	Cvar_Get ("fraglimit", "20", CVAR_SERVERINFO);
 	Cvar_Get ("timelimit", "0", CVAR_SERVERINFO);
 	sv_gametype = Cvar_Get ("g_gametype", "0", CVAR_SERVERINFO | CVAR_LATCH );
-#ifdef WOLF
-	sv_gameskill = Cvar_Get( "g_gameskill", "1", CVAR_SERVERINFO | CVAR_LATCH );
-#endif
+	if ( com_wolf ) {
+		sv_gameskill = Cvar_Get( "g_gameskill", "1", CVAR_SERVERINFO | CVAR_LATCH );
+	}
 	Cvar_Get ("sv_keywords", "", CVAR_SERVERINFO);
 	sv_mapname = Cvar_Get ("mapname", "nomap", CVAR_SERVERINFO | CVAR_ROM);
 	sv_privateClients = Cvar_Get ("sv_privateClients", "0", CVAR_SERVERINFO);
@@ -781,18 +819,14 @@ void SV_Init (void)
 	sv_minPing = Cvar_Get ("sv_minPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_maxPing = Cvar_Get ("sv_maxPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_floodProtect = Cvar_Get ("sv_floodProtect", "1", CVAR_ARCHIVE | CVAR_SERVERINFO );
-#ifdef WOLF
-	sv_allowAnonymous = Cvar_Get( "sv_allowAnonymous", "0", CVAR_SERVERINFO );
-#endif
+	if ( com_wolf ) {
+		sv_allowAnonymous = Cvar_Get( "sv_allowAnonymous", "0", CVAR_SERVERINFO );
+	}
 
 	// systeminfo
 	Cvar_Get ("sv_cheats", "1", CVAR_SYSTEMINFO | CVAR_ROM );
 	sv_serverid = Cvar_Get ("sv_serverid", "0", CVAR_SYSTEMINFO | CVAR_ROM );
-#ifdef WOLF
-	sv_pure = Cvar_Get( "sv_pure", "0", CVAR_SYSTEMINFO );
-#else
-	sv_pure = Cvar_Get ("sv_pure", "1", CVAR_SYSTEMINFO );
-#endif
+	sv_pure = Cvar_Get ("sv_pure", com_wolf ? "0" : "1", CVAR_SYSTEMINFO );
 #ifdef USE_VOIP
 	sv_voip = Cvar_Get("sv_voip", "1", CVAR_LATCH);
 	Cvar_CheckRange(sv_voip, 0, 1, qtrue);
@@ -806,23 +840,12 @@ void SV_Init (void)
 	// server vars
 	sv_rconPassword = Cvar_Get ("rconPassword", "", CVAR_TEMP );
 	sv_privatePassword = Cvar_Get ("sv_privatePassword", "", CVAR_TEMP );
-#ifdef WOLF
-
-	sv_fps = Cvar_Get( "sv_fps", "20", CVAR_TEMP );
-	sv_timeout = Cvar_Get( "sv_timeout", "120", CVAR_TEMP );
-
-#else
 	sv_fps = Cvar_Get ("sv_fps", "20", com_stef ? CVAR_SYSTEMINFO | CVAR_TEMP : CVAR_TEMP );
-	sv_timeout = Cvar_Get ("sv_timeout", "200", CVAR_TEMP );
-#endif
+	sv_timeout = Cvar_Get ("sv_timeout", com_wolf ? "120" : "200", CVAR_TEMP );
 	sv_zombietime = Cvar_Get ("sv_zombietime", "2", CVAR_TEMP );
 	Cvar_Get ("nextmap", "", CVAR_TEMP );
 
-#ifdef WOLF
-	sv_allowDownload = Cvar_Get( "sv_allowDownload", "1", 0 );
-#else
-	sv_allowDownload = Cvar_Get ("sv_allowDownload", "0", CVAR_SERVERINFO);
-#endif
+	sv_allowDownload = Cvar_Get ("sv_allowDownload", com_wolf ? "1" : "0", com_wolf ? 0 : CVAR_SERVERINFO);
 	Cvar_Get ("sv_dlURL", "", CVAR_SERVERINFO | CVAR_ARCHIVE);
 	
 	sv_master[0] = Cvar_Get("sv_master1", MASTER_SERVER_NAME, 0);
@@ -838,10 +861,9 @@ void SV_Init (void)
 	sv_lanForceRate = Cvar_Get ("sv_lanForceRate", "1", CVAR_ARCHIVE );
 	if (!is_standalone)
 		sv_strictAuth = Cvar_Get ("sv_strictAuth", "1", CVAR_ARCHIVE );
-#ifdef WOLF
-	sv_reloading = Cvar_Get( "g_reloading", "0", CVAR_ROM );   //----(SA)	added
-
-#endif
+	if ( com_wolf ) {
+		sv_reloading = Cvar_Get( "g_reloading", "0", CVAR_ROM );   //----(SA)	added
+	}
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);
 
 	// initialize bot cvars so they are listed and can be set before loading the botlib
@@ -928,6 +950,9 @@ void SV_Shutdown( char *finalmsg ) {
 			SV_FreeClient(&svs.clients[index]);
 		
 		Z_Free(svs.clients);
+		if ( svs.reliableCommands ) {
+			Z_Free( svs.reliableCommands );
+		}
 	}
 	Com_Memset( &svs, 0, sizeof( svs ) );
 

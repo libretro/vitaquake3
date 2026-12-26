@@ -26,19 +26,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 int g_console_field_width = 78;
 
-#ifdef WOLF
-#define COLNSOLE_COLOR  COLOR_WHITE //COLOR_BLACK
-#endif
-
 #define	NUM_CON_TIMES 4
 
-#ifdef WOLF
-//#define		CON_TEXTSIZE	32768
 #define     CON_TEXTSIZE    65536   // (SA) DM want's more console...
-
-#else
-#define		CON_TEXTSIZE	32768
-#endif
 typedef struct {
 	qboolean	initialized;
 
@@ -63,9 +53,7 @@ typedef struct {
 } console_t;
 
 console_t	con;
-#ifdef WOLF
 cvar_t      *con_debug;
-#endif
 
 cvar_t		*con_conspeed;
 cvar_t		*con_autoclear;
@@ -139,7 +127,7 @@ Con_MessageMode3_f
 */
 void Con_MessageMode3_f (void) {
 	chat_playerNum = VM_Call( cgvm, 0, CG_CROSSHAIR_PLAYER );
-	if ( chat_playerNum < 0 || chat_playerNum >= MAX_CLIENTS ) {
+	if ( chat_playerNum < 0 || chat_playerNum >= GAME_MAX_CLIENTS ) {
 		chat_playerNum = -1;
 		return;
 	}
@@ -156,7 +144,7 @@ Con_MessageMode4_f
 */
 void Con_MessageMode4_f (void) {
 	chat_playerNum = VM_Call( cgvm, 0, CG_LAST_ATTACKER );
-	if ( chat_playerNum < 0 || chat_playerNum >= MAX_CLIENTS ) {
+	if ( chat_playerNum < 0 || chat_playerNum >= GAME_MAX_CLIENTS ) {
 		chat_playerNum = -1;
 		return;
 	}
@@ -165,7 +153,7 @@ void Con_MessageMode4_f (void) {
 	chatField.widthInChars = 30;
 	Key_SetCatcher( Key_GetCatcher( ) ^ KEYCATCH_MESSAGE );
 }
-#ifdef WOLF
+
 void Con_StartLimboMode_f( void ) {
 	chat_limbo = qtrue;
 }
@@ -178,7 +166,6 @@ Con_StopLimboMode_f
 void Con_StopLimboMode_f( void ) {
 	chat_limbo = qfalse;
 }
-#endif
 
 /*
 ================
@@ -189,11 +176,7 @@ void Con_Clear_f (void) {
 	int		i;
 
 	for ( i = 0 ; i < CON_TEXTSIZE ; i++ ) {
-#ifdef WOLF
-		con.text[i] = ( ColorIndex( COLNSOLE_COLOR ) << 8 ) | ' ';
-#else
 		con.text[i] = (ColorIndex(COLOR_WHITE)<<8) | ' ';
-#endif
 	}
 
 	Con_Bottom();		// go to end
@@ -325,11 +308,7 @@ void Con_CheckResize (void)
 		con.totallines = CON_TEXTSIZE / con.linewidth;
 		for(i=0; i<CON_TEXTSIZE; i++)
 
-#ifdef WOLF
-			con.text[i] = ( ColorIndex( COLNSOLE_COLOR ) << 8 ) | ' ';
-#else
 			con.text[i] = (ColorIndex(COLOR_WHITE)<<8) | ' ';
-#endif
 	}
 	else
 	{
@@ -350,11 +329,7 @@ void Con_CheckResize (void)
 		Com_Memcpy (tbuf, con.text, CON_TEXTSIZE * sizeof(short));
 		for(i=0; i<CON_TEXTSIZE; i++)
 
-#ifdef WOLF
-			con.text[i] = ( ColorIndex( COLNSOLE_COLOR ) << 8 ) | ' ';
-#else
 			con.text[i] = (ColorIndex(COLOR_WHITE)<<8) | ' ';
-#endif
 
 
 		for (i=0 ; i<numlines ; i++)
@@ -397,10 +372,9 @@ void Con_Init (void) {
 	con_notifytime = Cvar_Get ("con_notifytime", "3", 0);
 	con_conspeed = Cvar_Get ("scr_conspeed", "3", 0);
 	con_autoclear = Cvar_Get("con_autoclear", "1", CVAR_ARCHIVE);
-#ifdef WOLF
-	con_debug = Cvar_Get( "con_debug", "0", CVAR_ARCHIVE ); //----(SA)	added
-
-#endif
+	if ( com_wolf ) {
+		con_debug = Cvar_Get( "con_debug", "0", CVAR_ARCHIVE ); //----(SA)	added
+	}
 
 	Field_Clear( &g_consoleField );
 	g_consoleField.widthInChars = g_console_field_width;
@@ -416,10 +390,10 @@ void Con_Init (void) {
 	Cmd_AddCommand ("messagemode2", Con_MessageMode2_f);
 	Cmd_AddCommand ("messagemode3", Con_MessageMode3_f);
 	Cmd_AddCommand ("messagemode4", Con_MessageMode4_f);
-#ifdef WOLF
-	Cmd_AddCommand( "startLimboMode", Con_StartLimboMode_f );     // NERVE - SMF
-	Cmd_AddCommand( "stopLimboMode", Con_StopLimboMode_f );           // NERVE - SMF
-#endif
+	if ( com_wolf ) {
+		Cmd_AddCommand( "startLimboMode", Con_StartLimboMode_f );     // NERVE - SMF
+		Cmd_AddCommand( "stopLimboMode", Con_StopLimboMode_f );           // NERVE - SMF
+	}
 	Cmd_AddCommand ("clear", Con_Clear_f);
 	Cmd_AddCommand ("condump", Con_Dump_f);
 	Cmd_SetCommandCompletionFunc( "condump", Cmd_CompleteTxtName );
@@ -438,10 +412,10 @@ void Con_Shutdown(void)
 	Cmd_RemoveCommand("messagemode2");
 	Cmd_RemoveCommand("messagemode3");
 	Cmd_RemoveCommand("messagemode4");
-#ifdef WOLF
-	Cmd_RemoveCommand("startLimboMode");
-	Cmd_RemoveCommand("stopLimboMode");
-#endif
+	if ( com_wolf ) {
+		Cmd_RemoveCommand("startLimboMode");
+		Cmd_RemoveCommand("stopLimboMode");
+	}
 	Cmd_RemoveCommand("clear");
 	Cmd_RemoveCommand("condump");
 }
@@ -451,39 +425,25 @@ void Con_Shutdown(void)
 Con_Linefeed
 ===============
 */
-#ifdef WOLF
-void Con_Linefeed( void )
-#else
 void Con_Linefeed (qboolean skipnotify)
-#endif
 {
 	int		i;
 
 	// mark time for transparent overlay
 	if (con.current >= 0)
-#ifdef WOLF
-
-		  con.times[con.current % NUM_CON_TIMES] = cls.realtime;
-
-#else
 	{
     if (skipnotify)
 		  con.times[con.current % NUM_CON_TIMES] = 0;
     else
 		  con.times[con.current % NUM_CON_TIMES] = cls.realtime;
 	}
-#endif
 
 	con.x = 0;
 	if (con.display == con.current)
 		con.display++;
 	con.current++;
 	for(i=0; i<con.linewidth; i++)
-#ifdef WOLF
-		con.text[( con.current % con.totallines ) * con.linewidth + i] = ( ColorIndex( COLNSOLE_COLOR ) << 8 ) | ' ';
-#else
 		con.text[(con.current%con.totallines)*con.linewidth+i] = (ColorIndex(COLOR_WHITE)<<8) | ' ';
-#endif
 }
 
 /*
@@ -499,17 +459,15 @@ void CL_ConsolePrint( char *txt ) {
 	int		y, l;
 	unsigned char	c;
 	unsigned short	color;
-#ifndef WOLF
 	qboolean skipnotify = qfalse;		// NERVE - SMF
 	int prev;							// NERVE - SMF
 
 	// TTimo - prefix for text that shows up in console but not in notify
 	// backported from RTCW
-	if ( !Q_strncmp( txt, "[skipnotify]", 12 ) ) {
+	if ( !com_wolf && !Q_strncmp( txt, "[skipnotify]", 12 ) ) {
 		skipnotify = qtrue;
 		txt += 12;
 	}
-#endif
 	
 	// for some demos we don't want to ever show anything on the console
 	if ( cl_noprint && cl_noprint->integer ) {
@@ -526,11 +484,7 @@ void CL_ConsolePrint( char *txt ) {
 		con.initialized = qtrue;
 	}
 
-#ifdef WOLF
-	color = ColorIndex( COLNSOLE_COLOR );
-#else
 	color = ColorIndex(COLOR_WHITE);
-#endif
 
 	while ( (c = *((unsigned char *) txt)) != 0 ) {
 		if ( Q_IsColorString( txt ) ) {
@@ -549,11 +503,7 @@ void CL_ConsolePrint( char *txt ) {
 
 		// word wrap
 		if (l != con.linewidth && (con.x + l >= con.linewidth) ) {
-#ifdef WOLF
-			Con_Linefeed();
-#else
 			Con_Linefeed(skipnotify);
-#endif
 
 		}
 
@@ -562,11 +512,7 @@ void CL_ConsolePrint( char *txt ) {
 		switch (c)
 		{
 		case '\n':
-#ifdef WOLF
-			Con_Linefeed();
-#else
 			Con_Linefeed (skipnotify);
-#endif
 			break;
 		case '\r':
 			con.x = 0;
@@ -576,20 +522,13 @@ void CL_ConsolePrint( char *txt ) {
 			con.text[y*con.linewidth+con.x] = (color << 8) | c;
 			con.x++;
 			if(con.x >= con.linewidth)
-#ifdef WOLF
-				Con_Linefeed();
-#else
 				Con_Linefeed(skipnotify);
-#endif
 			break;
 		}
 	}
 
 
 	// mark time for transparent overlay
-#ifdef WOLF
-	if (con.current >= 0) 
-#else
 	if (con.current >= 0) {
 		// NERVE - SMF
 		if ( skipnotify ) {
@@ -599,13 +538,10 @@ void CL_ConsolePrint( char *txt ) {
 			con.times[prev] = 0;
 		}
 		else
-#endif
 		// -NERVE - SMF
 			con.times[con.current % NUM_CON_TIMES] = cls.realtime;
 	}
-#ifndef WOLF
 }
-#endif
 
 
 /*
@@ -769,9 +705,7 @@ void Con_DrawSolidConsole( float frac ) {
 			re.SetColor( black );
 		}
 		SCR_DrawPic( 0, 0, SCREEN_WIDTH, y, cls.consoleShader );
-#ifdef WOLF
-
-		if ( frac >= 0.5f ) {
+		if ( com_wolf && frac >= 0.5f ) {
 			color[0] = color[1] = color[2] = frac * 2.0f;
 			color[3] = 1.0f;
 			re.SetColor( color );
@@ -782,29 +716,16 @@ void Con_DrawSolidConsole( float frac ) {
 		}
 	}
 
-	color[0] = 0;
-
+	color[0] = com_wolf ? 0 : 1;
 	color[1] = 0;
 	color[2] = 0;
-	color[3] = 0.6f;
-#else
-	}
-
-	color[0] = 1;
-	color[1] = 0;
-	color[2] = 0;
-	color[3] = 1;
-#endif
+	color[3] = com_wolf ? 0.6f : 1;
 	SCR_FillRect( 0, y, SCREEN_WIDTH, 2, color );
 
 
 	// draw the version number
 
-#ifdef WOLF
-	re.SetColor( g_color_table[ColorIndex( COLNSOLE_COLOR )] );
-#else
-	re.SetColor( g_color_table[ColorIndex(COLOR_RED)] );
-#endif
+	re.SetColor( g_color_table[ColorIndex( com_wolf ? COLOR_WHITE : COLOR_RED )] );
 
 	i = strlen( Q3_VERSION );
 
@@ -824,11 +745,7 @@ void Con_DrawSolidConsole( float frac ) {
 	if (con.display != con.current)
 	{
 	// draw arrows to show the buffer is backscrolled
-#ifdef WOLF
-		re.SetColor( g_color_table[ColorIndex( COLOR_WHITE )] );
-#else
-		re.SetColor( g_color_table[ColorIndex(COLOR_RED)] );
-#endif
+		re.SetColor( g_color_table[ColorIndex( com_wolf ? COLOR_WHITE : COLOR_RED )] );
 		for (x=0 ; x<con.linewidth ; x+=4)
 			SCR_DrawSmallChar( con.xadjust + (x+1)*SMALLCHAR_WIDTH, y, '^' );
 		y -= SMALLCHAR_HEIGHT;
@@ -886,68 +803,36 @@ void Con_DrawConsole( void ) {
 	Con_CheckResize ();
 
 	// if disconnected, render console full screen
-#ifdef WOLF
-	switch ( clc.state ) {
-	case CA_UNINITIALIZED:
-	case CA_CONNECTING:         // sending request packets to the server
-	case CA_CHALLENGING:        // sending challenge packets to the server
-	case CA_CONNECTED:          // netchan_t established, getting gamestate
-	case CA_PRIMED:             // got gamestate, waiting for first frame
-	case CA_LOADING:            // only during cgame initialization, never during main loop
-		if ( !con_debug->integer ) { // these are all 'no console at all' when con_debug is not set
-			return;
+	if ( com_wolf && clc.state != CA_DISCONNECTED && clc.state != CA_ACTIVE && clc.state != CA_CINEMATIC
+		&& clc.state != CA_AUTHORIZING ) {
+		// loading: no console at all when con_debug is not set
+		if ( con_debug->integer && !( Key_GetCatcher( ) & KEYCATCH_UI ) ) {
+			Con_DrawSolidConsole( 1.0 );
 		}
-
-		if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-			return;
-		}
-
-		Con_DrawSolidConsole( 1.0 );
 		return;
-
-	case CA_DISCONNECTED:       // not talking to a server
-		if ( !( Key_GetCatcher( ) & KEYCATCH_UI ) ) {
-#else
+	}
 	if ( clc.state == CA_DISCONNECTED ) {
-		if ( !( Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME)) ) {
-#endif
+		if ( !( Key_GetCatcher( ) & ( com_wolf ? KEYCATCH_UI : KEYCATCH_UI | KEYCATCH_CGAME ) ) ) {
 			Con_DrawSolidConsole( 1.0 );
 			return;
 		}
-#ifdef WOLF
-		break;
+	}
 
-	case CA_ACTIVE:             // game views should be displayed
-		if ( con.displayFrac ) {
-			if ( con_debug->integer == 2 ) {    // 2 means draw full screen console at '~'
-//					Con_DrawSolidConsole( 1.0f );
-				Con_DrawSolidConsole( con.displayFrac * 2.0f );
-				return;
-			}
-		}
-
-		break;
-
-
-	case CA_CINEMATIC:          // playing a cinematic or a static pic, not connected to a server
-	default:
-		break;
-#endif
+	if ( com_wolf && clc.state == CA_ACTIVE && con.displayFrac && con_debug->integer == 2 ) {
+		// 2 means draw full screen console at '~'
+		Con_DrawSolidConsole( con.displayFrac * 2.0f );
+		return;
 	}
 
 	if ( con.displayFrac ) {
 		Con_DrawSolidConsole( con.displayFrac );
 	} else {
-#ifndef WOLF
 		// draw notify lines
-		if ( clc.state == CA_ACTIVE ) {
-#endif
+		if ( clc.state == CA_ACTIVE || com_wolf ) {
 			Con_DrawNotify ();
 		}
 	}
-#ifndef WOLF
 }
-#endif
 
 //================================================================
 

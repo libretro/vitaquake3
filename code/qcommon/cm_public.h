@@ -21,9 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "qfiles.h"
-#ifdef WOLF
 #include "../renderercommon/tr_types.h"
-#endif
 
 
 void		CM_LoadMap( const char *name, qboolean clientload, int *checksum);

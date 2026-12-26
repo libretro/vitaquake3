@@ -56,9 +56,7 @@ typedef struct {
 void MSG_Init (msg_t *buf, byte *data, int length);
 void MSG_InitOOB( msg_t *buf, byte *data, int length );
 void MSG_Clear (msg_t *buf);
-#ifdef WOLF
 void *MSG_GetSpace( msg_t *buf, int length );
-#endif
 void MSG_WriteData (msg_t *buf, const void *data, int length);
 void MSG_Bitstream( msg_t *buf );
 
@@ -84,17 +82,10 @@ typedef struct {
 #define MAX_MSGLEN_STEF_PACKET		1400	// MAX_PACKETLEN of net_chan.c
 extern netField_t stef_entityStateFields[STEF_NUM_ENTITYSTATE_FIELDS];
 extern netField_t stef_playerStateFields[STEF_NUM_PLAYERSTATE_FIELDS];
-#ifdef WOLF
-#define STEF_WriteBits( msg, value, bits )	( (void)0 )
-#define STEF_ReadBits( msg, bits )	0
-#define STEF_AlignWrite( msg )	( (void)0 )
-#define STEF_AlignRead( msg )	( (void)0 )
-#else
 void STEF_WriteBits( msg_t *msg, int value, int bits );
 int STEF_ReadBits( msg_t *msg, int bits );
 void STEF_AlignWrite( msg_t *msg );
 void STEF_AlignRead( msg_t *msg );
-#endif
 void STEF_WriteDeltaEntity( msg_t *msg, const struct entityState_s *from,
 	const struct entityState_s *to, qboolean force );
 void STEF_ReadDeltaEntity( msg_t *msg, const struct entityState_s *from,
@@ -144,11 +135,7 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 void MSG_ReadDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct playerState_s *to );
 
 
-#ifdef WOLF
-#define DO_NET_ENCODE 0
-#else
 void MSG_ReportChangeVectors_f( void );
-#endif
 
 //============================================================================
 
@@ -178,11 +165,9 @@ NET
 
 #define	PORT_ANY			-1
 
-#ifdef WOLF
-#define	MAX_RELIABLE_COMMANDS	256			// max string commands buffered for restransmit
-#else
-#define	MAX_RELIABLE_COMMANDS	64			// max string commands buffered for restransmit
-#endif
+// max string commands buffered for restransmit
+#define	MOST_RELIABLE_COMMANDS	256			// of any game: Wolfenstein's
+#define	MAX_RELIABLE_COMMANDS	( com_wolf ? MOST_RELIABLE_COMMANDS : 64 )
 
 typedef enum {
 	NA_BAD = 0,					// an address lookup failed
@@ -233,15 +218,9 @@ void		NET_JoinMulticast6(void);
 void		NET_LeaveMulticast6(void);
 void		NET_Poll(void);
 
-#ifdef WOLF
-//----(SA)	increased for larger submodel entity counts
-#define MAX_MSGLEN              32768       // max length of a message, which may
-
-#else
-
-#define	MAX_MSGLEN				16384		// max length of a message, which may
-#endif
-											// be fragmented into multiple packets
+// max length of a message, which may be fragmented into multiple packets
+#define	MOST_MSGLEN				32768		// of any game: Wolfenstein's, for more submodels
+#define	MAX_MSGLEN				( com_wolf ? MOST_MSGLEN : 16384 )
 
 #define MAX_DOWNLOAD_WINDOW		48	// ACK window of 48 download chunks. Cannot set this higher, or clients
 						// will overflow the reliable commands buffer
@@ -283,9 +262,8 @@ typedef struct {
 	qboolean	compat;
 #endif
 
-	// the incoming fragments, then the message going out: last, and found by
-	// net_chan.c alone, as MAX_MSGLEN is not the same for all games
-	byte		buffers[MAX_MSGLEN * 2];
+	// the incoming fragments, then the message going out: MAX_MSGLEN each
+	byte		buffers[MOST_MSGLEN * 2];
 } netchan_t;
 
 void Netchan_Init( int qport );
@@ -1089,7 +1067,6 @@ void Com_Init( char *commandLine );
 void Com_Frame( void );
 void Com_Shutdown( void );
 void Com_FreeMemory( void );
-void SV_BotFreeMemory( void );
 void FS_ForgetServerPaks( void );
 
 
@@ -1144,6 +1121,10 @@ void CL_EndgameMenu( void );	// Wolfenstein's
 // bring up the "need a cd to play" dialog
 
 void CL_FlushMemory( void );
+void CL_ShutdownCGame( void );
+void CL_ShutdownUI( void );
+qboolean CL_CDKeyValidate( const char *key, const char *checksum );
+int CL_ScaledMilliseconds( void );
 // dump all memory on an error
 
 void CL_ShutdownAll(qboolean shutdownRef);
@@ -1174,6 +1155,7 @@ void SCR_DebugGraph (float value);	// FIXME: move logging to common?
 //
 void SV_Init( void );
 void SV_Shutdown( char *finalmsg );
+void SV_ShutdownGameProgs( void );
 void SV_Frame( int msec );
 void SV_PacketEvent( netadr_t from, msg_t *msg );
 int SV_FrameMsec(void);
@@ -1242,11 +1224,7 @@ Q_FILE	*Sys_FOpen( const char *ospath, const char *mode );
 qboolean Sys_Mkdir( const char *path );
 Q_FILE	*Sys_Mkfifo( const char *ospath );
 char	*Sys_Cwd( void );
-#ifdef WOLF
-char    *Sys_DefaultBasePath( void );
-#else
 void	Sys_SetDefaultInstallPath(const char *path);
-#endif
 char	*Sys_DefaultInstallPath(void);
 char	*Sys_SteamPath(void);
 char	*Sys_GogPath(void);
@@ -1392,5 +1370,13 @@ extern huffman_t clientHuffTables;
 #define DLF_NO_REDIRECT 2
 #define DLF_NO_UDP 4
 #define DLF_NO_DISCONNECT 8
+
+/* code/libretro */
+extern int	scr_width, scr_height, framerate;
+void Retro_ShowFrame( void );
+void *Retro_GetProcAddress( const char *name );
+unsigned Retro_DefaultFramebuffer( void );
+void gp_layout_apply( void );
+qboolean NETLINK_OnLink( void );
 
 #endif // _QCOMMON_H_

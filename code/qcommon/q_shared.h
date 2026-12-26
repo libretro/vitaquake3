@@ -26,39 +26,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // q_shared.h -- included first by ALL program modules.
 // A user mod should never modify this file
 
-// Return to Castle Wolfenstein runs: for the files that both of the engines in
-// the core have in common (Makefile.common's WOLF_COMMON)
-extern int com_wolf;
+extern int com_wolf;	// Return to Castle Wolfenstein runs: wolf/wolf_engine.h
 
 extern char *BASEGAME;
 extern char is_oa;
 extern char is_standalone;
 
-#ifdef WOLF
-#define com_stef	0
-
-#define CLIENT_WINDOW_TITLE		"Return To Castle Wolfenstein"
-#define CLIENT_WINDOW_MIN_TITLE	"iowolfsp"
-#define HOMEPATH_NAME_UNIX		".wolf"
-#define HOMEPATH_NAME_WIN			"RTCW"
-#else
 extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 
-#define CLIENT_WINDOW_TITLE		"ioquake3"
-#define CLIENT_WINDOW_MIN_TITLE	"ioq3"
-#define HOMEPATH_NAME_UNIX		".q3a"
-#define HOMEPATH_NAME_WIN			"Quake3"
-#endif
+#define CLIENT_WINDOW_TITLE		( com_wolf ? "Return To Castle Wolfenstein" : "ioquake3" )
+#define CLIENT_WINDOW_MIN_TITLE	( com_wolf ? "iowolfsp" : "ioq3" )
+#define HOMEPATH_NAME_UNIX		( com_wolf ? ".wolf" : ".q3a" )
+#define HOMEPATH_NAME_WIN			( com_wolf ? "RTCW" : "Quake3" )
 #define HOMEPATH_NAME_MACOSX		HOMEPATH_NAME_WIN
-#ifdef WOLF
-#define STEAMPATH_NAME			"Return To Castle Wolfenstein"
-#define STEAMPATH_APPID			"9010"
-#define GOGPATH_ID				"1441704976"
-#else
-#define STEAMPATH_NAME			"Quake 3 Arena"
-#define STEAMPATH_APPID			"2200"
-#define GOGPATH_ID				"1441704920"
-#endif
+#define STEAMPATH_NAME			( com_wolf ? "Return To Castle Wolfenstein" : "Quake 3 Arena" )
+#define STEAMPATH_APPID			( com_wolf ? "9010" : "2200" )
+#define GOGPATH_ID				( com_wolf ? "1441704976" : "1441704920" )
 #define GAMENAME_FOR_MASTER		( com_wolf ? "wolfsp" : com_stef ? "EliteForce" : "Quake3Arena" )
 #define LEGACY_PROTOCOL
 
@@ -99,18 +82,13 @@ extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 #pragma warning(disable : 4127)		// conditional expression is constant
 #pragma warning(disable : 4136)
 #pragma warning(disable : 4152)		// nonstandard extension, function/data pointer conversion in expression
-#ifdef WOLF
 #pragma warning(disable : 4201)
 #pragma warning(disable : 4214)
-#endif
 //#pragma warning(disable : 4201)
 //#pragma warning(disable : 4214)
 #pragma warning(disable : 4244)
-#ifdef WOLF
 #pragma warning(disable : 4305) // truncation from const double to float
-#else
 #pragma warning(disable : 4142)		// benign redefinition
-#endif
 //#pragma warning(disable : 4305)		// truncation from const double to float
 //#pragma warning(disable : 4310)		// cast truncates constant value
 //#pragma warning(disable:  4505) 	// unreferenced local function has been removed
@@ -143,10 +121,8 @@ extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 #else
 #define Q_EXPORT
 #endif
-#ifdef WOLF
 #if defined( ppc ) || defined( __ppc ) || defined( __ppc__ ) || defined( __POWERPC__ )
 #define idppc 1
-#endif
 #endif
 
 /**********************************************************************
@@ -288,11 +264,9 @@ typedef void (*ssVisit_t)( void *ctx, void *ptr, size_t len, size_t cap );
 
 #define ARRAY_LEN(x)			(sizeof(x) / sizeof(*(x)))
 #define STRARRAY_LEN(x)			(ARRAY_LEN(x) - 1)
-#ifdef WOLF
 #ifndef max
 #define max( x, y ) ( ( ( x ) > ( y ) ) ? ( x ) : ( y ) )
 #define min( x, y ) ( ( ( x ) < ( y ) ) ? ( x ) : ( y ) )
-#endif
 #endif
 
 // angle indexes
@@ -387,7 +361,6 @@ typedef enum {
 #define UI_BLINK		0x00001000
 #define UI_INVERSE		0x00002000
 #define UI_PULSE		0x00004000
-#ifdef WOLF
 #define UI_MENULEFT     0x00008000
 #define UI_MENURIGHT    0x00010000
 #define UI_EXSMALLFONT  0x00020000
@@ -395,7 +368,6 @@ typedef enum {
 // END JOSEPH
 
 #define UI_SMALLFONT75  0x00100000
-#endif
 
 #if !defined(NDEBUG) && !defined(BSPC)
 	#define HUNK_DEBUG
@@ -530,7 +502,6 @@ extern vec4_t	g_color_table[8];
 
 #define DEG2RAD( a ) ( ( (a) * M_PI ) / 180.0F )
 #define RAD2DEG( a ) ( ( (a) * 180.0f ) / M_PI )
-#ifdef WOLF
 typedef enum {
 	PLACE_STRETCH,
 	PLACE_CENTER,
@@ -543,7 +514,6 @@ typedef enum {
 	PLACE_TOP,
 	PLACE_BOTTOM
 } screenPlacement_e;
-#endif
 
 struct cplane_s;
 
@@ -627,11 +597,7 @@ static ID_INLINE float Q_fabs( float f ) {
 }
 #endif
 
-#ifdef WOLF
-#define SQRTFAST( x ) ( 1.0f / Q_rsqrt( x ) )
-#else
 #define SQRTFAST( x ) ( (x) * Q_rsqrt( x ) )
-#endif
 
 signed char ClampChar( int i );
 signed short ClampShort( int i );
@@ -644,9 +610,7 @@ void ByteToDir( int b, vec3_t dir );
 #define VectorSubtract(a,b,c)	((c)[0]=(a)[0]-(b)[0],(c)[1]=(a)[1]-(b)[1],(c)[2]=(a)[2]-(b)[2])
 #define VectorAdd(a,b,c)	((c)[0]=(a)[0]+(b)[0],(c)[1]=(a)[1]+(b)[1],(c)[2]=(a)[2]+(b)[2])
 #define VectorCopy(a,b)		((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2])
-#ifdef WOLF
 #define VectorCopy4(a,b)		((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2],(b)[3]=(a)[3])
-#endif
 #define	VectorScale(v, s, o)	((o)[0]=(v)[0]*(s),(o)[1]=(v)[1]*(s),(o)[2]=(v)[2]*(s))
 #define	VectorMA(v, s, b, o)	((o)[0]=(v)[0]+(b)[0]*(s),(o)[1]=(v)[1]+(b)[1]*(s),(o)[2]=(v)[2]+(b)[2]*(s))
 
@@ -657,31 +621,20 @@ void ByteToDir( int b, vec3_t dir );
 typedef struct {
 	float	v[3];
 } vec3struct_t;
-#ifdef WOLF
-#define VectorCopy( a,b ) * (vec3struct_t *)b = *(vec3struct_t *)a;
-#else
 #define VectorCopy(a,b)	(*(vec3struct_t *)b=*(vec3struct_t *)a)
-#endif
 #endif
 #endif
 
 #define VectorClear(a)			((a)[0]=(a)[1]=(a)[2]=0)
 #define VectorNegate(a,b)		((b)[0]=-(a)[0],(b)[1]=-(a)[1],(b)[2]=-(a)[2])
 #define VectorSet(v, x, y, z)	((v)[0]=(x), (v)[1]=(y), (v)[2]=(z))
-#ifdef WOLF
-
 #define Vector4Set( v, x, y, z, n )   ( ( v )[0] = ( x ),( v )[1] = ( y ),( v )[2] = ( z ),( v )[3] = ( n ) )
-#endif
 #define Vector4Copy(a,b)		((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2],(b)[3]=(a)[3])
 
 #define Byte4Copy(a,b)			((b)[0]=(a)[0],(b)[1]=(a)[1],(b)[2]=(a)[2],(b)[3]=(a)[3])
 
-#ifdef WOLF
-
 #define Vector4MA( v, s, b, o )       ( ( o )[0] = ( v )[0] + ( b )[0] * ( s ),( o )[1] = ( v )[1] + ( b )[1] * ( s ),( o )[2] = ( v )[2] + ( b )[2] * ( s ),( o )[3] = ( v )[3] + ( b )[3] * ( s ) )
 #define Vector4Average( v, b, s, o )  ( ( o )[0] = ( ( v )[0] * ( 1 - ( s ) ) ) + ( ( b )[0] * ( s ) ),( o )[1] = ( ( v )[1] * ( 1 - ( s ) ) ) + ( ( b )[1] * ( s ) ),( o )[2] = ( ( v )[2] * ( 1 - ( s ) ) ) + ( ( b )[2] * ( s ) ),( o )[3] = ( ( v )[3] * ( 1 - ( s ) ) ) + ( ( b )[3] * ( s ) ) )
-
-#endif
 #define	SnapVector(v) {v[0]=((int)(v[0]));v[1]=((int)(v[1]));v[2]=((int)(v[2]));}
 // just in case you don't want to use the macros
 vec_t _DotProduct( const vec3_t v1, const vec3_t v2 );
@@ -943,13 +896,6 @@ int		Q_stricmpn (const char *s1, const char *s2, int n);
 char	*Q_strlwr( char *s1 );
 char	*Q_strupr( char *s1 );
 const char	*Q_stristr( const char *s, const char *find);
-#ifdef WOLF
-#ifdef _WIN32
-#define Q_putenv _putenv
-#else
-#define Q_putenv putenv
-#endif
-#endif
 
 // buffer size safe library replacements
 void	Q_strncpyz( char *dest, const char *src, int destsize );
@@ -1017,7 +963,6 @@ void	QDECL Com_Error( int level, const char *error, ... ) __attribute__ ((noretu
 void	QDECL Com_Printf( const char *msg, ... ) __attribute__ ((format (printf, 1, 2)));
 
 
-#ifdef WOLF
 /*
 ==============================================================
 
@@ -1052,10 +997,6 @@ SAVE
 #define RELOAD_NEXTMAP_WAITING  0x04
 #define RELOAD_FAILED           0x08
 #define RELOAD_ENDGAME          0x10
-
-
-
-#endif
 /*
 ==========================================================
 
@@ -1250,10 +1191,7 @@ typedef enum {
 ========================================================================
 */
 
-#ifdef WOLF
 #define ANIM_BITS       10
-
-#endif
 #define	ANGLE2SHORT(x)	((int)((x)*65536/360) & 65535)
 #define	SHORT2ANGLE(x)	((x)*(360.0/65536))
 
@@ -1264,11 +1202,9 @@ typedef enum {
 //
 // per-level limits
 //
-#ifdef WOLF
-#define MAX_CLIENTS         128     // absolute limit
-#else
 #define	MAX_CLIENTS			64		// absolute limit
-#endif
+#define	MOST_CLIENTS		128		// of any game: Wolfenstein's
+#define	GAME_MAX_CLIENTS	( com_wolf ? MOST_CLIENTS : 64 )
 #define MAX_LOCATIONS		64
 
 #define	GENTITYNUM_BITS		10		// don't need to send any more
@@ -1286,30 +1222,9 @@ typedef enum {
 #define	MAX_SOUNDS			256		// so they cannot be blindly increased
 
 
-#ifdef WOLF
-#define MAX_PARTICLES_AREAS     128
-
-#define MAX_MULTI_SPAWNTARGETS  16 // JPW NERVE
-
-//#define	MAX_CONFIGSTRINGS	1024
-#define MAX_CONFIGSTRINGS   2048
-
-#define MAX_DLIGHT_CONFIGSTRINGS    128
-#define MAX_CLIPBOARD_CONFIGSTRINGS 64
-#define MAX_SPLINE_CONFIGSTRINGS    64
-
-#define PARTICLE_SNOW128    1
-#define PARTICLE_SNOW64     2
-#define PARTICLE_SNOW32     3
-#define PARTICLE_SNOW256    0
-
-#define PARTICLE_BUBBLE8    4
-#define PARTICLE_BUBBLE16   5
-#define PARTICLE_BUBBLE32   6
-#define PARTICLE_BUBBLE64   7
-#else
 #define	MAX_CONFIGSTRINGS	1024
-#endif
+#define	MOST_CONFIGSTRINGS	2048	// of any game: Wolfenstein's
+#define	GAME_MAX_CONFIGSTRINGS	( com_wolf ? MOST_CONFIGSTRINGS : MAX_CONFIGSTRINGS )
 
 // these are the only configstrings that the system reserves, all the
 // other ones are strictly for servergame to clientgame communication
@@ -1324,36 +1239,9 @@ typedef struct {
 	char		stringData[MAX_GAMESTATE_CHARS];
 	int			dataCount;
 } gameState_t;
-#if defined( WOLF ) || defined( TR_BOTH )
+#ifndef Q3_VM
 #define REF_FORCE_DLIGHT    ( (int)0x80000000 ) // RF, passed in through overdraw parameter, force this dlight under all conditions
 #define REF_JUNIOR_DLIGHT   ( 1 << 30 ) // (SA) this dlight does not light surfaces.  it only affects dynamic light grid
-#endif
-#ifdef WOLF
-
-//=========================================================
-// shared by AI and animation scripting
-//
-typedef enum
-{
-	AISTATE_RELAXED,
-	AISTATE_QUERY,
-	AISTATE_ALERT,
-	AISTATE_COMBAT,
-
-	MAX_AISTATES
-} aistateEnum_t;
-
-//=========================================================
-
-
-// weapon grouping
-#define MAX_WEAP_BANKS      12
-#define MAX_WEAPS_IN_BANK   3
-// JPW NERVE
-#define MAX_WEAPS_IN_BANK_MP    8
-#define MAX_WEAP_BANKS_MP   7
-// jpw
-#define MAX_WEAP_ALTS       WP_DYNAMITE
 #endif
 
 //=========================================================
@@ -1362,19 +1250,9 @@ typedef enum
 #define	MAX_STATS				16
 #define	MAX_PERSISTANT			16
 #define	MAX_POWERUPS			16
-#ifdef WOLF
-#define MAX_WEAPONS             64  // (SA) and yet more!
-#define MAX_HOLDABLE            16
-
-// Ridah, increased this
-//#define	MAX_PS_EVENTS			2
-// ACK: I'd really like to make this 4, but that seems to cause network problems
-#define MAX_EVENTS              4   // max events per frame before we drop events
-#else
 #define	MAX_WEAPONS				16		
 
 #define	MAX_PS_EVENTS			2
-#endif
 
 #define PS_PMOVEFRAMECOUNTBITS	6
 
@@ -1398,14 +1276,7 @@ typedef struct playerState_s {
 	vec3_t		origin;
 	vec3_t		velocity;
 	int			weaponTime;
-#ifdef WOLF
-	int weaponDelay;            // for weapons that don't fire immediately when 'fire' is hit (grenades, venom, ...)
-	int grenadeTimeLeft;            // for delayed grenade throwing.  this is set to a #define for grenade
 	int			gravity;
-	float leanf;                // amount of 'lean' when player is looking around corner //----(SA)	added
-#else
-	int			gravity;
-#endif
 	int			speed;
 	int			delta_angles[3];	// add to command angles to get view direction
 									// changed by spawns, rotating objects, and teleporters
@@ -1423,21 +1294,13 @@ typedef struct playerState_s {
 								// when at rest, the value will remain unchanged
 								// used to twist the legs during strafing
 
-#ifndef WOLF
 	vec3_t		grapplePoint;	// location of grapple to pull towards if PMF_GRAPPLE_PULL
-#endif
 
 	int			eFlags;			// copied to entityState_t->eFlags
 
 	int			eventSequence;	// pmove generated events
-#ifdef WOLF
-	int events[MAX_EVENTS];
-	int eventParms[MAX_EVENTS];
-	int oldEventSequence;           // so we can see which events have been added since we last converted to entityState_t
-#else
 	int			events[MAX_PS_EVENTS];
 	int			eventParms[MAX_PS_EVENTS];
-#endif
 
 	int			externalEvent;	// events set on player from another source
 	int			externalEventParm;
@@ -1446,9 +1309,6 @@ typedef struct playerState_s {
 	int			clientNum;		// ranges from 0 to MAX_CLIENTS-1
 	int			weapon;			// copied to entityState_t->weapon
 	int			weaponstate;
-#ifdef WOLF
-	int item;
-#endif
 
 	vec3_t		viewangles;		// for fixed views
 	int			viewheight;
@@ -1464,92 +1324,17 @@ typedef struct playerState_s {
 	int			powerups[MAX_POWERUPS];	// level.time that the powerup runs out
 	int			ammo[MAX_WEAPONS];
 
-#ifdef WOLF
-	int ammoclip[MAX_WEAPONS];          // ammo in clip
-	int holdable[MAX_HOLDABLE];
-	int holding;                        // the current item in holdable[] that is selected (held)
-	int weapons[MAX_WEAPONS / ( sizeof( int ) * 8 )];   // 64 bits for weapons held
-
-	// Ridah, allow for individual bounding boxes
-	vec3_t mins, maxs;
-	float crouchMaxZ;
-	float crouchViewHeight, standViewHeight, deadViewHeight;
-	// variable movement speed
-	float runSpeedScale, sprintSpeedScale, crouchSpeedScale;
-	// done.
-
-	// Ridah, view locking for mg42
-	int viewlocked;
-	int viewlocked_entNum;
-
-	// Ridah, need this to fix friction problems with slow zombie's whereby
-	// the friction prevents them from accelerating to their full potential
-	float friction;
-
-	// Ridah, AI character id is used for weapon association
-	int aiChar;
-	int teamNum;
-
-	// Rafael
-	int gunfx;
-
-	// RF, burning effect is required for view blending effect
-	int onFireStart;
-
-	int serverCursorHint;               // what type of cursor hint the server is dictating
-	int serverCursorHintVal;            // a value (0-255) associated with the above
-
-	trace_t serverCursorHintTrace;      // not communicated over net, but used to store the current server-side cursorhint trace
-#else
 	int			generic1;
 	int			loopSound;
 	int			jumppad_ent;	// jumppad entity hit this frame
-#endif
 
 	// not communicated over the net at all
 	int			ping;			// server to game info for scoreboard
 	int			pmove_framecount;
-#ifdef WOLF
-
-	int			entityEventSequence;
-	int sprintTime;
-	int sprintExertTime;
-
-	// JPW NERVE -- value for all multiplayer classes with regenerating "class weapons" -- ie LT artillery, medic medpack, engineer build points, etc
-	int classWeaponTime;
-	int jumpTime;         // used in SP/MP to prevent jump accel
-	// jpw
-
-	int weapAnimTimer;              // don't change low priority animations until this runs out
-	int weapAnim;               // mask off ANIM_TOGGLEBIT
-
-	qboolean releasedFire;
-
-	float aimSpreadScaleFloat;          // (SA) the server-side aimspreadscale that lets it track finer changes but still only
-										// transmit the 8bit int to the client
-	int aimSpreadScale;         // 0 - 255 increases with angular movement
-	int lastFireTime;           // used by server to hold last firing frame briefly when randomly releasing trigger (AI)
-
-	int quickGrenTime;
-
-	int leanStopDebounceTime;
-
-	int weapHeat[MAX_WEAPONS];          // some weapons can overheat.  this tracks (server-side) how hot each weapon currently is.
-	int curWeapHeat;                    // value for the currently selected weapon (for transmission to client)
-
-	int venomTime;
-
-//----(SA)	added
-	int accShowBits;            // RF (changed from short), these should all be 32 bit
-	int accHideBits;
-//----(SA)	end
-
-	aistateEnum_t aiState;
-
-	float footstepCount;
-#else
 	int			jumppad_frame;
 	int			entityEventSequence;
+#ifndef Q3_VM
+	int			wolfRoom[( 0x5c0 - 0x1d4 ) / 4];	// for Wolfenstein's: wolf_engine.h
 #endif
 } playerState_t;
 
@@ -1570,28 +1355,6 @@ typedef struct playerState_s {
 										// only generate a small move value for that frame
 										// walking will use different animations and
 										// won't generate footsteps
-#ifdef WOLF
-#define BUTTON_SPRINT       32
-#define BUTTON_ACTIVATE     64
-//----(SA)	end
-
-#define BUTTON_ANY          128         // any key whatsoever
-
-
-
-
-//----(SA) wolf buttons
-#define WBUTTON_ATTACK2     1
-#define WBUTTON_ZOOM        2
-#define WBUTTON_QUICKGREN   4
-#define WBUTTON_RELOAD      8
-#define WBUTTON_LEANLEFT    16
-#define WBUTTON_LEANRIGHT   32
-
-// unused
-#define WBUTTON_EXTRA6      64
-#define WBUTTON_EXTRA7      128
-#else
 #define BUTTON_AFFIRMATIVE	32
 #define	BUTTON_NEGATIVE		64
 
@@ -1601,7 +1364,6 @@ typedef struct playerState_s {
 #define BUTTON_FOLLOWME		1024
 
 #define	BUTTON_ANY			2048			// any key whatsoever
-#endif
 
 #define	MOVE_RUN			120			// if forwardmove or rightmove are >= MOVE_RUN,
 										// then BUTTON_WALKING should be set
@@ -1609,21 +1371,16 @@ typedef struct playerState_s {
 // usercmd_t is sent to the server each client frame
 typedef struct usercmd_s {
 	int				serverTime;
-#ifdef WOLF
-	byte buttons;
-	byte wbuttons;
-	byte			weapon;           // weapon 
-	byte holdable;          //----(SA)	added
-	int angles[3];
-	signed char	forwardmove, rightmove, upmove;
-	signed char wolfkick;       // RF, we should move this over to a wbutton, this is a huge waste of bandwidth
-
-	unsigned short cld;         // NERVE - SMF - send client damage in usercmd instead of as a server command
-#else
 	int				angles[3];
 	int 			buttons;
 	byte			weapon;           // weapon 
 	signed char	forwardmove, rightmove, upmove;
+#ifndef Q3_VM
+	// Wolfenstein's
+	byte			wbuttons;
+	byte			holdable;
+	signed char		wolfkick;
+	unsigned short	cld;			// client damage
 #endif
 } usercmd_t;
 
@@ -1637,20 +1394,8 @@ typedef enum {
 	TR_INTERPOLATE,				// non-parametric, but interpolate between snapshots
 	TR_LINEAR,
 	TR_LINEAR_STOP,
-#ifdef WOLF
-	TR_LINEAR_STOP_BACK,        //----(SA)	added.  so reverse movement can be different than forward
-	TR_SINE,					// value = base + sin( time / duration ) * delta
-	TR_GRAVITY,
-	// Ridah
-	TR_GRAVITY_LOW,
-	TR_GRAVITY_FLOAT,           // super low grav with no gravity acceleration (floating feathers/fabric/leaves/...)
-	TR_GRAVITY_PAUSED,          //----(SA)	has stopped, but will still do a short trace to see if it should be switched back to TR_GRAVITY
-	TR_ACCELERATE,
-	TR_DECCELERATE
-#else
 	TR_SINE,					// value = base + sin( time / duration ) * delta
 	TR_GRAVITY
-#endif
 } trType_t;
 
 typedef struct {
@@ -1660,10 +1405,6 @@ typedef struct {
 	vec3_t	trBase;
 	vec3_t	trDelta;			// velocity, etc
 } trajectory_t;
-#ifdef WOLF
-#define SET_FLAMING_ZOMBIE( x,y ) ( x.frame = y )
-#define IS_FLAMING_ZOMBIE( x )    ( x.frame == 1 )
-#endif
 
 // entityState_t is the information conveyed from the server
 // in an update message about entities that the client will
@@ -1695,9 +1436,6 @@ typedef struct entityState_s {
 	int		groundEntityNum;	// ENTITYNUM_NONE = in air
 
 	int		constantLight;	// r + (g<<8) + (b<<16) + (intensity<<24)
-#ifdef WOLF
-	int dl_intensity;       // used for coronas
-#endif
 	int		loopSound;		// constantly loop this sound
 
 	int		modelindex;
@@ -1709,11 +1447,6 @@ typedef struct entityState_s {
 
 	int		event;			// impulse events -- muzzle flashes, footsteps, etc
 	int		eventParm;
-#ifdef WOLF
-	int eventSequence;      // pmove generated events
-	int events[MAX_EVENTS];
-	int eventParms[MAX_EVENTS];
-#endif
 
 	// for players
 	int		powerups;		// bit flags
@@ -1721,23 +1454,9 @@ typedef struct entityState_s {
 	int		legsAnim;		// mask off ANIM_TOGGLEBIT
 	int		torsoAnim;		// mask off ANIM_TOGGLEBIT
 
-#ifdef WOLF
-	int density;            // for particle effects
-
-	int dmgFlags;           // to pass along additional information for damage effects for players/ Also used for cursorhints for non-player entities
-
-	// Ridah
-	int onFireStart, onFireEnd;
-
-	int aiChar, teamNum;
-
-	int effect1Time, effect2Time, effect3Time;
-
-	aistateEnum_t aiState;
-
-	int animMovetype;       // clients can't derive movetype of other clients for anim scripting system
-#else
 	int		generic1;
+#ifndef Q3_VM
+	int		wolfRoom[( 0x120 - 0xd0 ) / 4];	// for Wolfenstein's: wolf_engine.h
 #endif
 } entityState_t;
 
@@ -1829,11 +1548,8 @@ typedef enum _flag_status {
 	FLAG_DROPPED
 } flagStatus_t;
 
-#ifdef WOLF
-#define MAX_GLOBAL_SERVERS          2048
-#else
 #define	MAX_GLOBAL_SERVERS				4096
-#endif
+#define	GAME_MAX_GLOBAL_SERVERS			( com_wolf ? 2048 : MAX_GLOBAL_SERVERS )
 #define	MAX_OTHER_SERVERS					128
 #define MAX_PINGREQUESTS					32
 #define MAX_SERVERSTATUSREQUESTS	16
@@ -1847,7 +1563,6 @@ typedef enum _flag_status {
 
 #define LERP( a, b, w ) ( ( a ) * ( 1.0f - ( w ) ) + ( b ) * ( w ) )
 #define LUMA( red, green, blue ) ( 0.2126f * ( red ) + 0.7152f * ( green ) + 0.0722f * ( blue ) )
-#ifdef WOLF
 typedef enum {
 	LANGUAGE_FRENCH = 0,
 	LANGUAGE_GERMAN,
@@ -1855,6 +1570,5 @@ typedef enum {
 	LANGUAGE_SPANISH,
 	MAX_LANGUAGES
 } languages_t;
-#endif
 
 #endif	// __Q_SHARED_H

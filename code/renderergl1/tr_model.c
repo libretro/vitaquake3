@@ -1371,11 +1371,11 @@ static qboolean R_LoadMDS( model_t *mod, void *buffer, const char *mod_name ) {
 /*
 ** RE_BeginRegistration
 */
-void RE_BeginRegistration( void *glconfigOut ) {
+void RE_BeginRegistration( glconfig_t *glconfigOut ) {
 
 	R_Init();
 
-	R_GetConfig( glconfigOut );
+	*glconfigOut = glConfig;
 
 	R_IssuePendingRenderCommands();
 
@@ -1670,18 +1670,6 @@ if ( model->type == MOD_MESH )
 	return retval;
 }
 
-
-int RE_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
-				float frac, const char *tagName ) {
-	return R_LerpTag( tag, handle, startFrame, endFrame, frac, tagName, 0, NULL );
-}
-
-int RE_LerpEntityTag( orientation_t *tag, const void *wolfEntity, const char *tagName, int startIndex ) {
-	const refEntity_t	*refent = (const refEntity_t *)wolfEntity;
-
-	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame, 1.0 - refent->backlerp,
-		tagName, startIndex, refent );
-}
 
 /*
 ====================

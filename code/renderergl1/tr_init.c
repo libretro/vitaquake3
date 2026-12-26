@@ -1211,8 +1211,3 @@ void RE_EndRegistration( void ) {
 	HWR_SavePipelineCache();
 #endif
 }
-
-/* What tr_api.c has from the engine */
-void R_SetImports( const refimport_t *imports ) {
-	ri = *imports;
-}

@@ -139,11 +139,11 @@ void QDECL Log_WriteTimeStamped(char *fmt, ...)
 	if (!logfile.fp) return;
 	Q_fprintf(logfile.fp, "%d   %02d:%02d:%02d:%02d   ",
 					logfile.numwrites,
-					(int) ((*engine->botTime) / 60 / 60),
-					(int) ((*engine->botTime) / 60),
-					(int) ((*engine->botTime)),
-					(int) ((int) ((*engine->botTime) * 100)) -
-							((int) (*engine->botTime)) * 100);
+					(int) ((*SV_BOTS->time) / 60 / 60),
+					(int) ((*SV_BOTS->time) / 60),
+					(int) ((*SV_BOTS->time)),
+					(int) ((int) ((*SV_BOTS->time) * 100)) -
+							((int) (*SV_BOTS->time)) * 100);
 	va_start(ap, fmt);
 	Q_vfprintf(logfile.fp, fmt, ap);
 	va_end(ap);

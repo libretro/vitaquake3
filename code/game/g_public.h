@@ -98,14 +98,6 @@ typedef struct {
 	entityShared_t	r;				// shared by both the server system and game
 } sharedEntity_t;
 
-// Elite Force's game has no spare entityState_t in what the server and it
-// share of an entity, nor a generic1 in entityState_t: that part is found
-// through this, not through ent->r
-#define SV_R(ent)	( (entityShared_t *)( (byte *)( ent ) + offsetof( sharedEntity_t, r ) \
-						+ ( com_stef ? STEF_ENTSHARED_SHIFT : 0 ) ) )
-
-
-
 //===============================================================
 
 //

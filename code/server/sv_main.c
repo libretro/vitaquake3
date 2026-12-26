@@ -59,24 +59,16 @@ cvar_t	*sv_gametype;
 cvar_t	*sv_pure;
 cvar_t	*sv_floodProtect;
 cvar_t	*sv_lanForceRate; // dedicated 1 (LAN) server forces local client rates to 99999 (bug #491)
-#ifdef WOLF
-char	sv_reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
+char	sv_reliableCommands[MOST_RELIABLE_COMMANDS][MAX_STRING_CHARS];
 
 cvar_t	*sv_strictAuth;
 cvar_t  *sv_allowAnonymous;
-#else
-cvar_t	*sv_strictAuth;
-#endif
 cvar_t	*sv_banFile;
 
 serverBan_t serverBans[SERVER_MAXBANS];
 int serverBansCount = 0;
-#ifdef WOLF
-cvar_t  *sv_gameskill;
-// done
-
-cvar_t  *sv_reloading;  //----(SA)	added
-#endif
+cvar_t	*sv_gameskill;
+cvar_t	*sv_reloading;
 
 /*
 =============================================================================
@@ -155,11 +147,8 @@ not have future snapshot_t executed before it is executed
 void SV_AddServerCommand( client_t *client, const char *cmd ) {
 	int		index, i;
 
-#ifdef WOLF
 	if ( !client->reliableCommands )	// an AI character
 		return;
-
-#endif
 	// this is very ugly but it's also a waste to for instance send multiple config string updates
 	// for the same config string index in one snapshot
 //	if ( SV_ReplacePendingServerCommands( client, cmd ) ) {
@@ -200,7 +189,7 @@ A NULL client will broadcast to all clients
 */
 void QDECL SV_SendServerCommand(client_t *cl, const char *fmt, ...) {
 	va_list		argptr;
-	byte		message[MAX_MSGLEN];
+	byte		message[MOST_MSGLEN];
 	client_t	*client;
 	int			j;
 	
@@ -558,7 +547,7 @@ the simple info query.
 */
 static void SVC_Status( netadr_t from ) {
 	char	player[1024];
-	char	status[MAX_MSGLEN];
+	char	status[MOST_MSGLEN];
 	int		i;
 	client_t	*cl;
 	playerState_t	*ps;
@@ -610,9 +599,9 @@ static void SVC_Status( netadr_t from ) {
 		if ( cl->state >= CS_CONNECTED ) {
 			ps = SV_GameClientNum( i );
 			Com_sprintf (player, sizeof(player), "%i %i \"%s\"\n", 
-				ps->persistant[PERS_SCORE], cl->ping, cl->name);
+				GAME_PS( ps, persistant[PERS_SCORE] ), cl->ping, cl->name);
 			playerLength = strlen(player);
-			if (statusLength + playerLength >= sizeof(status) ) {
+			if (statusLength + playerLength >= MAX_MSGLEN ) {
 				break;		// can't hold any more
 			}
 			strcpy (status + statusLength, player);
@@ -637,11 +626,7 @@ void SVC_Info( netadr_t from ) {
 	char	infostring[MAX_INFO_STRING];
 
 	// ignore if we are in single player
-#ifdef WOLF
-	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER ) {
-#else
-	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || Cvar_VariableValue("ui_singlePlayerActive")) {
-#endif
+	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || ( !com_wolf && Cvar_VariableValue("ui_singlePlayerActive") )) {
 		return;
 	}
 
@@ -721,19 +706,15 @@ void SVC_Info( netadr_t from ) {
 		Info_SetValueForKey( infostring, "game", gamedir );
 	}
 
-#ifdef WOLF
+	if ( com_wolf ) {
+		Info_SetValueForKey( infostring, "sv_allowAnonymous", va( "%i", sv_allowAnonymous->integer ) );
 
-	Info_SetValueForKey( infostring, "sv_allowAnonymous", va( "%i", sv_allowAnonymous->integer ) );
+		// Rafael gameskill
+		Info_SetValueForKey( infostring, "gameskill", va( "%i", sv_gameskill->integer ) );
+		// done
+	}
 
-	// Rafael gameskill
-	Info_SetValueForKey( infostring, "gameskill", va( "%i", sv_gameskill->integer ) );
-	// done
-
-	NET_OutOfBandPrint( NS_SERVER, from, "infoResponse\n%s", infostring );
-
-#else
 	NET_OutOfBandPrint( NS_SERVER, from, com_stef ? "infoResponse \"%s\"" : "infoResponse\n%s", infostring );
-#endif
 }
 
 /*
@@ -1042,17 +1023,13 @@ static void SV_CheckTimeouts( void ) {
 		if (cl->state == CS_ZOMBIE
 		&& cl->lastPacketTime < zombiepoint) {
 			// using the client id cause the cl->name is empty at this point
-#ifdef WOLF
-			Com_DPrintf( "Going from CS_ZOMBIE to CS_FREE for %s\n", cl->name );
-#else
 			Com_DPrintf( "Going from CS_ZOMBIE to CS_FREE for client %d\n", i );
-#endif
 			cl->state = CS_FREE;	// can now be reused
 			continue;
 		}
-#ifdef WOLF
-		if ( cl->gentity && !( SV_R( cl->gentity )->svFlags & SVF_CASTAI ) ) {
-#endif
+		if ( com_wolf && ( !cl->gentity || ( SV_R( cl->gentity )->svFlags & WOLF_SVF_CASTAI ) ) ) {
+			continue;
+		}
 		if ( cl->state >= CS_CONNECTED && cl->lastPacketTime < droppoint) {
 			// wait several frames so a debugger session doesn't
 			// cause a timeout
@@ -1065,9 +1042,6 @@ static void SV_CheckTimeouts( void ) {
 		}
 	}
 }
-#ifdef WOLF
-}
-#endif
 
 
 /*
@@ -1177,21 +1151,13 @@ void SV_Frame( int msec ) {
 	// 2giga-milliseconds = 23 days, so it won't be too often
 	if ( svs.time > 0x70000000 ) {
 		SV_Shutdown( "Restarting server due to time wrapping" );
-#ifdef WOLF
-		Cbuf_AddText( va( "spmap %s\n", Cvar_VariableString( "mapname" ) ) );
-#else
-		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
-#endif
+		Cbuf_AddText( va( "%s %s\n", com_wolf ? "spmap" : "map", Cvar_VariableString( "mapname" ) ) );
 		return;
 	}
 	// this can happen considerably earlier when lots of clients play and the map doesn't change
 	if ( svs.nextSnapshotEntities >= 0x7FFFFFFE - svs.numSnapshotEntities ) {
 		SV_Shutdown( "Restarting server due to numSnapshotEntities wrapping" );
-#ifdef WOLF
-		Cbuf_AddText( va( "spmap %s\n", Cvar_VariableString( "mapname" ) ) );
-#else
-		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
-#endif
+		Cbuf_AddText( va( "%s %s\n", com_wolf ? "spmap" : "map", Cvar_VariableString( "mapname" ) ) );
 		return;
 	}
 
@@ -1382,9 +1348,8 @@ int SV_SendQueuedPackets()
 SS_REGIONS( SS_SvMain ) {
 	SS_VAR( sv );
 	SS_VAR( svs );
-#ifdef WOLF
+	SS_VAR( sv_gameShared );
 	SS_VAR( sv_reliableCommands );
-#endif
 	SS_VAR( gvm );
 	SS_VAR( sv_operatorCommands );
 }

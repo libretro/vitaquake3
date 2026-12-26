@@ -222,7 +222,7 @@ endif
 
 include Makefile.common
 
-OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_WOLF:.c=.wolf.o) $(SOURCES_HWR:.c=.hwr.o) $(SOURCES_HWR_WOLF:.c=.hwrwolf.o)
+OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_WOLF:.c=.wolf.o) $(SOURCES_HWR:.c=.hwr.o)
 
 COMPILE_PLATFORM=$(shell uname | sed -e 's/_.*//' | tr '[:upper:]' '[:lower:]' | sed -e 's/\//_/g')
 COMPILE_ARCH=$(shell uname -m | sed -e 's/i.86/x86/' | sed -e 's/^arm.*/arm/')
@@ -316,9 +316,6 @@ $(OBJECTS): $(HEADERS) $(CORE_DIR)/Makefile $(CORE_DIR)/Makefile.common
 
 %.hwr.o: %.c
 	$(CC) $(HWRINCLUDES) $(CFLAGS) $(HWRDEFINES) $(fpic) -c -o $@ $<
-
-%.hwrwolf.o: %.c
-	$(CC) $(HWRINCLUDES) $(WOLFDEFINES) $(CFLAGS) $(HWRDEFINES) $(fpic) -c -o $@ $<
 
 %.o: %.c
 	$(CC) $(CFLAGS) $(fpic) -c -o $@ $<

@@ -23,7 +23,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "../libretro/net_link.h"
-#include "engine.h"
 
 /*
 
@@ -79,8 +78,8 @@ void Netchan_Init( int port ) {
 }
 
 #define NETCHAN_INCOMING( chan )	( (byte *)( chan ) + offsetof( netchan_t, buffers ) )
-#define NETCHAN_OUTGOING( chan )	( NETCHAN_INCOMING( chan ) + engine->maxMsgLen )
-#define NETCHAN_SIZE				( offsetof( netchan_t, buffers ) + (size_t)engine->maxMsgLen * 2 )
+#define NETCHAN_OUTGOING( chan )	( NETCHAN_INCOMING( chan ) + MAX_MSGLEN )
+#define NETCHAN_SIZE				( offsetof( netchan_t, buffers ) + (size_t)MAX_MSGLEN * 2 )
 
 /*
 ==============
@@ -188,7 +187,7 @@ void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) {
 	msg_t		send;
 	byte		send_buf[MAX_PACKETLEN];
 
-	if ( length > engine->maxMsgLen ) {
+	if ( length > MAX_MSGLEN ) {
 		Com_Error( ERR_DROP, "Netchan_Transmit: length = %i", length );
 	}
 	chan->unsentFragmentStart = 0;
@@ -373,7 +372,7 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 
 		// copy the fragment to the fragment buffer
 		if ( fragmentLength < 0 || msg->readcount + fragmentLength > msg->cursize ||
-			chan->fragmentLength + fragmentLength > engine->maxMsgLen ) {
+			chan->fragmentLength + fragmentLength > MAX_MSGLEN ) {
 			if ( showdrop->integer || showpackets->integer ) {
 				Com_Printf ("%s:illegal fragment length\n"
 				, NET_AdrToString (chan->remoteAddress ) );
@@ -603,7 +602,7 @@ Sends a text message in an out-of-band datagram
 */
 void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, ... ) {
 	va_list		argptr;
-	char		string[32768];	// the larger of the two engines' MAX_MSGLEN
+	char		string[MOST_MSGLEN];
 
 
 	// set the header
@@ -613,7 +612,7 @@ void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, 
 	string[3] = -1;
 
 	va_start( argptr, format );
-	Q_vsnprintf( string+4, engine->maxMsgLen-4, format, argptr );
+	Q_vsnprintf( string+4, MAX_MSGLEN-4, format, argptr );
 	va_end( argptr );
 
 	// send the datagram

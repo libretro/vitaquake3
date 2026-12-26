@@ -35,9 +35,9 @@ be returned, otherwise a custom box tree will be constructed.
 clipHandle_t SV_ClipHandleForEntity( const sharedEntity_t *ent ) {
 	if ( SV_R( ent )->bmodel ) {
 		// explicit hulls in the BSP model
-		return CM_InlineModel( ent->s.modelindex );
+		return CM_InlineModel( GAME_ES( &ent->s, modelindex ) );
 	}
-	if ( SV_R( ent )->svFlags & SVF_CAPSULE ) {
+	if ( SV_R( ent )->svFlags & ( com_wolf ? 0x00000200 : SVF_CAPSULE ) ) {
 		// create a temp capsule from bounding box sizes
 		return CM_TempBoxModel( SV_R( ent )->mins, SV_R( ent )->maxs, qtrue );
 	}
@@ -202,9 +202,6 @@ SV_LinkEntity
 ===============
 */
 #define MAX_TOTAL_ENT_LEAFS		128
-#ifdef WOLF
-worldSector_t *debugNode;
-#endif
 void SV_LinkEntity( sharedEntity_t *gEnt ) {
 	worldSector_t	*node;
 	int			leafs[MAX_TOTAL_ENT_LEAFS];
@@ -217,11 +214,9 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 	svEntity_t	*ent;
 
 	ent = SV_SvEntityForGentity( gEnt );
-#ifdef WOLF
-	if ( !SV_R( gEnt )->bmodel && VectorCompare( SV_R( gEnt )->currentOrigin, vec3_origin ) ) {
+	if ( com_wolf && !SV_R( gEnt )->bmodel && VectorCompare( SV_R( gEnt )->currentOrigin, vec3_origin ) ) {
 		Com_DPrintf( "WARNING: BBOX entity is being linked at world origin, this is probably a bug\n" );
 	}
-#endif
 
 	if ( ent->worldSector ) {
 		SV_UnlinkEntity( gEnt );	// unlink from old position
@@ -229,7 +224,7 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 
 	// encode the size into the entityState_t for client prediction
 	if ( SV_R( gEnt )->bmodel ) {
-		gEnt->s.solid = SOLID_BMODEL;		// a solid_box will never create this value
+		GAME_ES( &gEnt->s, solid ) = SOLID_BMODEL;		// a solid_box will never create this value
 	} else if ( com_stef && ( SV_R( gEnt )->svFlags & STEF_SVF_SHIELD_BBOX )
 		&& ( SV_R( gEnt )->contents & ( CONTENTS_SOLID | CONTENTS_BODY | STEF_CONTENTS_SHOTCLIP ) ) ) {
 		// Elite Force's portable forcefield: long in x or in y, starting
@@ -255,7 +250,7 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 			k = 255;
 
 		gEnt->s.eFlags |= axis ? STEF_EFLAG_SHIELD_BOX_Y : STEF_EFLAG_SHIELD_BOX_X;
-		gEnt->s.solid = (k<<16) | (j<<8) | i;
+		GAME_ES( &gEnt->s, solid ) = (k<<16) | (j<<8) | i;
 	} else if ( SV_R( gEnt )->contents & ( CONTENTS_SOLID | CONTENTS_BODY
 		| ( com_stef ? STEF_CONTENTS_SHOTCLIP : 0 ) ) ) {
 		// assume that x/y are equal and symetric
@@ -279,9 +274,9 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 		if (k>255)
 			k = 255;
 
-		gEnt->s.solid = (k<<16) | (j<<8) | i;
+		GAME_ES( &gEnt->s, solid ) = (k<<16) | (j<<8) | i;
 	} else {
-		gEnt->s.solid = 0;
+		GAME_ES( &gEnt->s, solid ) = 0;
 	}
 
 	// get the position
@@ -432,11 +427,10 @@ static void SV_AreaEntities_r( worldSector_t *node, areaParms_t *ap ) {
 		}
 
 		if ( ap->count == ap->maxcount ) {
-#ifdef WOLF
-			Com_DPrintf( "SV_AreaEntities: MAXCOUNT\n" );
-#else
-			Com_Printf ("SV_AreaEntities: MAXCOUNT\n");
-#endif
+			if ( com_wolf )
+				Com_DPrintf( "SV_AreaEntities: MAXCOUNT\n" );
+			else
+				Com_Printf ("SV_AreaEntities: MAXCOUNT\n");
 			return;
 		}
 
@@ -526,13 +520,8 @@ void SV_ClipToEntity( trace_t *trace, const vec3_t start, const vec3_t mins, con
 		angles = vec3_origin;	// boxes don't rotate
 	}
 
-#ifdef WOLF
 	CM_TransformedBoxTrace( trace, start, end,
 							mins, maxs, clipHandle, contentmask,
-#else
-	CM_TransformedBoxTrace ( trace, (float *)start, (float *)end,
-		(float *)mins, (float *)maxs, clipHandle,  contentmask,
-#endif
 		origin, angles, capsule);
 
 	if ( trace->fraction < 1 ) {
@@ -591,11 +580,9 @@ static void SV_ClipMoveToEntities( moveclip_t *clip ) {
 		if ( ! ( clip->contentmask & SV_R( touch )->contents ) ) {
 			continue;
 		}
-#ifdef WOLF
-		if ( touch->s.eType == ET_PROP && touch->s.otherEntityNum == clip->passEntityNum + 1 ) {
+		if ( com_wolf && touch->s.eType == WOLF_ET_PROP && touch->s.otherEntityNum == clip->passEntityNum + 1 ) {
 			continue;
 		}
-#endif
 
 		// might intersect, so do an exact clip
 		clipHandle = SV_ClipHandleForEntity (touch);
@@ -608,13 +595,8 @@ static void SV_ClipMoveToEntities( moveclip_t *clip ) {
 			angles = vec3_origin;	// boxes don't rotate
 		}
 
-#ifdef WOLF
 		CM_TransformedBoxTrace( &trace, clip->start, clip->end,
 								clip->mins, clip->maxs, clipHandle,  clip->contentmask,
-#else
-		CM_TransformedBoxTrace ( &trace, (float *)clip->start, (float *)clip->end,
-			(float *)clip->mins, (float *)clip->maxs, clipHandle,  clip->contentmask,
-#endif
 			origin, angles, clip->capsule);
 
 		if ( trace.allsolid ) {
@@ -647,11 +629,7 @@ Moves the given mins/maxs volume through the world from start to end.
 passEntityNum and entities owned by passEntityNum are explicitly not checked.
 ==================
 */
-#ifdef WOLF
 void SV_Trace( trace_t *results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule ) {
-#else
-void SV_Trace( trace_t *results, const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule ) {
-#endif
 	moveclip_t	clip;
 	int			i;
 

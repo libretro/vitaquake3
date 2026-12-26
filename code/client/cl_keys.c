@@ -36,9 +36,7 @@ int			historyLine;	// the line being displayed from history buffer
 field_t		g_consoleField;
 field_t		chatField;
 qboolean	chat_team;
-#ifdef WOLF
 qboolean chat_limbo;            // NERVE - SMF
-#endif
 
 int			chat_playerNum;
 
@@ -53,9 +51,6 @@ typedef struct {
 	char	*name;
 	int		keynum;
 } keyname_t;
-#ifdef WOLF
-qboolean UI_checkKeyExec( int key );        // NERVE - SMF
-#endif
 
 
 // names not in this list can either be lowercase ascii, or '0xnn' hex sequences
@@ -75,9 +70,7 @@ keyname_t keynames[] =
 	{"CTRL", K_CTRL},
 	{"SHIFT", K_SHIFT},
 
-#ifndef WOLF
 	{"COMMAND", K_COMMAND},
-#endif
 
 	{"CAPSLOCK", K_CAPSLOCK},
 
@@ -204,9 +197,6 @@ keyname_t keynames[] =
 	{"PAUSE", K_PAUSE},
 	
 	{"SEMICOLON", ';'},	// because a raw semicolon separates commands
-#ifdef WOLF
-	{"COMMAND", K_COMMAND},  //mac
-#endif
 
 	{"WORLD_0", K_WORLD_0},
 	{"WORLD_1", K_WORLD_1},
@@ -348,10 +338,8 @@ keyname_t keynames[] =
 	{NULL,0}
 };
 
-#ifdef WOLF
 #include "../wolf/wolf_keynames.h"
 
-#endif
 /*
 =============================================================================
 
@@ -802,15 +790,9 @@ void Message_Key( int key ) {
 			else if (chat_team)
 
 				Com_sprintf( buffer, sizeof( buffer ), "say_team \"%s\"\n", chatField.buffer );
-			else
-#ifdef WOLF
-if ( chat_limbo ) {
-
+			else if ( chat_limbo )
 				Com_sprintf( buffer, sizeof( buffer ), "say_limbo \"%s\"\n", chatField.buffer );
-			}
-			// -NERVE - SMF
 			else
-#endif
 				Com_sprintf( buffer, sizeof( buffer ), "say \"%s\"\n", chatField.buffer );
 
 
@@ -898,11 +880,7 @@ Returns a string (either a single ascii char, a K_* name, or a 0x11 hex string) 
 given keynum.
 ===================
 */
-#ifdef WOLF
 char *Key_KeynumToString( int keynum, qboolean bTranslate ) {
-#else
-char *Key_KeynumToString( int keynum ) {
-#endif
 	keyname_t	*kn;	
 	static	char	tinystr[5];
 	int			i, j;
@@ -916,25 +894,18 @@ char *Key_KeynumToString( int keynum ) {
 	}
 
 	// check for printable ascii (don't use quote)
-#ifdef WOLF
 	if ( keynum > 32 && keynum < 127 && keynum != '"' ) {
 		tinystr[0] = keynum;
 		tinystr[1] = 0;
-		if ( keynum == ';' && !bTranslate ) {
+		if ( keynum == ';' && !( com_wolf && bTranslate ) ) {
 			//fall through and use keyname table
 		} else
-#else
-	if ( keynum > 32 && keynum < 127 && keynum != '"' && keynum != ';' ) {
-		tinystr[0] = keynum;
-		tinystr[1] = 0;
-#endif
 		return tinystr;
 	}
 
 	// check for a key string
-#ifdef WOLF
 	kn = keynames;    //init to english
-	if ( bTranslate ) {
+	if ( com_wolf && bTranslate ) {
 		if ( cl_language->integer - 1 == LANGUAGE_FRENCH ) {
 			kn = keynames_f;  //use french
 		} else if ( cl_language->integer - 1 == LANGUAGE_GERMAN ) {
@@ -948,9 +919,6 @@ char *Key_KeynumToString( int keynum ) {
 
 	// check for a key string
 	for ( ; kn->name ; kn++ ) {
-#else
-	for ( kn=keynames ; kn->name ; kn++ ) {
-#endif
 		if (keynum == kn->keynum) {
 			return kn->name;
 		}
@@ -1092,20 +1060,12 @@ void Key_Bind_f (void)
 
 	if (c == 2)
 	{
-		if (keys[b].binding && keys[b].binding[0])
-#ifdef WOLF
-{
+		if (keys[b].binding && keys[b].binding[0]) {
 			Com_Printf( "\"%s\" = \"%s\"\n", Key_KeynumToString(b, qfalse), keys[b].binding );
 		}
-		else
-{
+		else {
 			Com_Printf( "\"%s\" is not bound\n", Key_KeynumToString(b, qfalse) );
 		}
-#else
-			Com_Printf ("\"%s\" = \"%s\"\n", Key_KeynumToString(b), keys[b].binding );
-		else
-			Com_Printf ("\"%s\" is not bound\n", Key_KeynumToString(b) );
-#endif
 		return;
 	}
 	
@@ -1135,11 +1095,7 @@ void Key_WriteBindings( fileHandle_t f ) {
 
 	for (i=0 ; i<MAX_KEYS ; i++) {
 		if (keys[i].binding && keys[i].binding[0] ) {
-#ifdef WOLF
 			FS_Printf( f, "bind %s \"%s\"\n", Key_KeynumToString( i, qfalse ), keys[i].binding );
-#else
-			FS_Printf (f, "bind %s \"%s\"\n", Key_KeynumToString(i), keys[i].binding);
-#endif
 
 		}
 
@@ -1158,11 +1114,7 @@ void Key_Bindlist_f( void ) {
 
 	for ( i = 0 ; i < MAX_KEYS ; i++ ) {
 		if ( keys[i].binding && keys[i].binding[0] ) {
-#ifdef WOLF
 			Com_Printf( "%s \"%s\"\n", Key_KeynumToString( i, qfalse ), keys[i].binding );
-#else
-			Com_Printf( "%s \"%s\"\n", Key_KeynumToString(i), keys[i].binding );
-#endif
 		}
 	}
 }
@@ -1323,10 +1275,8 @@ Called by CL_KeyEvent to handle a keypress
 */
 void CL_KeyDownEvent( int key, unsigned time )
 {
-#ifdef WOLF
 	char    *kb;
 	int activeMenu = 0;
-#endif
 	keys[key].down = qtrue;
 	keys[key].repeats++;
 	if( keys[key].repeats == 1 )
@@ -1339,7 +1289,6 @@ void CL_KeyDownEvent( int key, unsigned time )
 		Key_ClearStates ();
 		return;
 	}
-#ifdef WOLF
 	if ( cl.cameraMode ) {
 		if ( !( Key_GetCatcher( ) & ( KEYCATCH_UI | KEYCATCH_CONSOLE ) ) ) {    // let menu/console handle keys if necessary
 
@@ -1363,7 +1312,6 @@ void CL_KeyDownEvent( int key, unsigned time )
 			return;
 		}
 	}
-#endif
 
 
 	// keys can still be used for bound actions
@@ -1375,11 +1323,9 @@ void CL_KeyDownEvent( int key, unsigned time )
 			key = K_ESCAPE;
 		}
 	}
-#ifdef WOLF
-	if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-		activeMenu = VM_Call( uivm, 0, UI_GET_ACTIVE_MENU );
+	if ( com_wolf && Key_GetCatcher( ) & KEYCATCH_UI ) {
+		activeMenu = VM_Call( uivm, 0, WOLF_UI_GET_ACTIVE_MENU );
 	}
-#endif
 
 	// escape is always handled special
 	if ( key == K_ESCAPE ) {
@@ -1419,13 +1365,14 @@ void CL_KeyDownEvent( int key, unsigned time )
 	if ( Key_GetCatcher( ) & KEYCATCH_CONSOLE ) {
 		Console_Key( key );
 	} else if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-#ifdef WOLF
 		kb = keys[key].binding;
 
-		if ( activeMenu == UIMENU_CLIPBOARD ) {
+		if ( !com_wolf ) {
+			// (the menus of the others know which keys leave them)
+		} else if ( activeMenu == WOLF_UIMENU_CLIPBOARD ) {
 			// any key gets out of clipboard
 			key = K_ESCAPE;
-		} else if ( activeMenu == UIMENU_PREGAME ) {
+		} else if ( activeMenu == WOLF_UIMENU_PREGAME ) {
 			if ( key != K_MOUSE1 && key != K_ENTER ) {
 				return; // eat all keys except mouse click, and what a gamepad has for it
 			}
@@ -1435,13 +1382,12 @@ void CL_KeyDownEvent( int key, unsigned time )
 
 			if ( kb ) {
 				if ( !Q_stricmp( "notebook", kb ) ) {
-					if ( VM_Call( uivm, 0, UI_GET_ACTIVE_MENU ) == UIMENU_NOTEBOOK ) {
+					if ( VM_Call( uivm, 0, WOLF_UI_GET_ACTIVE_MENU ) == WOLF_UIMENU_NOTEBOOK ) {
 						key = K_ESCAPE;
 					}
 				}
 			}
 		}
-#endif
 		if ( uivm ) {
 			VM_Call( uivm, 2, UI_KEY_EVENT, key, qtrue );
 		} 
@@ -1591,11 +1537,7 @@ void Key_SetCatcher( int catcher ) {
 
 // This must not exceed MAX_CMD_LINE
 #define			MAX_CONSOLE_SAVE_BUFFER	1024
-#ifdef WOLF
-#define			CONSOLE_HISTORY_FILE    "rtcwhistory"
-#else
-#define			CONSOLE_HISTORY_FILE    "q3history"
-#endif
+#define			CONSOLE_HISTORY_FILE				( com_wolf ? "rtcwhistory" : "q3history" )
 static char	consoleSaveBuffer[ MAX_CONSOLE_SAVE_BUFFER ];
 static int	consoleSaveBufferSize = 0;
 

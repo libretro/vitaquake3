@@ -23,13 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
-#ifdef WOLF
-#include "../wolf/g_public.h"
-#include "../wolf/bg_public.h"
-#else
 #include "../game/g_public.h"
 #include "../game/bg_public.h"
-#endif
+#include "../wolf/wolf_engine.h"
 
 //=============================================================================
 
@@ -52,6 +48,27 @@ typedef struct voipServerPacket_s
 	byte data[4000];
 } voipServerPacket_t;
 #endif
+
+/* What the server and a game share of an entity comes after its entityState_t,
+ * whose length is the game's, and in all but Elite Force's after a spare one:
+ * sv_gameShared has where. */
+typedef struct {
+	qboolean	linked;				// qfalse if not in any good cluster
+	int			linkcount;
+	int			svFlags;			// SVF_NOCLIENT, SVF_BROADCAST, etc
+	int			singleClient;		// see g_public.h, for all of these
+	qboolean	bmodel;
+	vec3_t		mins, maxs;
+	int			contents;
+	vec3_t		absmin, absmax;
+	vec3_t		currentOrigin;
+	vec3_t		currentAngles;
+	int			ownerNum;
+	int			eventTime;			// Wolfenstein's alone
+} gameShared_t;
+
+extern int	sv_gameShared;
+#define SV_R( ent )		( (gameShared_t *)( (byte *)( ent ) + sv_gameShared ) )
 
 typedef struct svEntity_s {
 	struct worldSector_s *worldSector;
@@ -79,13 +96,11 @@ typedef struct {
 	int				checksumFeed;		// the feed key that we use to compute the pure checksum strings
 	// https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=475
 	// the serverId associated with the current checksumFeed (always <= serverId)
-#ifndef WOLF
 	int       checksumFeedServerId;	
-#endif
 	int				snapshotCounter;	// incremented for each snapshot built
 	int				timeResidual;		// <= 1000 / sv_frame->value
 	int				nextFrameTime;		// when time > nextFrameTime, process world
-	char			*configstrings[MAX_CONFIGSTRINGS];
+	char			*configstrings[MOST_CONFIGSTRINGS];
 	svEntity_t		svEntities[MAX_GENTITIES];
 
 	char			*entityParsePoint;	// used during game VM init
@@ -127,14 +142,12 @@ typedef enum {
 	CS_PRIMED,		// gamestate has been sent, but client hasn't sent a usercmd
 	CS_ACTIVE		// client is fully in game
 } clientState_t;
-#ifdef WOLF
-// Only the player is sent any commands, the AI characters are not: theirs is NULL.
-extern char sv_reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
-#endif
+
+extern char sv_reliableCommands[MOST_RELIABLE_COMMANDS][MAX_STRING_CHARS];	// of Wolfenstein's player
 
 typedef struct netchan_buffer_s {
 	msg_t           msg;
-	byte            msgBuffer[MAX_MSGLEN];
+	byte            msgBuffer[MOST_MSGLEN];
 #ifdef LEGACY_PROTOCOL
 	char		clientCommandString[MAX_STRING_CHARS];	// valid command string for SV_Netchan_Encode
 #endif
@@ -145,11 +158,9 @@ typedef struct client_s {
 	clientState_t	state;
 	char			userinfo[MAX_INFO_STRING];		// name, etc
 
-#ifdef WOLF
+	// svs.reliableCommands[], or of the player alone in Wolfenstein: the AI
+	// characters are sent none, and have NULL
 	char			(*reliableCommands)[MAX_STRING_CHARS];
-#else
-	char			reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
-#endif
 	int				reliableSequence;		// last added reliable message, not necessarily sent or acknowledged yet
 	int				reliableAcknowledge;	// last acknowledged reliable message
 	int				reliableSent;			// last sent reliable message, not necessarily acknowledged yet
@@ -190,9 +201,7 @@ typedef struct client_s {
 	int				rate;				// bytes / second
 	int				snapshotMsec;		// requests a snapshot every snapshotMsec unless rate choked
 	int				pureAuthentic;
-#ifndef WOLF
 	qboolean  gotCP; // TTimo - additional flag to distinguish between a bad pure checksum, and no cp command at all
-#endif
 	netchan_t		netchan;
 	// TTimo
 	// queuing outgoing fragmented messages to send them properly, without udp packet bursts
@@ -204,14 +213,14 @@ typedef struct client_s {
 #ifdef USE_VOIP
 	qboolean hasVoip;
 	qboolean muteAllVoip;
-	qboolean ignoreVoipFromClient[MAX_CLIENTS];
+	qboolean ignoreVoipFromClient[MOST_CLIENTS];
 	voipServerPacket_t *voipPacket[VOIP_QUEUE_LENGTH];
 	int queuedVoipPackets;
 	int queuedVoipIndex;
 #endif
 
 	int				oldServerTime;
-	qboolean		csUpdated[MAX_CONFIGSTRINGS];
+	qboolean		csUpdated[MOST_CONFIGSTRINGS];
 	
 #ifdef LEGACY_PROTOCOL
 	qboolean		compat;
@@ -252,9 +261,10 @@ typedef struct {
 	int			snapFlagServerBit;			// ^= SNAPFLAG_SERVERCOUNT every SV_SpawnServer()
 
 	client_t	*clients;					// [sv_maxclients->integer];
+	char			(*reliableCommands)[MAX_STRING_CHARS];	// [maxclients * MAX_RELIABLE_COMMANDS], none in Wolfenstein
 	int			numSnapshotEntities;		// sv_maxclients->integer*PACKET_BACKUP*MAX_SNAPSHOT_ENTITIES
 	int			nextSnapshotEntities;		// next snapshotEntities to use
-	entityState_t	*snapshotEntities;		// [numSnapshotEntities]
+	byte		*snapshotEntities;			// [numSnapshotEntities], each GAME_ENTITYSTATE_SIZE long
 	int			nextHeartbeatTime;
 	challenge_t	challenges[MAX_CHALLENGES];	// to prevent invalid IPs from connecting
 	netadr_t	redirectAddress;			// for rcon return messages
@@ -277,6 +287,10 @@ typedef struct
 
 extern	qboolean	sv_operatorCommands;
 extern	serverStatic_t	svs;				// persistant server info across maps
+
+#define SV_SNAPSHOT_ENTITY( num )	( (entityState_t *)( svs.snapshotEntities \
+										+ ( (num) % svs.numSnapshotEntities ) * GAME_ENTITYSTATE_SIZE ) )
+
 extern	server_t		sv;					// cleared each map
 extern	vm_t			*gvm;				// game virtual machine
 
@@ -308,9 +322,7 @@ extern	cvar_t	*sv_pure;
 extern	cvar_t	*sv_floodProtect;
 extern	cvar_t	*sv_lanForceRate;
 extern	cvar_t	*sv_strictAuth;
-#ifdef WOLF
-extern cvar_t  *sv_allowAnonymous;
-#endif
+extern	cvar_t	*sv_allowAnonymous;
 extern	cvar_t	*sv_banFile;
 
 extern	serverBan_t serverBans[SERVER_MAXBANS];
@@ -320,12 +332,8 @@ extern	int serverBansCount;
 extern	cvar_t	*sv_voip;
 extern	cvar_t	*sv_voipProtocol;
 #endif
-#ifdef WOLF
-extern cvar_t  *sv_gameskill;
-// done
-
-extern cvar_t  *sv_reloading;   //----(SA)	added
-#endif
+extern	cvar_t	*sv_gameskill;
+extern	cvar_t	*sv_reloading;
 
 
 //===========================================================
@@ -397,6 +405,7 @@ void SV_UserinfoChanged( client_t *cl );
 
 void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd );
 void SV_FreeClient(client_t *client);
+void SV_SetReliableCommands( client_t *client );
 void SV_DropClient( client_t *drop, const char *reason );
 
 void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK );
@@ -430,6 +439,8 @@ int	SV_NumForGentity( sharedEntity_t *ent );
 sharedEntity_t *SV_GentityNum( int num );
 playerState_t *SV_GameClientNum( int num );
 void SV_SetGameClientPing( int num, int ping );
+void SV_SetGameShared( void );
+qboolean SV_TakeSavegameTime( void );
 void SV_CopyEntityState( entityState_t *to, const sharedEntity_t *from );
 svEntity_t	*SV_SvEntityForGentity( sharedEntity_t *gEnt );
 sharedEntity_t *SV_GEntityForSvEntity( svEntity_t *svEnt );
@@ -437,27 +448,9 @@ void		SV_InitGameProgs ( void );
 void		SV_ShutdownGameProgs ( void );
 void		SV_RestartGameProgs( void );
 qboolean	SV_inPVS (const vec3_t p1, const vec3_t p2);
-#ifdef WOLF
 qboolean SV_GetTag( int clientNum, char *tagname, orientation_t * or );
-#endif
 
-//
-// sv_bot.c
-//
-void		SV_BotFrame( int time );
-int			SV_BotAllocateClient(void);
-void		SV_BotFreeClient( int clientNum );
-
-void		SV_BotInitCvars(void);
-int			SV_BotLibSetup( void );
-int			SV_BotLibShutdown( void );
-int			SV_BotGetSnapshotEntity( int client, int ent );
-int			SV_BotGetConsoleMessage( int client, char *buf, int size );
-
-int BotImport_DebugPolygonCreate(int color, int numPoints, vec3_t *points);
-void BotImport_DebugPolygonDelete(int id);
-
-void SV_BotInitBotLib(void);
+#include "sv_bot.h"
 
 //============================================================
 //
@@ -498,11 +491,7 @@ int SV_PointContents( const vec3_t p, int passEntityNum );
 // returns the CONTENTS_* value from the world and all entities at the given point.
 
 
-#ifdef WOLF
 void SV_Trace( trace_t *results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule );
-#else
-void SV_Trace( trace_t *results, const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule );
-#endif
 // mins and maxs are relative
 
 // if the entire move stays in a solid volume, trace.allsolid will be set,

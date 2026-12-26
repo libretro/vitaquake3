@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
-/* glConfig as the client of the game that runs has it, and its QVMs */
+/* glConfig as the QVMs of the game that runs have it */
 void R_GetConfig( void *client ) {
 	const int	first = (int)( offsetof( glconfig_t, textureEnvAddAvailable ) + sizeof( qboolean ) - offsetof( glconfig_t, maxTextureSize ) );
 	const int	extra = (int)( offsetof( glconfig_t, vidWidth ) - offsetof( glconfig_t, anisotropicAvailable ) );
