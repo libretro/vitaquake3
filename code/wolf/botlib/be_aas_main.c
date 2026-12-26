@@ -260,6 +260,7 @@ void AAS_ContinueInit( float time ) {
 int AAS_StartFrame( float time ) {
 	// Ridah, do each of the aasworlds
 	int i;
+	qboolean ready = qtrue;
 
 	for ( i = 0; i < MAX_AAS_WORLDS; i++ )
 	{
@@ -269,7 +270,12 @@ int AAS_StartFrame( float time ) {
 		//invalidate the entities
 		AAS_InvalidateEntities();
 		//initialize AAS
-		AAS_ContinueInit( time );
+		// (one after the other: they share the memory that the reachabilities are
+		// calculated in)
+		if ( ready ) {
+			AAS_ContinueInit( time );
+			ready = !( *aasworld ).loaded || ( *aasworld ).initialized;
+		}
 		//
 		( *aasworld ).frameroutingupdates = 0;
 		//

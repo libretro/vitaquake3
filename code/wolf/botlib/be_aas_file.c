@@ -654,6 +654,7 @@ qboolean AAS_WriteAASFile( char *filename ) {
 	}
 	//rewrite the header with the added lumps
 	botimport.FS_Seek( fp, 0, FS_SEEK_SET );
+	AAS_DData( (unsigned char *) &header + 8, sizeof( aas_header_t ) - 8 );
 	botimport.FS_Write( &header, sizeof( aas_header_t ), fp );
 	//close the file
 	botimport.FS_FCloseFile( fp );

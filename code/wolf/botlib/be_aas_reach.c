@@ -4288,6 +4288,13 @@ int AAS_ContinueInitReachability( float time ) {
 	}
 	//if starting with area 1 (area 0 is a dummy)
 	if ( ( *aasworld ).reachabilityareas == 1 ) {
+		//setup the heap with reachability links
+		AAS_SetupReachabilityHeap();
+		//allocate area reachability link array
+		areareachability = (aas_lreachability_t **) GetClearedMemory(
+			( *aasworld ).numareas * sizeof( aas_lreachability_t * ) );
+		//
+		AAS_SetWeaponJumpAreaFlags();
 		botimport.Print( PRT_MESSAGE, "calculating reachability...\n" );
 		lastpercentage = 0;
 		framereachability = 2000;
@@ -4454,13 +4461,6 @@ void AAS_InitReachability( void ) {
 	( *aasworld ).savefile = qtrue;
 	//start with area 1 because area zero is a dummy
 	( *aasworld ).reachabilityareas = 1;
-	//setup the heap with reachability links
-	AAS_SetupReachabilityHeap();
-	//allocate area reachability link array
-	areareachability = (aas_lreachability_t **) GetClearedMemory(
-		( *aasworld ).numareas * sizeof( aas_lreachability_t * ) );
-	//
-	AAS_SetWeaponJumpAreaFlags();
 } //end of the function AAS_InitReachable
 
 SS_REGIONS( SS_AasReach ) {
