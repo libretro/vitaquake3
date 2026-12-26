@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -40,9 +41,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "aasfile.h"
 #include "botlib.h"
 #include "be_aas.h"
-#include "be_interface.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
+#define BE_AAS_SAMPLE_C
+#include "be_aas_load.h"
+
+// the world is looked up once in a function
+#undef aasworld
+#define aasworld				( *aasw )
+#define AAS_WORLD				aas_t *const aasw = aasload_world
 
 
 //#define AAS_SAMPLE_DEBUG
@@ -60,6 +67,8 @@ typedef struct aas_tracestack_s
 	int planenum;		//last plane used as splitter
 	int nodenum;		//node found after splitting with planenum
 } aas_tracestack_t;
+
+extern int botDeveloper;	//be_interface.c, Quake III's
 
 int numaaslinks;
 
@@ -94,6 +103,7 @@ void AAS_PresenceTypeBoundingBox(int presencetype, vec3_t mins, vec3_t maxs)
 //===========================================================================
 void AAS_InitAASLinkHeap(void)
 {
+	AAS_WORLD;
 	int i, max_aaslinks;
 
 	max_aaslinks = aasworld.linkheapsize;
@@ -103,7 +113,7 @@ void AAS_InitAASLinkHeap(void)
 #ifdef BSPC
 		max_aaslinks = 6144;
 #else
-		max_aaslinks = (int) LibVarValue("max_aaslinks", "6144");
+		max_aaslinks = com_wolf ? 4096 : (int) LibVarValue("max_aaslinks", "6144");
 #endif
 		if (max_aaslinks < 0) max_aaslinks = 0;
 		aasworld.linkheapsize = max_aaslinks;
@@ -132,6 +142,7 @@ void AAS_InitAASLinkHeap(void)
 //===========================================================================
 void AAS_FreeAASLinkHeap(void)
 {
+	AAS_WORLD;
 	if (aasworld.linkheap) FreeMemory(aasworld.linkheap);
 	aasworld.linkheap = NULL;
 	aasworld.linkheapsize = 0;
@@ -144,13 +155,14 @@ void AAS_FreeAASLinkHeap(void)
 //===========================================================================
 aas_link_t *AAS_AllocAASLink(void)
 {
+	AAS_WORLD;
 	aas_link_t *link;
 
 	link = aasworld.freelinks;
 	if (!link)
 	{
 #ifndef BSPC
-		if (botDeveloper)
+		if (com_wolf || botDeveloper)
 #endif
 		{
 			botimport.Print(PRT_FATAL, "empty aas link heap\n");
@@ -170,6 +182,7 @@ aas_link_t *AAS_AllocAASLink(void)
 //===========================================================================
 void AAS_DeAllocAASLink(aas_link_t *link)
 {
+	AAS_WORLD;
 	if (aasworld.freelinks) aasworld.freelinks->prev_ent = link;
 	link->prev_ent = NULL;
 	link->next_ent = aasworld.freelinks;
@@ -186,6 +199,7 @@ void AAS_DeAllocAASLink(aas_link_t *link)
 //===========================================================================
 void AAS_InitAASLinkedEntities(void)
 {
+	AAS_WORLD;
 	if (!aasworld.loaded) return;
 	if (aasworld.arealinkedentities) FreeMemory(aasworld.arealinkedentities);
 	aasworld.arealinkedentities = (aas_link_t **) GetClearedHunkMemory(
@@ -199,6 +213,7 @@ void AAS_InitAASLinkedEntities(void)
 //===========================================================================
 void AAS_FreeAASLinkedEntities(void)
 {
+	AAS_WORLD;
 	if (aasworld.arealinkedentities) FreeMemory(aasworld.arealinkedentities);
 	aasworld.arealinkedentities = NULL;
 } //end of the function AAS_InitAASLinkedEntities
@@ -211,6 +226,7 @@ void AAS_FreeAASLinkedEntities(void)
 //===========================================================================
 int AAS_PointAreaNum(vec3_t point)
 {
+	AAS_WORLD;
 	int nodenum;
 	vec_t	dist;
 	aas_node_t *node;
@@ -264,6 +280,7 @@ int AAS_PointAreaNum(vec3_t point)
 //===========================================================================
 int AAS_PointReachabilityAreaIndex( vec3_t origin )
 {
+	AAS_WORLD;
 	int areanum, cluster, i, index;
 
 	if (!aasworld.initialized)
@@ -282,8 +299,8 @@ int AAS_PointReachabilityAreaIndex( vec3_t origin )
 	areanum = AAS_PointAreaNum( origin );
 	if ( !areanum || !AAS_AreaReachability(areanum) )
 		return 0;
-	cluster = aasworld.areasettings[areanum].cluster;
-	areanum = aasworld.areasettings[areanum].clusterareanum;
+	cluster = AAS_AREASETTINGS(areanum)->cluster;
+	areanum = AAS_AREASETTINGS(areanum)->clusterareanum;
 	if (cluster < 0)
 	{
 		cluster = aasworld.portals[-cluster].frontcluster;
@@ -306,12 +323,13 @@ int AAS_PointReachabilityAreaIndex( vec3_t origin )
 //===========================================================================
 int AAS_AreaCluster(int areanum)
 {
+	AAS_WORLD;
 	if (areanum <= 0 || areanum >= aasworld.numareas)
 	{
 		botimport.Print(PRT_ERROR, "AAS_AreaCluster: invalid area number\n");
 		return 0;
 	} //end if
-	return aasworld.areasettings[areanum].cluster;
+	return AAS_AREASETTINGS(areanum)->cluster;
 } //end of the function AAS_AreaCluster
 //===========================================================================
 // returns the presence types of the given area
@@ -322,13 +340,14 @@ int AAS_AreaCluster(int areanum)
 //===========================================================================
 int AAS_AreaPresenceType(int areanum)
 {
+	AAS_WORLD;
 	if (!aasworld.loaded) return 0;
 	if (areanum <= 0 || areanum >= aasworld.numareas)
 	{
 		botimport.Print(PRT_ERROR, "AAS_AreaPresenceType: invalid area number\n");
 		return 0;
 	} //end if
-	return aasworld.areasettings[areanum].presencetype;
+	return AAS_AREASETTINGS(areanum)->presencetype;
 } //end of the function AAS_AreaPresenceType
 //===========================================================================
 // returns the presence type at the given point
@@ -339,13 +358,14 @@ int AAS_AreaPresenceType(int areanum)
 //===========================================================================
 int AAS_PointPresenceType(vec3_t point)
 {
+	AAS_WORLD;
 	int areanum;
 
 	if (!aasworld.loaded) return 0;
 
 	areanum = AAS_PointAreaNum(point);
 	if (!areanum) return PRESENCE_NONE;
-	return aasworld.areasettings[areanum].presencetype;
+	return AAS_AREASETTINGS(areanum)->presencetype;
 } //end of the function AAS_PointPresenceType
 //===========================================================================
 // calculates the minimum distance between the origin of the box and the
@@ -405,6 +425,7 @@ vec_t AAS_BoxOriginDistanceFromPlane(vec3_t normal, vec3_t mins, vec3_t maxs, in
 qboolean AAS_AreaEntityCollision(int areanum, vec3_t start, vec3_t end,
 										int presencetype, int passent, aas_trace_t *trace)
 {
+	AAS_WORLD;
 	int collision;
 	vec3_t boxmins, boxmaxs;
 	aas_link_t *link;
@@ -448,6 +469,7 @@ qboolean AAS_AreaEntityCollision(int areanum, vec3_t start, vec3_t end,
 aas_trace_t AAS_TraceClientBBox(vec3_t start, vec3_t end, int presencetype,
 																				int passent)
 {
+	AAS_WORLD;
 	int side, nodenum, tmpplanenum;
 	float front, back, frac;
 	vec3_t cur_start, cur_end, cur_mid, v1, v2;
@@ -505,7 +527,7 @@ aas_trace_t AAS_TraceClientBBox(vec3_t start, vec3_t end, int presencetype,
 #endif //AAS_SAMPLE_DEBUG
 			//botimport.Print(PRT_MESSAGE, "areanum = %d, must be %d\n", -nodenum, AAS_PointAreaNum(start));
 			//if can't enter the area because it hasn't got the right presence type
-			if (!(aasworld.areasettings[-nodenum].presencetype & presencetype))
+			if (!(AAS_AREASETTINGS(-nodenum)->presencetype & presencetype))
 			{
 				//if the start point is still the initial start point
 				//NOTE: no need for epsilons because the points will be
@@ -724,6 +746,7 @@ aas_trace_t AAS_TraceClientBBox(vec3_t start, vec3_t end, int presencetype,
 //===========================================================================
 int AAS_TraceAreas(vec3_t start, vec3_t end, int *areas, vec3_t *points, int maxareas)
 {
+	AAS_WORLD;
 	int side, nodenum, tmpplanenum;
 	int numareas;
 	float front, back, frac;
@@ -924,6 +947,7 @@ int AAS_TraceAreas(vec3_t start, vec3_t end, int *areas, vec3_t *points, int max
 //===========================================================================
 qboolean AAS_InsideFace(aas_face_t *face, vec3_t pnormal, vec3_t point, float epsilon)
 {
+	AAS_WORLD;
 	int i, firstvertex, edgenum;
 	vec3_t v0;
 	vec3_t edgevec, pointvec, sepnormal;
@@ -976,6 +1000,7 @@ qboolean AAS_InsideFace(aas_face_t *face, vec3_t pnormal, vec3_t point, float ep
 //===========================================================================
 qboolean AAS_PointInsideFace(int facenum, vec3_t point, float epsilon)
 {
+	AAS_WORLD;
 	int i, firstvertex, edgenum;
 	vec_t *v1, *v2;
 	vec3_t edgevec, pointvec, sepnormal;
@@ -1016,6 +1041,7 @@ qboolean AAS_PointInsideFace(int facenum, vec3_t point, float epsilon)
 //===========================================================================
 aas_face_t *AAS_AreaGroundFace(int areanum, vec3_t point)
 {
+	AAS_WORLD;
 	int i, facenum;
 	vec3_t up = {0, 0, 1};
 	vec3_t normal;
@@ -1050,6 +1076,7 @@ aas_face_t *AAS_AreaGroundFace(int areanum, vec3_t point)
 //===========================================================================
 void AAS_FacePlane(int facenum, vec3_t normal, float *dist)
 {
+	AAS_WORLD;
 	aas_plane_t *plane;
 
 	plane = &aasworld.planes[aasworld.faces[facenum].planenum];
@@ -1065,6 +1092,7 @@ void AAS_FacePlane(int facenum, vec3_t normal, float *dist)
 //===========================================================================
 aas_face_t *AAS_TraceEndFace(aas_trace_t *trace)
 {
+	AAS_WORLD;
 	int i, facenum;
 	aas_area_t *area;
 	aas_face_t *face, *firstface = NULL;
@@ -1190,6 +1218,7 @@ int AAS_BoxOnPlaneSide2(vec3_t absmins, vec3_t absmaxs, aas_plane_t *p)
 //===========================================================================
 void AAS_UnlinkFromAreas(aas_link_t *areas)
 {
+	AAS_WORLD;
 	aas_link_t *link, *nextlink;
 
 	for (link = areas; link; link = nextlink)
@@ -1221,6 +1250,7 @@ typedef struct
 
 aas_link_t *AAS_AASLinkEntity(vec3_t absmins, vec3_t absmaxs, int entnum)
 {
+	AAS_WORLD;
 	int side, nodenum;
 	aas_linkstack_t linkstack[128];
 	aas_linkstack_t *lstack_p;
@@ -1361,6 +1391,7 @@ int AAS_BBoxAreas(vec3_t absmins, vec3_t absmaxs, int *areas, int maxareas)
 //===========================================================================
 int AAS_AreaInfo( int areanum, aas_areainfo_t *info )
 {
+	AAS_WORLD;
 	aas_areasettings_t *settings;
 	if (!info)
 		return 0;
@@ -1369,7 +1400,7 @@ int AAS_AreaInfo( int areanum, aas_areainfo_t *info )
 		botimport.Print(PRT_ERROR, "AAS_AreaInfo: areanum %d out of range\n", areanum);
 		return 0;
 	} //end if
-	settings = &aasworld.areasettings[areanum];
+	settings = AAS_AREASETTINGS(areanum);
 	info->cluster = settings->cluster;
 	info->contents = settings->contents;
 	info->flags = settings->areaflags;
@@ -1387,6 +1418,7 @@ int AAS_AreaInfo( int areanum, aas_areainfo_t *info )
 //===========================================================================
 aas_plane_t *AAS_PlaneFromNum(int planenum)
 {
+	AAS_WORLD;
 	if (!aasworld.loaded) return NULL;
 
 	return &aasworld.planes[planenum];
@@ -1496,6 +1528,7 @@ int AAS_BestReachableFromJumpPadArea(vec3_t origin, vec3_t mins, vec3_t maxs)
 //===========================================================================
 int AAS_BestReachableArea(vec3_t origin, vec3_t mins, vec3_t maxs, vec3_t goalorigin)
 {
+	AAS_WORLD;
 	int areanum, i, j, k, l;
 	aas_link_t *areas;
 	vec3_t absmins, absmaxs;
@@ -1593,12 +1626,19 @@ int AAS_BestReachableArea(vec3_t origin, vec3_t mins, vec3_t maxs, vec3_t goalor
 //===========================================================================
 int AAS_AreaReachability(int areanum)
 {
+	AAS_WORLD;
+	aas_areasettings_t *settings;
+
 	if (areanum < 0 || areanum >= aasworld.numareas)
 	{
 		AAS_Error("AAS_AreaReachability: areanum %d out of range\n", areanum);
 		return 0;
 	} //end if
-	return aasworld.areasettings[areanum].numreachableareas;
+	settings = AAS_AREASETTINGS(areanum);
+	//Quake III's routing sees for itself that an area is disabled
+	if ((settings->areaflags & AREA_DISABLED) && com_wolf)
+		return 0;
+	return settings->numreachableareas;
 } //end of the function AAS_AreaReachability
 //===========================================================================
 // returns true if a player can only crouch in the area
@@ -1609,7 +1649,8 @@ int AAS_AreaReachability(int areanum)
 //===========================================================================
 int AAS_AreaCrouch(int areanum)
 {
-	if (!(aasworld.areasettings[areanum].presencetype & PRESENCE_NORMAL)) return qtrue;
+	AAS_WORLD;
+	if (!(AAS_AREASETTINGS(areanum)->presencetype & PRESENCE_NORMAL)) return qtrue;
 	else return qfalse;
 } //end of the function AAS_AreaCrouch
 //===========================================================================
@@ -1621,7 +1662,8 @@ int AAS_AreaCrouch(int areanum)
 //===========================================================================
 int AAS_AreaSwim(int areanum)
 {
-	if (aasworld.areasettings[areanum].areaflags & AREA_LIQUID) return qtrue;
+	AAS_WORLD;
+	if (AAS_AREASETTINGS(areanum)->areaflags & AREA_LIQUID) return qtrue;
 	else return qfalse;
 } //end of the function AAS_AreaSwim
 //===========================================================================
@@ -1632,7 +1674,8 @@ int AAS_AreaSwim(int areanum)
 //===========================================================================
 int AAS_AreaLava(int areanum)
 {
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_LAVA);
+	AAS_WORLD;
+	return (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_LAVA);
 } //end of the function AAS_AreaLava
 //===========================================================================
 //
@@ -1642,7 +1685,8 @@ int AAS_AreaLava(int areanum)
 //===========================================================================
 int AAS_AreaSlime(int areanum)
 {
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_SLIME);
+	AAS_WORLD;
+	return (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_SLIME);
 } //end of the function AAS_AreaSlime
 //===========================================================================
 // returns qtrue if the area contains ground faces
@@ -1653,7 +1697,8 @@ int AAS_AreaSlime(int areanum)
 //===========================================================================
 int AAS_AreaGrounded(int areanum)
 {
-	return (aasworld.areasettings[areanum].areaflags & AREA_GROUNDED);
+	AAS_WORLD;
+	return (AAS_AREASETTINGS(areanum)->areaflags & AREA_GROUNDED);
 } //end of the function AAS_AreaGround
 //===========================================================================
 //
@@ -1663,7 +1708,8 @@ int AAS_AreaGrounded(int areanum)
 //===========================================================================
 int AAS_AreaJumpPad(int areanum)
 {
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_JUMPPAD);
+	AAS_WORLD;
+	return (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_JUMPPAD);
 } //end of the function AAS_AreaJumpPad
 //===========================================================================
 //
@@ -1673,7 +1719,8 @@ int AAS_AreaJumpPad(int areanum)
 //===========================================================================
 int AAS_AreaDoNotEnter(int areanum)
 {
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_DONOTENTER);
+	AAS_WORLD;
+	return (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_DONOTENTER);
 } //end of the function AAS_AreaDoNotEnter
 
 SS_REGIONS( SS_AasSample ) {

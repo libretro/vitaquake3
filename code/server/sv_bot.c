@@ -1361,7 +1361,6 @@ SS_REGIONS( SS_AasMain );
 SS_REGIONS( SS_AasMove );
 SS_REGIONS( SS_AasRoute );
 SS_REGIONS( SS_AasRoutealt );
-SS_REGIONS( SS_AasSample );
 SS_REGIONS( SS_AiMove );
 SS_REGIONS( SS_Ea );
 SS_REGIONS( SS_BotInterface );
@@ -1371,7 +1370,7 @@ static SS_REGIONS( SV_BotSaveRegions ) {
 #ifndef WOLF
 		SS_AiChar, SS_AiChat, SS_AiGoal, SS_AiWeap, SS_AiWeight,
 #endif
-		SS_AasMain, SS_AasMove, SS_AasRoute, SS_AasRoutealt, SS_AasSample,
+		SS_AasMain, SS_AasMove, SS_AasRoute, SS_AasRoutealt,
 		SS_AiMove, SS_Ea, SS_BotInterface
 	};
 	int		i;

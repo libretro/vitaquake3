@@ -2603,6 +2603,15 @@ int AAS_FindAttackSpotWithinRange( int srcnum, int rangenum, int enemynum, float
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaDoNotEnterLarge( int areanum ) {
+	return ( ( *aasworld ).areasettings[areanum].contents & AREACONTENTS_DONOTENTER_LARGE );
+} //end of the function AAS_AreaDoNotEnter
+//===========================================================================
 qboolean AAS_GetRouteFirstVisPos( vec3_t srcpos, vec3_t destpos, int travelflags, vec3_t retpos ) {
 	int srcarea, destarea, travarea;
 	vec3_t travpos;

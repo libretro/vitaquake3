@@ -940,17 +940,11 @@ const aas_lib_t aaslib = {
 	&aassettings,
 	sizeof(aas_areasettings_t),
 	AAS_Error,
-	AAS_PointAreaNum,
-	AAS_AreaPresenceType,
-	AAS_AreaReachability,
-	AAS_PointInsideFace,
-	AAS_TraceAreas,
-	AAS_TraceClientBBox,
-	AAS_LinkEntityClientBBox,
-	AAS_UnlinkFromAreas,
+	AAS_EntityCollision,
+	AAS_Time,
+	AAS_JumpReachRunStart,
 	AAS_HorizontalVelocityForJump,
-	AAS_LoadMovement,
-	AAS_PermanentLine
+	AAS_LoadMovement
 };
 
 SS_REGIONS( SS_AasMove ) {

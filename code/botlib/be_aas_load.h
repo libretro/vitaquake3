@@ -33,22 +33,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define AAS_AREASETTINGS(n)		( (aas_areasettings_t *)( (byte *)aasworld.areasettings + ( n ) * aasload_lib->areasettingssize ) )
 
 #define AAS_Error				aasload_lib->Error
-#define AAS_PointAreaNum		aasload_lib->PointAreaNum
-#define AAS_AreaPresenceType	aasload_lib->AreaPresenceType
-#define AAS_AreaReachability	aasload_lib->AreaReachability
-#define AAS_PointInsideFace		aasload_lib->PointInsideFace
-#define AAS_TraceAreas			aasload_lib->TraceAreas
-#define AAS_TraceClientBBox		aasload_lib->TraceClientBBox
-#define AAS_LinkEntityClientBBox	aasload_lib->LinkEntityClientBBox
-#define AAS_UnlinkFromAreas		aasload_lib->UnlinkFromAreas
+#define AAS_EntityCollision		aasload_lib->EntityCollision
+#define AAS_Time				aasload_lib->Time
+#define AAS_JumpReachRunStart	aasload_lib->JumpReachRunStart
 #define AAS_HorizontalVelocityForJump	aasload_lib->HorizontalVelocityForJump
 #define AAS_LoadMovement		aasload_lib->LoadMovement
 #define AAS_RocketJumpZVelocity	aasload_lib->RocketJumpZVelocity
 #define AAS_BFGJumpZVelocity	aasload_lib->BFGJumpZVelocity
 #define AAS_DropToFloor			aasload_lib->DropToFloor
-#define AAS_BestReachableArea	aasload_lib->BestReachableArea
-#define AAS_PermanentLine		aasload_lib->PermanentLine
 
+#ifndef BE_AAS_SAMPLE_C
 #define AAS_AreaCrouch(n)		( !( AAS_AREASETTINGS( n )->presencetype & PRESENCE_NORMAL ) )
 #define AAS_AreaSwim(n)			( AAS_AREASETTINGS( n )->areaflags & AREA_LIQUID )
 #define AAS_AreaGrounded(n)		( AAS_AREASETTINGS( n )->areaflags & AREA_GROUNDED )
@@ -56,5 +50,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define AAS_AreaJumpPad(n)		( AAS_AREASETTINGS( n )->contents & AREACONTENTS_JUMPPAD )
 #define AAS_AreaTeleporter(n)	( AAS_AREASETTINGS( n )->contents & AREACONTENTS_TELEPORTER )
 #define AAS_AreaClusterPortal(n)	( AAS_AREASETTINGS( n )->contents & AREACONTENTS_CLUSTERPORTAL )
+#endif
 
 #endif

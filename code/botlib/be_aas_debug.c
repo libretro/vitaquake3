@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -38,9 +39,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "aasfile.h"
 #include "botlib.h"
 #include "be_aas.h"
-#include "be_interface.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
+#include "be_aas_load.h"
+
+// the world is looked up once in a function
+#undef aasworld
+#define aasworld				( *aasw )
+#define AAS_WORLD				aas_t *const aasw = aasload_world
 
 #define MAX_DEBUGLINES				1024
 #define MAX_DEBUGPOLYGONS			8192
@@ -301,6 +307,7 @@ void AAS_ShowBoundingBox(vec3_t origin, vec3_t mins, vec3_t maxs)
 //===========================================================================
 void AAS_ShowFace(int facenum)
 {
+	AAS_WORLD;
 	int i, color, edgenum;
 	aas_edge_t *edge;
 	aas_face_t *face;
@@ -348,6 +355,7 @@ void AAS_ShowFace(int facenum)
 //===========================================================================
 void AAS_ShowFacePolygon(int facenum, int color, int flip)
 {
+	AAS_WORLD;
 	int i, edgenum, numpoints;
 	vec3_t points[128];
 	aas_edge_t *edge;
@@ -393,6 +401,7 @@ void AAS_ShowFacePolygon(int facenum, int color, int flip)
 //===========================================================================
 void AAS_ShowArea(int areanum, int groundfacesonly)
 {
+	AAS_WORLD;
 	int areaedges[MAX_DEBUGLINES];
 	int numareaedges, i, j, n, color = 0, line;
 	int facenum, edgenum;
@@ -485,6 +494,7 @@ void AAS_ShowArea(int areanum, int groundfacesonly)
 //===========================================================================
 void AAS_ShowAreaPolygons(int areanum, int color, int groundfacesonly)
 {
+	AAS_WORLD;
 	int i, facenum;
 	aas_area_t *area;
 	aas_face_t *face;
@@ -606,7 +616,7 @@ void AAS_ShowReachability(aas_reachability_t *reach)
 {
 	vec3_t dir, cmdmove, velocity;
 	float speed, zvel;
-	aas_clientmove_t move;
+	aas_loadmove_t move;
 
 	AAS_ShowAreaPolygons(reach->areanum, 5, qtrue);
 	//AAS_ShowArea(reach->areanum, qtrue);
@@ -626,8 +636,8 @@ void AAS_ShowReachability(aas_reachability_t *reach)
 		VectorClear(cmdmove);
 		cmdmove[2] = aassettings.phys_jumpvel;
 		//
-		AAS_PredictClientMovement(&move, -1, reach->start, PRESENCE_NORMAL, qtrue,
-									velocity, cmdmove, 3, 30, 0.1f,
+		AAS_LoadMovement(&move, reach->start, qtrue,
+									velocity, cmdmove, 3,
 									SE_HITGROUND|SE_ENTERWATER|SE_ENTERSLIME|
 									SE_ENTERLAVA|SE_HITGROUNDDAMAGE, 0, qtrue);
 		//
@@ -649,8 +659,8 @@ void AAS_ShowReachability(aas_reachability_t *reach)
 		VectorScale(dir, speed, cmdmove);
 		VectorSet(velocity, 0, 0, zvel);
 		//
-		AAS_PredictClientMovement(&move, -1, reach->start, PRESENCE_NORMAL, qtrue,
-									velocity, cmdmove, 30, 30, 0.1f,
+		AAS_LoadMovement(&move, reach->start, qtrue,
+									velocity, cmdmove, 30,
 									SE_ENTERWATER|SE_ENTERSLIME|
 									SE_ENTERLAVA|SE_HITGROUNDDAMAGE|
 									SE_TOUCHJUMPPAD|SE_HITGROUNDAREA, reach->areanum, qtrue);
@@ -668,8 +678,8 @@ void AAS_ShowReachability(aas_reachability_t *reach)
 		//NOTE: the facenum is the Z velocity
 		velocity[2] = reach->facenum;
 		//
-		AAS_PredictClientMovement(&move, -1, reach->start, PRESENCE_NORMAL, qtrue,
-									velocity, cmdmove, 30, 30, 0.1f,
+		AAS_LoadMovement(&move, reach->start, qtrue,
+									velocity, cmdmove, 30,
 									SE_ENTERWATER|SE_ENTERSLIME|
 									SE_ENTERLAVA|SE_HITGROUNDDAMAGE|
 									SE_TOUCHJUMPPAD|SE_HITGROUNDAREA, reach->areanum, qtrue);
@@ -683,6 +693,7 @@ void AAS_ShowReachability(aas_reachability_t *reach)
 //===========================================================================
 void AAS_ShowReachableAreas(int areanum)
 {
+	AAS_WORLD;
 	aas_areasettings_t *settings;
 	static aas_reachability_t reach;
 	static int index, lastareanum;
@@ -693,7 +704,7 @@ void AAS_ShowReachableAreas(int areanum)
 		index = 0;
 		lastareanum = areanum;
 	} //end if
-	settings = &aasworld.areasettings[areanum];
+	settings = AAS_AREASETTINGS(areanum);
 	//
 	if (!settings->numreachableareas) return;
 	//
@@ -712,6 +723,7 @@ void AAS_ShowReachableAreas(int areanum)
 
 void AAS_FloodAreas_r(int areanum, int cluster, int *done)
 {
+	AAS_WORLD;
 	int nextareanum, i, facenum;
 	aas_area_t *area;
 	aas_face_t *face;
@@ -721,7 +733,7 @@ void AAS_FloodAreas_r(int areanum, int cluster, int *done)
 	AAS_ShowAreaPolygons(areanum, 1, qtrue);
 	//pointer to the convex area
 	area = &aasworld.areas[areanum];
-	settings = &aasworld.areasettings[areanum];
+	settings = AAS_AREASETTINGS(areanum);
 	//walk through the faces of the area
 	for (i = 0; i < area->numfaces; i++)
 	{
@@ -736,7 +748,7 @@ void AAS_FloodAreas_r(int areanum, int cluster, int *done)
 		if (done[nextareanum])
 			continue;
 		done[nextareanum] = qtrue;
-		if (aasworld.areasettings[nextareanum].contents & AREACONTENTS_VIEWPORTAL)
+		if (AAS_AREASETTINGS(nextareanum)->contents & AREACONTENTS_VIEWPORTAL)
 			continue;
 		if (AAS_AreaCluster(nextareanum) != cluster)
 			continue;
@@ -752,7 +764,7 @@ void AAS_FloodAreas_r(int areanum, int cluster, int *done)
 		if (done[nextareanum])
 			continue;
 		done[nextareanum] = qtrue;
-		if (aasworld.areasettings[nextareanum].contents & AREACONTENTS_VIEWPORTAL)
+		if (AAS_AREASETTINGS(nextareanum)->contents & AREACONTENTS_VIEWPORTAL)
 			continue;
 		if (AAS_AreaCluster(nextareanum) != cluster)
 			continue;
@@ -768,6 +780,7 @@ void AAS_FloodAreas_r(int areanum, int cluster, int *done)
 
 void AAS_FloodAreas(vec3_t origin)
 {
+	AAS_WORLD;
 	int areanum, cluster, *done;
 
 	done = (int *) GetClearedMemory(aasworld.numareas * sizeof(int));
