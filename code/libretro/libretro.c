@@ -926,6 +926,8 @@ static bool initialize_hwr(bool fallback)
 	enum retro_hw_context_type option = renderer_option();
 	unsigned i;
 
+	/* the game before this one may have had another */
+	hwr_context = false;
 	if (option == RETRO_HW_CONTEXT_OPENGL)
 		return false;
 	if (option != RETRO_HW_CONTEXT_NONE)
@@ -1029,14 +1031,6 @@ bool initialize_opengl(void)
 	return false;
 }
 
-void destroy_opengl(void)
-{
-#ifdef HAVE_HWR
-	hwr_context = false;
-#endif
-	libretro_shared_context = false;
-	glimp_frontend_context  = qfalse;
-}
 #else
 /* renderergl1 calls GL itself, past glsm, so glsm knows of none of the
  * state it saves and restores: the renderer puts its own in place. */
@@ -1127,23 +1121,6 @@ bool initialize_opengl(void)
       libretro_shared_context = false;
 
    return true;
-}
-
-void destroy_opengl(void)
-{
-#ifdef HAVE_HWR
-   if (hwr_context)
-   {
-      hwr_context = false;
-      return;
-   }
-#endif
-   if (!glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL))
-   {
-      log_cb(RETRO_LOG_ERROR, "Could not destroy glsm context.\n");
-   }
-
-   libretro_shared_context = false;
 }
 
 #endif
@@ -1977,6 +1954,9 @@ static void core_teardown(void)
       Com_Shutdown();
       FS_Shutdown(qtrue);
       Com_FreeMemory();
+#ifndef RENDERER_GL2
+      glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL);	/* (memory; no GL) */
+#endif
       old_x = -1;
       core_initialized = false;
    }

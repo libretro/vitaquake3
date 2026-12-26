@@ -12,8 +12,10 @@ data=/usr/share/games/openarena/baseoa
 mkdir -p "$out"
 build_harness "$out"
 export HEADLESS_OPTIONS=vitaquakeiii_resolution=480x272
+preload=HEADLESS_PLAIN=1
 if nm -D "$core" 2>/dev/null | grep -q __asan_init; then
-	export LD_PRELOAD="$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
+	# (for the harness alone: sed has leaks of its own)
+	preload="LD_PRELOAD=$(cc -print-file-name=libasan.so):$(cc -print-file-name=libubsan.so)"
 	export ASAN_OPTIONS=detect_leaks=1
 	export LSAN_OPTIONS="suppressions=$here/lsan_vulkan.supp"
 	export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
@@ -26,7 +28,7 @@ run() {
 	for p in "$data"/*.pk3; do ln -sf "$p" "$out/$name/baseoa/"; done
 	ln -sf "$vm" "$out/$name/baseoa/zzz-vm.pk3"
 	printf "$cfg" > "$out/$name/baseoa/autoexec.cfg"
-	env HEADLESS_VERBOSE=1 "$@" $harness "$core" "$out/$name/baseoa/pak0.pk3" "$n" "$out/${name}_" $saved \
+	env HEADLESS_VERBOSE=1 "$preload" "$@" $harness "$core" "$out/$name/baseoa/pak0.pk3" "$n" "$out/${name}_" $saved \
 		> "$out/$name.log" 2>&1 || { tail -40 "$out/$name.log"; echo "FAIL $name"; exit 1; }
 }
 match='set bot_enable 1\nwait 5\nmap aggressor\nwait 60\naddbot Angelyss 4\naddbot Dark 4\n'
@@ -105,3 +107,44 @@ for n in 1190 2190; do
 	fi
 done
 echo "ok   $(basename "$core") plays one game after another"
+
+# ...and on another API than the game before it (the OpenGL and Vulkan ones of
+# a Linux core where Vulkan is asked for, the three Direct3D ones of a Windows
+# core where Direct3D 12 is): what it is there alone, in every frame
+apis=
+case "$core" in
+*.dll) [ -z "$HEADLESS_D3D12" ] || apis="d3d9 d3d11 d3d12" ;;
+*) [ -z "$HEADLESS_VULKAN" ] || apis="gl vulkan" ;;
+esac
+if [ -n "$apis" ]; then
+	unset HEADLESS_VULKAN HEADLESS_D3D12
+	saved=190
+	content="$out/then1/baseoa/pak0.pk3"
+	for a in $apis; do
+		case $a in
+		gl) set -- HEADLESS_GL=1 ;;
+		*) set -- "HEADLESS_$(echo "$a" | tr a-z A-Z)=2" ;;
+		esac
+		run "alone_$a" "$match" 200 HEADLESS_HASHES="$out/alone_$a.txt" "$@"
+	done
+	# (the last run's API is the first of these)
+	list=; contents=
+	for a in $apis $apis; do
+		list="$list${list:+:}$a"; contents="$contents${contents:+:}$content"
+	done
+	saved=99
+	run apis '' 100 HEADLESS_THEN="$contents" HEADLESS_THEN_APIS="$list" HEADLESS_HASHES="$out/apis.txt" "$@"
+	n=0
+	for a in $apis $apis; do
+		n=$((n + 1))
+		sed 's/^0 //' "$out/alone_$a.txt" > "$out/alone_game.txt"
+		sed -n "s/^$n //p" "$out/apis.txt" > "$out/then_game.txt"
+		if [ "$(cut -d' ' -f2 "$out/alone_game.txt" | sort -u | wc -l)" -lt 100 ]; then
+			echo "FAIL apis: the frames on $a are all alike"; exit 1
+		fi
+		if ! cmp -s "$out/alone_game.txt" "$out/then_game.txt"; then
+			echo "FAIL apis: the match on $a is another one after a game on another API"; exit 1
+		fi
+	done
+	echo "ok   $(basename "$core") plays a game on each of $apis after one on another"
+fi

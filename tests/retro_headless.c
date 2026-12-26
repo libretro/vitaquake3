@@ -51,7 +51,8 @@
  * HEADLESS_PAD plugs a gamepad into port 0 and plays a script on it (see
  * pad_parse); HEADLESS_PAD_BITMASKS lets the core read it as a bitmask.
  * HEADLESS_OPTIONS="key=value ..." sets core options.
- * HEADLESS_THEN="content:content ..." loads others after it.
+ * HEADLESS_THEN="content:content ..." loads others after it, and
+ * HEADLESS_THEN_APIS="api:api ..." has each on another API.
  * HEADLESS_SAVES=DIR is the save directory; it is the content's otherwise.
  * HEADLESS_UNSEEN=1 says that no frame is shown: for a run whose pictures
  * nobody looks at.
@@ -592,7 +593,8 @@ static void destroy_d3d9_context(void)
 	if (d3d9_readback)
 		IDirect3DSurface9_Release(d3d9_readback);
 	d3d9_readback = NULL;
-	IDirect3DDevice9_Release(d3d9_dev);
+	if (IDirect3DDevice9_Release(d3d9_dev) && d3d9_errors++ < 8)
+		fprintf(stderr, "D3D9: the core kept something of the device's\n");
 	d3d9_dev = NULL;
 	d3d9_frame = NULL;
 	d3d9_index = 0;
@@ -763,7 +765,8 @@ static void destroy_d3d11_context(void)
 	ID3D11Texture2D_Release(d3d11_junk_tex);
 	ID3D11Texture2D_Release(d3d11_staging);
 	ID3D11DeviceContext_Release(d3d11_ctx);
-	ID3D11Device_Release(d3d11_dev);
+	if (ID3D11Device_Release(d3d11_dev) && d3d11_errors++ < 8)
+		fprintf(stderr, "D3D11: the core kept something of the device's\n");
 	d3d11_dev = NULL;
 	d3d11_frame = NULL;
 	d3d11_index = 0;
@@ -1009,7 +1012,8 @@ static void destroy_d3d12_context(void)
 	ID3D12CommandAllocator_Release(d3d12_alloc);
 	ID3D12Fence_Release(d3d12_fence);
 	ID3D12CommandQueue_Release(d3d12_queue);
-	ID3D12Device_Release(d3d12_dev);
+	if (ID3D12Device_Release(d3d12_dev) && d3d12_errors++ < 8)
+		fprintf(stderr, "D3D12: the core kept something of the device's\n");
 	CloseHandle(d3d12_event);
 	d3d12_dev = NULL;
 	d3d12_frame = NULL;
@@ -1637,7 +1641,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	if (dk_mode)
 		dk_frame(w, h);
 	if (mtl_mode) {
-		int read = ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to;
+		int read = (hash_file && !ra_hidden)
+			|| (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to);
 
 		for (i = 0; i < nwant; i++)
 			if ((unsigned)want[i] == frame_no && !ra_hidden && !(ss_pass == 1 && frame_no < ss_to))
@@ -1650,7 +1655,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	if (d3d9_mode && d3d9_locked && d3d9_errors++ < 8)
 		fprintf(stderr, "D3D9: video_refresh with the device held\n");
 	if (d3d12_mode) {
-		int read = ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to;
+		int read = (hash_file && !ra_hidden)
+			|| (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to);
 
 		for (i = 0; i < nwant; i++)
 			if ((unsigned)want[i] == frame_no && !ra_hidden && !(ss_pass == 1 && frame_no < ss_to))
@@ -2229,6 +2235,57 @@ static int sockets_open(void)
 	return n;
 }
 
+/* the context of whichever API is offered */
+static int make_any_context(void)
+{
+#ifdef _WIN32
+	if (d3d9_mode)
+		return make_d3d9_context();
+	if (d3d11_mode)
+		return make_d3d11_context();
+	if (d3d12_mode)
+		return make_d3d12_context();
+#endif
+	return vk_mode ? make_vk_context() : dk_mode ? make_dk_context() : mtl_mode ? make_mtl_context() : make_context();
+}
+
+static void destroy_any_context(void)
+{
+	if (dk_mode)
+		dk_context_gone();
+	if (mtl_mode)
+		mtl_context_gone();
+	destroy_vk_context(1);
+#ifdef _WIN32
+	destroy_d3d9_context();
+	destroy_d3d11_context();
+	destroy_d3d12_context();
+#endif
+#ifndef HEADLESS_NO_GL
+	if (offered_context() == RETRO_HW_CONTEXT_NONE)
+		destroy_gl_context();
+#endif
+}
+
+/* HEADLESS_THEN_APIS: another API is offered from here on; false if this
+ * harness has none of the name */
+static bool offer_api(const char *name)
+{
+	vk_mode = !strcmp(name, "vulkan");
+	dk_mode = !strcmp(name, "deko3d");
+	mtl_mode = !strcmp(name, "metal");
+#ifdef _WIN32
+	d3d9_mode = !strcmp(name, "d3d9");
+	d3d11_mode = !strcmp(name, "d3d11");
+	d3d12_mode = !strcmp(name, "d3d12");
+#endif
+#ifndef HEADLESS_NO_GL
+	if (!strcmp(name, "gl"))
+		return true;
+#endif
+	return offered_context() != RETRO_HW_CONTEXT_NONE;
+}
+
 int main(int argc, char **argv)
 {
 	int sockets = sockets_open();
@@ -2402,14 +2459,8 @@ int main(int argc, char **argv)
 	retro_get_system_av_info(&av);
 	fb_w = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
 	fb_h = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
-#ifdef _WIN32
-	if (d3d9_mode ? make_d3d9_context() : d3d11_mode ? make_d3d11_context() : d3d12_mode ? make_d3d12_context()
-			: vk_mode ? make_vk_context() : dk_mode ? make_dk_context() : mtl_mode ? make_mtl_context() : make_context())
+	if (make_any_context())
 		return 1;
-#else
-	if (vk_mode ? make_vk_context() : dk_mode ? make_dk_context() : mtl_mode ? make_mtl_context() : make_context())
-		return 1;
-#endif
 	if (hw.context_reset)
 		hw.context_reset();
 
@@ -2605,16 +2656,21 @@ int main(int argc, char **argv)
 	/* HEADLESS_THEN="content:content ...": each is loaded once the one before is
 	 * unloaded, with the core left where it is, as a frontend does that the core
 	 * is linked into, and run for 200 frames (HEADLESS_THEN_FRAMES: more). The 190th is saved as frame 1190,
-	 * 2190 and so on. */
+	 * 2190 and so on. HEADLESS_THEN_APIS="api:api ...": what each is offered, of
+	 * gl, vulkan, d3d9, d3d11, d3d12, deko3d and metal; the last goes on. */
 	if (getenv("HEADLESS_THEN")) {
 		char list[4096];
-		char *p, *next;
+		char apis[256];
+		char *p, *next, *api = apis, *next_api;
 		unsigned base = 1000, k, then_frames = 200;
 
 		snprintf(list, sizeof(list), "%s", getenv("HEADLESS_THEN"));
 		if (getenv("HEADLESS_THEN_FRAMES") && atoi(getenv("HEADLESS_THEN_FRAMES")) > 190)
 			then_frames = (unsigned)atoi(getenv("HEADLESS_THEN_FRAMES"));
-		for (p = list; p && *p; p = next, base += 1000) {
+		snprintf(apis, sizeof(apis), "%s", getenv("HEADLESS_THEN_APIS") ? getenv("HEADLESS_THEN_APIS") : "");
+		for (p = list; p && *p; p = next, api = next_api, base += 1000) {
+			if ((next_api = api ? strchr(api, ':') : NULL))
+				*next_api++ = '\0';
 			if ((next = strchr(p, ':')))
 				*next++ = '\0';
 			if (dk_mode)
@@ -2624,19 +2680,21 @@ int main(int argc, char **argv)
 			if (hw.context_destroy)
 				hw.context_destroy();
 			retro_unload_game();
-			if (vk_mode)
-				destroy_vk_context(1);
-			if (dk_mode)
-				dk_context_gone();
-			if (mtl_mode)
-				mtl_context_gone();
+			retro_deinit();
+			destroy_any_context();
 			have_hw = 0;
+			if (api && *api && !offer_api(api)) {
+				fprintf(stderr, "then: no %s here\n", api);
+				return 2;
+			}
+			retro_set_environment(env_cb);
+			retro_init();
 			game.path = p;
 			if (!retro_load_game(&game)) {
 				fprintf(stderr, "then: loading %s failed\n", p);
 				return 1;
 			}
-			if ((vk_mode && make_vk_context()) || (dk_mode && make_dk_context()) || (mtl_mode && make_mtl_context()))
+			if (!have_hw || make_any_context())
 				return 1;
 			if (hw.context_reset)
 				hw.context_reset();
@@ -2653,6 +2711,7 @@ int main(int argc, char **argv)
 					fprintf(hash_file, "%u %u %08x %08x\n", hash_game, k, hash_picture, hash_sound);
 			}
 			printf("then: %s\n", p);
+			fflush(stdout);
 		}
 	}
 
