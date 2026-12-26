@@ -1953,6 +1953,18 @@ static void core_teardown(void)
       NET_Shutdown();
       Com_Shutdown();
       FS_Shutdown(qtrue);
+   }
+   else if (core_halted)
+   {
+      /* It has shut itself down, on an error or the quit command, but for
+       * what is only let go of here.  With that left as it was the next
+       * game's variables were linked into this one's list, which went
+       * round, and its config was written without end. */
+      VM_FreeImages();
+      FS_Shutdown(qtrue);
+   }
+   if (core_initialized || core_halted)
+   {
       Com_FreeMemory();
 #ifndef RENDERER_GL2
       glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL);	/* (memory; no GL) */
@@ -2312,7 +2324,12 @@ void retro_run(void)
 	int av_flags = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
 
 	if (core_halted)
+	{
+		/* nothing more of it runs; what is on the screen stays */
+		poll_cb();
+		video_cb(NULL, scr_width, scr_height, 0);
 		return;
+	}
 	if (setjmp(sys_exit_jmp))
 	{
 		/* Sys_Exit: the engine has shut itself down */

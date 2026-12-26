@@ -108,6 +108,37 @@ for n in 1190 2190; do
 done
 echo "ok   $(basename "$core") plays one game after another"
 
+# ...and after one that is left as it starts, that quits itself, or that
+# cannot start: what shut itself down has to be let go of all the same. (With
+# its variables left in the list the next game wrote a config without end: no
+# file gets to be large here.)
+mkdir -p "$out/nothing/baseoa"
+: > "$out/nothing/baseoa/pak0.pk3"
+for first in early quits nothing; do
+	case $first in
+	early) cfg=; n=3 ;;
+	quits) cfg='wait 30\nquit\n'; n=100 ;;
+	nothing) cfg=; n=20 ;;
+	esac
+	mkdir -p "$out/$first/baseoa"
+	if [ $first != nothing ]; then
+		for p in "$data"/*.pk3; do ln -sf "$p" "$out/$first/baseoa/"; done
+		ln -sf "$vm" "$out/$first/baseoa/zzz-vm.pk3"
+	fi
+	printf "$cfg" > "$out/$first/baseoa/autoexec.cfg"
+	(
+		ulimit -f 400000
+		env "$preload" HEADLESS_THEN="$out/then1/baseoa/pak0.pk3" HEADLESS_HASHES="$out/$first.txt" timeout 600 \
+			$harness "$core" "$out/$first/baseoa/pak0.pk3" $n "$out/${first}_" > "$out/$first.log" 2>&1
+	) || true
+	sed -n "s/^1 //p" "$out/$first.txt" > "$out/then_game.txt"
+	if grep -q "Sanitizer\|runtime error" "$out/$first.log" || ! cmp -s "$out/alone_game.txt" "$out/then_game.txt"; then
+		tail -5 "$out/$first.log"
+		echo "FAIL $first: the match is another one after it"; exit 1
+	fi
+done
+echo "ok   $(basename "$core") plays a game after one that was left early, that quit and that could not start"
+
 # ...and on another API than the game before it (the OpenGL and Vulkan ones of
 # a Linux core where Vulkan is asked for, the three Direct3D ones of a Windows
 # core where Direct3D 12 is): what it is there alone, in every frame
