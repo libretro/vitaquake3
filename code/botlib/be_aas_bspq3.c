@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -39,8 +40,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_aas.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
-
-extern botlib_import_t botimport;
 
 //#define TRACE_DEBUG
 
@@ -75,9 +74,8 @@ typedef struct bsp_s
 {
 	//true when bsp file is loaded
 	int loaded;
-	//entity data
-	int entdatasize;
-	char *dentdata;
+	//the epairs of all the entities, with their strings
+	char *epairdata;
 	//bsp entities
 	int numentities;
 	bsp_entity_t entities[MAX_BSPENTITIES];
@@ -352,22 +350,8 @@ int AAS_IntForBSPEpairKey(int ent, char *key, int *value)
 //===========================================================================
 void AAS_FreeBSPEntities(void)
 {
-	int i;
-	bsp_entity_t *ent;
-	bsp_epair_t *epair, *nextepair;
-
-	for (i = 1; i < bspworld.numentities; i++)
-	{
-		ent = &bspworld.entities[i];
-		for (epair = ent->epairs; epair; epair = nextepair)
-		{
-			nextepair = epair->next;
-			//
-			if (epair->key) FreeMemory(epair->key);
-			if (epair->value) FreeMemory(epair->value);
-			FreeMemory(epair);
-		} //end for
-	} //end for
+	if (bspworld.epairdata) FreeMemory(bspworld.epairdata);
+	bspworld.epairdata = NULL;
 	bspworld.numentities = 0;
 } //end of the function AAS_FreeBSPEntities
 //===========================================================================
@@ -382,8 +366,22 @@ void AAS_ParseBSPEntities(void)
 	token_t token;
 	bsp_entity_t *ent;
 	bsp_epair_t *epair;
+	char *text, *epairdata;
+	int i, len, quotes;
 
-	script = LoadScriptMemory(bspworld.dentdata, bspworld.entdatasize, "entdata");
+	text = botimport.BSPEntityData();
+	len = strlen(text);
+	//all the pairs are in one block: there are four quotes to a pair, and its two
+	//strings are shorter than they are here, with their quotes
+	for (i = 0, quotes = 0; i < len; i++)
+	{
+		quotes += text[i] == '"';
+	} //end for
+	bspworld.epairdata = (char *) GetHunkMemory(len + 1
+		+ (quotes / 4 + 1) * (sizeof(bsp_epair_t) + sizeof(void *)));
+	epairdata = bspworld.epairdata;
+
+	script = LoadScriptMemory(text, len, "entdata");
 	SetScriptFlags(script, SCFL_NOSTRINGWHITESPACES|SCFL_NOSTRINGESCAPECHARS);//SCFL_PRIMITIVE);
 
 	bspworld.numentities = 1;
@@ -408,7 +406,10 @@ void AAS_ParseBSPEntities(void)
 		while(PS_ReadToken(script, &token))
 		{
 			if (!strcmp(token.string, "}")) break;
-			epair = (bsp_epair_t *) GetClearedHunkMemory(sizeof(bsp_epair_t));
+			epairdata += (sizeof(void *) - (epairdata - bspworld.epairdata) % sizeof(void *)) % sizeof(void *);
+			epair = (bsp_epair_t *) epairdata;
+			epairdata += sizeof(bsp_epair_t);
+			epair->key = epair->value = "";
 			epair->next = ent->epairs;
 			ent->epairs = epair;
 			if (token.type != TT_STRING)
@@ -419,7 +420,8 @@ void AAS_ParseBSPEntities(void)
 				return;
 			} //end if
 			StripDoubleQuotes(token.string);
-			epair->key = (char *) GetHunkMemory(strlen(token.string) + 1);
+			epair->key = epairdata;
+			epairdata += strlen(token.string) + 1;
 			strcpy(epair->key, token.string);
 			if (!PS_ExpectTokenType(script, TT_STRING, 0, &token))
 			{
@@ -428,7 +430,8 @@ void AAS_ParseBSPEntities(void)
 				return;
 			} //end if
 			StripDoubleQuotes(token.string);
-			epair->value = (char *) GetHunkMemory(strlen(token.string) + 1);
+			epair->value = epairdata;
+			epairdata += strlen(token.string) + 1;
 			strcpy(epair->value, token.string);
 		} //end while
 		if (strcmp(token.string, "}"))
@@ -461,10 +464,6 @@ void AAS_DumpBSPData(void)
 {
 	AAS_FreeBSPEntities();
 
-	if (bspworld.dentdata) FreeMemory(bspworld.dentdata);
-	bspworld.dentdata = NULL;
-	bspworld.entdatasize = 0;
-	//
 	bspworld.loaded = qfalse;
 	Com_Memset( &bspworld, 0, sizeof(bspworld) );
 } //end of the function AAS_DumpBSPData
@@ -478,9 +477,6 @@ void AAS_DumpBSPData(void)
 int AAS_LoadBSPFile(void)
 {
 	AAS_DumpBSPData();
-	bspworld.entdatasize = strlen(botimport.BSPEntityData()) + 1;
-	bspworld.dentdata = (char *) GetClearedHunkMemory(bspworld.entdatasize);
-	Com_Memcpy(bspworld.dentdata, botimport.BSPEntityData(), bspworld.entdatasize);
 	AAS_ParseBSPEntities();
 	bspworld.loaded = qtrue;
 	return BLERR_NOERROR;

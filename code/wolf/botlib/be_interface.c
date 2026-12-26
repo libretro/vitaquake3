@@ -50,13 +50,8 @@ If you have questions concerning this license or the applicable additional terms
 #include "be_interface.h"
 
 #include "be_ea.h"
-#include "be_ai_weight.h"
 #include "be_ai_goal.h"
 #include "be_ai_move.h"
-#include "be_ai_weap.h"
-#include "be_ai_chat.h"
-#include "be_ai_char.h"
-#include "be_ai_gen.h"
 
 //library globals in a structure
 botlib_globals_t botlibglobals;
@@ -156,12 +151,6 @@ int Export_BotLibSetup( void ) {
 	if ( errnum != BLERR_NOERROR ) {
 		return errnum;
 	}
-//	errnum = BotSetupWeaponAI();	//be_ai_weap.c
-//	if (errnum != BLERR_NOERROR)return errnum;
-//	errnum = BotSetupGoalAI();		//be_ai_goal.c
-//	if (errnum != BLERR_NOERROR) return errnum;
-//	errnum = BotSetupChatAI();		//be_ai_chat.c
-//	if (errnum != BLERR_NOERROR) return errnum;
 	errnum = BotSetupMoveAI();      //be_ai_move.c
 	if ( errnum != BLERR_NOERROR ) {
 		return errnum;
@@ -190,12 +179,7 @@ int Export_BotLibShutdown( void ) {
 	}
 	recursive = 1;
 	// shutdown all AI subsystems
-	BotShutdownChatAI();        //be_ai_chat.c
 	BotShutdownMoveAI();        //be_ai_move.c
-	BotShutdownGoalAI();        //be_ai_goal.c
-	BotShutdownWeaponAI();      //be_ai_weap.c
-	BotShutdownWeights();       //be_ai_weight.c
-	BotShutdownCharacters();    //be_ai_char.c
 	// shutdown AAS
 	AAS_Shutdown();
 	// shutdown bot elemantary actions
@@ -277,8 +261,6 @@ int Export_BotLibLoadMap( const char *mapname ) {
 	if ( errnum != BLERR_NOERROR ) {
 		return errnum;
 	}
-	//initialize the items in the level
-	BotInitLevelItems();        //be_ai_goal.h
 	BotSetBrushModelTypes();    //be_ai_move.h
 	//
 	botimport.Print( PRT_MESSAGE, "-------------------------------------\n" );
@@ -778,70 +760,6 @@ Init_AI_Export
 */
 static void Init_AI_Export( ai_export_t *ai ) {
 	//-----------------------------------
-	// be_ai_char.h
-	//-----------------------------------
-	ai->BotLoadCharacter = BotLoadCharacter;
-	ai->BotFreeCharacter = BotFreeCharacter;
-	ai->Characteristic_Float = Characteristic_Float;
-	ai->Characteristic_BFloat = Characteristic_BFloat;
-	ai->Characteristic_Integer = Characteristic_Integer;
-	ai->Characteristic_BInteger = Characteristic_BInteger;
-	ai->Characteristic_String = Characteristic_String;
-	//-----------------------------------
-	// be_ai_chat.h
-	//-----------------------------------
-	ai->BotAllocChatState = BotAllocChatState;
-	ai->BotFreeChatState = BotFreeChatState;
-	ai->BotQueueConsoleMessage = BotQueueConsoleMessage;
-	ai->BotRemoveConsoleMessage = BotRemoveConsoleMessage;
-	ai->BotNextConsoleMessage = BotNextConsoleMessage;
-	ai->BotNumConsoleMessages = BotNumConsoleMessages;
-	ai->BotInitialChat = BotInitialChat;
-	ai->BotNumInitialChats = BotNumInitialChats;
-	ai->BotReplyChat = BotReplyChat;
-	ai->BotChatLength = BotChatLength;
-	ai->BotEnterChat = BotEnterChat;
-	ai->BotGetChatMessage = BotGetChatMessage;
-	ai->StringContains = StringContains;
-	ai->BotFindMatch = BotFindMatch;
-	ai->BotMatchVariable = BotMatchVariable;
-	ai->UnifyWhiteSpaces = UnifyWhiteSpaces;
-	ai->BotReplaceSynonyms = BotReplaceSynonyms;
-	ai->BotLoadChatFile = BotLoadChatFile;
-	ai->BotSetChatGender = BotSetChatGender;
-	ai->BotSetChatName = BotSetChatName;
-	//-----------------------------------
-	// be_ai_goal.h
-	//-----------------------------------
-	ai->BotResetGoalState = BotResetGoalState;
-	ai->BotResetAvoidGoals = BotResetAvoidGoals;
-	ai->BotRemoveFromAvoidGoals = BotRemoveFromAvoidGoals;
-	ai->BotPushGoal = BotPushGoal;
-	ai->BotPopGoal = BotPopGoal;
-	ai->BotEmptyGoalStack = BotEmptyGoalStack;
-	ai->BotDumpAvoidGoals = BotDumpAvoidGoals;
-	ai->BotDumpGoalStack = BotDumpGoalStack;
-	ai->BotGoalName = BotGoalName;
-	ai->BotGetTopGoal = BotGetTopGoal;
-	ai->BotGetSecondGoal = BotGetSecondGoal;
-	ai->BotChooseLTGItem = BotChooseLTGItem;
-	ai->BotChooseNBGItem = BotChooseNBGItem;
-	ai->BotTouchingGoal = BotTouchingGoal;
-	ai->BotItemGoalInVisButNotVisible = BotItemGoalInVisButNotVisible;
-	ai->BotGetLevelItemGoal = BotGetLevelItemGoal;
-	ai->BotGetNextCampSpotGoal = BotGetNextCampSpotGoal;
-	ai->BotGetMapLocationGoal = BotGetMapLocationGoal;
-	ai->BotAvoidGoalTime = BotAvoidGoalTime;
-	ai->BotInitLevelItems = BotInitLevelItems;
-	ai->BotUpdateEntityItems = BotUpdateEntityItems;
-	ai->BotLoadItemWeights = BotLoadItemWeights;
-	ai->BotFreeItemWeights = BotFreeItemWeights;
-	ai->BotInterbreedGoalFuzzyLogic = BotInterbreedGoalFuzzyLogic;
-	ai->BotSaveGoalFuzzyLogic = BotSaveGoalFuzzyLogic;
-	ai->BotMutateGoalFuzzyLogic = BotMutateGoalFuzzyLogic;
-	ai->BotAllocGoalState = BotAllocGoalState;
-	ai->BotFreeGoalState = BotFreeGoalState;
-	//-----------------------------------
 	// be_ai_move.h
 	//-----------------------------------
 	ai->BotResetMoveState = BotResetMoveState;
@@ -858,19 +776,6 @@ static void Init_AI_Export( ai_export_t *ai ) {
 	// Ridah
 	ai->BotInitAvoidReach = BotInitAvoidReach;
 	// done.
-	//-----------------------------------
-	// be_ai_weap.h
-	//-----------------------------------
-	ai->BotChooseBestFightWeapon = BotChooseBestFightWeapon;
-	ai->BotGetWeaponInfo = BotGetWeaponInfo;
-	ai->BotLoadWeaponWeights = BotLoadWeaponWeights;
-	ai->BotAllocWeaponState = BotAllocWeaponState;
-	ai->BotFreeWeaponState = BotFreeWeaponState;
-	ai->BotResetWeaponState = BotResetWeaponState;
-	//-----------------------------------
-	// be_ai_gen.h
-	//-----------------------------------
-	ai->GeneticParentsAndChildSelection = GeneticParentsAndChildSelection;
 }
 
 

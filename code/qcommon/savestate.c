@@ -69,6 +69,7 @@ SS_REGIONS( SS_ClOsk );
 SS_REGIONS( SS_ClCamera );
 SS_REGIONS( SS_Sound );
 SS_REGIONS( SS_Libretro );
+SS_REGIONS( SS_AasBspq3 );
 SS_REGIONS( SS_LibVar );
 SS_REGIONS( SS_BotMemory );
 SS_REGIONS( SS_Precomp );
@@ -85,7 +86,7 @@ static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 	SS_ClUi, SS_ClOsk,
 	SS_ClCamera,
 	SS_Sound, SS_Libretro,
-	SS_Bots, SS_LibVar, SS_BotMemory, SS_Precomp
+	SS_Bots, SS_AasBspq3, SS_LibVar, SS_BotMemory, SS_Precomp
 };
 
 #define SS_NUM_REGIONS	( sizeof( ss_regions ) / sizeof( ss_regions[0] ) )

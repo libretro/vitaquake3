@@ -8,7 +8,7 @@ for is in this folder:
 | | |
 |---|---|
 | `wolf_engine.*` | the players' and entities' states and the system calls as this game's code has them; the engine keeps them as they are, without converting anything |
-| `botlib/` | the bot library, which became the AI's |
+| `botlib/` | the soldiers' part of the bot library: movement and routing. What the bots of a deathmatch have, their characters, chats, goals and weapons, is not there: the game has no files for them, and never set it up |
 | `names.h`, `names.sh` | a name of its own for each global of that library, so that both games' fit into one core; run the script when a global is added |
 | `cl_camera.c` | the camera of the cutscenes |
 | `tr_mds.c` | the characters' skeletal models |

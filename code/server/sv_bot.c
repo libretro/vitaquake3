@@ -25,7 +25,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "server.h"
 #ifdef WOLF
 #include "../wolf/botlib/botlib.h"
-#include "../wolf/botlib/be_ai_chat.h"
 #include "../wolf/botlib/be_interface.h"
 #else
 #include "../botlib/botlib.h"
@@ -1028,15 +1027,79 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 #endif
 		return 0;
 
+#ifdef WOLF
+	// The bots of Quake III's deathmatch are in Wolfenstein's game code as well,
+	// but nothing has files for them, and the library was never set up for their
+	// characters, chats, goals and weapons. A soldier has a goal state all the
+	// same, which it does nothing with.
+	case BOTLIB_AI_ALLOC_GOAL_STATE:
+		return args[1] + 1;
+	case BOTLIB_AI_LOAD_CHARACTER:
+	case BOTLIB_AI_FREE_CHARACTER:
+	case BOTLIB_AI_CHARACTERISTIC_FLOAT:
+	case BOTLIB_AI_CHARACTERISTIC_BFLOAT:
+	case BOTLIB_AI_CHARACTERISTIC_INTEGER:
+	case BOTLIB_AI_CHARACTERISTIC_BINTEGER:
+	case BOTLIB_AI_CHARACTERISTIC_STRING:
+	case BOTLIB_AI_ALLOC_CHAT_STATE:
+	case BOTLIB_AI_FREE_CHAT_STATE:
+	case BOTLIB_AI_QUEUE_CONSOLE_MESSAGE:
+	case BOTLIB_AI_REMOVE_CONSOLE_MESSAGE:
+	case BOTLIB_AI_NEXT_CONSOLE_MESSAGE:
+	case BOTLIB_AI_NUM_CONSOLE_MESSAGE:
+	case BOTLIB_AI_INITIAL_CHAT:
+	case BOTLIB_AI_NUM_INITIAL_CHATS:
+	case BOTLIB_AI_REPLY_CHAT:
+	case BOTLIB_AI_CHAT_LENGTH:
+	case BOTLIB_AI_ENTER_CHAT:
+	case BOTLIB_AI_GET_CHAT_MESSAGE:
+	case BOTLIB_AI_STRING_CONTAINS:
+	case BOTLIB_AI_FIND_MATCH:
+	case BOTLIB_AI_MATCH_VARIABLE:
+	case BOTLIB_AI_UNIFY_WHITE_SPACES:
+	case BOTLIB_AI_REPLACE_SYNONYMS:
+	case BOTLIB_AI_LOAD_CHAT_FILE:
+	case BOTLIB_AI_SET_CHAT_GENDER:
+	case BOTLIB_AI_SET_CHAT_NAME:
+	case BOTLIB_AI_RESET_GOAL_STATE:
+	case BOTLIB_AI_RESET_AVOID_GOALS:
+	case BOTLIB_AI_REMOVE_FROM_AVOID_GOALS:
+	case BOTLIB_AI_PUSH_GOAL:
+	case BOTLIB_AI_POP_GOAL:
+	case BOTLIB_AI_EMPTY_GOAL_STACK:
+	case BOTLIB_AI_DUMP_AVOID_GOALS:
+	case BOTLIB_AI_DUMP_GOAL_STACK:
+	case BOTLIB_AI_GOAL_NAME:
+	case BOTLIB_AI_GET_TOP_GOAL:
+	case BOTLIB_AI_GET_SECOND_GOAL:
+	case BOTLIB_AI_CHOOSE_LTG_ITEM:
+	case BOTLIB_AI_CHOOSE_NBG_ITEM:
+	case BOTLIB_AI_TOUCHING_GOAL:
+	case BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE:
+	case BOTLIB_AI_GET_LEVEL_ITEM_GOAL:
+	case BOTLIB_AI_GET_NEXT_CAMP_SPOT_GOAL:
+	case BOTLIB_AI_GET_MAP_LOCATION_GOAL:
+	case BOTLIB_AI_AVOID_GOAL_TIME:
+	case BOTLIB_AI_INIT_LEVEL_ITEMS:
+	case BOTLIB_AI_UPDATE_ENTITY_ITEMS:
+	case BOTLIB_AI_LOAD_ITEM_WEIGHTS:
+	case BOTLIB_AI_FREE_ITEM_WEIGHTS:
+	case BOTLIB_AI_INTERBREED_GOAL_FUZZY_LOGIC:
+	case BOTLIB_AI_SAVE_GOAL_FUZZY_LOGIC:
+	case BOTLIB_AI_MUTATE_GOAL_FUZZY_LOGIC:
+	case BOTLIB_AI_FREE_GOAL_STATE:
+	case BOTLIB_AI_CHOOSE_BEST_FIGHT_WEAPON:
+	case BOTLIB_AI_GET_WEAPON_INFO:
+	case BOTLIB_AI_LOAD_WEAPON_WEIGHTS:
+	case BOTLIB_AI_ALLOC_WEAPON_STATE:
+	case BOTLIB_AI_FREE_WEAPON_STATE:
+	case BOTLIB_AI_RESET_WEAPON_STATE:
+	case BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION:
+		return 0;
+#else
 	case BOTLIB_AI_LOAD_CHARACTER:
 		// Elite Force's game has the skill as an integer
-#ifdef WOLF
-
-		return botlib_export->ai.BotLoadCharacter( VMA( 1 ), args[2] );
-
-#else
 		return botlib_export->ai.BotLoadCharacter( VMA(1), com_stef ? (float)args[2] : VMF(2) );
-#endif
 	case BOTLIB_AI_FREE_CHARACTER:
 		botlib_export->ai.BotFreeCharacter( args[1] );
 		return 0;
@@ -1087,13 +1150,11 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 	case BOTLIB_AI_CHAT_LENGTH:
 		return botlib_export->ai.BotChatLength( args[1] );
 	case BOTLIB_AI_ENTER_CHAT:
-#ifndef WOLF
 		// Elite Force's bot library is not told whose chat state it is
 		// before now
 		if ( com_stef ) {
 			botlib_export->ai.BotSetChatClient( args[1], args[2] );
 		}
-#endif
 		botlib_export->ai.BotEnterChat( args[1], args[2], args[3] );
 		return 0;
 	case BOTLIB_AI_GET_CHAT_MESSAGE:
@@ -1118,13 +1179,7 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 		botlib_export->ai.BotSetChatGender( args[1], args[2] );
 		return 0;
 	case BOTLIB_AI_SET_CHAT_NAME:
-#ifdef WOLF
-
-		botlib_export->ai.BotSetChatName( args[1], VMA( 2 ) );
-
-#else
 		botlib_export->ai.BotSetChatName( args[1], VMA(2), com_stef ? -1 : args[3] );
-#endif
 		return 0;
 
 	case BOTLIB_AI_RESET_GOAL_STATE:
@@ -1159,16 +1214,10 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 	case BOTLIB_AI_GET_SECOND_GOAL:
 		return botlib_export->ai.BotGetSecondGoal( args[1], VMA(2) );
 	case BOTLIB_AI_CHOOSE_LTG_ITEM:
-#ifdef WOLF
-		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4] );
-	case BOTLIB_AI_CHOOSE_NBG_ITEM:
-		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6) );
-#else
 		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4], com_stef ? args[5] : qfalse );
 	case BOTLIB_AI_CHOOSE_NBG_ITEM:
 		return botlib_export->ai.BotChooseNBGItem( args[1], VMA(2), VMA(3), args[4], VMA(5), VMF(6),
 			com_stef ? args[7] : qfalse );
-#endif
 	case BOTLIB_AI_TOUCHING_GOAL:
 		return botlib_export->ai.BotTouchingGoal( VMA(1), VMA(2) );
 	case BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE:
@@ -1181,11 +1230,9 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 		return botlib_export->ai.BotGetMapLocationGoal( VMA(1), VMA(2) );
 	case BOTLIB_AI_AVOID_GOAL_TIME:
 		return FloatAsInt( botlib_export->ai.BotAvoidGoalTime( args[1], args[2] ) );
-#ifndef WOLF
 	case BOTLIB_AI_SET_AVOID_GOAL_TIME:
 		botlib_export->ai.BotSetAvoidGoalTime( args[1], args[2], VMF(3));
 		return 0;
-#endif
 	case BOTLIB_AI_INIT_LEVEL_ITEMS:
 		botlib_export->ai.BotInitLevelItems();
 		return 0;
@@ -1211,6 +1258,7 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 	case BOTLIB_AI_FREE_GOAL_STATE:
 		botlib_export->ai.BotFreeGoalState( args[1] );
 		return 0;
+#endif
 
 	case BOTLIB_AI_RESET_MOVE_STATE:
 		botlib_export->ai.BotResetMoveState( args[1] );
@@ -1251,6 +1299,7 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 		return 0;
 #endif
 
+#ifndef WOLF
 	case BOTLIB_AI_CHOOSE_BEST_FIGHT_WEAPON:
 		return botlib_export->ai.BotChooseBestFightWeapon( args[1], VMA(2) );
 	case BOTLIB_AI_GET_WEAPON_INFO:
@@ -1269,7 +1318,6 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 
 	case BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION:
 		return botlib_export->ai.GeneticParentsAndChildSelection(args[1], VMA(2), VMA(3), VMA(4), VMA(5));
-#ifndef WOLF
 
 	// Elite Force
 	case STEF_BOTLIB_EA_USE_ITEM:
@@ -1302,27 +1350,30 @@ SV_BotSaveRegions
 What the bot library adds to a savestate
 ==================
 */
-SS_REGIONS( SS_AasBspq3 );
+#ifndef WOLF
+SS_REGIONS( SS_AiChar );
+SS_REGIONS( SS_AiChat );
+SS_REGIONS( SS_AiGoal );
+SS_REGIONS( SS_AiWeap );
+SS_REGIONS( SS_AiWeight );
+#endif
 SS_REGIONS( SS_AasMain );
 SS_REGIONS( SS_AasMove );
 SS_REGIONS( SS_AasReach );
 SS_REGIONS( SS_AasRoute );
 SS_REGIONS( SS_AasRoutealt );
 SS_REGIONS( SS_AasSample );
-SS_REGIONS( SS_AiChar );
-SS_REGIONS( SS_AiChat );
-SS_REGIONS( SS_AiGoal );
 SS_REGIONS( SS_AiMove );
-SS_REGIONS( SS_AiWeap );
-SS_REGIONS( SS_AiWeight );
 SS_REGIONS( SS_Ea );
 SS_REGIONS( SS_BotInterface );
 
 static SS_REGIONS( SV_BotSaveRegions ) {
 	static void ( * const regions[] )( ssVisit_t visit, void *ctx ) = {
-		SS_AasBspq3, SS_AasMain, SS_AasMove, SS_AasReach, SS_AasRoute,
-		SS_AasRoutealt, SS_AasSample, SS_AiChar, SS_AiChat, SS_AiGoal, SS_AiMove,
-		SS_AiWeap, SS_AiWeight, SS_Ea, SS_BotInterface
+#ifndef WOLF
+		SS_AiChar, SS_AiChat, SS_AiGoal, SS_AiWeap, SS_AiWeight,
+#endif
+		SS_AasMain, SS_AasMove, SS_AasReach, SS_AasRoute, SS_AasRoutealt,
+		SS_AasSample, SS_AiMove, SS_Ea, SS_BotInterface
 	};
 	int		i;
 
