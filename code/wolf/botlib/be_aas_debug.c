@@ -598,7 +598,7 @@ void AAS_ShowReachability( aas_reachability_t *reach ) {
 	AAS_DrawArrow( reach->start, reach->end, LINECOLOR_BLUE, LINECOLOR_YELLOW );
 	//
 	if ( reach->traveltype == TRAVEL_JUMP || reach->traveltype == TRAVEL_WALKOFFLEDGE ) {
-		AAS_HorizontalVelocityForJump( aassettings.sv_jumpvel, reach->start, reach->end, &speed );
+		AAS_HorizontalVelocityForJump( aassettings.phys_jumpvel, reach->start, reach->end, &speed );
 		//
 		VectorSubtract( reach->end, reach->start, dir );
 		dir[2] = 0;
@@ -607,7 +607,7 @@ void AAS_ShowReachability( aas_reachability_t *reach ) {
 		VectorScale( dir, speed, velocity );
 		//set the command movement
 		VectorClear( cmdmove );
-		cmdmove[2] = aassettings.sv_jumpvel;
+		cmdmove[2] = aassettings.phys_jumpvel;
 		//
 		AAS_PredictClientMovement( &move, -1, reach->start, PRESENCE_NORMAL, qtrue,
 								   velocity, cmdmove, 3, 30, 0.1,

@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_aas.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
+#include "be_aas_lib.h"
 
 extern botlib_import_t botimport;
 
@@ -1088,6 +1089,46 @@ int AAS_HorizontalVelocityForJump(float zvel, vec3_t start, vec3_t end, float *v
 	} //end if
 	return 1;
 } //end of the function AAS_HorizontalVelocityForJump
+
+//===========================================================================
+// what be_aas_reach.c, which is in the core once, asks of this library
+//===========================================================================
+static void AAS_LoadMovement(aas_loadmove_t *move, vec3_t origin, int onground,
+							vec3_t velocity, vec3_t cmdmove, int cmdframes,
+							int stopevent, int stopareanum, int visualize)
+{
+	aas_clientmove_t clientmove;
+
+	AAS_PredictClientMovement(&clientmove, -1, origin, PRESENCE_NORMAL, onground,
+							velocity, cmdmove, cmdframes, 30, 0.1f,
+							stopevent, stopareanum, visualize);
+	VectorCopy(clientmove.endpos, move->endpos);
+	VectorCopy(clientmove.velocity, move->velocity);
+	move->endarea = clientmove.endarea;
+	move->stopevent = clientmove.stopevent;
+	move->frames = clientmove.frames;
+} //end of the function AAS_LoadMovement
+
+const aas_lib_t aaslib = {
+	&aassettings,
+	sizeof(aas_areasettings_t),
+	AAS_Error,
+	AAS_PointAreaNum,
+	AAS_AreaPresenceType,
+	AAS_AreaReachability,
+	AAS_PointInsideFace,
+	AAS_TraceAreas,
+	AAS_TraceClientBBox,
+	AAS_LinkEntityClientBBox,
+	AAS_UnlinkFromAreas,
+	AAS_HorizontalVelocityForJump,
+	AAS_LoadMovement,
+	AAS_PermanentLine,
+	AAS_RocketJumpZVelocity,
+	AAS_BFGJumpZVelocity,
+	AAS_DropToFloor,
+	AAS_BestReachableArea,
+};
 
 SS_REGIONS( SS_AasMove ) {
 	SS_VAR( aassettings );

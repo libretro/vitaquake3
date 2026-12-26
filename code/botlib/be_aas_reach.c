@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_log.h"
 #include "l_memory.h"
 #include "l_script.h"
@@ -41,10 +42,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_aas.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
+#include "be_aas_load.h"
+
+//set where a library picks its world
+const aas_lib_t *aasload_lib;
+aas_t *aasload_world;
 
 
 
-extern botlib_import_t botimport;
 
 //#define REACH_DEBUG
 
@@ -56,8 +61,11 @@ extern botlib_import_t botimport;
 //number of units reachability points are placed inside the areas
 #define INSIDEUNITS							2
 #define INSIDEUNITS_WALKEND					5
+#define INSIDEUNITS_WALKEND_WOLF			15
 #define INSIDEUNITS_WALKSTART				0.1
 #define INSIDEUNITS_WATERJUMP				15
+//always at least this much time for a reachability in Wolfenstein
+#define REACH_MIN_TIME_WOLF					4
 //area flag used for weapon jumping
 #define AREA_WEAPONJUMP						8192	//valid area to weapon jump to
 //number of reachabilities of each type
@@ -100,6 +108,11 @@ aas_lreachability_t *reachabilityheap;	//heap with reachabilities
 aas_lreachability_t *nextreachability;	//next free reachability from the heap
 aas_lreachability_t **areareachability;	//reachability links for every area
 int numlreachabilities;
+
+// slime does not hurt Wolfenstein's soldiers
+#define AREACONTENTS_DEADLY		( com_wolf ? AREACONTENTS_LAVA : (AREACONTENTS_LAVA|AREACONTENTS_SLIME) )
+#define SE_DEADLY				( com_wolf ? SE_ENTERLAVA : (SE_ENTERSLIME|SE_ENTERLAVA) )
+
 /* progress of AAS_ContinueInitReachability, which runs over several frames */
 static float framereachability;
 static int lastpercentage;
@@ -168,7 +181,8 @@ float AAS_AreaVolume(int areanum)
 	{
 		facenum = abs(aasworld.faceindex[area->firstface + i]);
 		face = &aasworld.faces[facenum];
-		side = face->backarea != areanum;
+		//Wolfenstein takes the plane as it is
+		side = !com_wolf && face->backarea != areanum;
 		plane = &aasworld.planes[face->planenum ^ side];
 		d = -(DotProduct (corner, plane->normal) - plane->dist);
 		a = AAS_FaceArea(face);
@@ -178,34 +192,6 @@ float AAS_AreaVolume(int areanum)
 	volume /= 3;
 	return volume;
 } //end of the function AAS_AreaVolume
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_BestReachableLinkArea(aas_link_t *areas)
-{
-	aas_link_t *link;
-
-	for (link = areas; link; link = link->next_area)
-	{
-		if (AAS_AreaGrounded(link->areanum) || AAS_AreaSwim(link->areanum))
-		{
-			return link->areanum;
-		} //end if
-	} //end for
-	//
-	for (link = areas; link; link = link->next_area)
-	{
-		if (link->areanum) return link->areanum;
-		//FIXME: this is a bad idea when the reachability is not yet
-		// calculated when the level items are loaded
-		if (AAS_AreaReachability(link->areanum))
-			return link->areanum;
-	} //end for
-	return 0;
-} //end of the function AAS_BestReachableLinkArea
 //===========================================================================
 //
 // Parameter:			-
@@ -285,171 +271,6 @@ int AAS_GetJumpPadInfo(int ent, vec3_t areastart, vec3_t absmins, vec3_t absmaxs
 } //end of the function AAS_GetJumpPadInfo
 //===========================================================================
 //
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-int AAS_BestReachableFromJumpPadArea(vec3_t origin, vec3_t mins, vec3_t maxs)
-{
-	int ent, bot_visualizejumppads, bestareanum;
-	float volume, bestareavolume;
-	vec3_t areastart, cmdmove, bboxmins, bboxmaxs;
-	vec3_t absmins, absmaxs, velocity;
-	aas_clientmove_t move;
-	aas_link_t *areas, *link;
-	char classname[MAX_EPAIRKEY];
-
-#ifdef BSPC
-	bot_visualizejumppads = 0;
-#else
-	bot_visualizejumppads = LibVarValue("bot_visualizejumppads", "0");
-#endif
-	VectorAdd(origin, mins, bboxmins);
-	VectorAdd(origin, maxs, bboxmaxs);
-	for (ent = AAS_NextBSPEntity(0); ent; ent = AAS_NextBSPEntity(ent))
-	{
-		if (!AAS_ValueForBSPEpairKey(ent, "classname", classname, MAX_EPAIRKEY)) continue;
-		if (strcmp(classname, "trigger_push")) continue;
-		//
-		if (!AAS_GetJumpPadInfo(ent, areastart, absmins, absmaxs, velocity)) continue;
-		//get the areas the jump pad brush is in
-		areas = AAS_LinkEntityClientBBox(absmins, absmaxs, -1, PRESENCE_CROUCH);
-		for (link = areas; link; link = link->next_area)
-		{
-			if (AAS_AreaJumpPad(link->areanum)) break;
-		} //end for
-		if (!link)
-		{
-			botimport.Print(PRT_MESSAGE, "trigger_push not in any jump pad area\n");
-			AAS_UnlinkFromAreas(areas);
-			continue;
-		} //end if
-		//
-		//botimport.Print(PRT_MESSAGE, "found a trigger_push with velocity %f %f %f\n", velocity[0], velocity[1], velocity[2]);
-		//
-		VectorSet(cmdmove, 0, 0, 0);
-		Com_Memset(&move, 0, sizeof(aas_clientmove_t));
-		AAS_ClientMovementHitBBox(&move, -1, areastart, PRESENCE_NORMAL, qfalse,
-								velocity, cmdmove, 0, 30, 0.1f, bboxmins, bboxmaxs, bot_visualizejumppads);
-		if (move.frames < 30)
-		{
-			bestareanum = 0;
-			bestareavolume = 0;
-			for (link = areas; link; link = link->next_area)
-			{
-				if (!AAS_AreaJumpPad(link->areanum)) continue;
-				volume = AAS_AreaVolume(link->areanum);
-				if (volume >= bestareavolume)
-				{
-					bestareanum = link->areanum;
-					bestareavolume = volume;
-				} //end if
-			} //end if
-			AAS_UnlinkFromAreas(areas);
-			return bestareanum;
-		} //end if
-		AAS_UnlinkFromAreas(areas);
-	} //end for
-	return 0;
-} //end of the function AAS_BestReachableFromJumpPadArea
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_BestReachableArea(vec3_t origin, vec3_t mins, vec3_t maxs, vec3_t goalorigin)
-{
-	int areanum, i, j, k, l;
-	aas_link_t *areas;
-	vec3_t absmins, absmaxs;
-	//vec3_t bbmins, bbmaxs;
-	vec3_t start, end;
-	aas_trace_t trace;
-
-	if (!aasworld.loaded)
-	{
-		botimport.Print(PRT_ERROR, "AAS_BestReachableArea: aas not loaded\n");
-		return 0;
-	} //end if
-	//find a point in an area
-	VectorCopy(origin, start);
-	areanum = AAS_PointAreaNum(start);
-	//while no area found fudge around a little
-	for (i = 0; i < 5 && !areanum; i++)
-	{
-		for (j = 0; j < 5 && !areanum; j++)
-		{
-			for (k = -1; k <= 1 && !areanum; k++)
-			{
-				for (l = -1; l <= 1 && !areanum; l++)
-				{
-					VectorCopy(origin, start);
-					start[0] += (float) j * 4 * k;
-					start[1] += (float) j * 4 * l;
-					start[2] += (float) i * 4;
-					areanum = AAS_PointAreaNum(start);
-				} //end for
-			} //end for
-		} //end for
-	} //end for
-	//if an area was found
-	if (areanum)
-	{
-		//drop client bbox down and try again
-		VectorCopy(start, end);
-		start[2] += 0.25;
-		end[2] -= 50;
-		trace = AAS_TraceClientBBox(start, end, PRESENCE_CROUCH, -1);
-		if (!trace.startsolid)
-		{
-			areanum = AAS_PointAreaNum(trace.endpos);
-			VectorCopy(trace.endpos, goalorigin);
-			//FIXME: cannot enable next line right now because the reachability
-			// does not have to be calculated when the level items are loaded
-			//if the origin is in an area with reachability
-			//if (AAS_AreaReachability(areanum)) return areanum;
-			if (areanum) return areanum;
-		} //end if
-		else
-		{
-			//it can very well happen that the AAS_PointAreaNum function tells that
-			//a point is in an area and that starting an AAS_TraceClientBBox from that
-			//point will return trace.startsolid qtrue
-#if 0
-			if (AAS_PointAreaNum(start))
-			{
-				Log_Write("point %f %f %f in area %d but trace startsolid", start[0], start[1], start[2], areanum);
-				AAS_DrawPermanentCross(start, 4, LINECOLOR_RED);
-			} //end if
-			botimport.Print(PRT_MESSAGE, "AAS_BestReachableArea: start solid\n");
-#endif
-			VectorCopy(start, goalorigin);
-			return areanum;
-		} //end else
-	} //end if
-	//
-	//AAS_PresenceTypeBoundingBox(PRESENCE_CROUCH, bbmins, bbmaxs);
-	//NOTE: the goal origin does not have to be in the goal area
-	// because the bot will have to move towards the item origin anyway
-	VectorCopy(origin, goalorigin);
-	//
-	VectorAdd(origin, mins, absmins);
-	VectorAdd(origin, maxs, absmaxs);
-	//add bounding box size
-	//VectorSubtract(absmins, bbmaxs, absmins);
-	//VectorSubtract(absmaxs, bbmins, absmaxs);
-	//link an invalid (-1) entity
-	areas = AAS_LinkEntityClientBBox(absmins, absmaxs, -1, PRESENCE_CROUCH);
-	//get the reachable link area
-	areanum = AAS_BestReachableLinkArea(areas);
-	//unlink the invalid entity
-	AAS_UnlinkFromAreas(areas);
-	//
-	return areanum;
-} //end of the function AAS_BestReachableArea
-//===========================================================================
-//
 // Parameter:				-
 // Returns:					-
 // Changes Globals:		-
@@ -514,22 +335,6 @@ void AAS_FreeReachability(aas_lreachability_t *lreach)
 	nextreachability = lreach;
 	numlreachabilities--;
 } //end of the function AAS_FreeReachability
-//===========================================================================
-// returns qtrue if the area has reachability links
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaReachability(int areanum)
-{
-	if (areanum < 0 || areanum >= aasworld.numareas)
-	{
-		AAS_Error("AAS_AreaReachability: areanum %d out of range\n", areanum);
-		return 0;
-	} //end if
-	return aasworld.areasettings[areanum].numreachableareas;
-} //end of the function AAS_AreaReachability
 //===========================================================================
 // returns the surface area of all ground faces together of the area
 //
@@ -649,124 +454,6 @@ float AAS_MaxJumpDistance(float phys_jumpvel)
 	return phys_maxvelocity * (t + phys_jumpvel / phys_gravity);
 } //end of the function AAS_MaxJumpDistance
 //===========================================================================
-// returns true if a player can only crouch in the area
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaCrouch(int areanum)
-{
-	if (!(aasworld.areasettings[areanum].presencetype & PRESENCE_NORMAL)) return qtrue;
-	else return qfalse;
-} //end of the function AAS_AreaCrouch
-//===========================================================================
-// returns qtrue if it is possible to swim in the area
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaSwim(int areanum)
-{
-	if (aasworld.areasettings[areanum].areaflags & AREA_LIQUID) return qtrue;
-	else return qfalse;
-} //end of the function AAS_AreaSwim
-//===========================================================================
-// returns qtrue if the area contains a liquid
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaLiquid(int areanum)
-{
-	if (aasworld.areasettings[areanum].areaflags & AREA_LIQUID) return qtrue;
-	else return qfalse;
-} //end of the function AAS_AreaLiquid
-//===========================================================================
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaLava(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_LAVA);
-} //end of the function AAS_AreaLava
-//===========================================================================
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaSlime(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_SLIME);
-} //end of the function AAS_AreaSlime
-//===========================================================================
-// returns qtrue if the area contains ground faces
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaGrounded(int areanum)
-{
-	return (aasworld.areasettings[areanum].areaflags & AREA_GROUNDED);
-} //end of the function AAS_AreaGround
-//===========================================================================
-// returns true if the area contains ladder faces
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaLadder(int areanum)
-{
-	return (aasworld.areasettings[areanum].areaflags & AREA_LADDER);
-} //end of the function AAS_AreaLadder
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaJumpPad(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_JUMPPAD);
-} //end of the function AAS_AreaJumpPad
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaTeleporter(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_TELEPORTER);
-} //end of the function AAS_AreaTeleporter
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaClusterPortal(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL);
-} //end of the function AAS_AreaClusterPortal
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-int AAS_AreaDoNotEnter(int areanum)
-{
-	return (aasworld.areasettings[areanum].contents & AREACONTENTS_DONOTENTER);
-} //end of the function AAS_AreaDoNotEnter
-//===========================================================================
 // returns the time it takes perform a barrier jump
 //
 // Parameter:				-
@@ -828,6 +515,25 @@ int AAS_NearbySolidOrGap(vec3_t start, vec3_t end)
 	return qfalse;
 } //end of the function AAS_SolidGapTime
 //===========================================================================
+// returns true if there is a cluster portal between the two points, which
+// a reachability for falling must not go through. Not asked in Wolfenstein.
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+static qboolean AAS_ThroughClusterPortal(vec3_t start, vec3_t end)
+{
+	int i, areas[10], numareas;
+
+	if (com_wolf) return qfalse;
+	numareas = AAS_TraceAreas(start, end, areas, NULL, ARRAY_LEN(areas));
+	for (i = 0; i < numareas; i++)
+		if (AAS_AreaClusterPortal(areas[i]))
+			return qtrue;
+	return qfalse;
+} //end of the function AAS_ThroughClusterPortal
+//===========================================================================
 // searches for swim reachabilities between adjacent areas
 //
 // Parameter:				-
@@ -845,7 +551,7 @@ int AAS_Reachability_Swim(int area1num, int area2num)
 
 	if (!AAS_AreaSwim(area1num) || !AAS_AreaSwim(area2num)) return qfalse;
 	//if the second area is crouch only
-	if (!(aasworld.areasettings[area2num].presencetype & PRESENCE_NORMAL)) return qfalse;
+	if (!(AAS_AREASETTINGS(area2num)->presencetype & PRESENCE_NORMAL)) return qfalse;
 
 	area1 = &aasworld.areas[area1num];
 	area2 = &aasworld.areas[area2num];
@@ -883,7 +589,7 @@ int AAS_Reachability_Swim(int area1num, int area2num)
 					lreach->edgenum = 0;
 					VectorCopy(start, lreach->start);
 					plane = &aasworld.planes[face1->planenum ^ side1];
-					VectorMA(lreach->start, -INSIDEUNITS, plane->normal, lreach->end);
+					VectorMA(lreach->start, com_wolf ? INSIDEUNITS : -INSIDEUNITS, plane->normal, lreach->end);
 					lreach->traveltype = TRAVEL_SWIM;
 					lreach->traveltime = 1;
 					//if the volume of the area is rather small
@@ -1057,7 +763,7 @@ int AAS_Reachability_EqualFloorHeight(int area1num, int area2num)
 //===========================================================================
 int AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge(int area1num, int area2num)
 {
-	int i, j, k, l, edge1num, edge2num, areas[10], numareas;
+	int i, j, k, l, edge1num, edge2num;
 	int ground_bestarea2groundedgenum, ground_foundreach;
 	int water_bestarea2groundedgenum, water_foundreach;
 	int side1, area1swim, faceside1, groundface1num;
@@ -1416,15 +1122,15 @@ int AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge(int area1num, int area2
 		//go down the maximum waterjump height
 		testpoint[2] -= aassettings.phys_maxwaterjump;
 		//if there IS water the sv_maxwaterjump height below the bestend point
-		if (aasworld.areasettings[AAS_PointAreaNum(testpoint)].areaflags & AREA_LIQUID)
+		if (AAS_AREASETTINGS(AAS_PointAreaNum(testpoint))->areaflags & AREA_LIQUID)
 		{
 			//don't create ridiculous water jump reachabilities from areas very far below
 			//the water surface
 			if (water_bestdist < aassettings.phys_maxwaterjump + 24)
 			{
 				//waterjumping from or towards a crouch only area is not possible in Quake2
-				if ((aasworld.areasettings[area1num].presencetype & PRESENCE_NORMAL) &&
-						(aasworld.areasettings[area2num].presencetype & PRESENCE_NORMAL))
+				if ((AAS_AREASETTINGS(area1num)->presencetype & PRESENCE_NORMAL) &&
+						(AAS_AREASETTINGS(area2num)->presencetype & PRESENCE_NORMAL))
 				{
 					//create water jump reachability from area1 to area2
 					lreach = AAS_AllocReachability();
@@ -1528,7 +1234,7 @@ int AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge(int area1num, int area2
 				lreach->facenum = 0;
 				lreach->edgenum = ground_bestarea2groundedgenum;
 				VectorMA(ground_beststart, INSIDEUNITS_WALKSTART, ground_bestnormal, lreach->start);
-				VectorMA(ground_bestend, INSIDEUNITS_WALKEND, ground_bestnormal, lreach->end);
+				VectorMA(ground_bestend, com_wolf ? INSIDEUNITS_WALKEND_WOLF : INSIDEUNITS_WALKEND, ground_bestnormal, lreach->end);
 				lreach->traveltype = TRAVEL_WALK;
 				lreach->traveltime = 1;
 				lreach->next = areareachability[area1num];
@@ -1554,11 +1260,7 @@ int AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge(int area1num, int area2
 					if (AAS_PointAreaNum(trace.endpos) == area2num)
 					{
 						//if not going through a cluster portal
-						numareas = AAS_TraceAreas(start, end, areas, NULL, ARRAY_LEN(areas));
-						for (i = 0; i < numareas; i++)
-							if (AAS_AreaClusterPortal(areas[i]))
-								break;
-						if (i >= numareas)
+						if (!AAS_ThroughClusterPortal(start, end))
 						{
 							//create a walk off ledge reachability from area1 to area2
 							lreach = AAS_AllocReachability();
@@ -2093,7 +1795,7 @@ float AAS_ClosestEdgePoints(vec3_t v1, vec3_t v2, vec3_t v3, vec3_t v4,
 int AAS_Reachability_Jump(int area1num, int area2num)
 {
 	int i, j, k, l, face1num, face2num, edge1num, edge2num, traveltype;
-	int stopevent, areas[10], numareas;
+	int stopevent, areas[10], numareas, numtries;
 	float phys_jumpvel, maxjumpdistance, maxjumpheight, height, bestdist, speed;
 	vec_t *v1, *v2, *v3, *v4;
 	vec3_t beststart = {0}, beststart2 = {0}, bestend = {0}, bestend2 = {0};
@@ -2103,7 +1805,7 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 	aas_edge_t *edge1, *edge2;
 	aas_plane_t *plane1, *plane2, *plane;
 	aas_trace_t trace;
-	aas_clientmove_t move;
+	aas_loadmove_t move;
 	aas_lreachability_t *lreach;
 
 	if (!AAS_AreaGrounded(area1num) || !AAS_AreaGrounded(area2num)) return qfalse;
@@ -2174,7 +1876,9 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 	{
 //		Log_Write("shortest distance between %d and %d is %f\r\n", area1num, area2num, bestdist);
 		// if very close and almost no height difference then the bot can walk
-		if (bestdist <= 48 && fabs(beststart[2] - bestend[2]) < 8)
+		//(in Wolfenstein only where it cannot fall there)
+		if (bestdist <= 48 && fabs(beststart[2] - bestend[2]) < 8 &&
+			(!com_wolf || !AAS_HorizontalVelocityForJump(0, beststart, bestend, &speed)))
 		{
 			speed = 400;
 			traveltype = TRAVEL_WALKOFFLEDGE;
@@ -2191,7 +1895,8 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 			//speed (the jump is not possible) then there's no jump reachability created
 			if (!AAS_HorizontalVelocityForJump(phys_jumpvel, beststart, bestend, &speed))
 				return qfalse;
-			speed *= 1.05f;
+			if (!com_wolf)
+				speed *= 1.05f;
 			traveltype = TRAVEL_JUMP;
 			//
 			//NOTE: test if the horizontal distance isn't too small
@@ -2218,7 +1923,7 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 			if (DotProduct(plane->normal, up) >= 0.7)
 			{
 				// if no lava or slime below
-				if (!(AAS_PointContents(trace.endpos) & (CONTENTS_LAVA|CONTENTS_SLIME)))
+				if (!(AAS_PointContents(trace.endpos) & (com_wolf ? CONTENTS_LAVA : (CONTENTS_LAVA|CONTENTS_SLIME))))
 				{
 					if (teststart[2] - trace.endpos[2] <= aassettings.phys_maxbarrier)
 						return qfalse;
@@ -2262,10 +1967,12 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 		CrossProduct(dir, up, sidewards);
 		//
 		stopevent = SE_HITGROUND|SE_ENTERWATER|SE_ENTERSLIME|SE_ENTERLAVA|SE_HITGROUNDDAMAGE;
-		if (!AAS_AreaClusterPortal(area1num) && !AAS_AreaClusterPortal(area2num))
+		if (!com_wolf && !AAS_AreaClusterPortal(area1num) && !AAS_AreaClusterPortal(area2num))
 			stopevent |= SE_TOUCHCLUSTERPORTAL;
 		//
-		for (i = 0; i < 3; i++)
+		//Wolfenstein only tries it straight ahead
+		numtries = com_wolf ? 1 : 3;
+		for (i = 0; i < numtries; i++)
 		{
 			//
 			if (i == 1)
@@ -2279,20 +1986,33 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 			VectorNormalize(dir);
 			VectorScale(dir, speed, velocity);
 			//
-			AAS_PredictClientMovement(&move, -1, beststart, PRESENCE_NORMAL, qtrue,
-										velocity, cmdmove, 3, 30, 0.1f,
+			AAS_LoadMovement(&move, beststart, qtrue,
+										velocity, cmdmove, 3,
 										stopevent, 0, qfalse);
 			// if prediction time wasn't enough to fully predict the movement
 			if (move.frames >= 30)
 				return qfalse;
 			// don't enter slime or lava and don't fall from too high
-			if (move.stopevent & (SE_ENTERSLIME|SE_ENTERLAVA))
+			if (move.stopevent & SE_DEADLY)
 				return qfalse;
 			// never jump or fall through a cluster portal
 			if (move.stopevent & SE_TOUCHCLUSTERPORTAL)
 				return qfalse;
 			//the end position should be in area2, also test a little bit back
 			//because the predicted jump could have rushed through the area
+			if (com_wolf)
+			{
+				for (j = 0; j <= 32; j += 8)
+				{
+					VectorMA(move.endpos, -j, dir, teststart);
+					teststart[2] += 0.125;
+					if (AAS_PointAreaNum(teststart) == area2num)
+						break;
+				} //end for
+				if (j <= 32)
+					break;
+				continue;
+			} //end if
 			VectorMA(move.endpos, -64, dir, teststart);
 			teststart[2] += 1;
 			numareas = AAS_TraceAreas(move.endpos, teststart, areas, NULL, ARRAY_LEN(areas));
@@ -2304,7 +2024,7 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 			if (j < numareas)
 				break;
 		}
-		if (i >= 3)
+		if (i >= numtries)
 			return qfalse;
 		//
 #ifdef REACH_DEBUG
@@ -2642,7 +2362,7 @@ int AAS_Reachability_Ladder(int area1num, int area2num)
 			} //end if
 			/*//if slime or lava below the ladder
 			//try jump reachability from far towards the ladder
-			if (aasworld.areasettings[area2num].contents & (AREACONTENTS_SLIME
+			if (AAS_AREASETTINGS(area2num)->contents & (AREACONTENTS_SLIME
 													| AREACONTENTS_LAVA))
 			{
 				for (i = 20; i <= 120; i += 20)
@@ -2661,7 +2381,7 @@ int AAS_Reachability_Ladder(int area1num, int area2num)
 					if (area2num == area1num) continue;
 					//
 					if (start[2] - trace.endpos[2] > maxjumpheight) continue;
-					if (aasworld.areasettings[area2num].contents & (AREACONTENTS_SLIME
+					if (AAS_AREASETTINGS(area2num)->contents & (AREACONTENTS_SLIME
 												| AREACONTENTS_LAVA)) continue;
 					//
 					//create a new reachability link
@@ -2699,7 +2419,7 @@ int AAS_TravelFlagsForTeam(int ent)
 {
 	int notteam;
 
-	if (!AAS_IntForBSPEpairKey(ent, "bot_notteam", &notteam))
+	if (com_wolf || !AAS_IntForBSPEpairKey(ent, "bot_notteam", &notteam))
 		return 0;
 	if (notteam == 1)
 		return TRAVELFLAG_NOTTEAM1;
@@ -2735,7 +2455,7 @@ void AAS_Reachability_Teleport(void)
 	vec3_t origin, destorigin, mins, maxs, end, angles;
 	vec3_t mid, velocity, cmdmove;
 	aas_lreachability_t *lreach;
-	aas_clientmove_t move;
+	aas_loadmove_t move;
 	aas_trace_t trace;
 	aas_link_t *areas, *link;
 
@@ -2828,8 +2548,10 @@ void AAS_Reachability_Teleport(void)
 		//if not teleported into a teleporter or into a jumppad
 		if (!AAS_AreaTeleporter(area2num) && !AAS_AreaJumpPad(area2num))
 		{
+			if (com_wolf)
+				destorigin[2] += 24; //the telepads may be in the ground
 			VectorCopy(destorigin, end);
-			end[2] -= 64;
+			end[2] -= com_wolf ? 100 : 64;
 			trace = AAS_TraceClientBBox(destorigin, end, PRESENCE_CROUCH, -1);
 			if (trace.startsolid)
 			{
@@ -2846,6 +2568,12 @@ void AAS_Reachability_Teleport(void)
 				VectorCopy(trace.endpos, destorigin);
 			}
 			else*/
+			if (com_wolf)
+			{
+				VectorCopy(trace.endpos, destorigin);
+				area2num = AAS_PointAreaNum(destorigin);
+			} //end if
+			else
 			{
 				//predict where you'll end up
 				AAS_FloatForBSPEpairKey(dest, "angle", &angle);
@@ -2860,8 +2588,8 @@ void AAS_Reachability_Teleport(void)
 					VectorClear(velocity);
 				} //end else
 				VectorClear(cmdmove);
-				AAS_PredictClientMovement(&move, -1, destorigin, PRESENCE_NORMAL, qfalse,
-										velocity, cmdmove, 0, 30, 0.1f,
+				AAS_LoadMovement(&move, destorigin, qfalse,
+										velocity, cmdmove, 0,
 										SE_HITGROUND|SE_ENTERWATER|SE_ENTERSLIME|
 										SE_ENTERLAVA|SE_HITGROUNDDAMAGE|SE_TOUCHJUMPPAD|SE_TOUCHTELEPORTER, 0, qfalse); //qtrue);
 				area2num = AAS_PointAreaNum(move.endpos);
@@ -3112,6 +2840,8 @@ void AAS_Reachability_Elevator(void)
 						lreach->traveltype = TRAVEL_ELEVATOR;
 						lreach->traveltype |= AAS_TravelFlagsForTeam(ent);
 						lreach->traveltime = aassettings.rs_startelevator + height * 100 / speed;
+						if (!lreach->traveltime)
+							lreach->traveltime = 50;
 						lreach->next = areareachability[area1num];
 						areareachability[area1num] = lreach;
 						//don't go any further to the outside
@@ -3293,7 +3023,7 @@ void AAS_Reachability_FuncBobbing(void)
 			continue;
 		} //end if
 		//if the entity has an origin set then use it
-		if (!AAS_VectorForBSPEpairKey(ent, "origin", origin))
+		if (com_wolf || !AAS_VectorForBSPEpairKey(ent, "origin", origin))
 			VectorSet(origin, 0, 0, 0);
 		//
 		AAS_BSPModelMinsMaxsOrigin(modelnum, angles, mins, maxs, NULL);
@@ -3485,7 +3215,7 @@ void AAS_Reachability_JumpPad(void)
 	vec3_t areastart, facecenter, dir, cmdmove;
 	vec3_t velocity, absmins, absmaxs;
 	//vec3_t origin, ent2origin, angles, teststart;
-	aas_clientmove_t move;
+	aas_loadmove_t move;
 	//aas_trace_t trace;
 	aas_link_t *areas, *link;
 	//char target[MAX_EPAIRKEY], targetname[MAX_EPAIRKEY], model[MAX_EPAIRKEY];
@@ -3601,12 +3331,12 @@ void AAS_Reachability_JumpPad(void)
 			VectorSet(cmdmove, 0, 0, 0);
 			//VectorCopy(velocity, cmdmove);
 			//cmdmove[2] = 0;
-			Com_Memset(&move, 0, sizeof(aas_clientmove_t));
+			Com_Memset(&move, 0, sizeof(aas_loadmove_t));
 			area2num = 0;
 			for (i = 0; i < 20; i++)
 			{
-				AAS_PredictClientMovement(&move, -1, areastart, PRESENCE_NORMAL, qfalse,
-										velocity, cmdmove, 0, 30, 0.1f,
+				AAS_LoadMovement(&move, areastart, qfalse,
+										velocity, cmdmove, 0,
 										SE_HITGROUND|SE_ENTERWATER|SE_ENTERSLIME|
 										SE_ENTERLAVA|SE_HITGROUNDDAMAGE|SE_TOUCHJUMPPAD|SE_TOUCHTELEPORTER, 0, bot_visualizejumppads);
 				area2num = move.endarea;
@@ -3706,8 +3436,8 @@ void AAS_Reachability_JumpPad(void)
 						//get command movement
 						VectorScale(dir, speed, cmdmove);
 						//
-						AAS_PredictClientMovement(&move, -1, areastart, PRESENCE_NORMAL, qfalse,
-													velocity, cmdmove, 30, 30, 0.1f,
+						AAS_LoadMovement(&move, areastart, qfalse,
+													velocity, cmdmove, 30,
 													SE_ENTERWATER|SE_ENTERSLIME|
 													SE_ENTERLAVA|SE_HITGROUNDDAMAGE|
 													SE_TOUCHJUMPPAD|SE_TOUCHTELEPORTER|SE_HITGROUNDAREA, area2num, visualize);
@@ -3720,7 +3450,7 @@ void AAS_Reachability_JumpPad(void)
 							//never go back to the same jumppad
 							for (link = areas; link; link = link->next_area)
 							{
-								if (link->areanum == move.endarea) break;
+								if (!com_wolf && link->areanum == move.endarea) break;
 							}
 							if (!link)
 							{
@@ -3735,7 +3465,7 @@ void AAS_Reachability_JumpPad(void)
 										AAS_UnlinkFromAreas(areas);
 										return;
 									} //end if
-									lreach->areanum = move.endarea;
+									lreach->areanum = com_wolf ? area2num : move.endarea;
 									//NOTE: the facenum is the Z velocity
 									lreach->facenum = velocity[2];
 									//NOTE: the edgenum is the horizontal velocity
@@ -3864,7 +3594,7 @@ int AAS_Reachability_Grapple(int area1num, int area2num)
 		//area to end in
 		areanum = AAS_PointAreaNum(trace.endpos);
 		//if not in lava or slime
-		if (aasworld.areasettings[areanum].contents & (AREACONTENTS_SLIME|AREACONTENTS_LAVA))
+		if (AAS_AREASETTINGS(areanum)->contents & (AREACONTENTS_SLIME|AREACONTENTS_LAVA))
 		{
 			continue;
 		} //end if
@@ -3879,7 +3609,7 @@ int AAS_Reachability_Grapple(int area1num, int area2num)
 		if (numareas >= 20) continue;
 		for (j = 0; j < numareas; j++)
 		{
-			if (aasworld.areasettings[areas[j]].contents & AREACONTENTS_CLUSTERPORTAL) break;
+			if (AAS_AREASETTINGS(areas[j])->contents & AREACONTENTS_CLUSTERPORTAL) break;
 		} //end for
 		if (j < numareas) continue;
 		//create a new reachability link
@@ -3950,7 +3680,7 @@ void AAS_SetWeaponJumpAreaFlags(void)
 				//areanum = AAS_PointAreaNum(origin);
 				areanum = AAS_BestReachableArea(origin, mins, maxs, origin);
 				//the bot may rocket jump towards this area
-				aasworld.areasettings[areanum].areaflags |= AREA_WEAPONJUMP;
+				AAS_AREASETTINGS(areanum)->areaflags |= AREA_WEAPONJUMP;
 				//
 				//if (!AAS_AreaGrounded(areanum))
 				//	botimport.Print(PRT_MESSAGE, "area not grounded\n");
@@ -3961,9 +3691,9 @@ void AAS_SetWeaponJumpAreaFlags(void)
 	} //end for
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (aasworld.areasettings[i].contents & AREACONTENTS_JUMPPAD)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_JUMPPAD)
 		{
-			aasworld.areasettings[i].areaflags |= AREA_WEAPONJUMP;
+			AAS_AREASETTINGS(i)->areaflags |= AREA_WEAPONJUMP;
 			weaponjumpareas++;
 		} //end if
 	} //end for
@@ -3990,7 +3720,7 @@ int AAS_Reachability_WeaponJump(int area1num, int area2num)
 	aas_lreachability_t *lreach;
 	vec3_t areastart, facecenter, start, end, dir, cmdmove;// teststart;
 	vec3_t velocity;
-	aas_clientmove_t move;
+	aas_loadmove_t move;
 	aas_trace_t trace;
 
 	visualize = qfalse;
@@ -4001,7 +3731,7 @@ int AAS_Reachability_WeaponJump(int area1num, int area2num)
 	if (!AAS_AreaGrounded(area1num) || AAS_AreaSwim(area1num)) return qfalse;
 	if (!AAS_AreaGrounded(area2num)) return qfalse;
 	//NOTE: only weapon jump towards areas with an interesting item in it??
-	if (!(aasworld.areasettings[area2num].areaflags & AREA_WEAPONJUMP)) return qfalse;
+	if (!(AAS_AREASETTINGS(area2num)->areaflags & AREA_WEAPONJUMP)) return qfalse;
 	//
 	area1 = &aasworld.areas[area1num];
 	area2 = &aasworld.areas[area2num];
@@ -4057,8 +3787,8 @@ int AAS_Reachability_WeaponJump(int area1num, int area2num)
 					VectorSet(cmdmove, 0, 0, 0);
 					*/
 					//
-					AAS_PredictClientMovement(&move, -1, areastart, PRESENCE_NORMAL, qtrue,
-												velocity, cmdmove, 30, 30, 0.1f,
+					AAS_LoadMovement(&move, areastart, qtrue,
+												velocity, cmdmove, 30,
 												SE_ENTERWATER|SE_ENTERSLIME|
 												SE_ENTERLAVA|SE_HITGROUNDDAMAGE|
 												SE_TOUCHJUMPPAD|SE_HITGROUND|SE_HITGROUNDAREA, area2num, visualize);
@@ -4108,7 +3838,7 @@ int AAS_Reachability_WeaponJump(int area1num, int area2num)
 //===========================================================================
 void AAS_Reachability_WalkOffLedge(int areanum)
 {
-	int i, j, k, l, m, n, p, areas[10], numareas;
+	int i, j, k, l, m, n;
 	int face1num, face2num, face3num, edge1num, edge2num, edge3num;
 	int otherareanum, gap, reachareanum, side;
 	aas_area_t *area, *area2;
@@ -4153,7 +3883,7 @@ void AAS_Reachability_WalkOffLedge(int areanum)
 						//
 						area2 = &aasworld.areas[otherareanum];
 						//if the other area is grounded!
-						if (aasworld.areasettings[otherareanum].areaflags & AREA_GROUNDED)
+						if (AAS_AREASETTINGS(otherareanum)->areaflags & AREA_GROUNDED)
 						{
 							//check for a possible gap
 							gap = qfalse;
@@ -4234,18 +3964,13 @@ void AAS_Reachability_WalkOffLedge(int areanum)
 							break;
 						} //end if
 						//
-						if (aasworld.areasettings[reachareanum].contents & (AREACONTENTS_SLIME
-																						| AREACONTENTS_LAVA))
+						if (AAS_AREASETTINGS(reachareanum)->contents & AREACONTENTS_DEADLY)
 						{
 							//Log_Write("area %d, reach area %d: lava or slime\r\n", areanum, reachareanum);
 							break;
 						} //end if
 						//if not going through a cluster portal
-						numareas = AAS_TraceAreas(mid, testend, areas, NULL, ARRAY_LEN(areas));
-						for (p = 0; p < numareas; p++)
-							if (AAS_AreaClusterPortal(areas[p]))
-								break;
-						if (p < numareas)
+						if (AAS_ThroughClusterPortal(mid, testend))
 							break;
 						// if a maximum fall height is set and the bot would fall down further
 						if (aassettings.rs_maxfallheight && fabs(mid[2] - trace.endpos[2]) > aassettings.rs_maxfallheight)
@@ -4299,7 +4024,7 @@ void AAS_StoreReachability(void)
 	aasworld.reachabilitysize = 1;
 	for (i = 0; i < aasworld.numareas; i++)
 	{
-		areasettings = &aasworld.areasettings[i];
+		areasettings = AAS_AREASETTINGS(i);
 		areasettings->firstreachablearea = aasworld.reachabilitysize;
 		areasettings->numreachableareas = 0;
 		for (lreach = areareachability[i]; lreach; lreach = lreach->next)
@@ -4313,6 +4038,8 @@ void AAS_StoreReachability(void)
 			VectorCopy(lreach->end, reach->end);
 			reach->traveltype = lreach->traveltype;
 			reach->traveltime = lreach->traveltime;
+			if (com_wolf && reach->traveltime < REACH_MIN_TIME_WOLF)
+				reach->traveltime = REACH_MIN_TIME_WOLF;
 			//
 			areasettings->numreachableareas++;
 		} //end for
@@ -4354,6 +4081,14 @@ int AAS_ContinueInitReachability(float time)
 	//if starting with area 1 (area 0 is a dummy)
 	if (aasworld.numreachabilityareas == 1)
 	{
+		//setup the heap with reachability links
+		AAS_SetupReachabilityHeap();
+		//allocate area reachability link array
+		areareachability = (aas_lreachability_t **) GetClearedMemory(
+										aasworld.numareas * sizeof(aas_lreachability_t *));
+		//
+		if (!com_wolf)
+			AAS_SetWeaponJumpAreaFlags();
 		botimport.Print(PRT_MESSAGE, "calculating reachability...\n");
 		lastpercentage = 0;
 		framereachability = 2000;
@@ -4365,7 +4100,7 @@ int AAS_ContinueInitReachability(float time)
 	{
 		aasworld.numreachabilityareas++;
 		//only create jumppad reachabilities from jumppad areas
-		if (aasworld.areasettings[i].contents & AREACONTENTS_JUMPPAD)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_JUMPPAD)
 		{
 			continue;
 		} //end if
@@ -4374,9 +4109,9 @@ int AAS_ContinueInitReachability(float time)
 		{
 			if (i == j) continue;
 			//never create reachabilities from teleporter or jumppad areas to regular areas
-			if (aasworld.areasettings[i].contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD))
+			if (AAS_AREASETTINGS(i)->contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD))
 			{
-				if (!(aasworld.areasettings[j].contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD)))
+				if (!(AAS_AREASETTINGS(j)->contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD)))
 				{
 					continue;
 				} //end if
@@ -4395,12 +4130,12 @@ int AAS_ContinueInitReachability(float time)
 			if (AAS_Reachability_Jump(i, j)) continue;
 		} //end for
 		//never create these reachabilities from teleporter or jumppad areas
-		if (aasworld.areasettings[i].contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD))
+		if (AAS_AREASETTINGS(i)->contents & (AREACONTENTS_TELEPORTER|AREACONTENTS_JUMPPAD))
 		{
 			continue;
 		} //end if
-		//if there already is a reachability link from area i to j
-		for (j = 1; j < aasworld.numareas; j++)
+		//Wolfenstein's soldiers have no grapple hook, and do not jump with weapons
+		for (j = com_wolf ? aasworld.numareas : 1; j < aasworld.numareas; j++)
 		{
 			if (i == j) continue;
 			//
@@ -4429,7 +4164,7 @@ int AAS_ContinueInitReachability(float time)
 		for (i = 1; i < aasworld.numareas; i++)
 		{
 			//only create jumppad reachabilities from jumppad areas
-			if (aasworld.areasettings[i].contents & AREACONTENTS_JUMPPAD)
+			if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_JUMPPAD)
 			{
 				continue;
 			} //end if
@@ -4511,16 +4246,11 @@ void AAS_InitReachability(void)
 	//start with area 1 because area zero is a dummy
 	aasworld.numreachabilityareas = 1;
 	////aasworld.numreachabilityareas = aasworld.numareas + 1;		//only calculate entity reachabilities
-	//setup the heap with reachability links
-	AAS_SetupReachabilityHeap();
-	//allocate area reachability link array
-	areareachability = (aas_lreachability_t **) GetClearedMemory(
-									aasworld.numareas * sizeof(aas_lreachability_t *));
-	//
-	AAS_SetWeaponJumpAreaFlags();
 } //end of the function AAS_InitReachable
 
 SS_REGIONS( SS_AasReach ) {
+	SS_VAR( aasload_lib );
+	SS_VAR( aasload_world );
 	SS_VAR( reachabilityheap );
 	SS_VAR( nextreachability );
 	SS_VAR( areareachability );

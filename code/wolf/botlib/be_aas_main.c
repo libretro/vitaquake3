@@ -49,6 +49,9 @@ If you have questions concerning this license or the applicable additional terms
 #include "be_aas_funcs.h"
 #include "be_interface.h"
 #include "be_aas_def.h"
+#include "../../botlib/be_aas_lib.h"
+
+extern const aas_lib_t aaslib;
 
 aas_t aasworlds[MAX_AAS_WORLDS];
 
@@ -85,6 +88,8 @@ void AAS_SetCurrentWorld( int index ) {
 
 	// set the current world pointer
 	aasworld = &aasworlds[index];
+	aasload_lib = &aaslib;
+	aasload_world = aasworld;
 }
 // done.
 

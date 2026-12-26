@@ -36,6 +36,10 @@ void AAS_InitReachability(void);
 int AAS_ContinueInitReachability(float time);
 //
 int AAS_BestReachableLinkArea(aas_link_t *areas);
+//returns the volume of an area
+float AAS_AreaVolume(int areanum);
+//where a trigger_push entity is and pushes to
+int AAS_GetJumpPadInfo(int ent, vec3_t areastart, vec3_t absmins, vec3_t absmaxs, vec3_t velocity);
 #endif //AASINTERN
 
 //returns true if the are has reachabilities to other areas

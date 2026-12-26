@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -40,10 +41,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "botlib.h"
 #include "be_aas.h"
 #include "be_aas_funcs.h"
-#include "be_interface.h"
 #include "be_aas_def.h"
+#include "be_aas_load.h"
 
 //#define AASFILEDEBUG
+
+#define AASVERSION_WOLF		8
+#define AASVERSION_GAME		(com_wolf ? AASVERSION_WOLF : AASVERSION)
 
 //===========================================================================
 //
@@ -121,13 +125,16 @@ void AAS_SwapAASData(void)
 	//area settings
 	for (i = 0; i < aasworld.numareasettings; i++)
 	{
-		aasworld.areasettings[i].contents = LittleLong(aasworld.areasettings[i].contents);
-		aasworld.areasettings[i].areaflags = LittleLong(aasworld.areasettings[i].areaflags);
-		aasworld.areasettings[i].presencetype = LittleLong(aasworld.areasettings[i].presencetype);
-		aasworld.areasettings[i].cluster = LittleLong(aasworld.areasettings[i].cluster);
-		aasworld.areasettings[i].clusterareanum = LittleLong(aasworld.areasettings[i].clusterareanum);
-		aasworld.areasettings[i].numreachableareas = LittleLong(aasworld.areasettings[i].numreachableareas);
-		aasworld.areasettings[i].firstreachablearea = LittleLong(aasworld.areasettings[i].firstreachablearea);
+		AAS_AREASETTINGS(i)->contents = LittleLong(AAS_AREASETTINGS(i)->contents);
+		AAS_AREASETTINGS(i)->areaflags = LittleLong(AAS_AREASETTINGS(i)->areaflags);
+		AAS_AREASETTINGS(i)->presencetype = LittleLong(AAS_AREASETTINGS(i)->presencetype);
+		AAS_AREASETTINGS(i)->cluster = LittleLong(AAS_AREASETTINGS(i)->cluster);
+		AAS_AREASETTINGS(i)->clusterareanum = LittleLong(AAS_AREASETTINGS(i)->clusterareanum);
+		AAS_AREASETTINGS(i)->numreachableareas = LittleLong(AAS_AREASETTINGS(i)->numreachableareas);
+		AAS_AREASETTINGS(i)->firstreachablearea = LittleLong(AAS_AREASETTINGS(i)->firstreachablearea);
+		//Wolfenstein's groundsteepness
+		for (j = sizeof(aas_areasettings_t) / sizeof(int); j < aasload_lib->areasettingssize / (int)sizeof(int); j++)
+			((int *)AAS_AREASETTINGS(i))[j] = LittleLong(((int *)AAS_AREASETTINGS(i))[j]);
 	} //end for
 	//area reachability
 	for (i = 0; i < aasworld.reachabilitysize; i++)
@@ -241,7 +248,7 @@ void AAS_FileInfo(void)
 {
 	int i, n, optimized;
 
-	botimport.Print(PRT_MESSAGE, "version = %d\n", AASVERSION);
+	botimport.Print(PRT_MESSAGE, "version = %d\n", AASVERSION_GAME);
 	botimport.Print(PRT_MESSAGE, "numvertexes = %d\n", aasworld.numvertexes);
 	botimport.Print(PRT_MESSAGE, "numplanes = %d\n", aasworld.numplanes);
 	botimport.Print(PRT_MESSAGE, "numedges = %d\n", aasworld.numedges);
@@ -258,7 +265,7 @@ void AAS_FileInfo(void)
 	//
 	for (n = 0, i = 0; i < aasworld.numareasettings; i++)
 	{
-		if (aasworld.areasettings[i].areaflags & AREA_GROUNDED) n++;
+		if (AAS_AREASETTINGS(i)->areaflags & AREA_GROUNDED) n++;
 	} //end for
 	botimport.Print(PRT_MESSAGE, "num grounded areas = %d\n", n);
 	//
@@ -370,14 +377,14 @@ int AAS_LoadAASFile(char *filename)
 	//check the version
 	header.version = LittleLong(header.version);
 	//
-	if (header.version != AASVERSION_OLD && header.version != AASVERSION)
+	if (header.version != AASVERSION_GAME && (com_wolf || header.version != AASVERSION_OLD))
 	{
-		AAS_Error("aas file %s is version %i, not %i\n", filename, header.version, AASVERSION);
+		AAS_Error("aas file %s is version %i, not %i\n", filename, header.version, AASVERSION_GAME);
 		botimport.FS_FCloseFile(fp);
 		return BLERR_WRONGAASFILEVERSION;
 	} //end if
 	//
-	if (header.version == AASVERSION)
+	if (header.version == AASVERSION_GAME)
 	{
 		AAS_DData((unsigned char *) &header + 8, sizeof(aas_header_t) - 8);
 	} //end if
@@ -441,8 +448,8 @@ int AAS_LoadAASFile(char *filename)
 	//area settings
 	offset = LittleLong(header.lumps[AASLUMP_AREASETTINGS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_AREASETTINGS].filelen);
-	aasworld.areasettings = (aas_areasettings_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_areasettings_t));
-	aasworld.numareasettings = length / sizeof(aas_areasettings_t);
+	aasworld.areasettings = (aas_areasettings_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, aasload_lib->areasettingssize);
+	aasworld.numareasettings = length / aasload_lib->areasettingssize;
 	if (aasworld.numareasettings && !aasworld.areasettings) return BLERR_CANNOTREADAASLUMP;
 	//reachability list
 	offset = LittleLong(header.lumps[AASLUMP_REACHABILITY].fileofs);
@@ -531,7 +538,7 @@ qboolean AAS_WriteAASFile(char *filename)
 	//initialize the file header
 	Com_Memset(&header, 0, sizeof(aas_header_t));
 	header.ident = LittleLong(AASID);
-	header.version = LittleLong(AASVERSION);
+	header.version = LittleLong(AASVERSION_GAME);
 	header.bspchecksum = LittleLong(aasworld.bspchecksum);
 	//open a new file
 	botimport.FS_FOpenFile( filename, &fp, FS_WRITE );
@@ -561,7 +568,7 @@ qboolean AAS_WriteAASFile(char *filename)
 	if (!AAS_WriteAASLump(fp, &header, AASLUMP_AREAS, aasworld.areas,
 		aasworld.numareas * sizeof(aas_area_t))) return qfalse;
 	if (!AAS_WriteAASLump(fp, &header, AASLUMP_AREASETTINGS, aasworld.areasettings,
-		aasworld.numareasettings * sizeof(aas_areasettings_t))) return qfalse;
+		aasworld.numareasettings * aasload_lib->areasettingssize)) return qfalse;
 	if (!AAS_WriteAASLump(fp, &header, AASLUMP_REACHABILITY, aasworld.reachability,
 		aasworld.reachabilitysize * sizeof(aas_reachability_t))) return qfalse;
 	if (!AAS_WriteAASLump(fp, &header, AASLUMP_NODES, aasworld.nodes,

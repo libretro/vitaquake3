@@ -93,23 +93,43 @@ typedef struct aas_entity_s
 
 typedef struct aas_settings_s
 {
-	float sv_friction;
-	float sv_stopspeed;
-	float sv_gravity;
-	float sv_waterfriction;
-	float sv_watergravity;
-	float sv_maxvelocity;
-	float sv_maxwalkvelocity;
-	float sv_maxcrouchvelocity;
-	float sv_maxswimvelocity;
-	float sv_walkaccelerate;
-	float sv_airaccelerate;
-	float sv_swimaccelerate;
-	float sv_maxstep;
-	float sv_maxsteepness;
-	float sv_maxwaterjump;
-	float sv_maxbarrier;
-	float sv_jumpvel;
+	vec3_t phys_gravitydirection;
+	float phys_friction;
+	float phys_stopspeed;
+	float phys_gravity;
+	float phys_waterfriction;
+	float phys_watergravity;
+	float phys_maxvelocity;
+	float phys_maxwalkvelocity;
+	float phys_maxcrouchvelocity;
+	float phys_maxswimvelocity;
+	float phys_walkaccelerate;
+	float phys_airaccelerate;
+	float phys_swimaccelerate;
+	float phys_maxstep;
+	float phys_maxsteepness;
+	float phys_maxwaterjump;
+	float phys_maxbarrier;
+	float phys_jumpvel;
+	float phys_falldelta5;
+	float phys_falldelta10;
+	float rs_waterjump;
+	float rs_teleport;
+	float rs_barrierjump;
+	float rs_startcrouch;
+	float rs_startgrapple;
+	float rs_startwalkoffledge;
+	float rs_startjump;
+	float rs_rocketjump;
+	float rs_bfgjump;
+	float rs_jumppad;
+	float rs_aircontrolledjumppad;
+	float rs_funcbob;
+	float rs_startelevator;
+	float rs_falldamage5;
+	float rs_falldamage10;
+	float rs_maxfallheight;
+	float rs_maxjumpfallheight;
 } aas_settings_t;
 
 //routing cache
@@ -229,7 +249,7 @@ typedef struct aas_s
 	int numclusters;
 	aas_cluster_t *clusters;
 	//
-	int reachabilityareas;
+	int numreachabilityareas;
 	float reachabilitytime;
 	//enities linked in the areas
 	aas_link_t *linkheap;                       //heap with link structures

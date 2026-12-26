@@ -45,6 +45,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "be_aas.h"
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
+#include "../../botlib/be_aas_lib.h"
 
 //#define BSPC
 
@@ -80,25 +81,41 @@ int AAS_DropToFloor( vec3_t origin, vec3_t mins, vec3_t maxs ) {
 // Changes Globals:		-
 //===========================================================================
 void AAS_InitSettings( void ) {
-	aassettings.sv_friction             = 6;
-	aassettings.sv_stopspeed            = 100;
-	aassettings.sv_gravity              = 800;
-	aassettings.sv_waterfriction        = 1;
-	aassettings.sv_watergravity         = 400;
-	aassettings.sv_maxvelocity          = 320;
-	aassettings.sv_maxwalkvelocity      = 300;
-	aassettings.sv_maxcrouchvelocity    = 100;
-	aassettings.sv_maxswimvelocity      = 150;
-	aassettings.sv_walkaccelerate       = 10;
-	aassettings.sv_airaccelerate        = 1;
-	aassettings.sv_swimaccelerate       = 4;
-	aassettings.sv_maxstep              = 18;
-	aassettings.sv_maxsteepness         = 0.7;
-	aassettings.sv_maxwaterjump         = 17;
-	// Ridah, calculate maxbarrier according to jumpvel and gravity
-	aassettings.sv_jumpvel              = 270;
-	aassettings.sv_maxbarrier           = 49; // -0.8 + ( 0.5 * aassettings.sv_gravity * ( aassettings.sv_jumpvel / aassettings.sv_gravity ) * ( aassettings.sv_jumpvel / aassettings.sv_gravity ) );
-	// done.
+	aassettings.phys_gravitydirection[2] = -1;
+	aassettings.phys_friction = 6;
+	aassettings.phys_stopspeed = 100;
+	aassettings.phys_gravity = 800;
+	aassettings.phys_waterfriction = 1;
+	aassettings.phys_watergravity = 400;
+	aassettings.phys_maxvelocity = 320;
+	aassettings.phys_maxwalkvelocity = 300;
+	aassettings.phys_maxcrouchvelocity = 100;
+	aassettings.phys_maxswimvelocity = 150;
+	aassettings.phys_walkaccelerate = 10;
+	aassettings.phys_airaccelerate = 1;
+	aassettings.phys_swimaccelerate = 4;
+	aassettings.phys_maxstep = 18;
+	aassettings.phys_maxsteepness = 0.7;
+	aassettings.phys_maxwaterjump = 17;
+	aassettings.phys_jumpvel = 270;
+	// Ridah, calculated according to jumpvel and gravity:
+	// -0.8 + ( 0.5 * gravity * ( jumpvel / gravity ) * ( jumpvel / gravity ) )
+	aassettings.phys_maxbarrier = 49;
+	// the rest is for be_aas_reach.c: extra travel times in hundredths of a second
+	aassettings.phys_falldelta5 = 25;
+	aassettings.phys_falldelta10 = 40;
+	aassettings.rs_waterjump = 700;
+	aassettings.rs_teleport = 50;
+	aassettings.rs_barrierjump = 900;
+	aassettings.rs_startcrouch = 300;
+	aassettings.rs_startwalkoffledge = 300;
+	aassettings.rs_startjump = 500;
+	aassettings.rs_jumppad = 200;
+	aassettings.rs_aircontrolledjumppad = 250;
+	aassettings.rs_funcbob = 300;
+	aassettings.rs_falldamage5 = 400;
+	aassettings.rs_falldamage10 = 900;
+	aassettings.rs_maxjumpfallheight = 450;
 } //end of the function AAS_InitSettings
 //===========================================================================
 // returns qtrue if the bot is against a ladder
@@ -199,7 +216,7 @@ int AAS_OnGround( vec3_t origin, int presencetype, int passent ) {
 	}
 	//check if the plane isn't too steep
 	plane = AAS_PlaneFromNum( trace.planenum );
-	if ( DotProduct( plane->normal, up ) < aassettings.sv_maxsteepness ) {
+	if ( DotProduct( plane->normal, up ) < aassettings.phys_maxsteepness ) {
 		return qfalse;
 	}
 	//the bot is on the ground
@@ -328,7 +345,7 @@ float AAS_WeaponJumpZVelocity( vec3_t origin, float radiusdamage ) {
 	//damage velocity
 	VectorScale( dir, 1600.0 * (float)knockback / mass, kvel );   //the rocket jump hack...
 	//rocket impact velocity + jump velocity
-	return kvel[2] + aassettings.sv_jumpvel;
+	return kvel[2] + aassettings.phys_jumpvel;
 } //end of the function AAS_WeaponJumpZVelocity
 //===========================================================================
 //
@@ -446,20 +463,20 @@ int AAS_PredictClientMovement( struct aas_clientmove_s *move,
 		frametime = 0.1;
 	}
 	//
-	sv_friction = aassettings.sv_friction;
-	sv_stopspeed = aassettings.sv_stopspeed;
-	sv_gravity = aassettings.sv_gravity;
-	sv_waterfriction = aassettings.sv_waterfriction;
-	sv_watergravity = aassettings.sv_watergravity;
-	sv_maxwalkvelocity = aassettings.sv_maxwalkvelocity; // * frametime;
-	sv_maxcrouchvelocity = aassettings.sv_maxcrouchvelocity; // * frametime;
-	sv_maxswimvelocity = aassettings.sv_maxswimvelocity; // * frametime;
-	sv_walkaccelerate = aassettings.sv_walkaccelerate;
-	sv_airaccelerate = aassettings.sv_airaccelerate;
-	sv_swimaccelerate = aassettings.sv_swimaccelerate;
-	sv_maxstep = aassettings.sv_maxstep;
-	sv_maxsteepness = aassettings.sv_maxsteepness;
-	sv_jumpvel = aassettings.sv_jumpvel * frametime;
+	sv_friction = aassettings.phys_friction;
+	sv_stopspeed = aassettings.phys_stopspeed;
+	sv_gravity = aassettings.phys_gravity;
+	sv_waterfriction = aassettings.phys_waterfriction;
+	sv_watergravity = aassettings.phys_watergravity;
+	sv_maxwalkvelocity = aassettings.phys_maxwalkvelocity; // * frametime;
+	sv_maxcrouchvelocity = aassettings.phys_maxcrouchvelocity; // * frametime;
+	sv_maxswimvelocity = aassettings.phys_maxswimvelocity; // * frametime;
+	sv_walkaccelerate = aassettings.phys_walkaccelerate;
+	sv_airaccelerate = aassettings.phys_airaccelerate;
+	sv_swimaccelerate = aassettings.phys_swimaccelerate;
+	sv_maxstep = aassettings.phys_maxstep;
+	sv_maxsteepness = aassettings.phys_maxsteepness;
+	sv_jumpvel = aassettings.phys_jumpvel * frametime;
 	//
 	memset( move, 0, sizeof( aas_clientmove_t ) );
 	memset( &trace, 0, sizeof( aas_trace_t ) );
@@ -773,12 +790,12 @@ int AAS_PredictClientMovement( struct aas_clientmove_s *move,
 
 			VectorCopy( org, start );
 			VectorCopy( start, end );
-			end[2] -= 48 + aassettings.sv_maxbarrier;
+			end[2] -= 48 + aassettings.phys_maxbarrier;
 			gaptrace = AAS_TraceClientBBox( start, end, PRESENCE_CROUCH, -1 );
 			//if solid is found the bot cannot walk any further and will not fall into a gap
 			if ( !gaptrace.startsolid ) {
 				//if it is a gap (lower than one step height)
-				if ( gaptrace.endpos[2] < org[2] - aassettings.sv_maxstep - 1 ) {
+				if ( gaptrace.endpos[2] < org[2] - aassettings.phys_maxstep - 1 ) {
 					if ( !( AAS_PointContents( end ) & ( CONTENTS_WATER | CONTENTS_SLIME ) ) ) { //----(SA)	modified since slime is no longer deadly
 //					if (!(AAS_PointContents(end) & CONTENTS_WATER))
 						VectorCopy( lastorg, move->endpos );
@@ -872,8 +889,8 @@ int AAS_HorizontalVelocityForJump( float zvel, vec3_t start, vec3_t end, float *
 	float maxjump, height2fall, t, top;
 	vec3_t dir;
 
-	sv_gravity = aassettings.sv_gravity;
-	sv_maxvelocity = aassettings.sv_maxvelocity;
+	sv_gravity = aassettings.phys_gravity;
+	sv_maxvelocity = aassettings.phys_maxvelocity;
 
 	//maximum height a player can jump with the given initial z velocity
 	maxjump = 0.5 * sv_gravity * ( zvel / sv_gravity ) * ( zvel / sv_gravity );
@@ -899,6 +916,42 @@ int AAS_HorizontalVelocityForJump( float zvel, vec3_t start, vec3_t end, float *
 	} //end if
 	return 1;
 } //end of the function AAS_HorizontalVelocityForJump
+
+//===========================================================================
+// what be_aas_reach.c, which is in the core once, asks of this library
+//===========================================================================
+static void AAS_LoadMovement(aas_loadmove_t *move, vec3_t origin, int onground,
+							vec3_t velocity, vec3_t cmdmove, int cmdframes,
+							int stopevent, int stopareanum, int visualize)
+{
+	aas_clientmove_t clientmove;
+
+	AAS_PredictClientMovement(&clientmove, -1, origin, PRESENCE_NORMAL, onground,
+							velocity, cmdmove, cmdframes, 30, 0.1f,
+							stopevent, stopareanum, visualize);
+	VectorCopy(clientmove.endpos, move->endpos);
+	VectorCopy(clientmove.velocity, move->velocity);
+	move->endarea = AAS_PointAreaNum(clientmove.endpos);
+	move->stopevent = clientmove.stopevent;
+	move->frames = clientmove.frames;
+} //end of the function AAS_LoadMovement
+
+const aas_lib_t aaslib = {
+	&aassettings,
+	sizeof(aas_areasettings_t),
+	AAS_Error,
+	AAS_PointAreaNum,
+	AAS_AreaPresenceType,
+	AAS_AreaReachability,
+	AAS_PointInsideFace,
+	AAS_TraceAreas,
+	AAS_TraceClientBBox,
+	AAS_LinkEntityClientBBox,
+	AAS_UnlinkFromAreas,
+	AAS_HorizontalVelocityForJump,
+	AAS_LoadMovement,
+	AAS_PermanentLine
+};
 
 SS_REGIONS( SS_AasMove ) {
 	SS_VAR( aassettings );

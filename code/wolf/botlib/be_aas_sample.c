@@ -1276,6 +1276,112 @@ int AAS_BBoxAreas( vec3_t absmins, vec3_t absmaxs, int *areas, int maxareas ) {
 	AAS_UnlinkFromAreas( linkedareas );
 	return num;
 } //end of the function AAS_BBoxAreas
+//===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_BestReachableLinkArea( aas_link_t *areas ) {
+	aas_link_t *link;
+
+	for ( link = areas; link; link = link->next_area )
+	{
+		if ( AAS_AreaGrounded( link->areanum ) || AAS_AreaSwim( link->areanum ) ) {
+			return link->areanum;
+		} //end if
+	} //end for
+	  //
+	for ( link = areas; link; link = link->next_area )
+	{
+		if ( link->areanum ) {
+			return link->areanum;
+		}
+		//FIXME: cannot enable next line right now because the reachability
+		// does not have to be calculated when the level items are loaded
+		//if (AAS_AreaReachability(link->areanum)) return link->areanum;
+	} //end for
+	return 0;
+} //end of the function AAS_BestReachableLinkArea
+//===========================================================================
+// returns qtrue if the area has reachability links
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaReachability( int areanum ) {
+	if ( areanum < 0 || areanum >= ( *aasworld ).numareas ) {
+		AAS_Error( "AAS_AreaReachability: areanum %d out of range\n", areanum );
+		return 0;
+	} //end if
+	// RF, if this area is disabled, then fail
+	if ( ( *aasworld ).areasettings[areanum].areaflags & AREA_DISABLED ) {
+		return 0;
+	}
+	return ( *aasworld ).areasettings[areanum].numreachableareas;
+} //end of the function AAS_AreaReachability
+//===========================================================================
+// returns true if a player can only crouch in the area
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaCrouch( int areanum ) {
+	if ( !( ( *aasworld ).areasettings[areanum].presencetype & PRESENCE_NORMAL ) ) {
+		return qtrue;
+	} else { return qfalse;}
+} //end of the function AAS_AreaCrouch
+//===========================================================================
+// returns qtrue if it is possible to swim in the area
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaSwim( int areanum ) {
+	if ( ( *aasworld ).areasettings[areanum].areaflags & AREA_LIQUID ) {
+		return qtrue;
+	} else { return qfalse;}
+} //end of the function AAS_AreaSwim
+//===========================================================================
+// returns qtrue if the area contains ground faces
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaGrounded( int areanum ) {
+	return ( ( *aasworld ).areasettings[areanum].areaflags & AREA_GROUNDED );
+} //end of the function AAS_AreaGround
+//===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaJumpPad( int areanum ) {
+	return ( ( *aasworld ).areasettings[areanum].contents & AREACONTENTS_JUMPPAD );
+} //end of the function AAS_AreaJumpPad
+//===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaDoNotEnter( int areanum ) {
+	return ( ( *aasworld ).areasettings[areanum].contents & AREACONTENTS_DONOTENTER );
+} //end of the function AAS_AreaDoNotEnter
+//===========================================================================
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int AAS_AreaDoNotEnterLarge( int areanum ) {
+	return ( ( *aasworld ).areasettings[areanum].contents & AREACONTENTS_DONOTENTER_LARGE );
+} //end of the function AAS_AreaDoNotEnter
 
 SS_REGIONS( SS_AasSample ) {
 	// all of it is in the world

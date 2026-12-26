@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "l_engine.h"
 #include "l_memory.h"
 #include "l_script.h"
 #include "l_precomp.h"
@@ -43,8 +44,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_aas_funcs.h"
 #include "be_aas_def.h"
 #include "be_aas_cluster.h"
+#include "be_aas_load.h"
 
-extern botlib_import_t botimport;
 
 #define AAS_MAX_PORTALS					65536
 #define AAS_MAX_PORTALINDEXSIZE			65536
@@ -67,7 +68,7 @@ void AAS_RemoveClusterAreas(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		aasworld.areasettings[i].cluster = 0;
+		AAS_AREASETTINGS(i)->cluster = 0;
 	} //end for
 } //end of the function AAS_RemoveClusterAreas
 //===========================================================================
@@ -82,9 +83,9 @@ void AAS_ClearCluster(int clusternum)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (aasworld.areasettings[i].cluster == clusternum)
+		if (AAS_AREASETTINGS(i)->cluster == clusternum)
 		{
-			aasworld.areasettings[i].cluster = 0;
+			AAS_AREASETTINGS(i)->cluster = 0;
 		} //end if
 	} //end for
 } //end of the function AAS_ClearCluster
@@ -151,7 +152,7 @@ int AAS_UpdatePortal(int areanum, int clusternum)
 	else
 	{
 		//remove the cluster portal flag contents
-		aasworld.areasettings[areanum].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+		AAS_AREASETTINGS(areanum)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 		Log_Write("portal area %d is separating more than two clusters\r\n", areanum);
 		return qfalse;
 	} //end else
@@ -161,7 +162,7 @@ int AAS_UpdatePortal(int areanum, int clusternum)
 		return qtrue;
 	} //end if
 	//set the area cluster number to the negative portal number
-	aasworld.areasettings[areanum].cluster = -portalnum;
+	AAS_AREASETTINGS(areanum)->cluster = -portalnum;
 	//add the portal to the cluster using the portal index
 	cluster = &aasworld.clusters[clusternum];
 	aasworld.portalindex[cluster->firstportal + cluster->numportals] = portalnum;
@@ -188,24 +189,24 @@ int AAS_FloodClusterAreas_r(int areanum, int clusternum)
 		return qfalse;
 	} //end if
 	//if the area is already part of a cluster
-	if (aasworld.areasettings[areanum].cluster > 0)
+	if (AAS_AREASETTINGS(areanum)->cluster > 0)
 	{
-		if (aasworld.areasettings[areanum].cluster == clusternum) return qtrue;
+		if (AAS_AREASETTINGS(areanum)->cluster == clusternum) return qtrue;
 		//
 		//there's a reachability going from one cluster to another only in one direction
 		//
 		AAS_Error("cluster %d touched cluster %d at area %d\n",
-				clusternum, aasworld.areasettings[areanum].cluster, areanum);
+				clusternum, AAS_AREASETTINGS(areanum)->cluster, areanum);
 		return qfalse;
 	} //end if
 	//don't add the cluster portal areas to the clusters
-	if (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL)
+	if (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_CLUSTERPORTAL)
 	{
 		return AAS_UpdatePortal(areanum, clusternum);
 	} //end if
 	//set the area cluster number
-	aasworld.areasettings[areanum].cluster = clusternum;
-	aasworld.areasettings[areanum].clusterareanum =
+	AAS_AREASETTINGS(areanum)->cluster = clusternum;
+	AAS_AREASETTINGS(areanum)->clusterareanum =
 				aasworld.clusters[clusternum].numareas;
 	//the cluster has an extra area
 	aasworld.clusters[clusternum].numareas++;
@@ -229,15 +230,15 @@ int AAS_FloodClusterAreas_r(int areanum, int clusternum)
 		} //end for
 	} //end if
 	//use the reachabilities to flood into other areas
-	for (i = 0; i < aasworld.areasettings[areanum].numreachableareas; i++)
+	for (i = 0; i < AAS_AREASETTINGS(areanum)->numreachableareas; i++)
 	{
 		if (!aasworld.reachability[
-					aasworld.areasettings[areanum].firstreachablearea + i].areanum)
+					AAS_AREASETTINGS(areanum)->firstreachablearea + i].areanum)
 		{
 			continue;
 		} //end if
 		if (!AAS_FloodClusterAreas_r(aasworld.reachability[
-				aasworld.areasettings[areanum].firstreachablearea + i].areanum, clusternum)) return qfalse;
+				AAS_AREASETTINGS(areanum)->firstreachablearea + i].areanum, clusternum)) return qfalse;
 	} //end for
 	return qtrue;
 } //end of the function AAS_FloodClusterAreas_r
@@ -255,21 +256,21 @@ int AAS_FloodClusterAreasUsingReachabilities(int clusternum)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//if this area already has a cluster set
-		if (aasworld.areasettings[i].cluster)
+		if (AAS_AREASETTINGS(i)->cluster)
 			continue;
 		//if this area is a cluster portal
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)
 			continue;
 		//loop over the reachable areas from this area
-		for (j = 0; j < aasworld.areasettings[i].numreachableareas; j++)
+		for (j = 0; j < AAS_AREASETTINGS(i)->numreachableareas; j++)
 		{
 			//the reachable area
-			areanum = aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].areanum;
+			areanum = aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].areanum;
 			//if this area is a cluster portal
-			if (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL)
+			if (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_CLUSTERPORTAL)
 				continue;
 			//if this area has a cluster set
-			if (aasworld.areasettings[areanum].cluster)
+			if (AAS_AREASETTINGS(areanum)->cluster)
 			{
 				if (!AAS_FloodClusterAreas_r(i, clusternum))
 					return qfalse;
@@ -325,11 +326,11 @@ void AAS_NumberClusterAreas(int clusternum)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//
-		if (aasworld.areasettings[i].cluster != clusternum) continue;
+		if (AAS_AREASETTINGS(i)->cluster != clusternum) continue;
 		//
 		if (!AAS_AreaReachability(i)) continue;
 		//
-		aasworld.areasettings[i].clusterareanum = aasworld.clusters[clusternum].numareas;
+		AAS_AREASETTINGS(i)->clusterareanum = aasworld.clusters[clusternum].numareas;
 		//the cluster has an extra area
 		aasworld.clusters[clusternum].numareas++;
 		aasworld.clusters[clusternum].numreachabilityareas++;
@@ -356,11 +357,11 @@ void AAS_NumberClusterAreas(int clusternum)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//
-		if (aasworld.areasettings[i].cluster != clusternum) continue;
+		if (AAS_AREASETTINGS(i)->cluster != clusternum) continue;
 		//
 		if (AAS_AreaReachability(i)) continue;
 		//
-		aasworld.areasettings[i].clusterareanum = aasworld.clusters[clusternum].numareas;
+		AAS_AREASETTINGS(i)->clusterareanum = aasworld.clusters[clusternum].numareas;
 		//the cluster has an extra area
 		aasworld.clusters[clusternum].numareas++;
 	} //end for
@@ -397,16 +398,16 @@ int AAS_FindClusters(void)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//if the area is already part of a cluster
-		if (aasworld.areasettings[i].cluster)
+		if (AAS_AREASETTINGS(i)->cluster)
 			continue;
 		// if not flooding through faces only use areas that have reachabilities
 		if (nofaceflood)
 		{
-			if (!aasworld.areasettings[i].numreachableareas)
+			if (!AAS_AREASETTINGS(i)->numreachableareas)
 				continue;
 		} //end if
 		//if the area is a cluster portal
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)
 			continue;
 		if (aasworld.numclusters >= AAS_MAX_CLUSTERS)
 		{
@@ -445,7 +446,7 @@ void AAS_CreatePortals(void)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//if the area is a cluster portal
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)
 		{
 			if (aasworld.numportals >= AAS_MAX_PORTALS)
 			{
@@ -750,7 +751,7 @@ int AAS_GetAdjacentAreasWithLessPresenceTypes_r(int *areanums, int numareas, int
 
 	areanums[numareas++] = curareanum;
 	area = &aasworld.areas[curareanum];
-	presencetype = aasworld.areasettings[curareanum].presencetype;
+	presencetype = AAS_AREASETTINGS(curareanum)->presencetype;
 	for (i = 0; i < area->numfaces; i++)
 	{
 		facenum = abs(aasworld.faceindex[area->firstface + i]);
@@ -761,7 +762,7 @@ int AAS_GetAdjacentAreasWithLessPresenceTypes_r(int *areanums, int numareas, int
 		if (face->frontarea != curareanum) otherareanum = face->frontarea;
 		else otherareanum = face->backarea;
 		//
-		otherpresencetype = aasworld.areasettings[otherareanum].presencetype;
+		otherpresencetype = AAS_AREASETTINGS(otherareanum)->presencetype;
 		//if the other area has less presence types
 		if ((presencetype & ~otherpresencetype) &&
 				!(otherpresencetype & ~presencetype))
@@ -805,9 +806,9 @@ int AAS_CheckAreaForPossiblePortals(int areanum)
 	aas_face_t *frontface, *backface, *face;
 
 	//if it isn't already a portal
-	if (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL) return 0;
+	if (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_CLUSTERPORTAL) return 0;
 	//it must be a grounded area
-	if (!(aasworld.areasettings[areanum].areaflags & AREA_GROUNDED)) return 0;
+	if (!(AAS_AREASETTINGS(areanum)->areaflags & AREA_GROUNDED)) return 0;
 	//
 	Com_Memset(numareafrontfaces, 0, sizeof(numareafrontfaces));
 	Com_Memset(numareabackfaces, 0, sizeof(numareabackfaces));
@@ -838,7 +839,7 @@ int AAS_CheckAreaForPossiblePortals(int areanum)
 			if (face->frontarea == areanums[i]) otherareanum = face->backarea;
 			else otherareanum = face->frontarea;
 			//if the other area already is a cluter portal
-			if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL) return 0;
+			if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL) return 0;
 			//number of the plane of the area
 			faceplanenum = face->planenum & ~1;
 			//
@@ -904,9 +905,9 @@ int AAS_CheckAreaForPossiblePortals(int areanum)
 	//set the cluster portal contents
 	for (i = 0; i < numareas; i++)
 	{
-		aasworld.areasettings[areanums[i]].contents |= AREACONTENTS_CLUSTERPORTAL;
+		AAS_AREASETTINGS(areanums[i])->contents |= AREACONTENTS_CLUSTERPORTAL;
 		//this area can be used as a route portal
-		aasworld.areasettings[areanums[i]].contents |= AREACONTENTS_ROUTEPORTAL;
+		AAS_AREASETTINGS(areanums[i])->contents |= AREACONTENTS_ROUTEPORTAL;
 		Log_Write("possible portal: %d\r\n", areanums[i]);
 	} //end for
 	//
@@ -941,7 +942,7 @@ void AAS_RemoveAllPortals(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		aasworld.areasettings[i].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+		AAS_AREASETTINGS(i)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 	} //end for
 } //end of the function AAS_RemoveAllPortals
 
@@ -959,9 +960,9 @@ void AAS_FloodCluster_r(int areanum, int clusternum)
 	aas_area_t *area;
 
 	//set cluster mark
-	aasworld.areasettings[areanum].cluster = clusternum;
+	AAS_AREASETTINGS(areanum)->cluster = clusternum;
 	//if the area is a portal
-	//if (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL) return;
+	//if (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_CLUSTERPORTAL) return;
 	//
 	area = &aasworld.areas[areanum];
 	//use area faces to flood into adjacent areas
@@ -974,26 +975,26 @@ void AAS_FloodCluster_r(int areanum, int clusternum)
 		//if there's no area at the other side
 		if (!otherareanum) continue;
 		//if the area is a portal
-		if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+		if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 		//if the area is already marked
-		if (aasworld.areasettings[otherareanum].cluster) continue;
+		if (AAS_AREASETTINGS(otherareanum)->cluster) continue;
 		//
 		AAS_FloodCluster_r(otherareanum, clusternum);
 	} //end for
 	//use the reachabilities to flood into other areas
-	for (i = 0; i < aasworld.areasettings[areanum].numreachableareas; i++)
+	for (i = 0; i < AAS_AREASETTINGS(areanum)->numreachableareas; i++)
 	{
 		otherareanum = aasworld.reachability[
-					aasworld.areasettings[areanum].firstreachablearea + i].areanum;
+					AAS_AREASETTINGS(areanum)->firstreachablearea + i].areanum;
 		if (!otherareanum)
 		{
 			continue;
-			AAS_Error("reachability %d has zero area\n", aasworld.areasettings[areanum].firstreachablearea + i);
+			AAS_Error("reachability %d has zero area\n", AAS_AREASETTINGS(areanum)->firstreachablearea + i);
 		} //end if
 		//if the area is a portal
-		if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+		if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 		//if the area is already marked
-		if (aasworld.areasettings[otherareanum].cluster) continue;
+		if (AAS_AREASETTINGS(otherareanum)->cluster) continue;
 		//
 		AAS_FloodCluster_r(otherareanum, clusternum);
 	} //end for
@@ -1010,13 +1011,13 @@ void AAS_RemoveTeleporterPortals(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		for (j = 0; j < aasworld.areasettings[i].numreachableareas; j++)
+		for (j = 0; j < AAS_AREASETTINGS(i)->numreachableareas; j++)
 		{
-			areanum = aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].areanum;
-			if (aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].traveltype == TRAVEL_TELEPORT)
+			areanum = aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].areanum;
+			if (aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].traveltype == TRAVEL_TELEPORT)
 			{
-				aasworld.areasettings[i].contents &= ~AREACONTENTS_CLUSTERPORTAL;
-				aasworld.areasettings[areanum].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+				AAS_AREASETTINGS(i)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
+				AAS_AREASETTINGS(areanum)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 				break;
 			} //end if
 		} //end for
@@ -1035,18 +1036,18 @@ void AAS_FloodClusterReachabilities(int clusternum)
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		//if this area already has a cluster set
-		if (aasworld.areasettings[i].cluster) continue;
+		if (AAS_AREASETTINGS(i)->cluster) continue;
 		//if this area is a cluster portal
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 		//loop over the reachable areas from this area
-		for (j = 0; j < aasworld.areasettings[i].numreachableareas; j++)
+		for (j = 0; j < AAS_AREASETTINGS(i)->numreachableareas; j++)
 		{
 			//the reachable area
-			areanum = aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].areanum;
+			areanum = aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].areanum;
 			//if this area is a cluster portal
-			if (aasworld.areasettings[areanum].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+			if (AAS_AREASETTINGS(areanum)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 			//if this area has a cluster set
-			if (aasworld.areasettings[areanum].cluster == clusternum)
+			if (AAS_AREASETTINGS(areanum)->cluster == clusternum)
 			{
 				AAS_FloodCluster_r(i, clusternum);
 				i = 0;
@@ -1073,7 +1074,7 @@ void AAS_RemoveNotClusterClosingPortals(void)
 	nonclosingportals = 0;
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (!(aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)) continue;
+		if (!(AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)) continue;
 		//find a non-portal area adjacent to the portal area and flood
 		//the cluster from there
 		area = &aasworld.areas[i];
@@ -1087,7 +1088,7 @@ void AAS_RemoveNotClusterClosingPortals(void)
 			//
 			if (!otherareanum) continue;
 			//
-			if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL)
+			if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL)
 			{
 				continue;
 			} //end if
@@ -1107,18 +1108,18 @@ void AAS_RemoveNotClusterClosingPortals(void)
 				//
 				if (!otherareanum) continue;
 				//
-				if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL)
+				if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL)
 				{
 					continue;
 				} //end if
 				//
-				if (!aasworld.areasettings[otherareanum].cluster) break;
+				if (!AAS_AREASETTINGS(otherareanum)->cluster) break;
 			} //end for
 			//if all adjacent non-portal areas have a cluster set then the portal
 			//didn't seal a cluster
 			if (k >= area->numfaces)
 			{
-				aasworld.areasettings[i].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+				AAS_AREASETTINGS(i)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 				nonclosingportals++;
 				//recheck all the other portals again
 				i = 0;
@@ -1147,7 +1148,7 @@ void AAS_RemoveNotClusterClosingPortals(void)
 	nonclosingportals = 0;
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (!(aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)) continue;
+		if (!(AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)) continue;
 		//
 		numseperatedclusters = 0;
 		//reset all cluster fields
@@ -1165,9 +1166,9 @@ void AAS_RemoveNotClusterClosingPortals(void)
 			//if not solid at the other side of the face
 			if (!otherareanum) continue;
 			//don't flood into other portals
-			if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+			if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 			//if the area already has a cluster set
-			if (aasworld.areasettings[otherareanum].cluster) continue;
+			if (AAS_AREASETTINGS(otherareanum)->cluster) continue;
 			//another cluster is separated by this portal
 			numseperatedclusters++;
 			//flood the cluster
@@ -1175,16 +1176,16 @@ void AAS_RemoveNotClusterClosingPortals(void)
 			AAS_FloodClusterReachabilities(numseperatedclusters);
 		} //end for
 		//use the reachabilities to flood into other areas
-		for (j = 0; j < aasworld.areasettings[i].numreachableareas; j++)
+		for (j = 0; j < AAS_AREASETTINGS(i)->numreachableareas; j++)
 		{
 			otherareanum = aasworld.reachability[
-						aasworld.areasettings[i].firstreachablearea + j].areanum;
+						AAS_AREASETTINGS(i)->firstreachablearea + j].areanum;
 			//this should never be qtrue but we check anyway
 			if (!otherareanum) continue;
 			//don't flood into other portals
-			if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL) continue;
+			if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL) continue;
 			//if the area already has a cluster set
-			if (aasworld.areasettings[otherareanum].cluster) continue;
+			if (AAS_AREASETTINGS(otherareanum)->cluster) continue;
 			//another cluster is separated by this portal
 			numseperatedclusters++;
 			//flood the cluster
@@ -1194,7 +1195,7 @@ void AAS_RemoveNotClusterClosingPortals(void)
 		//a portal must separate no more and no less than 2 clusters
 		if (numseperatedclusters != 2)
 		{
-			aasworld.areasettings[i].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+			AAS_AREASETTINGS(i)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 			nonclosingportals++;
 			//recheck all the other portals again
 			i = 0;
@@ -1277,7 +1278,7 @@ void AAS_AddTeleporterPortals(void)
 			//reset all cluster fields
 			for (j = 0; j < aasworld.numareas; j++)
 			{
-				aasworld.areasettings[j].cluster = 0;
+				AAS_AREASETTINGS(j)->cluster = 0;
 			} //end for
 			//
 			VectorSet(mins, -8, -8, 8);
@@ -1297,7 +1298,7 @@ void AAS_AddTeleporterPortals(void)
 			{
 				if (!AAS_AreaGrounded(link->areanum)) continue;
 				//add the teleporter portal mark
-				aasworld.areasettings[link->areanum].contents |= AREACONTENTS_CLUSTERPORTAL |
+				AAS_AREASETTINGS(link->areanum)->contents |= AREACONTENTS_CLUSTERPORTAL |
 																			AREACONTENTS_TELEPORTAL;
 			} //end for
 			//
@@ -1317,7 +1318,7 @@ void AAS_AddTeleporterPortals(void)
 					//
 					if (!otherareanum) continue;
 					//
-					if (aasworld.areasettings[otherareanum].contents & AREACONTENTS_CLUSTERPORTAL)
+					if (AAS_AREASETTINGS(otherareanum)->contents & AREACONTENTS_CLUSTERPORTAL)
 					{
 						continue;
 					} //end if
@@ -1326,13 +1327,13 @@ void AAS_AddTeleporterPortals(void)
 				} //end for
 			} //end for
 			//if the teleport destination IS in the same cluster
-			if (aasworld.areasettings[area2num].cluster)
+			if (AAS_AREASETTINGS(area2num)->cluster)
 			{
 				for (link = areas; link; link = link->next_area)
 				{
 					if (!AAS_AreaGrounded(link->areanum)) continue;
 					//add the teleporter portal mark
-					aasworld.areasettings[link->areanum].contents &= ~(AREACONTENTS_CLUSTERPORTAL |
+					AAS_AREASETTINGS(link->areanum)->contents &= ~(AREACONTENTS_CLUSTERPORTAL |
 																				AREACONTENTS_TELEPORTAL);
 				} //end for
 			} //end if
@@ -1353,11 +1354,11 @@ void AAS_AddTeleporterPortals(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		for (j = 0; j < aasworld.areasettings[i].numreachableareas; j++)
+		for (j = 0; j < AAS_AREASETTINGS(i)->numreachableareas; j++)
 		{
-			if (aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].traveltype != TRAVEL_TELEPORT) continue;
-			areanum = aasworld.reachability[aasworld.areasettings[i].firstreachablearea + j].areanum;
-			aasworld.areasettings[areanum].contents |= AREACONTENTS_CLUSTERPORTAL;
+			if (aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].traveltype != TRAVEL_TELEPORT) continue;
+			areanum = aasworld.reachability[AAS_AREASETTINGS(i)->firstreachablearea + j].areanum;
+			AAS_AREASETTINGS(areanum)->contents |= AREACONTENTS_CLUSTERPORTAL;
 		} //end for
 	} //end for
 } //end of the function AAS_AddTeleporterPortals
@@ -1380,13 +1381,13 @@ int AAS_TestPortals(void)
 		portal = &aasworld.portals[i];
 		if (!portal->frontcluster)
 		{
-			aasworld.areasettings[portal->areanum].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+			AAS_AREASETTINGS(portal->areanum)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 			Log_Write("portal area %d has no front cluster\r\n", portal->areanum);
 			return qfalse;
 		} //end if
 		if (!portal->backcluster)
 		{
-			aasworld.areasettings[portal->areanum].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+			AAS_AREASETTINGS(portal->areanum)->contents &= ~AREACONTENTS_CLUSTERPORTAL;
 			Log_Write("portal area %d has no back cluster\r\n", portal->areanum);
 			return qfalse;
 		} //end if
@@ -1406,7 +1407,7 @@ void AAS_CountForcedClusterPortals(void)
 	num = 0;
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)
 		{
 			Log_Write("area %d is a forced portal area\r\n", i);
 			num++;
@@ -1426,9 +1427,9 @@ void AAS_CreateViewPortals(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (aasworld.areasettings[i].contents & AREACONTENTS_CLUSTERPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_CLUSTERPORTAL)
 		{
-			aasworld.areasettings[i].contents |= AREACONTENTS_VIEWPORTAL;
+			AAS_AREASETTINGS(i)->contents |= AREACONTENTS_VIEWPORTAL;
 		} //end if
 	} //end for
 } //end of the function AAS_CreateViewPortals
@@ -1444,9 +1445,9 @@ void AAS_SetViewPortalsAsClusterPortals(void)
 
 	for (i = 1; i < aasworld.numareas; i++)
 	{
-		if (aasworld.areasettings[i].contents & AREACONTENTS_VIEWPORTAL)
+		if (AAS_AREASETTINGS(i)->contents & AREACONTENTS_VIEWPORTAL)
 		{
-			aasworld.areasettings[i].contents |= AREACONTENTS_CLUSTERPORTAL;
+			AAS_AREASETTINGS(i)->contents |= AREACONTENTS_CLUSTERPORTAL;
 		} //end if
 	} //end for
 } //end of the function AAS_SetViewPortalsAsClusterPortals
@@ -1472,7 +1473,8 @@ void AAS_InitClustering(void)
 #endif
 	} //end if
 	//set all view portals as cluster portals in case we re-calculate the reachabilities and clusters (with -reach)
-	AAS_SetViewPortalsAsClusterPortals();
+	if (!com_wolf)
+		AAS_SetViewPortalsAsClusterPortals();
 	//count the number of forced cluster portals
 	AAS_CountForcedClusterPortals();
 	//remove all area cluster marks
