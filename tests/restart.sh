@@ -82,16 +82,23 @@ echo "ok   $(basename "$core") restarts into the main menu"
 
 # Another game loaded without the core being loaded again, as where it is
 # linked into the frontend: a match after the menu, and after another match,
-# is the match that it is alone
+# is the match that it is alone, in every frame and in its sound
 saved=190
-run alone "$match" 200
+run alone "$match" 200 HEADLESS_HASHES="$out/alone.txt"
 for d in then1 then2; do
 	mkdir -p "$out/$d/baseoa"
 	for p in "$data"/*.pk3 "$out/alone/baseoa/autoexec.cfg"; do ln -sf "$(readlink -f "$p")" "$out/$d/baseoa/"; done
 	ln -sf "$vm" "$out/$d/baseoa/zzz-vm.pk3"
 done
 saved=99
-run then '' 100 HEADLESS_THEN="$out/then1/baseoa/pak0.pk3:$out/then2/baseoa/pak0.pk3"
+run then '' 100 HEADLESS_THEN="$out/then1/baseoa/pak0.pk3:$out/then2/baseoa/pak0.pk3" HEADLESS_HASHES="$out/then.txt"
+sed 's/^0 //' "$out/alone.txt" > "$out/alone_game.txt"
+for n in 1 2; do
+	sed -n "s/^$n //p" "$out/then.txt" > "$out/then_game.txt"
+	if ! cmp -s "$out/alone_game.txt" "$out/then_game.txt"; then
+		echo "FAIL then: a frame of the match or its sound is another after another game"; exit 1
+	fi
+done
 for n in 1190 2190; do
 	if ! cmp -s "$out/alone_190.ppm" "$out/then_$n.ppm"; then
 		echo "FAIL then: the match is another one after another game"; exit 1

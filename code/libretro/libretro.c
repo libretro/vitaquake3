@@ -1972,6 +1972,8 @@ static void core_teardown(void)
       CL_Shutdown("Client quit", qtrue, qtrue);
       VM_FreeImages();
       VM_Forced_Unload_Done();
+      /* its port is not held for as long as the frontend runs */
+      NET_Shutdown();
       Com_Shutdown();
       FS_Shutdown(qtrue);
       Com_FreeMemory();

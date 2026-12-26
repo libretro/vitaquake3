@@ -106,7 +106,8 @@ static struct {
 	float		l, r;						/* what the voices were at then */
 	float		limit;
 	uint32_t	dither[4];
-} s_heard = { 0, 0.0f, 0.0f, 1.0f, { 0x9E3779B9u, 0x7F4A7C15u, 0xF39CC060u, 0x5CEDC834u } };
+} s_heard;
+static const uint32_t	s_ditherStart[4] = { 0x9E3779B9u, 0x7F4A7C15u, 0xF39CC060u, 0x5CEDC834u };
 
 int					s_outputRate = 48000;
 static qboolean		s_started;
@@ -1185,8 +1186,9 @@ void S_Init( void )
 		for ( i = 0; i < SND_LOOPS; i++ )
 			s_state.loops[i].sfx = -1;
 		s_state.fade.now = s_state.fade.to = 1.0f;
-		s_heard.clock = 0;
+		Com_Memset( &s_heard, 0, sizeof( s_heard ) );
 		s_heard.limit = 1.0f;
+		Com_Memcpy( s_heard.dither, s_ditherStart, sizeof( s_heard.dither ) );
 		s_stepDecay = (float)exp( -1.0 / ( STEP_SECONDS * s_outputRate ) );
 		s_limitRise = (float)( 1.0 - exp( -1.0 / ( LIMIT_SECONDS * s_outputRate ) ) );
 		S_StreamInit();

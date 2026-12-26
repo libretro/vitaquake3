@@ -91,6 +91,9 @@ static const char *dlerror(void) { return "LoadLibrary failed"; }
 #include <sys/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 /* no OpenGL context of the harness's own on Windows, nor on a Mac, where it
@@ -1607,6 +1610,13 @@ static void vk_frame(unsigned w, unsigned h, int read)
 	vk_index = (vk_index + 1) % vk_slots;
 }
 
+/* HEADLESS_HASHES=FILE: a line for each frame of each game, "game frame
+ * picture sound" - the picture's hash, 0 where there was none, and that of
+ * all the game's sound so far */
+static FILE *hash_file;
+static unsigned hash_game;
+static uint32_t hash_picture, hash_sound = 2166136261u;
+
 static int video_calls, frames_mute;	/* retro_runs without a video_refresh */
 
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
@@ -1617,7 +1627,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 		return;
 	if (vk_mode) {
-		int read = ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to;
+		int read = hash_file || (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to);
 
 		for (i = 0; i < nwant; i++)
 			if ((unsigned)want[i] == frame_no && !ra_hidden && !(ss_pass == 1 && frame_no < ss_to))
@@ -1653,6 +1663,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	frames_seen++;
 	if (ss_to && !ss_stale && !ra_hidden && frame_no >= ss_from && frame_no < ss_to)
 		ss_hash[ss_pass][frame_no - ss_from] = frame_hash(w, h);
+	if (hash_file && !ra_hidden)
+		hash_picture = frame_hash(w, h);
 	if (ra_hidden || (ss_pass == 1 && frame_no < ss_to))
 		return;	/* replayed frames were captured the first time */
 	for (i = 0; i < nwant; i++)
@@ -1683,6 +1695,8 @@ static size_t audio_batch_float_cb(const float *d, size_t n)
 {
 	size_t i;
 
+	for (i = 0; hash_file && i < n * 2 * sizeof(float); i++)
+		hash_sound = (hash_sound ^ ((const unsigned char *)d)[i]) * 16777619u;
 	if (!getenv("HEADLESS_AUDIO"))
 		return n;
 	if (!audio_file && !(audio_file = fopen(getenv("HEADLESS_AUDIO"), "wb")))
@@ -2196,8 +2210,28 @@ static int make_dk_context(void)
 	return dk_context_make((unsigned)atoi(getenv("HEADLESS_DEKO3D")));
 }
 
+/* The sockets this process has open: the core's go with its game */
+static int sockets_open(void)
+{
+	int n = 0;
+#ifdef __linux__
+	char path[64], what[64];
+	int fd;
+
+	for (fd = 0; fd < 1024; fd++) {
+		ssize_t len;
+		snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+		len = readlink(path, what, sizeof(what) - 1);
+		if (len > 7 && !strncmp(what, "socket:", 7))
+			n++;
+	}
+#endif
+	return n;
+}
+
 int main(int argc, char **argv)
 {
+	int sockets = sockets_open();
 	void *core;
 	void (*retro_set_environment)(retro_environment_t);
 	void (*retro_set_video_refresh)(retro_video_refresh_t);
@@ -2254,6 +2288,10 @@ int main(int argc, char **argv)
 	LOAD(core, retro_get_system_av_info); LOAD(core, retro_run);
 	LOAD(core, retro_serialize_size); LOAD(core, retro_serialize);
 	LOAD(core, retro_unserialize);
+	if (getenv("HEADLESS_HASHES") && !(hash_file = fopen(getenv("HEADLESS_HASHES"), "w"))) {
+		fprintf(stderr, "cannot write %s\n", getenv("HEADLESS_HASHES"));
+		return 2;
+	}
 	frontend_ctx = getenv("HEADLESS_FRONTEND_CONTEXT") != NULL;
 	vfs_mode = getenv("HEADLESS_VFS") != NULL;
 	snprintf(vfs_sys_dir, sizeof(vfs_sys_dir), VFS_PREFIX "%s", sys_dir);
@@ -2542,7 +2580,10 @@ int main(int argc, char **argv)
 				}
 		}
 		video_calls = 0;
+		hash_picture = 0;
 		retro_run();
+		if (hash_file && !ss_pass)
+			fprintf(hash_file, "0 %u %08x %08x\n", frame_no, hash_picture, hash_sound);
 		if (!video_calls && !getenv("HEADLESS_EXPECT_SHUTDOWN") && frames_mute++ < 8)
 			fprintf(stderr, "frame %u: no video_refresh\n", frame_no);
 	}
@@ -2563,14 +2604,16 @@ int main(int argc, char **argv)
 
 	/* HEADLESS_THEN="content:content ...": each is loaded once the one before is
 	 * unloaded, with the core left where it is, as a frontend does that the core
-	 * is linked into, and run for 200 frames. The 190th is saved as frame 1190,
+	 * is linked into, and run for 200 frames (HEADLESS_THEN_FRAMES: more). The 190th is saved as frame 1190,
 	 * 2190 and so on. */
 	if (getenv("HEADLESS_THEN")) {
 		char list[4096];
 		char *p, *next;
-		unsigned base = 1000, k;
+		unsigned base = 1000, k, then_frames = 200;
 
 		snprintf(list, sizeof(list), "%s", getenv("HEADLESS_THEN"));
+		if (getenv("HEADLESS_THEN_FRAMES") && atoi(getenv("HEADLESS_THEN_FRAMES")) > 190)
+			then_frames = (unsigned)atoi(getenv("HEADLESS_THEN_FRAMES"));
 		for (p = list; p && *p; p = next, base += 1000) {
 			if ((next = strchr(p, ':')))
 				*next++ = '\0';
@@ -2600,14 +2643,21 @@ int main(int argc, char **argv)
 			if (nwant == 64)
 				return 1;
 			want[nwant++] = base + 190;
-			for (k = 0; k < 200; k++) {
+			hash_game++;
+			hash_sound = 2166136261u;
+			for (k = 0; k < then_frames; k++) {
 				frame_no = base + k;
+				hash_picture = 0;
 				retro_run();
+				if (hash_file)
+					fprintf(hash_file, "%u %u %08x %08x\n", hash_game, k, hash_picture, hash_sound);
 			}
 			printf("then: %s\n", p);
 		}
 	}
 
+	if (hash_file)
+		fclose(hash_file);
 	if (audio_file) {
 		fclose(audio_file);
 		printf("audio: %lu frames, peak %.3f, %lu bad samples\n", audio_frames, audio_peak, audio_bad);
@@ -2622,6 +2672,10 @@ int main(int argc, char **argv)
 	}
 	retro_unload_game();
 	retro_deinit();
+	if (sockets_open() > sockets) {
+		fprintf(stderr, "the core left a socket open\n");
+		state_bad++;
+	}
 	if (dk_mode)
 		dk_context_gone();
 	if (mtl_mode)
