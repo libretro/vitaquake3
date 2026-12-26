@@ -37,6 +37,9 @@ const char *Disc_Beside(void);
 /* What the game writes goes there, in place of its own directory */
 void Disc_SetHome(const char *path);
 
+/* All of it as a VFS, for a core that puts it somewhere itself */
+struct retro_vfs_interface *Disc_Files(void);
+
 /* What was wrong last */
 const char *Disc_Problem(void);
 

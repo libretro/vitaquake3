@@ -58,6 +58,39 @@ static void *Whole(const char *path, int64_t *size)
    return filestream_read_file(path, &data, size) ? data : NULL;
 }
 
+/* (a core that has DISC_APART puts the disc's files somewhere itself) */
+static bool Mount(const char *path, const struct retro_vfs_interface_info *frontend, retro_log_printf_t log)
+{
+   if (!Disc_Mount(path, frontend, log))
+      return false;
+#ifdef DISC_APART
+   {
+      struct retro_vfs_interface_info info;
+
+      info.required_interface_version = 7;
+      info.iface = Disc_Files();
+      filestream_vfs_init(&info);
+      dirent_vfs_init(&info);
+      path_vfs_init(&info);
+   }
+#endif
+   return true;
+}
+
+static void Unmount(void)
+{
+#ifdef DISC_APART
+   struct retro_vfs_interface_info info;
+
+   info.required_interface_version = 0;
+   info.iface = NULL;
+   filestream_vfs_init(&info);
+   dirent_vfs_init(&info);
+   path_vfs_init(&info);
+#endif
+   Disc_Unmount();
+}
+
 /* The file on the disc is the one in the directory */
 static bool Same(const char *disc, const char *real)
 {
@@ -85,6 +118,22 @@ static bool Same(const char *disc, const char *real)
          n = want - at;
       filestream_seek(f, at, RETRO_VFS_SEEK_POSITION_START);
       ok = filestream_read(f, piece, n) == n && !memcmp(a + at, piece, (size_t)n);
+   }
+   for (i = 0; ok && want && i < 200; i++)
+   {
+      at = Rand() % want;
+      n  = 1 + Rand() % sizeof(piece);
+      if (n > want - at)
+         n = want - at;
+      /* (-1: not of this one, it is packed or in raw sectors) */
+      got = filestream_read_at(f, piece, n, at);
+      ok  = got < 0 || (got == n && !memcmp(a + at, piece, (size_t)n));
+   }
+   if (ok)
+   {
+      const uint8_t *map = filestream_map(f, &n);
+
+      ok = !map || (n == want && !memcmp(map, a, (size_t)n));
    }
    if (f)
       filestream_close(f);
@@ -166,7 +215,7 @@ static void Images(const char *dir)
       snprintf(path, sizeof(path), "%s/%s", dir, line);
       snprintf(real, sizeof(real), "%s/as/%s", dir, game);
       said[0] = 0;
-      ok = Disc_IsImage(path) && Disc_Mount(path, NULL, Log);
+      ok = Disc_IsImage(path) && Mount(path, NULL, Log);
       if (*pack == '-')
       {
          snprintf(disc, sizeof(disc), "%s: is refused", line);
@@ -179,7 +228,7 @@ static void Images(const char *dir)
          ok = !strncmp(Disc_Pack(), disc, strlen(disc)) && Disc_Pack()[strlen(disc)] == '/' && SameDirectory(DISC_ROOT, real) > 0;
          strlcat(real, disc + sizeof(DISC_ROOT) - 1, sizeof(real));
          ok = ok && Listed(disc) == Listed(real);
-         Disc_Unmount();
+         Unmount();
       }
       Check(line, ok);
    }
@@ -198,7 +247,7 @@ static void Beside(const char *dir)
    snprintf(path, sizeof(path), "%s/two.iso", dir);
    snprintf(home, sizeof(home), "%s/home", dir);
    path_mkdir(home);
-   ok = Disc_Mount(path, NULL, Log);
+   ok = Mount(path, NULL, Log);
    Disc_SetHome(home);
    snprintf(disc, sizeof(disc), DISC_ROOT "/%s/a.txt", game);
    ok = ok && filestream_write_file(disc, "written", 7) && path_get_size(disc) == 7;
@@ -206,7 +255,7 @@ static void Beside(const char *dir)
    snprintf(disc, sizeof(disc), DISC_ROOT "/%s/save", game);
    ok = ok && path_mkdir(disc) && path_mkdir(disc);
    strlcpy(first, Disc_Pack(), sizeof(first));
-   Disc_Unmount();
+   Unmount();
    snprintf(home, sizeof(home), "%s/home/a.txt", dir);
    data = Whole(home, &size);
    Check("what the game writes is written to its directory", ok && size == 7 && !memcmp(data, "written", 7));
@@ -219,13 +268,13 @@ static void Beside(const char *dir)
    path_mkdir(home);
    snprintf(home, sizeof(home), "%s/%s", dir, first + sizeof(DISC_ROOT));
    filestream_write_file(home, "newer", 5);
-   ok = Disc_Mount(path, NULL, Log);
+   ok = Mount(path, NULL, Log);
    data = Whole(first, &size);
    Check("a file beside the disc goes before its own", ok && size == 5 && !memcmp(data, "newer", 5));
    free(data);
    snprintf(disc, sizeof(disc), DISC_ROOT "/%s/players/grunt.txt", game);
    Check("...and the others are the disc's", path_get_size(disc) > 0);
-   Disc_Unmount();
+   Unmount();
    filestream_delete(home);
 
    /* a file that was open before is not the disc's */
@@ -233,11 +282,11 @@ static void Beside(const char *dir)
       RFILE *f = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
       char mark[6];
 
-      ok = f && Disc_Mount(path, NULL, Log) && filestream_seek(f, 16 * 2048, RETRO_VFS_SEEK_POSITION_START) == 0
+      ok = f && Mount(path, NULL, Log) && filestream_seek(f, 16 * 2048, RETRO_VFS_SEEK_POSITION_START) == 0
          && filestream_read(f, mark, 6) == 6 && !memcmp(mark, "\1CD001", 6);
       if (f)
          filestream_close(f);
-      Disc_Unmount();
+      Unmount();
       Check("a file opened before the disc is as it was", ok);
    }
 }
@@ -267,7 +316,7 @@ static void Threads(const char *dir, const char *image, const char *as)
    snprintf(real, sizeof(real), "%s/as/%s", dir, as);
    snprintf(what, sizeof(what), "%s: three threads", image);
    thread_real = real;
-   if (!Disc_Mount(path, NULL, Log))
+   if (!Mount(path, NULL, Log))
       bad[0] = 1;
    else
    {
@@ -275,7 +324,7 @@ static void Threads(const char *dir, const char *image, const char *as)
          pthread_create(&t[i], NULL, Thread, &bad[i]);
       for (i = 0; i < 3; i++)
          pthread_join(t[i], NULL);
-      Disc_Unmount();
+      Unmount();
    }
    Check(what, !bad[0] && !bad[1] && !bad[2]);
 }
@@ -363,7 +412,7 @@ static void Damaged(const char *dir, const char *image, int count)
          }
       }
       filestream_write_file(hurt, bad, n);
-      if (Disc_Mount(hurt, NULL, Log))
+      if (Mount(hurt, NULL, Log))
       {
          char games[64];
 
@@ -371,7 +420,7 @@ static void Damaged(const char *dir, const char *image, int count)
          strlcpy(games, Disc_Pack(), sizeof(games));
          path_basedir(games);
          Read_All(games);
-         Disc_Unmount();
+         Unmount();
       }
    }
    filestream_delete(hurt);

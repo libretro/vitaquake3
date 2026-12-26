@@ -1,7 +1,8 @@
 /*
  * This file is distributed under the terms of the GNU General Public License,
  * version 2 or later. It is the same in vitaquake3 and boom3, but for the table
- * of games (disc_games.h).
+ * of games (disc_games.h). DISC_APART, there: it is not put in front of the
+ * frontend's files, the core asks for its own (Disc_Files).
  */
 
 /* The images of a game's discs, or an archive, as a directory of files.
@@ -1841,6 +1842,8 @@ typedef struct
 	retro_atomic_int_t taken;
 	const dfile_t *file;
 	int64_t pos;
+	int root;			/* it lies as it is in this source, from here on; -1: in none */
+	int64_t root_at;
 	reader_t reader;
 	void *inflate;			/* of one in blocks, and the last that a part of was asked for */
 	uint8_t *packed, *block;
@@ -1866,6 +1869,22 @@ static bool Is_Disc(const char *path)
 	return path && !strncmp(path, DISC_ROOT, sizeof(DISC_ROOT) - 1);
 }
 
+/* What is behind that. "disc://./base" is "disc:/base": some take only what has
+ * a "://" in it for no file of the disk's, whatever they join names with */
+static const char *Disc_Path(const char *path)
+{
+	path += sizeof(DISC_ROOT) - 1;
+	for (;;)
+	{
+		if (*path == '/' || *path == '\\')
+			path++;
+		else if (*path == '.' && (!path[1] || path[1] == '/' || path[1] == '\\'))
+			path++;
+		else
+			return path;
+	}
+}
+
 /* Where a path of the disc's is on the disk: with what the game has written,
  * which goes before all else, or beside the image. NULL: nowhere */
 static const char *Real_Path(const char *path, bool written, char *out, size_t size)
@@ -1873,9 +1892,7 @@ static const char *Real_Path(const char *path, bool written, char *out, size_t s
 	char clean[1024];
 	size_t n, i;
 
-	path += sizeof(DISC_ROOT) - 1;
-	while (*path == '/' || *path == '\\')
-		path++;
+	path = Disc_Path(path);
 	if (strlcpy(clean, path, sizeof(clean)) >= sizeof(clean) || strstr(clean, ".."))
 		return NULL;
 	for (i = 0 ; clean[i] ; i++)
@@ -1960,6 +1977,54 @@ static int64_t Blocks_Read(handle_t *h, uint8_t *out, int64_t at, int64_t size)
 	return got;
 }
 
+/* Where a run of a source lies as it is: in memory or in one file of the
+ * frontend's. False: it does not */
+static bool Source_Plain(int n, int64_t *at, int64_t size)
+{
+	const source_t *s = &sources[n];
+	int i;
+
+	switch (s->from)
+	{
+		case FROM_MEMORY:
+		case FROM_FILE:
+			return true;
+		case FROM_SECTORS:
+			return s->sector == SECTOR && !s->skip;
+		case FROM_PARTS:
+			for (i = 0 ; i < s->numparts && !s->scrambled ; i++)
+				if (*at >= s->parts[i].at && size <= s->parts[i].at + s->parts[i].size - *at)
+					return !s->parts[i].memory;
+			return false;
+		default:
+			return false;
+	}
+}
+
+static int Source_Root(int n, int64_t *at, int64_t size)
+{
+	const source_t *s;
+	int i;
+
+	while (Source_Plain(n, at, size))
+	{
+		s = &sources[n];
+		if (s->from == FROM_MEMORY || s->from == FROM_FILE)
+			return n;
+		if (s->from == FROM_SECTORS)
+		{
+			*at += s->begin;
+			n = s->parent;
+			continue;
+		}
+		for (i = 0 ; *at >= s->parts[i].at + s->parts[i].size ; i++)
+			;
+		*at += s->parts[i].begin - s->parts[i].at;
+		n = s->parts[i].source;
+	}
+	return -1;
+}
+
 static void Handle_Free(handle_t *h)
 {
 	Reader_Free(&h->reader);
@@ -1986,6 +2051,8 @@ static handle_t *Handle_New(const dfile_t *f)
 	h->file = f;
 	h->pos = 0;
 	h->number = -1;
+	h->root_at = f->begin;
+	h->root = f->block || !f->size ? -1 : Source_Root(f->source, &h->root_at, f->size);
 	if (f->block)
 	{
 		h->inflate = rinflate_new(-15);
@@ -2028,7 +2095,7 @@ static vfile_t * RETRO_CALLCONV Disc_Open(const char *path, unsigned mode, unsig
 	theirs = p ? inner.open(p, mode, hints) : NULL;
 	if (theirs)
 		return theirs;
-	f = File_FindFrom(path + sizeof(DISC_ROOT) - 1, 0);
+	f = File_FindFrom(Disc_Path(path), 0);
 	return f ? (vfile_t *)(void *)Handle_New(f) : NULL;
 }
 
@@ -2103,6 +2170,65 @@ static int64_t RETRO_CALLCONV Disc_Truncate(vfile_t *stream, int64_t length)
 	return Handle_Of(stream) ? -1 : inner.truncate(stream, length);
 }
 
+/* From a place in the file, for any thread and with no word to the handle; -1:
+ * that cannot be done with this one */
+static int64_t RETRO_CALLCONV Disc_ReadAt(vfile_t *stream, void *out, uint64_t len, int64_t offset)
+{
+	handle_t *h = Handle_Of(stream);
+	const state_t *t;
+	int64_t at, n;
+
+	if (!h)
+		return inner.read_at ? inner.read_at(stream, out, len, offset) : -1;
+	if (h->root < 0 || offset < 0)
+		return -1;
+	n = h->file->size - offset;
+	if (n <= 0)
+		return 0;
+	if ((uint64_t)n > len)
+		n = (int64_t)len;
+	at = h->root_at + offset;
+	if (sources[h->root].from == FROM_MEMORY)
+	{
+		memcpy(out, sources[h->root].memory + at, (size_t)n);
+		return n;
+	}
+	for (t = h->reader.states ; t && t->source != h->root ; t = t->next)
+		;
+	return t && inner.read_at ? inner.read_at(t->file, out, (uint64_t)n, at) : -1;
+}
+
+static const uint8_t * RETRO_CALLCONV Disc_Map(vfile_t *stream, int64_t *len)
+{
+	handle_t *h = Handle_Of(stream);
+	const uint8_t *whole = NULL;
+	const state_t *t;
+	int64_t size = 0;
+
+	if (!h)
+		return inner.map ? inner.map(stream, len) : NULL;
+	if (len)
+		*len = 0;
+	if (h->root < 0)
+		return NULL;
+	if (sources[h->root].from == FROM_MEMORY)
+	{
+		whole = sources[h->root].memory;
+		size = sources[h->root].size;
+	}
+	for (t = h->reader.states ; t && !whole ; t = t->next)
+		if (t->source == h->root && inner.map)
+		{
+			whole = inner.map(t->file, &size);
+			break;
+		}
+	if (!whole || h->root_at + h->file->size > size)
+		return NULL;
+	if (len)
+		*len = h->file->size;
+	return whole + h->root_at;
+}
+
 /* (what is written, by the name it has there) */
 static const char *Written(const char *path, char *real, size_t size)
 {
@@ -2154,27 +2280,50 @@ static bool Disc_IsDir(const char *path)
 	return false;
 }
 
-static int RETRO_CALLCONV Disc_Stat(const char *path, int32_t *size)
+static int Inner_Stat64(const char *path, int64_t *size)
+{
+	int32_t small_size = 0;
+	int found;
+
+	if (inner.stat_64)
+		return inner.stat_64(path, size);
+	found = inner.stat(path, &small_size);
+	if (size)
+		*size = small_size;
+	return found;
+}
+
+static int RETRO_CALLCONV Disc_Stat64(const char *path, int64_t *size)
 {
 	char real[2048];
 	const dfile_t *f;
 	int found, i;
 
 	if (!Is_Disc(path))
-		return inner.stat(path, size);
+		return Inner_Stat64(path, size);
 	for (i = 0 ; i < 2 ; i++)
 		if (Real_Path(path, !i, real, sizeof(real)))
 		{
-			found = inner.stat(real, size);
+			found = Inner_Stat64(real, size);
 			if (found & RETRO_VFS_STAT_IS_VALID)
 				return found;
 		}
-	path += sizeof(DISC_ROOT) - 1;
+	path = Disc_Path(path);
 	f = File_FindFrom(path, 0);
 	if (size)
-		*size = f ? (int32_t)(f->size < 0x7fffffff ? f->size : 0x7fffffff) : 0;
+		*size = f ? f->size : 0;
 	return f ? RETRO_VFS_STAT_IS_VALID : Disc_IsDir(path)
 		? RETRO_VFS_STAT_IS_VALID | RETRO_VFS_STAT_IS_DIRECTORY : 0;
+}
+
+static int RETRO_CALLCONV Disc_Stat(const char *path, int32_t *size)
+{
+	int64_t large = 0;
+	const int found = Disc_Stat64(path, &large);
+
+	if (size)
+		*size = large < 0x7fffffff ? (int32_t)large : 0x7fffffff;
+	return found;
 }
 
 /* Is there a file in this pack (a ZIP) whose name begins so */
@@ -2250,7 +2399,7 @@ static struct retro_vfs_dir_handle * RETRO_CALLCONV Disc_Opendir(const char *pat
 		for (i = 0 ; i < 2 ; i++)
 			if (Real_Path(path, !i, real, sizeof(real)))
 				d->theirs[i] = inner.opendir(real, hidden);
-		path += sizeof(DISC_ROOT) - 1;
+		path = Disc_Path(path);
 		Name_Clean(path, d->dir, sizeof(d->dir));
 		d->disc = Disc_IsDir(path);
 	}
@@ -2346,6 +2495,7 @@ bool Disc_IsImage(const char *path)
 const char *Disc_Pack(void) { return pack; }
 const char *Disc_Beside(void) { return beside; }
 const char *Disc_Problem(void) { return said; }
+struct retro_vfs_interface *Disc_Files(void) { return &outer; }
 
 void Disc_SetHome(const char *path)
 {
@@ -2364,7 +2514,11 @@ static void Disc_Inner(const struct retro_vfs_interface_info *frontend)
 	{
 		frontends = *frontend;
 		/* (an older one ends where its version does) */
-		memcpy(&inner, frontend->iface, offsetof(struct retro_vfs_interface, stat_64));
+		memcpy(&inner, frontend->iface, frontend->required_interface_version >= 7
+			? offsetof(struct retro_vfs_interface, identity) : frontend->required_interface_version == 6
+			? offsetof(struct retro_vfs_interface, view) : frontend->required_interface_version == 5
+			? offsetof(struct retro_vfs_interface, read_at) : frontend->required_interface_version == 4
+			? offsetof(struct retro_vfs_interface, set_readonly) : offsetof(struct retro_vfs_interface, stat_64));
 		return;
 	}
 	inner.get_path = (retro_vfs_get_path_t)retro_vfs_file_get_path_impl;
@@ -2386,8 +2540,12 @@ static void Disc_Inner(const struct retro_vfs_interface_info *frontend)
 	inner.dirent_get_name = (retro_vfs_dirent_get_name_t)retro_vfs_dirent_get_name_impl;
 	inner.dirent_is_dir = (retro_vfs_dirent_is_dir_t)retro_vfs_dirent_is_dir_impl;
 	inner.closedir = (retro_vfs_closedir_t)retro_vfs_closedir_impl;
+	inner.stat_64 = retro_vfs_stat_64_impl;
+	inner.read_at = (retro_vfs_read_at_t)retro_vfs_file_read_at_impl;
+	inner.map = (retro_vfs_map_t)retro_vfs_file_map_impl;
 }
 
+#ifndef DISC_APART
 /* In front of the frontend's files, or away from there */
 static void Disc_Install(const struct retro_vfs_interface_info *info)
 {
@@ -2395,6 +2553,7 @@ static void Disc_Install(const struct retro_vfs_interface_info *info)
 	dirent_vfs_init(info);
 	path_vfs_init(info);
 }
+#endif
 
 static void Disc_Outer(void)
 {
@@ -2418,9 +2577,15 @@ static void Disc_Outer(void)
 	outer.dirent_get_name = Disc_DirentName;
 	outer.dirent_is_dir = Disc_DirentIsDir;
 	outer.closedir = Disc_Closedir;
-	outer_info.required_interface_version = 3;
+	outer.stat_64 = Disc_Stat64;
+	outer.read_at = Disc_ReadAt;
+	outer.map = Disc_Map;
+	/* (of versions 5 and on it has no more than these) */
+	outer_info.required_interface_version = 7;
 	outer_info.iface = &outer;
+#ifndef DISC_APART
 	Disc_Install(&outer_info);
+#endif
 	mounted = true;
 }
 
@@ -2481,8 +2646,10 @@ void Disc_Unmount(void)
 	if (!mounted)
 		return;
 	mounted = false;
-	Disc_Free();
+#ifndef DISC_APART
 	Disc_Install(&frontends);
+#endif
+	Disc_Free();
 }
 
 /* The cabinets among what is there now */
@@ -2775,6 +2942,19 @@ bool Disc_Mount(const char *path, const struct retro_vfs_interface_info *fronten
 		Disc_Say(text, image);
 		Disc_Free();
 		return false;
+	}
+
+	if (with >= 0 && !beside_with)
+	{
+		for (i = last, n = 0 ; i < numfiles && !n ; i++)
+			n = File_In(i, disc_games[with].dir) && Name_Ends(files[i].name, DISC_PACK);
+		if (!n)
+		{
+			snprintf(text, sizeof(text), "it adds to %s, which has to be beside it", disc_games[with].dir);
+			Disc_Say(text, image);
+			Disc_Free();
+			return false;
+		}
 	}
 
 	/* What is not the game's is forgotten, and the archives with it */
