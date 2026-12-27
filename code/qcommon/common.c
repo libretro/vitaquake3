@@ -287,9 +287,16 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	static int	errorCount;
 	int			currentTime;
 	qboolean	restartClient;
+	char		message[MAXPRINTMSG];
 
 
 	Com_AheadHold();
+
+	// a module's that is dealt with where it was called
+	va_start( argptr, fmt );
+	Q_vsnprintf( message, sizeof( message ), fmt, argptr );
+	va_end( argptr );
+	VM_CatchError( code, message );
 
 	if(com_errorEntered)
 		Sys_Error("recursive error after: %s", com_errorMessage);
@@ -308,16 +315,18 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	currentTime = com_frameTime;
 	if ( currentTime - lastErrorTime < 100 ) {
 		if ( ++errorCount > 3 ) {
-			code = ERR_FATAL;
+			if ( code == ERR_DROP && VM_RecoverUI() ) {
+				errorCount = 0;
+			} else {
+				code = ERR_FATAL;
+			}
 		}
 	} else {
 		errorCount = 0;
 	}
 	lastErrorTime = currentTime;
 
-	va_start (argptr,fmt);
-	Q_vsnprintf (com_errorMessage, sizeof(com_errorMessage),fmt,argptr);
-	va_end (argptr);
+	Q_strncpyz( com_errorMessage, message, sizeof( com_errorMessage ) );
 
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME)
 		Cvar_Set("com_errorMessage", com_errorMessage);

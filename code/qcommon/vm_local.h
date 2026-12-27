@@ -216,6 +216,8 @@ struct vm_s {
 	int			numJumpTableTargets;
 
 	struct vmImage_s	*image;		/* what it shares with the next of its kind (vm.c) */
+
+	qboolean	failed;			/* not to be called again */
 };
 
 

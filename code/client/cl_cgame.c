@@ -469,9 +469,7 @@ void CL_ShutdownCGame( void ) {
 	if ( !cgvm ) {
 		return;
 	}
-	VM_Call( cgvm, 0, CG_SHUTDOWN );
-	VM_Free( cgvm );
-	cgvm = NULL;
+	VM_Shutdown( &cgvm, CG_SHUTDOWN );
 }
 
 static int	FloatAsInt( float f ) {

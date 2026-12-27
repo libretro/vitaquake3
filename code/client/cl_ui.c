@@ -1166,9 +1166,7 @@ void CL_ShutdownUI( void ) {
 	if ( !uivm ) {
 		return;
 	}
-	VM_Call( uivm, 0, UI_SHUTDOWN );
-	VM_Free( uivm );
-	uivm = NULL;
+	VM_Shutdown( &uivm, UI_SHUTDOWN );
 }
 
 /*
@@ -1179,7 +1177,9 @@ CL_InitUI
 #define UI_OLD_API_VERSION	4
 
 void CL_InitUI( void ) {
-	int		v;
+	intptr_t	v = 0;
+	int			expected;
+	qboolean	started, fallBack;
 	vmInterpret_t		interpret;
 
 	// load the dll or bytecode
@@ -1201,25 +1201,24 @@ void CL_InitUI( void ) {
 		Cvar_SetValue( "ui_cdkeychecked2", 1 );
 	}
 
-	// sanity check
-	v = VM_Call( uivm, 0, UI_GETAPIVERSION );
-	if (v == UI_OLD_API_VERSION && !com_wolf) {
-//		Com_Printf(S_COLOR_YELLOW "WARNING: loading old Quake III Arena User Interface version %d\n", v );
-		// init for this gamestate
-		VM_Call( uivm, 1, UI_INIT, (clc.state >= CA_AUTHORIZING && clc.state < CA_ACTIVE));
+	// sanity check, and init for this gamestate
+	expected = com_wolf ? WOLF_UI_API_VERSION : UI_API_VERSION;
+	started = VM_TryCall( uivm, &v, UI_GETAPIVERSION, 0 );
+	if ( started && ( v == expected || ( v == UI_OLD_API_VERSION && !com_wolf ) )
+			&& VM_TryCall( uivm, NULL, UI_INIT, clc.state >= CA_AUTHORIZING && clc.state < CA_ACTIVE ) ) {
+		return;
 	}
-	else if (v != ( com_wolf ? WOLF_UI_API_VERSION : UI_API_VERSION )) {
-		// Free uivm now, so UI_SHUTDOWN doesn't get called later.
-		VM_Free( uivm );
-		uivm = NULL;
 
-		Com_Error( ERR_DROP, "User Interface is version %d, expected %d", v,
-			com_wolf ? WOLF_UI_API_VERSION : UI_API_VERSION );
-		cls.uiStarted = qfalse;
-	}
-	else {
-		// init for this gamestate
-		VM_Call( uivm, 1, UI_INIT, (clc.state >= CA_AUTHORIZING && clc.state < CA_ACTIVE) );
+	// Free uivm now, so UI_SHUTDOWN doesn't get called later.
+	fallBack = VM_FallBackUI( uivm );
+	VM_Free( uivm );
+	uivm = NULL;
+	if ( fallBack ) {
+		CL_InitUI();
+	} else if ( started && v != expected ) {
+		Com_Error( ERR_DROP, "User Interface is version %d, expected %d", (int)v, expected );
+	} else {
+		Com_Error( ERR_FATAL, "The menus do not work" );
 	}
 }
 

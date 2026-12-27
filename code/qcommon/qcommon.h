@@ -393,6 +393,11 @@ vm_t	*VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 void	VM_Free( vm_t *vm );
 void	VM_Clear(void);
 void	VM_FreeImages( void );
+void	VM_Shutdown( vm_t **module, int callnum );
+qboolean VM_FallBackUI( vm_t *vm );
+qboolean VM_TryCall( vm_t *vm, intptr_t *result, int callnum, int arg );
+void	VM_CatchError( int code, const char *message );
+qboolean VM_RecoverUI( void );
 void	VM_Forced_Unload_Start(void);
 void	VM_Forced_Unload_Done(void);
 vm_t	*VM_Restart(vm_t *vm, qboolean unpure);

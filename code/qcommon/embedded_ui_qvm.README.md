@@ -17,6 +17,11 @@ At runtime (`VM_UseEmbeddedUI` in `vm.c`) the engine uses one for the `ui` VM
 (`FS_LooseFileExists`), which overrides it, or the player is on somebody else's
 pure server, which expects the menus of the game's pak.
 
+It also uses one, in any game directory but Elite Force's, where the game's own
+menus do not work: there are none, the file is damaged, they are of a version
+the engine does not know, or they end in an error as they start or one after
+another as they run (`VM_FallBackUI`).
+
 ## What they are
 
 Stock-format (vq3) bytecode of ioquake3's `q3_ui` and of OpenArena's, at the

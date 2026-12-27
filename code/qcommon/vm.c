@@ -34,6 +34,7 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
+#include <setjmp.h>
 #include <encodings/crc32.h>
 #include <encodings/deflate.h>
 #include "../wolf/embedded_wolf_qvm.h"
@@ -50,6 +51,9 @@ int		vm_debugLevel;
 static const unsigned char *vm_embeddedImage    = NULL;
 static int                  vm_embeddedImageLen = 0;
 static int                  vm_embeddedLen      = 0;	/* inflated */
+
+/* The game directory whose own menus have failed as they ran; it has the core's */
+static char                 vm_failedUIDir[MAX_QPATH];
 
 /* The game directory of OpenArena; the other embedded menus are baseq3's */
 static qboolean VM_IsOpenArena( void )
@@ -597,6 +601,7 @@ void VM_FreeImages( void ) {
 #endif
 
 	VM_Clear();
+	vm_failedUIDir[0] = 0;
 #ifndef NO_VM_COMPILED
 	for ( i = 0 ; i < MAX_VM ; i++ ) {
 		VM_EmptyImage( &vmImages[i] );
@@ -933,6 +938,9 @@ drops a player without. (One on the link bus is another copy of this core.)
 */
 static qboolean VM_UseEmbeddedUI( const char *module )
 {
+	if ( vm_failedUIDir[0] && !Q_stricmp( module, "ui" )
+			&& !Q_stricmp( vm_failedUIDir, FS_GetCurrentGameDir() ) )
+		return qtrue;
 	/* All of Wolfenstein's code is the core's own. The game itself came with
 	 * none that is not for one system; what is in the folder goes first. */
 	if ( com_wolf )
@@ -944,6 +952,54 @@ static qboolean VM_UseEmbeddedUI( const char *module )
 	if ( VM_IsOpenArena() )
 		return VM_IsOpenArena088UI();
 	return !Q_stricmp( FS_GetCurrentGameDir(), "baseq3" ) ? qtrue : qfalse;
+}
+
+/* Whether the core has something in place of a module that is damaged or not
+ * there. Elite Force's menus are not Quake III's. */
+static qboolean VM_HasEmbedded( const char *module )
+{
+	return com_wolf || ( !com_stef && !Q_stricmp( module, "ui" ) ) ? qtrue : qfalse;
+}
+
+/* The core's own one of a module; NULL if there is none */
+static vmHeader_t *VM_LoadEmbedded( vm_t *vm, const char *module, vmImage_t *what )
+{
+	vmHeader_t	*header;
+
+	if ( !VM_ArmEmbeddedUI( module ) )
+		return NULL;
+	vm->searchPath = NULL;
+	header = VM_LoadQVM( vm, qtrue, qfalse, what );
+	VM_DisarmEmbeddedUI();
+	return header;
+}
+
+/*
+=================
+VM_FallBackUI
+
+The game's own menus do not work: the core's are to take their place, for as
+long as it is the same game. False if they are the core's already, or it has
+none for this game.
+=================
+*/
+qboolean VM_FallBackUI( vm_t *vm )
+{
+	if ( Q_stricmp( vm->name, "ui" ) || !VM_HasEmbedded( "ui" )
+			|| ( !vm->dllHandle && !vm->searchPath ) )
+		return qfalse;
+	Q_strncpyz( vm_failedUIDir, FS_GetCurrentGameDir(), sizeof( vm_failedUIDir ) );
+	vm->failed = qtrue;
+	Com_Printf( S_COLOR_YELLOW "Warning: the menus of %s do not work, using the core's own\n",
+		vm_failedUIDir );
+	return qtrue;
+}
+
+/* Whether it can go on after one error after the other: they are of menus that
+ * run now, and that the core has others for */
+qboolean VM_RecoverUI( void )
+{
+	return currentVM && currentVM->callLevel && VM_FallBackUI( currentVM ) ? qtrue : qfalse;
 }
 
 /*
@@ -1079,16 +1135,9 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	 * Bytecode interpreter only (the embedded image is plain vq3 bytecode); a
 	 * native dll request still goes through the normal search. */
 	if ( interpret != VMI_NATIVE
-			&& VM_UseEmbeddedUI( module )
-			&& VM_ArmEmbeddedUI( module ) )
+			&& VM_UseEmbeddedUI( module ) )
 	{
-		vm->searchPath = NULL;
-
-		header = VM_LoadQVM( vm, qtrue, qfalse, kept );
-
-		VM_DisarmEmbeddedUI();
-
-		if ( header )
+		if ( ( header = VM_LoadEmbedded( vm, module, kept ) ) != NULL )
 		{
 			retval = VMI_COMPILED;
 			goto vm_loaded;
@@ -1135,7 +1184,16 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	} while(retval >= 0);
 	
 	if(retval < 0)
-		return NULL;
+	{
+		/* none that is whole: the core's own, if it has one */
+		if ( !VM_HasEmbedded( module )
+				|| ( header = VM_LoadEmbedded( vm, module, kept ) ) == NULL )
+		{
+			Com_Memset( vm, 0, sizeof( *vm ) );
+			return NULL;
+		}
+		Com_Printf( S_COLOR_YELLOW "Warning: no %s that works, using the core's own\n", module );
+	}
 
 vm_loaded:
 	vm->systemCall = systemCalls;
@@ -1247,6 +1305,85 @@ void VM_Free( vm_t *vm ) {
 
 	currentVM = NULL;
 	lastVM = NULL;
+}
+
+/* The call that VM_TryCall is in, for which an error is not the engine's */
+typedef struct vmTry_s {
+	jmp_buf			frame;
+	vm_t			*vm;
+	struct vmTry_s	*outer;
+} vmTry_t;
+
+static vmTry_t	*vm_try;
+
+/*
+==============
+VM_TryCall
+
+A call that may fail: false if it ended in an error, after which the module is
+only to be freed. For when there is no engine to go back to, as it starts or
+ends, or something else to do.
+==============
+*/
+qboolean VM_TryCall( vm_t *vm, intptr_t *result, int callnum, int arg ) {
+	vmTry_t		attempt;
+	vm_t		*const oldVM = currentVM;
+	const int	oldLevel = vm->callLevel;
+	intptr_t	r;
+
+	attempt.vm = vm;
+	attempt.outer = vm_try;
+	if ( setjmp( attempt.frame ) ) {
+		vm->callLevel = oldLevel;
+		vm->failed = qtrue;
+		currentVM = oldVM;
+		return qfalse;
+	}
+	vm_try = &attempt;
+	r = VM_Call( vm, 1, callnum, arg );
+	vm_try = attempt.outer;
+	if ( result )
+		*result = r;
+	return qtrue;
+}
+
+/*
+==============
+VM_CatchError
+
+From Com_Error: does not return if the error is of a VM_TryCall
+==============
+*/
+void VM_CatchError( int code, const char *message ) {
+	vmTry_t		*attempt = vm_try;
+
+	if ( !attempt )
+		return;
+	if ( code != ERR_DROP && code != ERR_FATAL ) {
+		/* it leaves the call for the engine */
+		vm_try = NULL;
+		return;
+	}
+	vm_try = attempt->outer;
+	Com_Printf( S_COLOR_YELLOW "Warning: %s: %s\n", attempt->vm->name, message );
+	longjmp( attempt->frame, 1 );
+}
+
+/*
+==============
+VM_Shutdown
+
+Calls a module for the last time and frees it. Whoever had it has it no more
+before that.
+==============
+*/
+void VM_Shutdown( vm_t **module, int callnum ) {
+	vm_t	*vm = *module;
+
+	*module = NULL;
+	if ( !vm->failed )
+		VM_TryCall( vm, NULL, callnum, qfalse );
+	VM_Free( vm );
 }
 
 void VM_Clear(void) {
