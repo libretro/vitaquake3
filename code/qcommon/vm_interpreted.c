@@ -214,6 +214,7 @@ enum
 	VMINT_OP_LOCAL_CONST_GEI,
 	VMINT_OP_LOCAL_CONST_STORE1,	/* LOCAL n, LOAD4, CONST c, STORE1 */
 	VMINT_OP_LOCAL_LOCAL_ADD,	/* LOCAL a, LOAD4, LOCAL b, LOAD4, ADD */
+	VMINT_OP_END,			/* after the last instruction */
 	VMINT_OP_COUNT
 };
 
@@ -292,8 +293,9 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 	byte	*code;
 	int		instruction;
 	int		*codeBase;
+	int		codeEnd;
 
-	vm->codeBase = Hunk_Alloc( vm->codeLength*4, h_high );			// we're now int aligned
+	vm->codeBase = Hunk_Alloc( ( vm->codeLength + 1 ) * 4, h_high );			// we're now int aligned
 //	memcpy( vm->codeBase, (byte *)header + header->codeOffset, vm->codeLength );
 
 	// we don't need to translate the instructions, but we still need
@@ -308,10 +310,9 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 		vm->instructionPointers[ instruction ] = int_pc;
 		instruction++;
 
+		// VM_LoadQVM has seen that every instruction is in the code
 		op = (int)code[ byte_pc ];
 		codeBase[int_pc] = op;
-		if(byte_pc > header->codeLength)
-			Com_Error(ERR_DROP, "VM_PrepareInterpreter: pc > header->codeLength");
 
 		byte_pc++;
 		int_pc++;
@@ -353,6 +354,10 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 		}
 
 	}
+	// what falls or branches off the end ends here
+	codeEnd = int_pc;
+	codeBase[codeEnd] = VMINT_OP_END;
+
 	int_pc = 0;
 	instruction = 0;
 	
@@ -386,7 +391,8 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 
 			// codeBase[pc] is the instruction index. Convert that into an offset into
 			//the int-aligned codeBase[] by the lookup table.
-			codeBase[int_pc] = vm->instructionPointers[codeBase[int_pc]];
+			codeBase[int_pc] = codeBase[int_pc] == vm->instructionCount ? codeEnd
+				: (int)vm->instructionPointers[codeBase[int_pc]];
 			int_pc++;
 			break;
 
@@ -409,6 +415,7 @@ void VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 	VM_FuseInstructions( vm, header->instructionCount );
 #if VMINT_THREADED
 	/* opcodes to where their handlers are */
+	vm->entryOfs = codeEnd;
 	VM_CallInterpreted( vm, NULL );
 #endif
 }
@@ -545,8 +552,10 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 		[VMINT_OP_LOCAL_CONST_GTI]   = &&vmint_VMINT_OP_LOCAL_CONST_GTI,
 		[VMINT_OP_LOCAL_CONST_GEI]   = &&vmint_VMINT_OP_LOCAL_CONST_GEI,
 		[VMINT_OP_LOCAL_CONST_STORE1] = &&vmint_VMINT_OP_LOCAL_CONST_STORE1,
-		[VMINT_OP_LOCAL_LOCAL_ADD]   = &&vmint_VMINT_OP_LOCAL_LOCAL_ADD
+		[VMINT_OP_LOCAL_LOCAL_ADD]   = &&vmint_VMINT_OP_LOCAL_LOCAL_ADD,
+		[VMINT_OP_END]               = &&vmint_VMINT_OP_END
 	};
+	const int	callSlot = (int)( (char *)&&vmint_OP_CALL - (char *)&&vmint_ignore );
 	char *const	vmint_base = (char *)&&vmint_ignore;
 
 	/* called by VM_PrepareInterpreter with no arguments: turn each opcode
@@ -559,8 +568,11 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 			int *slot = &code[ vm->instructionPointers[i] ];
 			*slot = (int)( (char *)dispatch[ *slot ] - vmint_base );
 		}
+		code[ vm->entryOfs ] = (int)( (char *)dispatch[ VMINT_OP_END ] - vmint_base );
 		return 0;
 	}
+#else
+	const int	callSlot = OP_CALL;
 #endif
 
 	// interpret the code
@@ -716,6 +728,10 @@ vmint_ignore:
 
 		VMINT_CASE(OP_CALL):
 vmint_call:
+			if ( !VM_STACK_IN_DATA( programStack, dataMask ) ) {
+				Com_Error( ERR_DROP, "VM program stack out of range in OP_CALL" );
+				return 0;
+			}
 			// save current program counter
 			*(int *)&image[ programStack ] = programCounter;
 			
@@ -725,6 +741,7 @@ vmint_call:
 			if ( programCounter < 0 ) {
 				// system call
 				int		r;
+				const int	returnTo = *(int *)&image[ programStack ];
 //				int		temp;
 #ifdef DEBUG_VM
 				int		stomped;
@@ -753,7 +770,7 @@ vmint_call:
 				// save return value
 				opStackOfs++;
 				opStack[opStackOfs] = r;
-				programCounter = *(int *)&image[ programStack ];
+				programCounter = returnTo;
 //				vm->callLevel = temp;
 #ifdef DEBUG_VM
 				if ( vm_debugLevel ) {
@@ -807,7 +824,7 @@ vmint_call:
 			programStack += v1;
 
 			// grab the saved program counter
-			programCounter = *(int *)&image[ programStack ];
+			programCounter = *(int *)&image[ programStack & dataMask ];
 #ifdef DEBUG_VM
 			profileSymbol = VM_ValueToFunctionSymbol( vm, programCounter );
 			if ( vm_debugLevel ) {
@@ -818,7 +835,9 @@ vmint_call:
 			// check for leaving the VM
 			if ( programCounter == -1 ) {
 				goto done;
-			} else if ( (unsigned)programCounter >= vm->codeLength ) {
+			} else if ( (unsigned)( programCounter - 1 ) >= (unsigned)vm->codeLength
+				|| codeImage[ programCounter - 1 ] != callSlot ) {
+				// it is in the VM's data, where anything may have overwritten it
 				Com_Error( ERR_DROP, "VM program counter out of range in OP_LEAVE" );
 				return 0;
 			}
@@ -1168,6 +1187,9 @@ vmint_call:
 			r0 = opStack[opStackOfs] = (signed char) image[ r0 & dataMask ];
 			programCounter += 1;
 			VMINT_NEXT2;
+		VMINT_CASE(VMINT_OP_END):
+			Com_Error( ERR_DROP, "VM ran off the end of its code" );
+			return 0;
 		VMINT_CASE(VMINT_OP_CONST_CALL):
 			/* CALL pops the address CONST pushed and saves the pc after it */
 			r0 = opStack[(uint8_t) (opStackOfs + 1)] = r2;

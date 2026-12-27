@@ -60,7 +60,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <stddef.h>
 
-#define VMJIT_OPSTACK_BYTES	( 256 * 4 )
+/* A constant that an instruction pops again is left above the top, which is one
+ * past the last slot where damaged code has taken more off than there was. That
+ * is not to be the return stack, so there is room between the two. */
+/* (As much as leaves the sizes ones that an instruction can hold.) */
+#define VMJIT_OPSTACK_BYTES	( 256 * 4 + 64 )
 #define VMJIT_RSTACK_DEPTH	1024
 #define VMJIT_FRAME		( VMJIT_OPSTACK_BYTES + VMJIT_RSTACK_DEPTH * 4 )
 
@@ -304,8 +308,15 @@ static void VM_JitMoveIndex( vmjitState_t *st, int delta ) {
  * leaves it */
 #define VM_JitStoreAbove( st, rt )	VM_JitStr( st, rt, R_SLOT, 4 )
 
-/* the interpreter's return position, at image[programStack] */
-static void VM_JitSaveReturnPos( vmjitState_t *st, int retIntPc ) {
+/* the interpreter's return position, at image[programStack], which has to be in
+ * the data; dataMask is 2^n - 1 */
+static void VM_JitSaveReturnPos( vmjitState_t *st, int mask, int retIntPc ) {
+	int n = 0;
+
+	while ( n < 32 && ( (unsigned)mask >> n ) & 1 )
+		n++;
+	VM_JitWord( st, 0xe1b00020 | ( R_IP << 12 ) | ( (unsigned)n << 7 ) | R_PS );	/* lsrs r12, r5, n */
+	VM_JitErrorUnless( st, C_EQ );
 	VM_JitMovW( st, R_IP, retIntPc );
 	VM_JitRrr( st, OP_STRX, R_IP, R_IMAGE, R_PS );
 }
@@ -568,7 +579,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 			 * top */
 			VM_JitMovW( st, R_T2, in->operand );
 			VM_JitStoreAbove( st, R_T2 );
-			VM_JitSaveReturnPos( st, ins[i + 1].intPc + 1 );
+			VM_JitSaveReturnPos( st, mask, ins[i + 1].intPc + 1 );
 			if ( in->operand >= 0 ) {
 				VM_JitPushReturn( st );
 				VM_JitBl( st, in->operand );
@@ -633,7 +644,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 
 		VM_JitTop( st );
 		VM_JitDec( st );
-		VM_JitSaveReturnPos( st, in->intPc + 1 );
+		VM_JitSaveReturnPos( st, mask, in->intPc + 1 );
 		VM_JitMov( st, R_T2, R_TOP );
 		VM_JitCmpImm( st, R_TOP, 0 );
 		b = st->len;

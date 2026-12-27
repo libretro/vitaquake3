@@ -58,7 +58,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <stddef.h>
 
-#define VMJIT_OPSTACK_BYTES	( 256 * 4 )
+/* A constant that an instruction pops again is left above the top, which is one
+ * past the last slot where damaged code has taken more off than there was. That
+ * is not to be the return stack, so there is room between the two. */
+#define VMJIT_OPSTACK_BYTES	( 256 * 4 + 16 )
 #define VMJIT_RSTACK_DEPTH	1024
 #define VMJIT_FRAME		( VMJIT_OPSTACK_BYTES + VMJIT_RSTACK_DEPTH * 8 )
 
@@ -283,8 +286,16 @@ static void VM_JitStoreAbove( vmjitState_t *st, int rt ) {
 	VM_JitWord( st, 0xb9000400 | ( R_SLOT << 5 ) | (unsigned)rt );		/* str wt, [x27, 4] */
 }
 
-/* the interpreter's return position, at image[programStack] */
-static void VM_JitSaveReturnPos( vmjitState_t *st, int retIntPc ) {
+/* the interpreter's return position, at image[programStack], which has to be in
+ * the data; dataMask is 2^n - 1 */
+static void VM_JitSaveReturnPos( vmjitState_t *st, int mask, int retIntPc ) {
+	int k = 0;
+
+	while ( k < 32 && !( ( (unsigned)mask >> ( 31 - k ) ) & 1 ) )
+		k++;
+	VM_JitWord( st, 0x7200001f | ( (unsigned)k << 16 ) | ( (unsigned)( k - 1 ) << 10 )
+		| ( R_PS << 5 ) );				/* tst w20, the k bits above the mask */
+	VM_JitErrorUnless( st, C_EQ );
 	VM_JitMovW( st, R_IP0, retIntPc );
 	VM_JitWord( st, 0xb8204800 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_IP0 );	/* str w16, [x19, w20, uxtw] */
 }
@@ -503,7 +514,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 			 * top */
 			VM_JitMovW( st, R_T2, in->operand );
 			VM_JitStoreAbove( st, R_T2 );
-			VM_JitSaveReturnPos( st, ins[i + 1].intPc + 1 );
+			VM_JitSaveReturnPos( st, mask, ins[i + 1].intPc + 1 );
 			if ( in->operand >= 0 ) {
 				VM_JitPushReturn( st );
 				VM_JitBl( st, in->operand );
@@ -568,7 +579,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	case OP_CALL:
 		VM_JitTop( st );
 		VM_JitDec( st );
-		VM_JitSaveReturnPos( st, in->intPc + 1 );
+		VM_JitSaveReturnPos( st, mask, in->intPc + 1 );
 		VM_JitRrr( st, OP_ORRW, R_T2, R_ZR, R_TOP );		/* mov w2, w0 */
 		/* tbnz w0, 31, syscall: past the call below */
 		VM_JitWord( st, 0x37f80000 | ( 0 << 5 ) | R_TOP );

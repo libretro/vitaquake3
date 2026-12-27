@@ -37,7 +37,8 @@ void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n)
 {
 	unsigned int dataMask = currentVM->dataMask;
 
-	if ((dest & dataMask) != dest
+	if (n > dataMask
+	|| (dest & dataMask) != dest
 	|| (src & dataMask) != src
 	|| ((dest + n) & dataMask) != dest + n
 	|| ((src + n) & dataMask) != src + n)
@@ -45,5 +46,5 @@ void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n)
 		Com_Error(ERR_DROP, "OP_BLOCK_COPY out of range!");
 	}
 
-	Com_Memcpy(currentVM->dataBase + dest, currentVM->dataBase + src, n);
+	memmove(currentVM->dataBase + dest, currentVM->dataBase + src, n);
 }

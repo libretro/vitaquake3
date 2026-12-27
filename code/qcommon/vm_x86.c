@@ -59,7 +59,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define VMJIT_VM_SLOT		16		/* the vm_t; helpers' arguments are at 0-15 */
 #define VMJIT_RSLIMIT_SLOT	20		/* end of the return stack */
 #define VMJIT_OPSTACK		32		/* 256 ints */
-#define VMJIT_RSTACK		( VMJIT_OPSTACK + 256 * 4 )
+/* A constant that an instruction pops again is left above the top, which is one
+ * past the last slot where damaged code has taken more off than there was. That
+ * is not to be the return stack, so there is room between the two. */
+#define VMJIT_RSTACK		( VMJIT_OPSTACK + 256 * 4 + 16 )
 #define VMJIT_RSTACK_DEPTH	1024
 #define VMJIT_FRAME_END		( VMJIT_RSTACK + VMJIT_RSTACK_DEPTH * 4 )
 /* esp is 16-aligned in VM code: the return address and the saved registers
@@ -261,10 +264,20 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 	VMJIT_EMIT( st, "\xcc" );			/* int3 */
 }
 
-/* save the interpreter's return position, push the native one */
-static void VM_JitCallSetup( vmjitState_t *st, int retIntPc, int retIns ) {
+/* the interpreter's return position, at image[programStack], which has to be in
+ * the data */
+static void VM_JitSaveReturnPos( vmjitState_t *st, int mask, int retIntPc ) {
+	VMJIT_EMIT( st, "\xf7\xc6" );			/* test esi, ~mask */
+	VM_JitInt( st, ~mask );
+	VMJIT_EMIT( st, "\x0f\x85" );			/* jnz error */
+	VM_JitRel( st, VMJIT_TO_ERROR );
 	VMJIT_EMIT( st, "\xc7\x04\x37" );		/* mov dword [edi+esi], retIntPc */
 	VM_JitInt( st, retIntPc );
+}
+
+/* save the interpreter's return position, push the native one */
+static void VM_JitCallSetup( vmjitState_t *st, int mask, int retIntPc, int retIns ) {
+	VM_JitSaveReturnPos( st, mask, retIntPc );
 	VMJIT_EMIT( st, "\x3b\x6c\x24\x14" );		/* cmp ebp, [esp+20] */
 	VMJIT_EMIT( st, "\x0f\x83" );			/* jae error */
 	VM_JitRel( st, VMJIT_TO_ERROR );
@@ -517,12 +530,11 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 			VMJIT_EMIT( st, "\xc7\x44" VMJIT_ABOVE );	/* mov ABOVE, c */
 			VM_JitInt( st, in->operand );
 			if ( in->operand >= 0 ) {
-				VM_JitCallSetup( st, ins[i + 1].intPc + 1, i + 2 );
+				VM_JitCallSetup( st, mask, ins[i + 1].intPc + 1, i + 2 );
 				VMJIT_EMIT( st, "\xe9" );		/* jmp function */
 				VM_JitRel( st, in->operand );
 			} else {
-				VMJIT_EMIT( st, "\xc7\x04\x37" );	/* mov dword [edi+esi], retIntPc */
-				VM_JitInt( st, ins[i + 1].intPc + 1 );
+				VM_JitSaveReturnPos( st, mask, ins[i + 1].intPc + 1 );
 				VMJIT_EMIT( st, "\xb8" );		/* mov eax, c */
 				VM_JitInt( st, in->operand );
 				VM_JitSyscallFromEax( st );
@@ -605,7 +617,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 		VM_JitInt( st, count );
 		VMJIT_EMIT( st, "\x0f\x83" );			/* jae error */
 		VM_JitRel( st, VMJIT_TO_ERROR );
-		VM_JitCallSetup( st, in->intPc + 1, i + 1 );
+		VM_JitCallSetup( st, mask, in->intPc + 1, i + 1 );
 		VMJIT_EMIT( st, "\xff\x24\x85" );		/* jmp [eax*4+instructionPointers] */
 		VM_JitInt( st, (int)(intptr_t)vm->instructionPointers );
 		/* syscall: */
@@ -617,8 +629,7 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 			st->buf[js + 2] = 0;
 			st->buf[js + 3] = 0;
 		}
-		VMJIT_EMIT( st, "\xc7\x04\x37" );		/* mov dword [edi+esi], retIntPc */
-		VM_JitInt( st, in->intPc + 1 );
+		VM_JitSaveReturnPos( st, mask, in->intPc + 1 );
 		VM_JitSyscallFromEax( st );
 		/* a VM function returns here with its result in memory */
 		VM_JitForget( st );

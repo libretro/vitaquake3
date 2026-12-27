@@ -286,6 +286,14 @@ static int vmjt_call(int a1, int a2, int a3)
 	return bad;
 }
 
+static void vmjt_expect_error(void)
+{
+	if (!vmjt_interp.dropped) {
+		vmjt_failures++;
+		printf("FAIL: %s: no error\n", vmjt_what);
+	}
+}
+
 /* ---- values ---- */
 
 static int vmjt_fbits(float f) { int i; memcpy(&i, &f, 4); return i; }
@@ -629,6 +637,118 @@ static void vmjt_test_jumps(void)
 	printf("%s jumps and block copies\n", vmjt_failures == before ? "ok  " : "FAIL");
 }
 
+/* damaged programs, which are to end in an error in both, not write outside of
+ * the VM's memory: calls with the program stack below it or above it, from
+ * frames of any size, and code that runs off its end */
+static void vmjt_test_damaged(void)
+{
+	static const int frames[] = { 0x10000, 0x7000, 16, 0x7ffffff0 };
+	static const int leaves[] = { 0x10008, 0x1000, (int)0x80000000, 0x7ffffff0 };
+	int before = vmjt_failures, i, at, sys;
+
+	/* f() { f(); } */
+	for (i = 0; i < VMJT_N(frames); i++) {
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, frames[i]);
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op(OP_CALL);
+		vmjt_op4(OP_LEAVE, frames[i]);
+		vmjt_prepare("endless recursion");
+		vmjt_call(0, 0, 0);
+		vmjt_expect_error();
+	}
+
+	/* for (;;) f(); with an f that leaves more than it entered, and a system
+	 * call or none */
+	for (i = 0; i < VMJT_N(leaves) * 2; i++) {
+		sys = i & 1;
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		at = vmjt_op4(OP_CONST, sys ? 9 : 6);
+		vmjt_op(OP_CALL);
+		vmjt_op(OP_POP);
+		if (sys) {
+			vmjt_op4(OP_CONST, -1 - 2);
+			vmjt_op(OP_CALL);
+			vmjt_op(OP_POP);
+		}
+		vmjt_op4(OP_CONST, at);
+		vmjt_op(OP_JUMP);
+		vmjt_op4(OP_ENTER, 8);
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op4(OP_LEAVE, leaves[i >> 1]);
+		vmjt_prepare("unbalanced return");
+		vmjt_call(0, 0, 0);
+		vmjt_expect_error();
+	}
+
+	/* a branch to the end, and none */
+	for (i = 0; i < 2; i++) {
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_op4(OP_CONST, 1);
+		vmjt_op4(OP_CONST, 1);
+		at = vmjt_branch(i ? OP_EQ : OP_NE);
+		vmjt_op4(OP_LOCAL, 8);
+		vmjt_target(at, vmjt_count);
+		vmjt_prepare("off the end");
+		vmjt_call(0, 0, 0);
+		vmjt_expect_error();
+	}
+
+	/* more taken off the operand stack than there was, then a constant left
+	 * above its top, for a compare, a sum and a call */
+	for (i = 0; i < 3; i++) {
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_op(OP_POP);
+		if (i < 2) {
+			vmjt_op4(OP_CONST, 0x41414141);
+			if (i)
+				vmjt_op(OP_ADD);
+			else
+				vmjt_op4(OP_EQ, 4);
+		} else {
+			vmjt_op4(OP_CONST, 5);
+			vmjt_op(OP_CALL);
+		}
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_op4(OP_ENTER, 8);
+		vmjt_op4(OP_LEAVE, 8);
+		vmjt_prepare("operand stack underflow");
+		vmjt_call(0, 0, 0);
+		vmjt_expect_error();
+	}
+
+	/* a frame's return position overwritten: compiled code does not read it,
+	 * the interpreter takes none that is not after a CALL */
+	for (i = 0; i < 40; i++) {
+		int args[MAX_VMMAIN_ARGS] = { 0 };
+
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_op4(OP_CONST, 5);
+		vmjt_op(OP_CALL);
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_op4(OP_CONST, 0x12345678);
+		vmjt_op4(OP_ENTER, 8);
+		vmjt_op4(OP_LOCAL, 8);
+		vmjt_op4(OP_CONST, i == 39 ? 0x7fffffff : i - 2);
+		vmjt_op(OP_STORE4);
+		vmjt_op4(OP_CONST, 7);
+		vmjt_op4(OP_LEAVE, 8);
+		vmjt_prepare("overwritten return position");
+		vmjt_call1(&vmjt_interp, args);
+		/* 5 is the right one, -1 ends the call */
+		if (!vmjt_interp.dropped && i - 2 != 5 && i - 2 != -1) {
+			vmjt_failures++;
+			printf("FAIL: the interpreter returned to %d\n", i - 2);
+		}
+		vmjt_checks++;
+	}
+	printf("%s damaged programs end in an error\n", vmjt_failures == before ? "ok  " : "FAIL");
+}
+
 int main(void)
 {
 	static const int intops[] = { OP_ADD, OP_SUB, OP_MULI, OP_MULU, OP_DIVI, OP_DIVU,
@@ -649,6 +769,7 @@ int main(void)
 	vmjt_test_memory();
 	vmjt_test_calls();
 	vmjt_test_jumps();
+	vmjt_test_damaged();
 
 	if (vmjt_failures) {
 		printf("%d of %d calls differ\n", vmjt_failures, vmjt_checks);

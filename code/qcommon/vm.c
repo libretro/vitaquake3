@@ -604,6 +604,72 @@ void VM_FreeImages( void ) {
 #endif
 }
 
+/* Whether the segments of a program are in its file, of length bytes, and are
+ * together no more than a VM can have */
+static qboolean VM_CheckSegments( const vmHeader_t *header, long length ) {
+	const unsigned	limit = 1u << 30;
+	const unsigned	size = (unsigned)length;
+	const unsigned	bss = header->bssLength;
+	unsigned		data = header->dataLength;
+
+	/* one at a time, so that no sum of two goes past 32 bits */
+	if ( length < 0 || size > limit || header->codeLength <= 0 || header->bssLength < 0
+			|| header->dataLength < 0 || header->litLength < 0 || header->codeOffset < 0
+			|| header->dataOffset < 0 || (unsigned)header->codeOffset > size
+			|| (unsigned)header->codeLength > size - header->codeOffset
+			|| (unsigned)header->dataOffset > size
+			|| data > size - header->dataOffset
+			|| (unsigned)header->litLength > size - header->dataOffset - data ) {
+		return qfalse;
+	}
+	data += header->litLength;
+	if ( header->vmMagic == VM_MAGIC_VER2 && ( header->jtrgLength < 0
+			|| (unsigned)header->jtrgLength > size - header->dataOffset - data ) ) {
+		return qfalse;
+	}
+	return bss <= limit && data <= limit - bss;
+}
+
+/* Whether each instruction is in the code, whole, and each branch goes to one
+ * of them, or to the end */
+static qboolean VM_CheckInstructions( const vmHeader_t *header ) {
+	const byte	*code = (const byte *)header + header->codeOffset;
+	const int	count = header->instructionCount;
+	int			pc = 0, i;
+
+	if ( count <= 0 || count > header->codeLength ) {
+		return qfalse;
+	}
+	for ( i = 0 ; i < count ; i++ ) {
+		int		op, target;
+
+		if ( pc >= header->codeLength ) {
+			return qfalse;
+		}
+		op = code[pc++];
+		if ( op == OP_ARG ) {
+			pc++;
+		} else if ( op == OP_ENTER || op == OP_LEAVE || op == OP_CONST || op == OP_LOCAL
+				|| op == OP_BLOCK_COPY || ( op >= OP_EQ && op <= OP_GEF ) ) {
+			if ( header->codeLength - pc < 4 ) {
+				return qfalse;
+			}
+			if ( op >= OP_EQ && op <= OP_GEF ) {
+				Com_Memcpy( &target, code + pc, 4 );
+				target = LittleLong( target );
+				if ( target < 0 || target > count ) {
+					return qfalse;
+				}
+			}
+			pc += 4;
+		}
+		if ( pc > header->codeLength ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
 /*
 =================
 VM_LoadQVM
@@ -620,6 +686,7 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImag
 #endif
 	int					dataLength;
 	int					i;
+	long				length = 0;		/* of a file; the core's own and those kept are whole */
 	char				filename[MAX_QPATH];
 	union {
 		vmHeader_t	*h;
@@ -646,7 +713,11 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImag
 		VM_InflateEmbedded( &header.v );
 	} else {
 		Com_Printf( "Loading vm file %s...\n", filename );
-		FS_ReadFileDir(filename, vm->searchPath, unpure, &header.v);
+		length = FS_ReadFileDir(filename, vm->searchPath, unpure, &header.v);
+		if ( header.h && length < (long)sizeof( vmHeader_t ) ) {
+			FS_FreeFile( header.v );
+			header.v = NULL;
+		}
 	}
 
 	if ( !header.h ) {
@@ -711,6 +782,14 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImag
 		return NULL;
 	}
 
+	if ( length && ( !VM_CheckSegments( header.h, length ) || !VM_CheckInstructions( header.h ) ) ) {
+		VM_Free( vm );
+		VM_FreeHeader( header.h );
+
+		Com_Printf( S_COLOR_YELLOW "Warning: %s is damaged\n", filename );
+		return NULL;
+	}
+
 	// round up to next power of 2 so all data operations can
 	// be mask protected
 	dataLength = header.h->dataLength + header.h->litLength +
@@ -720,7 +799,8 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImag
 
 		dataLength += vm_minQvmHunkMegs->integer * 1024 * 1024;
 	}
-	for ( i = 0 ; dataLength > ( 1 << i ) ; i++ ) {
+	// the program stack is in it
+	for ( i = 17 ; i < 30 && dataLength > ( 1 << i ) ; i++ ) {
 	}
 	dataLength = 1 << i;
 
@@ -728,14 +808,14 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure, vmImag
 	{
 		// allocate zero filled space for initialized and uninitialized data
 		// leave some space beyond data mask so we can secure all mask operations
-		vm->dataAlloc = dataLength + 4;
+		vm->dataAlloc = dataLength + VM_DATA_GUARD;
 		vm->dataBase = Hunk_Alloc(vm->dataAlloc, h_high);
 		vm->dataMask = dataLength - 1;
 	}
 	else
 	{
 		// clear the data, but make sure we're not clearing more than allocated
-		if(vm->dataAlloc != dataLength + 4)
+		if(vm->dataAlloc != dataLength + VM_DATA_GUARD)
 		{
 			VM_Free(vm);
 			VM_FreeHeader(header.h);
@@ -1200,6 +1280,13 @@ void *VM_ArgPtr( intptr_t intValue ) {
 	}
 }
 
+void *VM_RequiredArgPtr( intptr_t intValue ) {
+	if ( !intValue && currentVM && !currentVM->entryPoint ) {
+		return currentVM->dataBase;
+	}
+	return VM_ArgPtr( intValue );
+}
+
 void *VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue ) {
 	if ( !intValue ) {
 		return NULL;
@@ -1218,6 +1305,34 @@ void *VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue ) {
 	}
 }
 
+
+/* The length bytes at an address the VM gave: it goes on no further if they are
+ * not all in its data. A native one's address is taken as it is. */
+void VM_CheckRange( intptr_t address, intptr_t length ) {
+	const vm_t	*vm = currentVM;
+
+	if ( !vm || vm->entryPoint ) {
+		return;
+	}
+	if ( length < 0 || length > vm->dataMask + 1 - ( address & vm->dataMask ) ) {
+		Com_Error( ERR_DROP, "VM %s: %ld bytes at 0x%x are not all in its data", vm->name,
+			(long)length, (unsigned)( address & vm->dataMask ) );
+	}
+}
+
+/* a buffer for a string; what gets one of no size may still end it */
+void VM_CheckBuffer( intptr_t address, intptr_t size ) {
+	VM_CheckRange( address, size < 1 ? 1 : size );
+}
+
+/* count things of a size, the same way */
+void VM_CheckArray( intptr_t address, intptr_t count, intptr_t size ) {
+	if ( count < 0 || size < 0 || ( size && count > 0x7fffffff / size ) ) {
+		count = -1;
+		size = 1;
+	}
+	VM_CheckRange( address, count * size );
+}
 
 /*
 ==============
@@ -1275,6 +1390,11 @@ intptr_t QDECL VM_Call( vm_t *vm, int nargs, int callnum, ... )
 	for (; i < (int)ARRAY_LEN(a.args); i++) {
 		a.args[i] = 0;
 	}
+
+	/* room for the arguments: a VM that has called itself through the engine is
+	 * further down its stack */
+	if ( !vm->entryPoint && vm->programStack < 256 )
+		Com_Error( ERR_DROP, "VM %s: stack overflow", vm->name );
 
 	oldVM = currentVM;
 	currentVM = vm;

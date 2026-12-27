@@ -62,6 +62,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	PROGRAM_STACK_SIZE	0x10000
 #define	PROGRAM_STACK_MASK	(PROGRAM_STACK_SIZE-1)
 
+/* Past a VM's data, zero: what the engine reads or writes for it at an address
+ * in the data, a structure or the end of a string, may run on there. What has a
+ * length of its own is checked against the data (VM_CheckRange). */
+#define	VM_DATA_GUARD		0x10000
+
 typedef enum {
 	OP_UNDEF, 
 
@@ -228,6 +233,11 @@ vmSymbol_t *VM_ValueToFunctionSymbol( vm_t *vm, int value );
 int VM_SymbolToValue( vm_t *vm, const char *symbol );
 const char *VM_ValueToSymbol( vm_t *vm, int value );
 void VM_LogSyscalls( int *args );
+
+/* The program stack is where every call of compiled and interpreted code writes
+ * its return position, and is read from by the engine: each checks that it is in
+ * the data before it does. */
+#define VM_STACK_IN_DATA( programStack, dataMask )	( !( (programStack) & ~(dataMask) ) )
 
 void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n);
 

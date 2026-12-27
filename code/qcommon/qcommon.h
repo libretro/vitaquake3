@@ -403,6 +403,10 @@ void	VM_Debug( int level );
 
 void	*VM_ArgPtr( intptr_t intValue );
 void	*VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue );
+void	*VM_RequiredArgPtr( intptr_t intValue );
+void	VM_CheckRange( intptr_t address, intptr_t length );
+void	VM_CheckArray( intptr_t address, intptr_t count, intptr_t size );
+void	VM_CheckBuffer( intptr_t address, intptr_t size );
 // Wolfenstein's
 qboolean VM_IsNative( vm_t *vm );
 
@@ -413,6 +417,8 @@ unsigned VM_GetTempMemory( vm_t *vm, int size, const void *initData );
 void VM_FreeTempMemory( vm_t *vm, unsigned qvmPointer, int size, void *outData );
 
 #define	VMA(x) VM_ArgPtr(args[x])
+// one that the call cannot do without: a VM's NULL is the start of its data
+#define	VMR(x) VM_RequiredArgPtr(args[x])
 static ID_INLINE float _vmf(intptr_t x)
 {
 	floatint_t fi;
