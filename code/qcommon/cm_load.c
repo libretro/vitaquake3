@@ -441,7 +441,8 @@ CMod_LoadEntityString
 =================
 */
 void CMod_LoadEntityString( lump_t *l ) {
-	cm.entityString = Hunk_Alloc( l->filelen, h_high );
+	/* (with an end, if it has none there) */
+	cm.entityString = Hunk_Alloc( l->filelen + 1, h_high );
 	cm.numEntityChars = l->filelen;
 	Com_Memcpy (cm.entityString, cmod_base + l->fileofs, l->filelen);
 }
@@ -595,6 +596,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	int				i;
 	dheader_t		header;
 	int				length;
+	const char		*wrong;
 	static unsigned	last_checksum;
 
 	if ( !name || !name[0] ) {
@@ -640,6 +642,10 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		Com_Error (ERR_DROP, "Couldn't load %s", name);
 	}
 
+	if ( length < (int)sizeof( header ) ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: %s is damaged (its header)", name );
+	}
+
 	last_checksum = LittleLong (Com_BlockChecksum (buf.i, length));
 	*checksum = last_checksum;
 
@@ -650,6 +656,9 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	if ( header.version != BSP_VERSION ) {
 		Com_Error (ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i)"
 		, name, header.version, BSP_VERSION );
+	}
+	if ( ( wrong = BSP_Check( buf.v, length ) ) ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: %s is damaged (%s)", name, wrong );
 	}
 
 	cmod_base = (byte *)buf.i;

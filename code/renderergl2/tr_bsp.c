@@ -685,6 +685,13 @@ void LoadDrawVertToSrfVert(srfVert_t *s, drawVert_t *d, int realLightmapNum, flo
 }
 
 
+/* Which fog a surface is in; there are maps that name one they do not have */
+static int R_SurfaceFog( const dsurface_t *ds ) {
+	const int	fogIndex = LittleLong( ds->fogNum ) + 1;
+
+	return fogIndex >= 0 && fogIndex < s_worldData.numfogs ? fogIndex : 0;
+}
+
 /*
 ===============
 ParseFace
@@ -700,7 +707,7 @@ static void ParseFace( dsurface_t *ds, drawVert_t *verts, float *hdrVertColors, 
 	realLightmapNum = LittleLong( ds->lightmapNum );
 
 	// get fog volume
-	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
+	surf->fogIndex = R_SurfaceFog( ds );
 
 	// get shader value
 	surf->shader = ShaderForShaderNum( ds->shaderNum, realLightmapNum );
@@ -807,7 +814,7 @@ static void ParseMesh ( dsurface_t *ds, drawVert_t *verts, float *hdrVertColors,
 	realLightmapNum = LittleLong( ds->lightmapNum );
 
 	// get fog volume
-	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
+	surf->fogIndex = R_SurfaceFog( ds );
 
 	// get shader value
 	surf->shader = ShaderForShaderNum( ds->shaderNum, realLightmapNum );
@@ -867,7 +874,7 @@ static void ParseTriSurf( dsurface_t *ds, drawVert_t *verts, float *hdrVertColor
 	int             numVerts, numIndexes, badTriangles;
 
 	// get fog volume
-	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
+	surf->fogIndex = R_SurfaceFog( ds );
 
 	// get shader
 	surf->shader = ShaderForShaderNum( ds->shaderNum, LIGHTMAP_BY_VERTEX );
@@ -950,7 +957,7 @@ static void ParseFlare( dsurface_t *ds, drawVert_t *verts, msurface_t *surf, int
 	int				i;
 
 	// get fog volume
-	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
+	surf->fogIndex = R_SurfaceFog( ds );
 
 	// get shader
 	surf->shader = ShaderForShaderNum( ds->shaderNum, LIGHTMAP_BY_VERTEX );
@@ -2187,7 +2194,8 @@ void R_LoadLightGrid( lump_t *l ) {
 
 	numGridPoints = w->lightGridBounds[0] * w->lightGridBounds[1] * w->lightGridBounds[2];
 
-	if ( l->filelen != numGridPoints * 8 ) {
+	if ( w->lightGridBounds[0] < 1 || w->lightGridBounds[1] < 1 || w->lightGridBounds[2] < 1
+		|| l->filelen != numGridPoints * 8 ) {
 		ri.Printf( PRINT_WARNING, "WARNING: light grid mismatch\n" );
 		w->lightGridData = NULL;
 		return;
@@ -2285,7 +2293,8 @@ void R_LoadEntities( lump_t *l ) {
 
 	// store for reference by the cgame
 	w->entityString = ri.Hunk_Alloc( l->filelen + 1, h_low );
-	strcpy( w->entityString, p );
+	Com_Memcpy( w->entityString, p, l->filelen );
+	p = w->entityString;
 	w->entityParsePoint = w->entityString;
 
 	token = COM_ParseExt( &p, qtrue );
@@ -2882,6 +2891,7 @@ Called directly from cgame
 void RE_LoadWorldMap( const char *name ) {
 	int			i;
 	dheader_t	*header;
+	const char	*wrong;
 	union {
 		byte *b;
 		void *v;
@@ -2935,9 +2945,12 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.worldMapLoaded = qtrue;
 
 	// load it
-    ri.FS_ReadFile( name, &buffer.v );
+    i = ri.FS_ReadFile( name, &buffer.v );
 	if ( !buffer.b ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s not found", name);
+	}
+	if ( ( wrong = BSP_Check( buffer.v, i ) ) ) {
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s is damaged (%s)", name, wrong );
 	}
 
 	// clear tr.world so if the level fails to load, the next

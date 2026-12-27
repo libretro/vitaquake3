@@ -722,6 +722,10 @@ typedef struct {
 	int			patchHeight;
 } dsurface_t;
 #ifndef Q3_VM
+/* bsp_check.c: NULL, or what is wrong with a map that has been read whole */
+const char *BSP_Check( const void *buf, int len );
+#endif
+#ifndef Q3_VM
 typedef struct {
 	char        *lighttarg;
 } drsurfaceInternal_t;
