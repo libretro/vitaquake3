@@ -492,41 +492,46 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 	switch( trap ) {
 	case CG_PRINT:
-		Com_Printf( "%s", (const char*)VMA(1) );
+		Com_Printf( "%s", (const char*)VMR(1) );
 		return 0;
 	case CG_ERROR:
-		Com_Error( ERR_DROP, "%s", (const char*)VMA(1) );
+		Com_Error( ERR_DROP, "%s", (const char*)VMR(1) );
 		return 0;
 	case CG_MILLISECONDS:
 		return com_frameTime;
 	case CG_CVAR_REGISTER:
-		Cvar_Register( VMA(1), VMA(2), VMA(3), args[4] ); 
+		Cvar_Register( VMA(1), VMR(2), VMR(3), args[4] ); 
 		return 0;
 	case CG_CVAR_UPDATE:
-		Cvar_Update( VMA(1) );
+		Cvar_Update( VMR(1) );
 		return 0;
 	case CG_CVAR_SET:
-		Cvar_SetSafe( VMA(1), VMA(2) );
+		Cvar_SetSafe( VMR(1), VMA(2) );
 		return 0;
 	case CG_CVAR_VARIABLESTRINGBUFFER:
-		Cvar_VariableStringBuffer( VMA(1), VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cvar_VariableStringBuffer( VMR(1), VMR(2), args[3] );
 		return 0;
 	case CG_ARGC:
 		return Cmd_Argc();
 	case CG_ARGV:
-		Cmd_ArgvBuffer( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cmd_ArgvBuffer( args[1], VMR(2), args[3] );
 		return 0;
 	case CG_ARGS:
-		Cmd_ArgsBuffer( VMA(1), args[2] );
+		VM_CheckBuffer( args[1], args[2] );
+		Cmd_ArgsBuffer( VMR(1), args[2] );
 		return 0;
 	case CG_FS_FOPENFILE:
-		return FS_FOpenFileByMode( VMA(1), VMA(2), args[3] );
+		return FS_FOpenFileByMode( VMR(1), VMA(2), args[3] );
 	case CG_FS_READ:
-		FS_Read( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
+		FS_Read( VMR(1), args[2], args[3] );
 		return 0;
 	case CG_FS_WRITE:
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
 		{
-			int written = FS_Write( VMA(1), args[2], args[3] );
+			int written = FS_Write( VMR(1), args[2], args[3] );
 
 			return com_wolf ? written : 0;
 		}
@@ -536,16 +541,16 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
 	case CG_SENDCONSOLECOMMAND:
-		Cbuf_AddText( VMA(1) );
+		Cbuf_AddText( VMR(1) );
 		return 0;
 	case CG_ADDCOMMAND:
-		CL_AddCgameCommand( VMA(1) );
+		CL_AddCgameCommand( VMR(1) );
 		return 0;
 	case CG_REMOVECOMMAND:
-		Cmd_RemoveCommandSafe( VMA(1) );
+		Cmd_RemoveCommandSafe( VMR(1) );
 		return 0;
 	case CG_SENDCLIENTCOMMAND:
-		CL_AddReliableCommand(VMA(1), qfalse);
+		CL_AddReliableCommand(VMR(1), qfalse);
 		return 0;
 	case CG_UPDATESCREEN:
 		// this is used during lengthy level loading, so pump message loop
@@ -556,34 +561,37 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		SCR_UpdateScreen();
 		return 0;
 	case CG_CM_LOADMAP:
-		CL_CM_LoadMap( VMA(1) );
+		CL_CM_LoadMap( VMR(1) );
 		return 0;
 	case CG_CM_NUMINLINEMODELS:
 		return CM_NumInlineModels();
 	case CG_CM_INLINEMODEL:
 		return CM_InlineModel( args[1] );
 	case CG_CM_TEMPBOXMODEL:
-		return CM_TempBoxModel( VMA(1), VMA(2), /*int capsule*/ qfalse );
+		return CM_TempBoxModel( VMR(1), VMR(2), /*int capsule*/ qfalse );
 	case CG_CM_TEMPCAPSULEMODEL:
-		return CM_TempBoxModel( VMA(1), VMA(2), /*int capsule*/ qtrue );
+		return CM_TempBoxModel( VMR(1), VMR(2), /*int capsule*/ qtrue );
 	case CG_CM_POINTCONTENTS:
-		return CM_PointContents( VMA(1), args[2] );
+		return CM_PointContents( VMR(1), args[2] );
 	case CG_CM_TRANSFORMEDPOINTCONTENTS:
-		return CM_TransformedPointContents( VMA(1), args[2], VMA(3), VMA(4) );
+		return CM_TransformedPointContents( VMR(1), args[2], VMR(3), VMR(4) );
 	case CG_CM_BOXTRACE:
-		CM_BoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qfalse );
+		CM_BoxTrace( VMR(1), VMR(2), VMR(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qfalse );
 		return 0;
 	case CG_CM_CAPSULETRACE:
-		CM_BoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qtrue );
+		CM_BoxTrace( VMR(1), VMR(2), VMR(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qtrue );
 		return 0;
 	case CG_CM_TRANSFORMEDBOXTRACE:
-		CM_TransformedBoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qfalse );
+		CM_TransformedBoxTrace( VMR(1), VMR(2), VMR(3), VMA(4), VMA(5), args[6], args[7], VMR(8), VMR(9), /*int capsule*/ qfalse );
 		return 0;
 	case CG_CM_TRANSFORMEDCAPSULETRACE:
-		CM_TransformedBoxTrace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qtrue );
+		CM_TransformedBoxTrace( VMR(1), VMR(2), VMR(3), VMA(4), VMA(5), args[6], args[7], VMR(8), VMR(9), /*int capsule*/ qtrue );
 		return 0;
 	case CG_CM_MARKFRAGMENTS:
-		return re.MarkFragments( args[1], VMA(2), VMA(3), args[4], VMA(5), args[6], VMA(7) );
+		VM_CheckArray( args[2], args[1] > 0 ? args[1] : 0, sizeof( vec3_t ) );
+		VM_CheckArray( args[5], args[4] > 0 ? args[4] : 0, sizeof( vec3_t ) );
+		VM_CheckArray( args[7], args[6], sizeof( markFragment_t ) );
+		return re.MarkFragments( args[1], VMR(2), VMR(3), args[4], VMR(5), args[6], VMR(7) );
 	case CG_S_STARTSOUND:
 		S_StartSound( VMA(1), args[2], args[3], args[4] );
 		return 0;
@@ -600,13 +608,13 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_S_ADDLOOPINGSOUND:
 		if ( com_wolf ) {
 			if ( clc.state == CA_ACTIVE )
-				S_AddLoopingSound( args[1], VMA( 2 ), VMA( 3 ), args[4], args[5], args[6] );
+				S_AddLoopingSound( args[1], VMR( 2 ), VMR( 3 ), args[4], args[5], args[6] );
 			return 0;
 		}
-		S_AddLoopingSound( args[1], VMA(2), VMA(3), 0, args[4], 255 );
+		S_AddLoopingSound( args[1], VMR(2), VMR(3), 0, args[4], 255 );
 		return 0;
 	case CG_S_ADDREALLOOPINGSOUND:
-		S_AddRealLoopingSound( args[1], VMA(2), VMA(3), 0, args[4] );
+		S_AddRealLoopingSound( args[1], VMR(2), VMR(3), 0, args[4] );
 		return 0;
 	case WOLF_CG_S_STOPSTREAMINGSOUND:
 		// nothing starts one
@@ -616,15 +624,15 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 			S_StopLoopingSound( args[1] );
 		return 0;
 	case CG_S_UPDATEENTITYPOSITION:
-		S_UpdateEntityPosition( args[1], VMA(2) );
+		S_UpdateEntityPosition( args[1], VMR(2) );
 		return 0;
 	case WOLF_CG_S_GETVOICEAMPLITUDE:
 		return S_GetVoiceAmplitude( args[1] );
 	case CG_S_RESPATIALIZE:
-		S_Respatialize( args[1], VMA(2), VMA(3), args[4] );
+		S_Respatialize( args[1], VMR(2), VMR(3), args[4] );
 		return 0;
 	case CG_S_REGISTERSOUND:
-		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
+		return S_RegisterSound( VMR(1), com_stef ? qfalse : args[2] );
 	case CG_S_STARTBACKGROUNDTRACK:
 		if ( com_wolf )
 			S_FadeInBackgroundTrack( VMA(1), VMA(2), args[3] );
@@ -641,66 +649,69 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		S_FadeAllSounds( VMF( 1 ), args[2] );   //----(SA)	added
 		return 0;
 	case CG_R_LOADWORLDMAP:
-		re.LoadWorld( VMA(1) );
+		re.LoadWorld( VMR(1) );
 		return 0; 
 	case CG_R_REGISTERMODEL:
-		return re.RegisterModel( VMA(1) );
+		return re.RegisterModel( VMR(1) );
 	case CG_R_REGISTERSKIN:
-		return re.RegisterSkin( VMA(1) );
+		return re.RegisterSkin( VMR(1) );
 	case WOLF_CG_R_GETSKINMODEL:
-		return re.GetSkinModel( args[1], VMA( 2 ), VMA( 3 ) );
+		return re.GetSkinModel( args[1], VMR( 2 ), VMR( 3 ) );
 	case WOLF_CG_R_GETMODELSHADER:
 		return re.GetShaderFromModel( args[1], args[2], args[3] );
 	case CG_R_REGISTERSHADER:
-		return re.RegisterShader( VMA(1) );
+		return re.RegisterShader( VMR(1) );
 	case CG_R_REGISTERSHADERNOMIP:
-		return re.RegisterShaderNoMip( VMA(1) );
+		return re.RegisterShaderNoMip( VMR(1) );
 	case CG_R_REGISTERFONT:
-		re.RegisterFont( VMA(1), args[2], VMA(3));
+		re.RegisterFont( VMA(1), args[2], VMR(3));
 		return 0;
 	case CG_R_CLEARSCENE:
 		re.ClearScene();
 		return 0;
 	case CG_R_ADDREFENTITYTOSCENE:
 		if ( com_stef ) {
-			re.AddStefRefEntityToScene( VMA(1) );
+			re.AddStefRefEntityToScene( VMR(1) );
 		} else {
-			re.AddRefEntityToScene( VMA(1) );
+			re.AddRefEntityToScene( VMR(1) );
 		}
 		return 0;
 	case CG_R_ADDPOLYTOSCENE:
-		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
+		VM_CheckArray( args[3], args[2], sizeof( polyVert_t ) );
+		re.AddPolyToScene( args[1], args[2], VMR(3), 1 );
 		return 0;
 	case CG_R_ADDPOLYSTOSCENE:
-		re.AddPolyToScene( args[1], args[2], VMA(3), args[4] );
+		VM_CheckArray( args[3], args[2], sizeof( polyVert_t ) );
+		VM_CheckArray( args[3], args[4] > 0 ? args[4] : 0, args[2] * sizeof( polyVert_t ) );
+		re.AddPolyToScene( args[1], args[2], VMR(3), args[4] );
 		return 0;
 	case CG_R_LIGHTFORPOINT:
-		return re.LightForPoint( VMA(1), VMA(2), VMA(3), VMA(4) );
+		return re.LightForPoint( VMR(1), VMR(2), VMR(3), VMR(4) );
 	case CG_R_ADDLIGHTTOSCENE:
 		if ( com_wolf ) {
-			re.AddWolfLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
+			re.AddWolfLightToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
 			return 0;
 		}
-		re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
+		re.AddLightToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
 	case CG_R_ADDADDITIVELIGHTTOSCENE:
-		re.AddAdditiveLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
+		re.AddAdditiveLightToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
 	case WOLF_CG_RB_ZOMBIEFXADDNEWHIT:
-		re.ZombieFXAddNewHit( args[1], VMA( 2 ), VMA( 3 ) );
+		re.ZombieFXAddNewHit( args[1], VMR( 2 ), VMR( 3 ) );
 		return 0;
 
 	case WOLF_CG_R_ADDCORONATOSCENE:
-		re.AddCoronaToScene( VMA( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
+		re.AddCoronaToScene( VMR( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), args[6], args[7] );
 		return 0;
 	case WOLF_CG_R_SETFOG:
 		re.SetFog( args[1], args[2], args[3], VMF( 4 ), VMF( 5 ), VMF( 6 ), VMF( 7 ) );
 		return 0;
 	case CG_R_RENDERSCENE:
 		if ( com_stef ) {
-			CL_RenderStefScene( VMA(1) );
+			CL_RenderStefScene( VMR(1) );
 		} else {
-			re.RenderScene( VMA(1) );
+			re.RenderScene( VMR(1) );
 		}
 		return 0;
 	case CG_R_SETCOLOR:
@@ -713,28 +724,33 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		re.DrawStretchPicGradient( VMF( 1 ), VMF( 2 ), VMF( 3 ), VMF( 4 ), VMF( 5 ), VMF( 6 ), VMF( 7 ), VMF( 8 ), args[9], VMA( 10 ), args[11] );
 		return 0;
 	case CG_R_MODELBOUNDS:
-		re.ModelBounds( args[1], VMA(2), VMA(3) );
+		re.ModelBounds( args[1], VMR(2), VMR(3) );
 		return 0;
 	case CG_R_LERPTAG:
 		if ( com_wolf ) {
-			return re.LerpEntityTag( VMA(1), VMA(2), VMA(3), args[4] );
+			return re.LerpEntityTag( VMR(1), VMR(2), VMR(3), args[4] );
 		}
-		return re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
+		return re.LerpTag( VMR(1), args[2], args[3], args[4], VMF(5), VMR(6) );
 	case CG_GETGLCONFIG:
 		if ( com_stef ) {
-			CL_GetStefGlconfig( VMA(1) );
+			CL_GetStefGlconfig( VMR(1) );
 		} else {
-			re.GetConfig( VMA(1) );
+			re.GetConfig( VMR(1) );
 		}
 		return 0;
 	case CG_GETGAMESTATE:
-		CL_GetGameState( VMA(1) );
+		VM_CheckRange( args[1], GAME_MAX_CONFIGSTRINGS * sizeof( cl.gameState.stringOffsets[0] )
+			+ sizeof( cl.gameState.stringData ) + sizeof( int ) );
+		CL_GetGameState( VMR(1) );
 		return 0;
 	case CG_GETCURRENTSNAPSHOTNUMBER:
-		CL_GetCurrentSnapshotNumber( VMA(1), VMA(2) );
+		CL_GetCurrentSnapshotNumber( VMR(1), VMR(2) );
 		return 0;
 	case CG_GETSNAPSHOT:
-		return CL_GetSnapshot( args[1], VMA(2) );
+		VM_CheckRange( args[2], offsetof( snapshot_t, ps ) + 3 * sizeof( int )
+			+ ( com_stef ? sizeof( stefPlayerState_t ) : GAME_PLAYERSTATE_SIZE )
+			+ MAX_ENTITIES_IN_SNAPSHOT * GAME_ENTITYSTATE_SIZE );
+		return CL_GetSnapshot( args[1], VMR(2) );
 	case CG_GETSERVERCOMMAND:
 		return CL_GetServerCommand( args[1] );
 	case CG_GETCURRENTCMDNUMBER:
@@ -747,11 +763,11 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 				return qfalse;
 			}
 			if ( com_stef )
-				STEF_UsercmdToVM( VMA(2), &cmd );
+				STEF_UsercmdToVM( VMR(2), &cmd );
 			else if ( com_wolf )
-				WOLF_UsercmdToVM( VMA(2), &cmd );
+				WOLF_UsercmdToVM( VMR(2), &cmd );
 			else
-				Com_Memcpy( VMA(2), &cmd, GAME_USERCMD_SIZE );
+				Com_Memcpy( VMR(2), &cmd, GAME_USERCMD_SIZE );
 			return qtrue;
 		}
 	case CG_SETUSERCMDVALUE:
@@ -777,13 +793,17 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 
 	case CG_MEMSET:
-		Com_Memset( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] );
+		Com_Memset( VMR(1), args[2], args[3] );
 		return com_wolf ? args[1] : 0;
 	case CG_MEMCPY:
-		Com_Memcpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		VM_CheckRange( args[2], args[3] );
+		memmove( VMR(1), VMR(2), args[3] );
 		return com_wolf ? args[1] : 0;
 	case CG_STRNCPY:
-		strncpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		strncpy( VMR(1), VMR(2), args[3] );
 		return args[1];
 	case CG_SIN:
 		return FloatAsInt( sin( VMF(1) ) );
@@ -801,15 +821,15 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return FloatAsInt( Q_acos( VMF(1) ) );
 
 	case CG_PC_ADD_GLOBAL_DEFINE:
-		return PC_AddGlobalDefine( VMA(1) );
+		return PC_AddGlobalDefine( VMR(1) );
 	case CG_PC_LOAD_SOURCE:
-		return PC_LoadSourceHandle( VMA(1) );
+		return PC_LoadSourceHandle( VMR(1) );
 	case CG_PC_FREE_SOURCE:
 		return PC_FreeSourceHandle( args[1] );
 	case CG_PC_READ_TOKEN:
-		return PC_ReadTokenHandle( args[1], VMA(2) );
+		return PC_ReadTokenHandle( args[1], VMR(2) );
 	case CG_PC_SOURCE_FILE_AND_LINE:
-		return PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
+		return PC_SourceFileAndLine( args[1], VMR(2), VMR(3) );
 
 	case CG_S_STOPBACKGROUNDTRACK:
 		S_StopBackgroundTrack();
@@ -818,14 +838,14 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_REAL_TIME:
 		return Com_RealTime( VMA(1) );
 	case CG_SNAPVECTOR:
-		Q_SnapVector(VMA(1));
+		Q_SnapVector(VMR(1));
 		return 0;
 	case WOLF_CG_SENDMOVESPEEDSTOGAME:
-		SV_SendMoveSpeedsToGame( args[1], VMA( 2 ) );
+		SV_SendMoveSpeedsToGame( args[1], VMR( 2 ) );
 		return 0;
 
 	case CG_CIN_PLAYCINEMATIC:
-	  return CIN_PlayCinematic(VMA(1), args[2], args[3], args[4], args[5], args[6]);
+	  return CIN_PlayCinematic(VMR(1), args[2], args[3], args[4], args[5], args[6]);
 
 	case CG_CIN_STOPCINEMATIC:
 	  return CIN_StopCinematic(args[1]);
@@ -842,18 +862,19 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	  return 0;
 
 	case CG_R_REMAP_SHADER:
-		re.RemapShader( VMA(1), VMA(2), VMA(3) );
+		re.RemapShader( VMR(1), VMR(2), VMA(3) );
 		return 0;
 	case CG_GET_ENTITY_TOKEN:
-		return re.GetEntityToken( VMA(1), args[2] );
+		VM_CheckBuffer( args[1], args[2] );
+		return re.GetEntityToken( VMR(1), args[2] );
 	case CG_R_INPVS:
-		return re.inPVS( VMA(1), VMA(2) );
+		return re.inPVS( VMR(1), VMR(2) );
 
 	// Elite Force
 	case STEF_TRAP_NONE:
 		return 0;
 	case STEF_CG_R_REGISTERSHADER3D:
-		return re.RegisterShader3D( VMA(1) );
+		return re.RegisterShader3D( VMR(1) );
 
 	// Wolfenstein
 	case CG_TESTPRINTINT:
@@ -862,7 +883,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 			return 0;
 		goto unknown;
 	case WOLF_CG_LOADCAMERA:
-		return loadCamera( args[1], VMA( 2 ) );
+		return loadCamera( args[1], VMR( 2 ) );
 
 	case WOLF_CG_STARTCAMERA:
 		if ( args[1] == 0 ) {  // CAM_PRIMARY
@@ -881,7 +902,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 //----(SA)	end
 
 	case WOLF_CG_GETCAMERAINFO:
-		return getCameraInfo( args[1], args[2], VMA( 3 ), VMA( 4 ), VMA( 5 ) );
+		return getCameraInfo( args[1], args[2], VMR( 3 ), VMR( 4 ), VMR( 5 ) );
 
 	case WOLF_CG_INGAME_POPUP:
 		if ( VMA( 1 ) && !Q_stricmp( VMA( 1 ), "briefing" ) ) {  //----(SA) added
@@ -922,7 +943,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 	case WOLF_CG_LIMBOCHAT:
 		if ( VMA( 1 ) ) {
-			CL_AddToLimboChat( VMA( 1 ) );
+			CL_AddToLimboChat( VMR( 1 ) );
 		}
 		return 0;
 		// - NERVE - SMF
@@ -948,7 +969,6 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 	default:
 	unknown:
-		assert(0);
 		Com_Error( ERR_DROP, "Bad cgame system trap: %ld", (long int) args[0] );
 	}
 	return 0;

@@ -720,99 +720,105 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	switch( trap ) {
 	case UI_ERROR:
-		Com_Error( ERR_DROP, "%s", (const char*)VMA(1) );
+		Com_Error( ERR_DROP, "%s", (const char*)VMR(1) );
 		return 0;
 
 	case UI_PRINT:
-		Com_Printf( "%s", (const char*)VMA(1) );
+		Com_Printf( "%s", (const char*)VMR(1) );
 		return 0;
 
 	case UI_MILLISECONDS:
 		return com_frameTime;
 
 	case UI_CVAR_REGISTER:
-		Cvar_Register( VMA(1), VMA(2), VMA(3), args[4] ); 
+		Cvar_Register( VMA(1), VMR(2), VMR(3), args[4] ); 
 		return 0;
 
 	case UI_CVAR_UPDATE:
-		Cvar_Update( VMA(1) );
+		Cvar_Update( VMR(1) );
 		return 0;
 
 	case UI_CVAR_SET:
-		Cvar_SetSafe( VMA(1), VMA(2) );
+		Cvar_SetSafe( VMR(1), VMA(2) );
 		return 0;
 
 	case UI_CVAR_VARIABLEVALUE:
-		return FloatAsInt( Cvar_VariableValue( VMA(1) ) );
+		return FloatAsInt( Cvar_VariableValue( VMR(1) ) );
 
 	case UI_CVAR_VARIABLESTRINGBUFFER:
-		Cvar_VariableStringBuffer( VMA(1), VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cvar_VariableStringBuffer( VMR(1), VMR(2), args[3] );
 		return 0;
 
 	case UI_CVAR_SETVALUE:
-		Cvar_SetValueSafe( VMA(1), VMF(2) );
+		Cvar_SetValueSafe( VMR(1), VMF(2) );
 		return 0;
 
 	case UI_CVAR_RESET:
-		Cvar_Reset( VMA(1) );
+		Cvar_Reset( VMR(1) );
 		return 0;
 
 	case UI_CVAR_CREATE:
-		Cvar_Register( NULL, VMA(1), VMA(2), args[3] );
+		Cvar_Register( NULL, VMR(1), VMR(2), args[3] );
 		return 0;
 
 	case UI_CVAR_INFOSTRINGBUFFER:
-		Cvar_InfoStringBuffer( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cvar_InfoStringBuffer( args[1], VMR(2), args[3] );
 		return 0;
 
 	case UI_ARGC:
 		return Cmd_Argc();
 
 	case UI_ARGV:
-		Cmd_ArgvBuffer( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cmd_ArgvBuffer( args[1], VMR(2), args[3] );
 		return 0;
 
 	case UI_CMD_EXECUTETEXT:
 		if(args[1] == EXEC_NOW
-		&& (!strncmp(VMA(2), "snd_restart", 11)
-		|| !strncmp(VMA(2), "vid_restart", 11)
-		|| !strncmp(VMA(2), "quit", 5)))
+		&& (!strncmp(VMR(2), "snd_restart", 11)
+		|| !strncmp(VMR(2), "vid_restart", 11)
+		|| !strncmp(VMR(2), "quit", 5)))
 		{
-			Com_Printf (S_COLOR_YELLOW "turning EXEC_NOW '%.11s' into EXEC_INSERT\n", (const char*)VMA(2));
+			Com_Printf (S_COLOR_YELLOW "turning EXEC_NOW '%.11s' into EXEC_INSERT\n", (const char*)VMR(2));
 			args[1] = EXEC_INSERT;
 		}
 		Cbuf_ExecuteText( args[1], VMA(2) );
 		return 0;
 
 	case UI_FS_FOPENFILE:
-		return FS_FOpenFileByMode( VMA(1), VMA(2), args[3] );
+		return FS_FOpenFileByMode( VMR(1), VMA(2), args[3] );
 
 	case UI_FS_READ:
-		FS_Read( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
+		FS_Read( VMR(1), args[2], args[3] );
 		return 0;
 
 	case UI_FS_WRITE:
-		FS_Write( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
+		FS_Write( VMR(1), args[2], args[3] );
 		return 0;
 
 	case UI_FS_FCLOSEFILE:
 		FS_FCloseFile( args[1] );
 		return 0;
 	case WOLF_UI_FS_DELETEFILE:
-		return FS_Delete( VMA( 1 ) );
+		return FS_Delete( VMR( 1 ) );
 
 	case UI_FS_GETFILELIST:
-		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
+		VM_CheckBuffer( args[3], args[4] );
+		return FS_GetFileList( VMA(1), VMR(2), VMR(3), args[4] );
 
 	
 	case UI_R_REGISTERMODEL:
-		return re.RegisterModel( VMA(1) );
+		return re.RegisterModel( VMR(1) );
 
 	case UI_R_REGISTERSKIN:
-		return re.RegisterSkin( VMA(1) );
+		return re.RegisterSkin( VMR(1) );
 
 	case UI_R_REGISTERSHADERNOMIP:
-		return re.RegisterShaderNoMip( VMA(1) );
+		return re.RegisterShaderNoMip( VMR(1) );
 
 	case UI_R_CLEARSCENE:
 		re.ClearScene();
@@ -820,34 +826,37 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	case UI_R_ADDREFENTITYTOSCENE:
 		if ( com_stef ) {
-			re.AddStefRefEntityToScene( VMA(1) );
+			re.AddStefRefEntityToScene( VMR(1) );
 		} else {
-			re.AddRefEntityToScene( VMA(1) );
+			re.AddRefEntityToScene( VMR(1) );
 		}
 		return 0;
 
 	case UI_R_ADDPOLYTOSCENE:
-		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
+		VM_CheckArray( args[3], args[2], sizeof( polyVert_t ) );
+		re.AddPolyToScene( args[1], args[2], VMR(3), 1 );
 		return 0;
 	case WOLF_UI_R_ADDPOLYSTOSCENE:
-		re.AddPolyToScene( args[1], args[2], VMA(3), args[4] );
+		VM_CheckArray( args[3], args[2], sizeof( polyVert_t ) );
+		VM_CheckArray( args[3], args[4] > 0 ? args[4] : 0, args[2] * sizeof( polyVert_t ) );
+		re.AddPolyToScene( args[1], args[2], VMR(3), args[4] );
 		return 0;
 
 	case UI_R_ADDLIGHTTOSCENE:
 		if ( com_wolf )
-			re.AddWolfLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
+			re.AddWolfLightToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6] );
 		else
-			re.AddLightToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
+			re.AddLightToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5) );
 		return 0;
 	case WOLF_UI_R_ADDCORONATOSCENE:
-		re.AddCoronaToScene( VMA(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6], args[7] );
+		re.AddCoronaToScene( VMR(1), VMF(2), VMF(3), VMF(4), VMF(5), args[6], args[7] );
 		return 0;
 
 	case UI_R_RENDERSCENE:
 		if ( com_stef ) {
-			CL_RenderStefScene( VMA(1) );
+			CL_RenderStefScene( VMR(1) );
 		} else {
-			re.RenderScene( VMA(1) );
+			re.RenderScene( VMR(1) );
 		}
 		return 0;
 
@@ -860,7 +869,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
   case UI_R_MODELBOUNDS:
-		re.ModelBounds( args[1], VMA(2), VMA(3) );
+		re.ModelBounds( args[1], VMR(2), VMR(3) );
 		return 0;
 
 	case UI_UPDATESCREEN:
@@ -869,12 +878,12 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	case UI_CM_LERPTAG:
 		if ( com_wolf )
-			return re.LerpEntityTag( VMA(1), VMA(2), VMA(3), args[4] );
-		re.LerpTag( VMA(1), args[2], args[3], args[4], VMF(5), VMA(6) );
+			return re.LerpEntityTag( VMR(1), VMR(2), VMR(3), args[4] );
+		re.LerpTag( VMR(1), args[2], args[3], args[4], VMF(5), VMR(6) );
 		return 0;
 
 	case UI_S_REGISTERSOUND:
-		return S_RegisterSound( VMA(1), com_stef ? qfalse : args[2] );
+		return S_RegisterSound( VMR(1), com_stef ? qfalse : args[2] );
 
 	case UI_S_STARTLOCALSOUND:
 		S_StartLocalSound( args[1], args[2] );
@@ -888,15 +897,17 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_KEY_KEYNUMTOSTRINGBUF:
-		Key_KeynumToStringBuf( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Key_KeynumToStringBuf( args[1], VMR(2), args[3] );
 		return 0;
 
 	case UI_KEY_GETBINDINGBUF:
-		Key_GetBindingBuf( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Key_GetBindingBuf( args[1], VMR(2), args[3] );
 		return 0;
 
 	case UI_KEY_SETBINDING:
-		Key_SetBinding( args[1], VMA(2) );
+		Key_SetBinding( args[1], VMR(2) );
 		return 0;
 
 	case UI_KEY_ISDOWN:
@@ -922,23 +933,25 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_GETCLIPBOARDDATA:
-		CL_GetClipboardData( VMA(1), args[2] );
+		VM_CheckBuffer( args[1], args[2] );
+		CL_GetClipboardData( VMR(1), args[2] );
 		return 0;
 
 	case UI_GETCLIENTSTATE:
-		GetClientState( VMA(1) );
+		GetClientState( VMR(1) );
 		return 0;		
 
 	case UI_GETGLCONFIG:
 		if ( com_stef ) {
-			CL_GetStefGlconfig( VMA(1) );
+			CL_GetStefGlconfig( VMR(1) );
 		} else {
-			re.GetConfig( VMA(1) );
+			re.GetConfig( VMR(1) );
 		}
 		return 0;
 
 	case UI_GETCONFIGSTRING:
-		return GetConfigString( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		return GetConfigString( args[1], VMR(2), args[3] );
 
 	case UI_LAN_LOADCACHEDSERVERS:
 		LAN_LoadCachedServers();
@@ -949,10 +962,10 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_LAN_ADDSERVER:
-		return LAN_AddServer(args[1], VMA(2), VMA(3));
+		return LAN_AddServer(args[1], VMR(2), VMR(3));
 
 	case UI_LAN_REMOVESERVER:
-		LAN_RemoveServer(args[1], VMA(2));
+		LAN_RemoveServer(args[1], VMR(2));
 		return 0;
 
 	case UI_LAN_GETPINGQUEUECOUNT:
@@ -963,21 +976,25 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_LAN_GETPING:
-		LAN_GetPing( args[1], VMA(2), args[3], VMA(4) );
+		VM_CheckBuffer( args[2], args[3] );
+		LAN_GetPing( args[1], VMR(2), args[3], VMR(4) );
 		return 0;
 
 	case UI_LAN_GETPINGINFO:
-		LAN_GetPingInfo( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		LAN_GetPingInfo( args[1], VMR(2), args[3] );
 		return 0;
 
 	case UI_LAN_GETSERVERCOUNT:
 		return LAN_GetServerCount(args[1]);
 
 	case UI_LAN_GETSERVERADDRESSSTRING:
-		LAN_GetServerAddressString( args[1], args[2], VMA(3), args[4] );
+		VM_CheckBuffer( args[3], args[4] );
+		LAN_GetServerAddressString( args[1], args[2], VMR(3), args[4] );
 		return 0;
 
 	case UI_LAN_GETSERVERINFO:
+		VM_CheckBuffer( args[3], args[4] );
 		LAN_GetServerInfo( args[1], args[2], VMA(3), args[4] );
 		return 0;
 
@@ -999,6 +1016,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_LAN_SERVERSTATUS:
+		VM_CheckRange( args[2], args[2] ? args[3] : 0 );
 		return LAN_GetServerStatus( VMA(1), VMA(2), args[3] );
 
 	case UI_LAN_COMPARESERVERS:
@@ -1008,31 +1026,35 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return Hunk_MemoryRemaining();
 
 	case UI_GET_CDKEY:
-		CLUI_GetCDKey( VMA(1), args[2] );
+		CLUI_GetCDKey( VMR(1), args[2] );
 		return 0;
 
 	case UI_SET_CDKEY:
 		if (!is_standalone)
-			CLUI_SetCDKey( VMA(1) );
+			CLUI_SetCDKey( VMR(1) );
 		return com_stef;	// (Elite Force asks whether it is a good one)
 	
 	case UI_SET_PBCLSTATUS:
 		return 0;	
 
 	case UI_R_REGISTERFONT:
-		re.RegisterFont( VMA(1), args[2], VMA(3));
+		re.RegisterFont( VMA(1), args[2], VMR(3));
 		return 0;
 
 	case UI_MEMSET:
-		Com_Memset( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] );
+		Com_Memset( VMR(1), args[2], args[3] );
 		return com_wolf ? args[1] : 0;
 
 	case UI_MEMCPY:
-		Com_Memcpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		VM_CheckRange( args[2], args[3] );
+		memmove( VMR(1), VMR(2), args[3] );
 		return com_wolf ? args[1] : 0;
 
 	case UI_STRNCPY:
-		strncpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		strncpy( VMR(1), VMR(2), args[3] );
 		return args[1];
 
 	case UI_SIN:
@@ -1054,15 +1076,15 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return FloatAsInt( ceil( VMF(1) ) );
 
 	case UI_PC_ADD_GLOBAL_DEFINE:
-		return PC_AddGlobalDefine( VMA(1) );
+		return PC_AddGlobalDefine( VMR(1) );
 	case UI_PC_LOAD_SOURCE:
-		return PC_LoadSourceHandle( VMA(1) );
+		return PC_LoadSourceHandle( VMR(1) );
 	case UI_PC_FREE_SOURCE:
 		return PC_FreeSourceHandle( args[1] );
 	case UI_PC_READ_TOKEN:
-		return PC_ReadTokenHandle( args[1], VMA(2) );
+		return PC_ReadTokenHandle( args[1], VMR(2) );
 	case UI_PC_SOURCE_FILE_AND_LINE:
-		return PC_SourceFileAndLine( args[1], VMA(2), VMA(3) );
+		return PC_SourceFileAndLine( args[1], VMR(2), VMR(3) );
 
 	case UI_S_STOPBACKGROUNDTRACK:
 		S_StopBackgroundTrack();
@@ -1079,7 +1101,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 
 	case UI_CIN_PLAYCINEMATIC:
 	  Com_DPrintf("UI_CIN_PlayCinematic\n");
-	  return CIN_PlayCinematic(VMA(1), args[2], args[3], args[4], args[5], args[6]);
+	  return CIN_PlayCinematic(VMR(1), args[2], args[3], args[4], args[5], args[6]);
 
 	case UI_CIN_STOPCINEMATIC:
 	  return CIN_StopCinematic(args[1]);
@@ -1096,27 +1118,29 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 	  return 0;
 
 	case UI_R_REMAP_SHADER:
-		re.RemapShader( VMA(1), VMA(2), VMA(3) );
+		re.RemapShader( VMR(1), VMR(2), VMA(3) );
 		return 0;
 
 	case UI_VERIFY_CDKEY:
-		return CL_CDKeyValidate(VMA(1), VMA(2));
+		return CL_CDKeyValidate(VMR(1), VMA(2));
 		
 	// Elite Force
 	case STEF_UI_LAN_GETLOCALSERVERCOUNT:
 		return LAN_GetServerCount( AS_LOCAL );
 	case STEF_UI_LAN_GETLOCALSERVERADDRESSSTRING:
-		LAN_GetServerAddressString( AS_LOCAL, args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		LAN_GetServerAddressString( AS_LOCAL, args[1], VMR(2), args[3] );
 		return 0;
 	case STEF_UI_LAN_GETGLOBALSERVERCOUNT:
 		return LAN_GetServerCount( AS_GLOBAL );
 	case STEF_UI_LAN_GETGLOBALSERVERADDRESSSTRING:
-		LAN_GetServerAddressString( AS_GLOBAL, args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		LAN_GetServerAddressString( AS_GLOBAL, args[1], VMR(2), args[3] );
 		return 0;
 
 	// Wolfenstein
 	case WOLF_UI_CL_GETLIMBOSTRING:
-		return CL_GetLimboString( args[1], VMA( 2 ) );
+		return CL_GetLimboString( args[1], VMR( 2 ) );
 		// -NERVE - SMF
 
 	// New in IORTCW

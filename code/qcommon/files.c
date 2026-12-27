@@ -406,6 +406,11 @@ static long FS_HashFileName( const char *fname, int hashSize ) {
 	return hash;
 }
 
+/* whether there is a file at a handle, which a game may have made up */
+static qboolean FS_HandleIsOpen( fileHandle_t f ) {
+	return f > 0 && f < MAX_FILE_HANDLES && fsh[f].handleFiles.file.o != NULL;
+}
+
 static fileHandle_t	FS_HandleForFile(void) {
 	int		i;
 
@@ -945,6 +950,10 @@ on files returned by FS_FOpenFile...
 void FS_FCloseFile( fileHandle_t f ) {
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+
+	if ( !FS_HandleIsOpen( f ) ) {
+		return;
 	}
 
 	if (fsh[f].zipFile == qtrue) {
@@ -1612,7 +1621,7 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
 
-	if ( !f ) {
+	if ( !FS_HandleIsOpen( f ) || len < 0 ) {
 		return 0;
 	}
 
@@ -1666,7 +1675,7 @@ int FS_Write( const void *buffer, int len, fileHandle_t h ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
 
-	if ( !h ) {
+	if ( !h || len < 0 ) {
 		return 0;
 	}
 
@@ -1727,6 +1736,9 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 		return -1;
 	}
+	if ( !FS_HandleIsOpen( f ) ) {
+		return -1;
+	}
 
 	if (fsh[f].zipFile == qtrue) {
 		//FIXME: this is really, really crappy
@@ -1764,6 +1776,10 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 				remainder = offset;
 			}
 		}
+		// there is nothing to read past its end
+		if ( remainder > fsh[f].zipFileLen ) {
+			remainder = fsh[f].zipFileLen;
+		}
 
 		switch( origin ) {
 			case FS_SEEK_SET:
@@ -1784,7 +1800,7 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 				return offset;
 
 			default:
-				Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
+				Com_Error( ERR_DROP, "Bad origin in FS_Seek" );
 				return -1;
 		}
 	} else {
@@ -1801,7 +1817,7 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 			_origin = SEEK_SET;
 			break;
 		default:
-			Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
+			Com_Error( ERR_DROP, "Bad origin in FS_Seek" );
 			break;
 		}
 

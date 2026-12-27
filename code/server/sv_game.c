@@ -329,10 +329,10 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 
 	switch( trap ) {
 	case G_PRINT:
-		Com_Printf( "%s", (const char*)VMA(1) );
+		Com_Printf( "%s", (const char*)VMR(1) );
 		return 0;
 	case G_ERROR:
-		Com_Error( ERR_DROP, "%s", (const char*)VMA(1) );
+		Com_Error( ERR_DROP, "%s", (const char*)VMR(1) );
 		return 0;
 	case WOLF_G_ENDGAME:
 		Com_Error( ERR_ENDGAME, "endgame" );  // no message, no error print
@@ -340,107 +340,125 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case G_MILLISECONDS:
 		return com_frameTime;
 	case G_CVAR_REGISTER:
-		Cvar_Register( VMA(1), VMA(2), VMA(3), args[4] ); 
+		Cvar_Register( VMA(1), VMR(2), VMR(3), args[4] ); 
 		return 0;
 	case G_CVAR_UPDATE:
-		Cvar_Update( VMA(1) );
+		Cvar_Update( VMR(1) );
 		return 0;
 	case G_CVAR_SET:
-		Cvar_SetSafe( (const char *)VMA(1), (const char *)VMA(2) );
+		Cvar_SetSafe( (const char *)VMR(1), (const char *)VMA(2) );
 		return 0;
 	case G_CVAR_VARIABLE_INTEGER_VALUE:
-		return Cvar_VariableIntegerValue( (const char *)VMA(1) );
+		return Cvar_VariableIntegerValue( (const char *)VMR(1) );
 	case G_CVAR_VARIABLE_STRING_BUFFER:
-		Cvar_VariableStringBuffer( VMA(1), VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cvar_VariableStringBuffer( VMR(1), VMR(2), args[3] );
 		return 0;
 	case G_ARGC:
 		return Cmd_Argc();
 	case G_ARGV:
-		Cmd_ArgvBuffer( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		Cmd_ArgvBuffer( args[1], VMR(2), args[3] );
 		return 0;
 	case G_SEND_CONSOLE_COMMAND:
 		Cbuf_ExecuteText( args[1], VMA(2) );
 		return 0;
 
 	case G_FS_FOPEN_FILE:
-		return FS_FOpenFileByMode( VMA(1), VMA(2), args[3] );
+		return FS_FOpenFileByMode( VMR(1), VMA(2), args[3] );
 	case G_FS_READ:
-		FS_Read( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
+		FS_Read( VMR(1), args[2], args[3] );
 		return 0;
 	case G_FS_WRITE:
+		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
 		{
-			int written = FS_Write( VMA(1), args[2], args[3] );
+			int written = FS_Write( VMR(1), args[2], args[3] );
 
 			return com_wolf ? written : 0;
 		}
 	case WOLF_G_FS_RENAME:
-		FS_Rename( VMA( 1 ), VMA( 2 ) );
+		FS_Rename( VMR( 1 ), VMR( 2 ) );
 		return 0;
 	case G_FS_FCLOSE_FILE:
 		FS_FCloseFile( args[1] );
 		return 0;
 	case WOLF_G_FS_COPY_FILE:
-		FS_CopyFileOS( VMA( 1 ), VMA( 2 ) );    //DAJ
+		FS_CopyFileOS( VMR( 1 ), VMR( 2 ) );    //DAJ
 		return 0;
 	case G_FS_GETFILELIST:
-		return FS_GetFileList( VMA(1), VMA(2), VMA(3), args[4] );
+		VM_CheckBuffer( args[3], args[4] );
+		return FS_GetFileList( VMA(1), VMR(2), VMR(3), args[4] );
 	case G_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
 
 	case G_LOCATE_GAME_DATA:
-		SV_LocateGameData( VMA(1), args[2], args[3], VMA(4), args[5] );
+		/* the engine goes by the number of an entity or a client, of which the
+		 * game has them all from the start */
+		if ( args[2] < 0 || args[2] > MAX_GENTITIES || args[3] <= 0 || args[5] <= 0
+				|| ( ( args[3] | args[5] ) & 3 ) ) {
+			Com_Error( ERR_DROP, "SV_LocateGameData: %i entities of %i bytes, clients of %i",
+				(int)args[2], (int)args[3], (int)args[5] );
+		}
+		VM_CheckArray( args[1], MAX_GENTITIES, args[3] );
+		VM_CheckArray( args[4], sv_maxclients->integer, args[5] );
+		SV_LocateGameData( VMR(1), args[2], args[3], VMR(4), args[5] );
 		return 0;
 	case G_DROP_CLIENT:
-		SV_GameDropClient( args[1], VMA(2) );
+		SV_GameDropClient( args[1], VMR(2) );
 		return 0;
 	case G_SEND_SERVER_COMMAND:
-		SV_GameSendServerCommand( args[1], VMA(2) );
+		SV_GameSendServerCommand( args[1], VMR(2) );
 		return 0;
 	case G_LINKENTITY:
-		SV_LinkEntity( VMA(1) );
+		SV_LinkEntity( VMR(1) );
 		return 0;
 	case G_UNLINKENTITY:
-		SV_UnlinkEntity( VMA(1) );
+		SV_UnlinkEntity( VMR(1) );
 		return 0;
 	case G_ENTITIES_IN_BOX:
-		return SV_AreaEntities( VMA(1), VMA(2), VMA(3), args[4] );
+		VM_CheckArray( args[3], args[4], sizeof( int ) );
+		return SV_AreaEntities( VMR(1), VMR(2), VMR(3), args[4] );
 	case G_ENTITY_CONTACT:
-		return SV_EntityContact( VMA(1), VMA(2), VMA(3), /*int capsule*/ qfalse );
+		return SV_EntityContact( VMR(1), VMR(2), VMR(3), /*int capsule*/ qfalse );
 	case G_ENTITY_CONTACTCAPSULE:
-		return SV_EntityContact( VMA(1), VMA(2), VMA(3), /*int capsule*/ qtrue );
+		return SV_EntityContact( VMR(1), VMR(2), VMR(3), /*int capsule*/ qtrue );
 	case G_TRACE:
-		SV_Trace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qfalse );
+		SV_Trace( VMR(1), VMR(2), VMA(3), VMA(4), VMR(5), args[6], args[7], /*int capsule*/ qfalse );
 		return 0;
 	case G_TRACECAPSULE:
-		SV_Trace( VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qtrue );
+		SV_Trace( VMR(1), VMR(2), VMA(3), VMA(4), VMR(5), args[6], args[7], /*int capsule*/ qtrue );
 		return 0;
 	case G_POINT_CONTENTS:
-		return SV_PointContents( VMA(1), args[2] );
+		return SV_PointContents( VMR(1), args[2] );
 	case G_SET_BRUSH_MODEL:
-		SV_SetBrushModel( VMA(1), VMA(2) );
+		SV_SetBrushModel( VMR(1), VMA(2) );
 		return 0;
 	case G_IN_PVS:
-		return SV_inPVS( VMA(1), VMA(2) );
+		return SV_inPVS( VMR(1), VMR(2) );
 	case G_IN_PVS_IGNORE_PORTALS:
-		return SV_inPVSIgnorePortals( VMA(1), VMA(2) );
+		return SV_inPVSIgnorePortals( VMR(1), VMR(2) );
 
 	case G_SET_CONFIGSTRING:
 		SV_SetConfigstring( args[1], VMA(2) );
 		return 0;
 	case G_GET_CONFIGSTRING:
-		SV_GetConfigstring( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		SV_GetConfigstring( args[1], VMR(2), args[3] );
 		return 0;
 	case G_SET_USERINFO:
 		SV_SetUserinfo( args[1], VMA(2) );
 		return 0;
 	case G_GET_USERINFO:
-		SV_GetUserinfo( args[1], VMA(2), args[3] );
+		VM_CheckBuffer( args[2], args[3] );
+		SV_GetUserinfo( args[1], VMR(2), args[3] );
 		return 0;
 	case G_GET_SERVERINFO:
-		SV_GetServerinfo( VMA(1), args[2] );
+		VM_CheckBuffer( args[1], args[2] );
+		SV_GetServerinfo( VMR(1), args[2] );
 		return 0;
 	case G_ADJUST_AREA_PORTAL_STATE:
-		SV_AdjustAreaPortalState( VMA(1), args[2] );
+		SV_AdjustAreaPortalState( VMR(1), args[2] );
 		return 0;
 	case G_AREAS_CONNECTED:
 		return CM_AreasConnected( args[1], args[2] );
@@ -456,15 +474,15 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 			usercmd_t cmd;
 
 			SV_GetUsercmd( args[1], &cmd );
-			STEF_UsercmdToVM( VMA(2), &cmd );
+			STEF_UsercmdToVM( VMR(2), &cmd );
 		} else {
 			usercmd_t cmd;
 
 			SV_GetUsercmd( args[1], &cmd );
 			if ( com_wolf )
-				WOLF_UsercmdToVM( VMA(2), &cmd );
+				WOLF_UsercmdToVM( VMR(2), &cmd );
 			else
-				Com_Memcpy( VMA(2), &cmd, GAME_USERCMD_SIZE );
+				Com_Memcpy( VMR(2), &cmd, GAME_USERCMD_SIZE );
 		}
 		return 0;
 	case G_GET_ENTITY_TOKEN:
@@ -472,7 +490,8 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 			const char	*s;
 
 			s = COM_Parse( &sv.entityParsePoint );
-			Q_strncpyz( VMA(1), s, args[2] );
+			VM_CheckBuffer( args[1], args[2] );
+			Q_strncpyz( VMR(1), s, args[2] );
 			if ( !sv.entityParsePoint && !s[0] ) {
 				return qfalse;
 			} else {
@@ -481,29 +500,34 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		}
 
 	case G_DEBUG_POLYGON_CREATE:
-		return BotImport_DebugPolygonCreate( args[1], args[2], VMA(3) );
+		VM_CheckArray( args[3], args[2], sizeof( vec3_t ) );
+		return BotImport_DebugPolygonCreate( args[1], args[2], VMR(3) );
 	case G_DEBUG_POLYGON_DELETE:
 		BotImport_DebugPolygonDelete( args[1] );
 		return 0;
 	case G_REAL_TIME:
 		return Com_RealTime( VMA(1) );
 	case G_SNAPVECTOR:
-		Q_SnapVector(VMA(1));
+		Q_SnapVector(VMR(1));
 		return 0;
 	case WOLF_G_GETTAG:
-		return SV_GetTag( args[1], VMA( 2 ), VMA( 3 ) );
+		return SV_GetTag( args[1], VMR( 2 ), VMR( 3 ) );
 
 
 	case TRAP_MEMSET:
-		Com_Memset( VMA(1), args[2], args[3] );
+		VM_CheckRange( args[1], args[3] );
+		Com_Memset( VMR(1), args[2], args[3] );
 		return com_wolf ? args[1] : 0;
 
 	case TRAP_MEMCPY:
-		Com_Memcpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		VM_CheckRange( args[2], args[3] );
+		memmove( VMR(1), VMR(2), args[3] );
 		return com_wolf ? args[1] : 0;
 
 	case TRAP_STRNCPY:
-		strncpy( VMA(1), VMA(2), args[3] );
+		VM_CheckRange( args[1], args[3] );
+		strncpy( VMR(1), VMR(2), args[3] );
 		return args[1];
 
 	case TRAP_SIN:
@@ -519,15 +543,15 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return FloatAsInt( sqrt( VMF(1) ) );
 
 	case TRAP_MATRIXMULTIPLY:
-		MatrixMultiply( VMA(1), VMA(2), VMA(3) );
+		MatrixMultiply( VMR(1), VMR(2), VMR(3) );
 		return 0;
 
 	case TRAP_ANGLEVECTORS:
-		AngleVectors( VMA(1), VMA(2), VMA(3), VMA(4) );
+		AngleVectors( VMR(1), VMA(2), VMA(3), VMA(4) );
 		return 0;
 
 	case TRAP_PERPENDICULARVECTOR:
-		PerpendicularVector( VMA(1), VMA(2) );
+		PerpendicularVector( VMR(1), VMR(2) );
 		return 0;
 
 	case TRAP_FLOOR:
@@ -592,6 +616,10 @@ static void SV_InitGameVM( qboolean restart ) {
 	// use the current msec count for a random seed
 	// init for this gamestate
 	VM_Call (gvm, 3, GAME_INIT, sv.time, Com_Milliseconds(), restart);
+
+	if ( !sv.gentities || !sv.gameClients ) {
+		Com_Error( ERR_DROP, "The game has not said where its entities are" );
+	}
 }
 
 
@@ -635,7 +663,7 @@ void SV_InitGameProgs( void ) {
 	// load the dll or bytecode
 	gvm = VM_Create( "qagame", SV_GameSystemCalls, Cvar_VariableValue( "vm_game" ) );
 	if ( !gvm ) {
-		Com_Error( ERR_FATAL, "VM_Create on game failed" );
+		Com_Error( ERR_DROP, "VM_Create on game failed" );
 	}
 
 	SV_InitGameVM( qfalse );
