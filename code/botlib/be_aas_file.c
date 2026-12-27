@@ -341,6 +341,127 @@ void AAS_DData(unsigned char *data, int size)
 	} //end for
 } //end of the function AAS_DData
 //===========================================================================
+// whether what a loaded file says of itself is so. Its tables point into one
+// another by number, and the bots take those numbers as they are
+//
+// Parameter:				-
+// Returns:					NULL, or what is wrong
+// Changes Globals:		-
+//===========================================================================
+static qboolean AAS_Range(int first, int num, int count)
+{
+	return num == 0 || (num > 0 && first >= 0 && first < count && num <= count - first);
+} //end of the function AAS_Range
+
+//a number, or for the other side less than nothing
+static qboolean AAS_Sided(int num, int count)
+{
+	return num > -count && num < count;
+} //end of the function AAS_Sided
+
+//the number of an area of a cluster; the first cluster is none
+static qboolean AAS_InCluster(int clusterareanum, int cluster)
+{
+	return clusterareanum >= 0 && (!cluster || clusterareanum < aasworld.clusters[cluster].numareas);
+} //end of the function AAS_InCluster
+
+static const char *AAS_CheckAASData(void)
+{
+	int i, j;
+	//files that have been optimized have no vertexes, but an edge between none;
+	//there is room for one then (AAS_LoadAASLump)
+	const unsigned numvertexes = aasworld.numvertexes ? aasworld.numvertexes : 1;
+
+	for (i = 0; i < aasworld.numedges; i++)
+	{
+		if ((unsigned) aasworld.edges[i].v[0] >= numvertexes ||
+			(unsigned) aasworld.edges[i].v[1] >= numvertexes) return "an edge";
+	} //end for
+	for (i = 0; i < aasworld.edgeindexsize; i++)
+	{
+		if (!AAS_Sided(aasworld.edgeindex[i], aasworld.numedges)) return "a face's edge";
+	} //end for
+	for (i = 0; i < aasworld.numfaces; i++)
+	{
+		const aas_face_t *face = &aasworld.faces[i];
+
+		if ((unsigned) face->planenum >= (unsigned) aasworld.numplanes ||
+			!AAS_Range(face->firstedge, face->numedges, aasworld.edgeindexsize) ||
+			(unsigned) face->frontarea >= (unsigned) aasworld.numareas ||
+			(unsigned) face->backarea >= (unsigned) aasworld.numareas) return "a face";
+	} //end for
+	for (i = 0; i < aasworld.faceindexsize; i++)
+	{
+		if (!AAS_Sided(aasworld.faceindex[i], aasworld.numfaces)) return "an area's face";
+	} //end for
+	for (i = 0; i < aasworld.numareas; i++)
+	{
+		if (!AAS_Range(aasworld.areas[i].firstface, aasworld.areas[i].numfaces, aasworld.faceindexsize)) return "an area";
+	} //end for
+	for (i = 0; i < aasworld.numclusters; i++)
+	{
+		const aas_cluster_t *cluster = &aasworld.clusters[i];
+
+		if (cluster->numareas < 0 || cluster->numareas > aasworld.numareas ||
+			cluster->numreachabilityareas < 0 || cluster->numreachabilityareas > cluster->numareas ||
+			!AAS_Range(cluster->firstportal, cluster->numportals, aasworld.portalindexsize)) return "a cluster";
+	} //end for
+	for (i = 0; i < aasworld.portalindexsize; i++)
+	{
+		if ((unsigned) aasworld.portalindex[i] >= (unsigned) aasworld.numportals) return "a cluster's portal";
+	} //end for
+	for (i = 0; i < aasworld.numportals; i++)
+	{
+		const aas_portal_t *portal = &aasworld.portals[i];
+
+		if ((unsigned) portal->areanum >= (unsigned) aasworld.numareas ||
+			(unsigned) portal->frontcluster >= (unsigned) aasworld.numclusters ||
+			(unsigned) portal->backcluster >= (unsigned) aasworld.numclusters ||
+			!AAS_InCluster(portal->clusterareanum[0], portal->frontcluster) ||
+			!AAS_InCluster(portal->clusterareanum[1], portal->backcluster)) return "a portal";
+	} //end for
+	//a cluster has the portals that lead out of it
+	for (i = 0; i < aasworld.numclusters; i++)
+	{
+		for (j = 0; j < aasworld.clusters[i].numportals; j++)
+		{
+			const aas_portal_t *portal = &aasworld.portals[aasworld.portalindex[aasworld.clusters[i].firstportal + j]];
+
+			if (portal->frontcluster != i && portal->backcluster != i) return "a cluster's portal";
+		} //end for
+	} //end for
+	//there is one of these for each area
+	if (aasworld.numareasettings < aasworld.numareas) return "the areas' settings";
+	for (i = 0; i < aasworld.numareasettings; i++)
+	{
+		const aas_areasettings_t *settings = AAS_AREASETTINGS(i);
+
+		if (settings->cluster >= aasworld.numclusters ||
+			(settings->cluster < 0 && (settings->cluster <= -aasworld.numportals ||
+				aasworld.portals[-settings->cluster].areanum != i)) ||
+			(settings->cluster > 0 && !AAS_InCluster(settings->clusterareanum, settings->cluster)) ||
+			!AAS_Range(settings->firstreachablearea, settings->numreachableareas, aasworld.reachabilitysize)) return "an area's settings";
+	} //end for
+	for (i = 0; i < aasworld.reachabilitysize; i++)
+	{
+		if ((unsigned) aasworld.reachability[i].areanum >= (unsigned) aasworld.numareas ||
+			(aasworld.reachability[i].traveltype & TRAVELTYPE_MASK) >= MAX_TRAVELTYPES) return "a way to an area";
+	} //end for
+	//the first node is none
+	for (i = 1; i < aasworld.numnodes; i++)
+	{
+		if ((unsigned) aasworld.nodes[i].planenum >= (unsigned) aasworld.numplanes) return "a node";
+		for (j = 0; j < 2; j++)
+		{
+			const int child = aasworld.nodes[i].children[j];
+
+			//a node is written before those under it, so that none leads back
+			if (child > 0 ? (child <= i || child >= aasworld.numnodes) : child <= -aasworld.numareas && child) return "a node";
+		} //end for
+	} //end for
+	return NULL;
+} //end of the function AAS_CheckAASData
+//===========================================================================
 // load an aas file
 //
 // Parameter:			-
@@ -351,17 +472,24 @@ int AAS_LoadAASFile(char *filename)
 {
 	fileHandle_t fp;
 	aas_header_t header;
-	int offset, length, lastoffset;
+	int offset, length, lastoffset, i;
+	const char *wrong;
 
 	botimport.Print(PRT_MESSAGE, "trying to load %s\n", filename);
 	//dump current loaded aas file
 	AAS_DumpAASData();
 	//open the file
-	botimport.FS_FOpenFile( filename, &fp, FS_READ );
+	length = botimport.FS_FOpenFile( filename, &fp, FS_READ );
 	if (!fp)
 	{
 		AAS_Error("can't open %s\n", filename);
 		return BLERR_CANNOTOPENAASFILE;
+	} //end if
+	if (length < (int) sizeof(aas_header_t))
+	{
+		AAS_Error("%s is not an AAS file\n", filename);
+		botimport.FS_FCloseFile(fp);
+		return BLERR_WRONGAASFILEID;
 	} //end if
 	//read the header
 	botimport.FS_Read(&header, sizeof(aas_header_t), fp );
@@ -396,6 +524,19 @@ int AAS_LoadAASFile(char *filename)
 		botimport.FS_FCloseFile(fp);
 		return BLERR_WRONGAASFILEVERSION;
 	} //end if
+	//they are all to be in the file
+	for (i = 0; i < AAS_LUMPS; i++)
+	{
+		const int ofs = LittleLong(header.lumps[i].fileofs);
+		const int len = LittleLong(header.lumps[i].filelen);
+
+		if (len < 0 || (len && (ofs < 0 || ofs > length || len > length - ofs)))
+		{
+			AAS_Error("%s is damaged (it is not all there)\n", filename);
+			botimport.FS_FCloseFile(fp);
+			return BLERR_CANNOTREADAASLUMP;
+		} //end if
+	} //end for
 	//load the lumps:
 	//bounding boxes
 	offset = LittleLong(header.lumps[AASLUMP_BBOXES].fileofs);
@@ -483,6 +624,13 @@ int AAS_LoadAASFile(char *filename)
 	if (aasworld.numclusters && !aasworld.clusters) return BLERR_CANNOTREADAASLUMP;
 	//swap everything
 	AAS_SwapAASData();
+	if ((wrong = AAS_CheckAASData()))
+	{
+		AAS_Error("%s is damaged (%s)\n", filename, wrong);
+		AAS_DumpAASData();
+		botimport.FS_FCloseFile(fp);
+		return BLERR_CANNOTREADAASLUMP;
+	} //end if
 	//aas file is loaded
 	aasworld.loaded = qtrue;
 	//close the file
