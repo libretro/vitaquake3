@@ -59,7 +59,7 @@ qboolean S_LoadSound( sfx_t *sfx )
 	Com_Memset( &pcm, 0, sizeof( pcm ) );
 	if ( !S_CodecLoad( sfx->name, &pcm ) )
 		return qfalse;
-	if ( pcm.rate < 1000 || pcm.frames < 1 ) {
+	if ( pcm.rate < 1000 || pcm.rate > 192000 || pcm.frames < 1 ) {
 		S_PcmFree( pcm.pcm );
 		return qfalse;
 	}
