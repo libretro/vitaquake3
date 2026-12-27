@@ -236,6 +236,15 @@ int VM_SymbolToValue( vm_t *vm, const char *symbol );
 const char *VM_ValueToSymbol( vm_t *vm, int value );
 void VM_LogSyscalls( int *args );
 
+/* How many times one call of a VM may jump, back in compiled code, until it is
+ * taken for one that never ends. The steps of a program and not time, so that it
+ * is the same on every machine. */
+#ifndef VM_LOOP_LIMIT
+#define VM_LOOP_LIMIT		0x10000000
+#endif
+/* a system call counts as this many of them */
+#define VM_LOOP_SYSCALL		64
+
 /* The program stack is where every call of compiled and interpreted code writes
  * its return position, and is read from by the engine: each checks that it is in
  * the data before it does. */

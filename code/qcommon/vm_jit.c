@@ -120,6 +120,9 @@ void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target
 			if ( i + 1 < count && ins[i + 1].op == OP_CALL && ins[i].operand >= 0
 				&& ins[i].operand < count )
 				target[ins[i].operand] = 1;
+			else if ( i + 1 < count && ins[i + 1].op == OP_JUMP && ins[i].operand >= 0
+				&& ins[i].operand < count )
+				target[ins[i].operand] = 1;
 			break;
 		case OP_JUMP:
 			if ( !vm->jumpTableTargets )
@@ -135,6 +138,15 @@ void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target
 		if ( t >= 0 && t < count )
 			target[t] = 1;
 	}
+}
+
+/* Whether an instruction may be the end of a loop: a branch back, or a jump to
+ * where is not known to be further on. Those are counted. */
+qboolean VM_JitLoops( const vmjitIns_t *ins, int i ) {
+	if ( ins[i].op >= OP_EQ && ins[i].op <= OP_GEF )
+		return ins[i].operand <= i ? qtrue : qfalse;
+	return ins[i].op == OP_JUMP && !( i > 0 && ins[i - 1].op == OP_CONST && ins[i - 1].operand > i )
+		? qtrue : qfalse;
 }
 
 /*
@@ -158,7 +170,7 @@ void VM_JitBlockCopy( int dest, int src, int n ) {
 }
 
 void VM_JitError( vm_t *vm ) {
-	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range", vm->name );
+	Com_Error( ERR_DROP, "VM %s: jump, call or return out of range, or a loop without end", vm->name );
 }
 
 /*

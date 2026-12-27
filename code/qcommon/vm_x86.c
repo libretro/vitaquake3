@@ -63,6 +63,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * past the last slot where damaged code has taken more off than there was. That
  * is not to be the return stack, so there is room between the two. */
 #define VMJIT_RSTACK		( VMJIT_OPSTACK + 256 * 4 + 16 )
+/* the loops left, in the room above */
+#define VMJIT_LOOPS_SLOT	( VMJIT_OPSTACK + 256 * 4 + 8 )
 #define VMJIT_RSTACK_DEPTH	1024
 #define VMJIT_FRAME_END		( VMJIT_RSTACK + VMJIT_RSTACK_DEPTH * 4 )
 /* esp is 16-aligned in VM code: the return address and the saved registers
@@ -239,6 +241,9 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 	VMJIT_EMIT( st, "\x31\xdb" );			/* xor ebx, ebx */
 	VMJIT_EMIT( st, "\xc7\x44\x24\x20" );		/* mov dword [esp+OPSTACK], 0xdeadbeef */
 	VM_JitInt( st, (int)0xdeadbeef );
+	VMJIT_EMIT( st, "\xc7\x84\x24" );		/* mov dword [esp+LOOPS], limit */
+	VM_JitInt( st, VMJIT_LOOPS_SLOT );
+	VM_JitInt( st, VM_LOOP_LIMIT );
 
 	/* vmMain returns to the exit stub */
 	VMJIT_EMIT( st, "\xc7\x45\x00" );		/* mov dword [ebp], exit */
@@ -337,8 +342,18 @@ static void VM_JitForget( vmjitState_t *st ) {
 	st->topCached = st->secCached = qfalse;
 }
 
+/* n more loops; an error if they are too many. Changes the flags. */
+static void VM_JitCountLoop( vmjitState_t *st, int n ) {
+	VMJIT_EMIT( st, "\x83\xac\x24" );		/* sub dword [esp+LOOPS], n */
+	VM_JitInt( st, VMJIT_LOOPS_SLOT );
+	VM_JitByte( st, n );
+	VMJIT_EMIT( st, "\x0f\x88" );			/* js error */
+	VM_JitRel( st, VMJIT_TO_ERROR );
+}
+
 /* the system call whose number is in eax; its result goes on the stack */
 static void VM_JitSyscallFromEax( vmjitState_t *st ) {
+	VM_JitCountLoop( st, VM_LOOP_SYSCALL );
 	VMJIT_EMIT( st, "\x89\x44\x24\x08" );		/* mov [esp+8], eax */
 	VMJIT_EMIT( st, "\x89\x74\x24\x04" );		/* mov [esp+4], esi */
 	VM_JitArgVm( st );
@@ -495,6 +510,17 @@ static int VM_JitPair( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, const 
 		VM_JitLeaveAbove( st, c );
 		VM_JitPushed( st );
 		return 2;
+	case OP_JUMP:
+		if ( c < 0 || c >= st->count )
+			return 0;
+		if ( VM_JitLoops( ins, i + 1 ) )
+			VM_JitCountLoop( st, 1 );
+		VMJIT_EMIT( st, "\xc7\x44" VMJIT_ABOVE );	/* mov ABOVE, c */
+		VM_JitInt( st, c );
+		VMJIT_EMIT( st, "\xe9" );			/* jmp c */
+		VM_JitRel( st, c );
+		VM_JitForget( st );
+		return 2;
 	case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
 	case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU: {
 		static const char jcc[10][2] = {
@@ -502,6 +528,8 @@ static int VM_JitPair( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, const 
 			{ 0x0f, (char)0x8f }, { 0x0f, (char)0x8d }, { 0x0f, (char)0x82 }, { 0x0f, (char)0x86 },
 			{ 0x0f, (char)0x87 }, { 0x0f, (char)0x83 } };
 
+		if ( VM_JitLoops( ins, i + 1 ) )
+			VM_JitCountLoop( st, 1 );
 		VM_JitTop( st );
 		VM_JitLeaveAbove( st, c );
 		VM_JitDec( st );
@@ -521,6 +549,9 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	const vmjitIns_t *in = &ins[i];
 	int mask = vm->dataMask;
 	int count = st->count;
+
+	if ( VM_JitLoops( ins, i ) )
+		VM_JitCountLoop( st, 1 );
 
 	switch ( in->op ) {
 	case OP_CONST:

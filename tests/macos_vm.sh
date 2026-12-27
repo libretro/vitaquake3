@@ -18,7 +18,7 @@ cat > "$out/jit.entitlements" <<'X'
 </dict>
 </plist>
 X
-clang -arch arm64 -O2 -Wall -fno-math-errno -std=gnu99 -D__LIBRETRO__ -DBOTLIB -DARCH_STRING=\"aarch64\" \
+clang -arch arm64 -O2 -Wall -fno-math-errno -std=gnu99 -DVM_LOOP_LIMIT=0x100000 -D__LIBRETRO__ -DBOTLIB -DARCH_STRING=\"aarch64\" \
 	-I"$code/qcommon" -I"$code/libretro-common/include" -o "$out/vm_jit_test" \
 	"$dir/vm_jit_test.c" "$code/qcommon/vm_interpreted.c" "$code/qcommon/vm_jit.c" \
 	"$code/qcommon/vm_x86_64.c" "$code/qcommon/vm_aarch64.c"

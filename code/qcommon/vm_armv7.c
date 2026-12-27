@@ -65,6 +65,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * is not to be the return stack, so there is room between the two. */
 /* (As much as leaves the sizes ones that an instruction can hold.) */
 #define VMJIT_OPSTACK_BYTES	( 256 * 4 + 64 )
+/* the loops left, in the room above */
+#define VMJIT_LOOPS_SLOT	( 256 * 4 + 8 )
 #define VMJIT_RSTACK_DEPTH	1024
 #define VMJIT_FRAME		( VMJIT_OPSTACK_BYTES + VMJIT_RSTACK_DEPTH * 4 )
 
@@ -409,8 +411,17 @@ static void VM_JitForget( vmjitState_t *st ) {
 	st->topCached = st->secCached = qfalse;
 }
 
+/* n more loops; an error if they are too many. Changes the flags. */
+static void VM_JitCountLoop( vmjitState_t *st, int n ) {
+	VM_JitLdr( st, R_IP, R_OPS, VMJIT_LOOPS_SLOT );
+	VM_JitWord( st, 0xe2500000 | (unsigned)n | ( R_IP << 16 ) | ( R_IP << 12 ) );	/* subs r12, r12, n */
+	VM_JitStr( st, R_IP, R_OPS, VMJIT_LOOPS_SLOT );
+	VM_JitErrorUnless( st, C_MI ^ 1 );
+}
+
 /* the system call whose number is in r2; its result goes on the stack */
 static void VM_JitSyscallFromR2( vmjitState_t *st ) {
+	VM_JitCountLoop( st, VM_LOOP_SYSCALL );
 	VM_JitMov( st, 1, R_PS );
 	VM_JitMov( st, 0, R_VM );
 	VM_JitCallHelper( st, (vmjitHelper_t)VM_JitSyscall );
@@ -549,10 +560,22 @@ static int VM_JitPair( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, const 
 		VM_JitPushed( st );
 		return 2;
 	}
+	case OP_JUMP:
+		if ( c < 0 || c >= st->count )
+			return 0;
+		if ( VM_JitLoops( ins, i + 1 ) )
+			VM_JitCountLoop( st, 1 );
+		VM_JitMovW( st, R_T2, c );
+		VM_JitStoreAbove( st, R_T2 );
+		VM_JitB( st, c );
+		VM_JitForget( st );
+		return 2;
 	case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
 	case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU: {
 		static const int conds[10] = { C_EQ, C_NE, C_LT, C_LE, C_GT, C_GE, C_LO, C_LS, C_HI, C_HS };
 
+		if ( VM_JitLoops( ins, i + 1 ) )
+			VM_JitCountLoop( st, 1 );
 		VM_JitTop( st );
 		VM_JitMovW( st, R_T2, c );
 		VM_JitStoreAbove( st, R_T2 );
@@ -571,6 +594,9 @@ static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins
 	const vmjitIns_t *in = &ins[i];
 	int mask = vm->dataMask;
 	int count = st->count;
+
+	if ( VM_JitLoops( ins, i ) )
+		VM_JitCountLoop( st, 1 );
 
 	switch ( in->op ) {
 	case OP_CONST:
@@ -805,6 +831,8 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 	VM_JitMov( st, R_SLOT, R_OPS );
 	VM_JitMovW( st, R_IP, (int)0xdeadbeef );
 	VM_JitStr( st, R_IP, R_OPS, 0 );
+	VM_JitMovW( st, R_IP, VM_LOOP_LIMIT );
+	VM_JitStr( st, R_IP, R_OPS, VMJIT_LOOPS_SLOT );
 	VM_JitPushReturn( st );					/* vmMain returns below */
 	VM_JitBl( st, 0 );
 

@@ -20,7 +20,7 @@ TEST_CFLAGS := -O2 -g -Wall -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -
 VM_SOURCES := $(CORE_DIR)/code/qcommon/vm_interpreted.c $(CORE_DIR)/code/qcommon/vm_jit.c \
 	$(CORE_DIR)/code/qcommon/vm_x86_64.c $(CORE_DIR)/code/qcommon/vm_aarch64.c \
 	$(CORE_DIR)/code/qcommon/vm_armv7.c $(CORE_DIR)/code/qcommon/vm_x86.c
-VM_CFLAGS := -O2 -g -Wall -fno-math-errno -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DBOTLIB \
+VM_CFLAGS := -O2 -g -Wall -fno-math-errno -DVM_LOOP_LIMIT=0x100000 -D__LIBRETRO__ -DARCH_STRING=\"$(shell uname -m)\" -DBOTLIB \
 	-std=gnu99 -I$(CORE_DIR)/code/qcommon -I$(CORE_DIR)/code/libretro-common/include $(SANITIZE)
 
 all: run

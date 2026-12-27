@@ -34,6 +34,8 @@ typedef struct {
 qboolean VM_JitDecode( vmHeader_t *header, vmjitIns_t *ins );
 void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target );
 
+qboolean VM_JitLoops( const vmjitIns_t *ins, int i );
+
 /* called from compiled code */
 int VM_JitSyscall( vm_t *vm, int programStack, int target );
 void VM_JitBlockCopy( int dest, int src, int n );

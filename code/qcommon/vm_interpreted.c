@@ -180,6 +180,9 @@ void VM_StackTrace( vm_t *vm, int programCounter, int programStack ) {
 #define VMINT_NEXT goto nextInstruction
 #endif
 
+/* a jump: one that is taken too often is taken for a loop without end */
+#define VMINT_COUNT_LOOP do { if ( --jumpsLeft < 0 ) goto endless; } while ( 0 )
+
 /* Instructions the interpreter fuses: the first instruction of a common
  * pair or triple takes one of these and does the work of all of them,
  * skipping the rest. Those are left as they were, so a jump to one of them
@@ -453,6 +456,7 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	int		programCounter;
 	int		programStack;
 	int		stackOnEntry;
+	int		jumpsLeft = VM_LOOP_LIMIT;
 	byte	*image;
 	int		*codeImage;
 	int		v1;
@@ -750,6 +754,9 @@ vmint_call:
 					Com_Printf( "%s---> systemcall(%i)\n", DEBUGSTR, -1 - programCounter );
 				}
 #endif
+				jumpsLeft -= VM_LOOP_SYSCALL;
+				if ( jumpsLeft < 0 )
+					goto endless;
 				// save the stack to allow recursive VM entry
 //				temp = vm->callLevel;
 				vm->programStack = programStack - 4;
@@ -856,6 +863,7 @@ vmint_call:
 				return 0;
 			}
 
+			VMINT_COUNT_LOOP;
 			programCounter = vm->instructionPointers[ r0 ];
 
 			opStackOfs--;
@@ -864,6 +872,7 @@ vmint_call:
 		VMINT_CASE(OP_EQ):
 			opStackOfs -= 2;
 			if ( r1 == r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -874,6 +883,7 @@ vmint_call:
 		VMINT_CASE(OP_NE):
 			opStackOfs -= 2;
 			if ( r1 != r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -884,6 +894,7 @@ vmint_call:
 		VMINT_CASE(OP_LTI):
 			opStackOfs -= 2;
 			if ( r1 < r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -894,6 +905,7 @@ vmint_call:
 		VMINT_CASE(OP_LEI):
 			opStackOfs -= 2;
 			if ( r1 <= r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -904,6 +916,7 @@ vmint_call:
 		VMINT_CASE(OP_GTI):
 			opStackOfs -= 2;
 			if ( r1 > r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -914,6 +927,7 @@ vmint_call:
 		VMINT_CASE(OP_GEI):
 			opStackOfs -= 2;
 			if ( r1 >= r0 ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -924,6 +938,7 @@ vmint_call:
 		VMINT_CASE(OP_LTU):
 			opStackOfs -= 2;
 			if ( ((unsigned)r1) < ((unsigned)r0) ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -934,6 +949,7 @@ vmint_call:
 		VMINT_CASE(OP_LEU):
 			opStackOfs -= 2;
 			if ( ((unsigned)r1) <= ((unsigned)r0) ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -944,6 +960,7 @@ vmint_call:
 		VMINT_CASE(OP_GTU):
 			opStackOfs -= 2;
 			if ( ((unsigned)r1) > ((unsigned)r0) ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -954,6 +971,7 @@ vmint_call:
 		VMINT_CASE(OP_GEU):
 			opStackOfs -= 2;
 			if ( ((unsigned)r1) >= ((unsigned)r0) ) {
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -966,6 +984,7 @@ vmint_call:
 			
 			if(((float *) opStack)[(uint8_t) (opStackOfs + 1)] == ((float *) opStack)[(uint8_t) (opStackOfs + 2)])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -978,6 +997,7 @@ vmint_call:
 
 			if(((float *) opStack)[(uint8_t) (opStackOfs + 1)] != ((float *) opStack)[(uint8_t) (opStackOfs + 2)])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -990,6 +1010,7 @@ vmint_call:
 
 			if(((float *) opStack)[(uint8_t) (opStackOfs + 1)] < ((float *) opStack)[(uint8_t) (opStackOfs + 2)])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -1002,6 +1023,7 @@ vmint_call:
 
 			if(((float *) opStack)[(uint8_t) ((uint8_t) (opStackOfs + 1))] <= ((float *) opStack)[(uint8_t) ((uint8_t) (opStackOfs + 2))])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -1014,6 +1036,7 @@ vmint_call:
 
 			if(((float *) opStack)[(uint8_t) (opStackOfs + 1)] > ((float *) opStack)[(uint8_t) (opStackOfs + 2)])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -1026,6 +1049,7 @@ vmint_call:
 
 			if(((float *) opStack)[(uint8_t) (opStackOfs + 1)] >= ((float *) opStack)[(uint8_t) (opStackOfs + 2)])
 			{
+				VMINT_COUNT_LOOP;
 				programCounter = r2;	//vm->instructionPointers[r2];
 				VMINT_NEXT;
 			} else {
@@ -1065,9 +1089,10 @@ vmint_call:
 			v1 = r2; \
 			opStack[(uint8_t) (opStackOfs + 1)] = v1; \
 			opStackOfs--; \
-			if ( test ) \
+			if ( test ) { \
+				VMINT_COUNT_LOOP; \
 				programCounter = codeImage[ programCounter + 2 ]; \
-			else \
+			} else \
 				programCounter += 3; \
 			VMINT_NEXT
 		VMINT_CASE(VMINT_OP_CONST_EQ):
@@ -1138,9 +1163,10 @@ vmint_call:
 			v1 = codeImage[ programCounter + 3 ]; \
 			opStack[(uint8_t) (opStackOfs + 1)] = v2; \
 			opStack[(uint8_t) (opStackOfs + 2)] = v1; \
-			if ( test ) \
+			if ( test ) { \
+				VMINT_COUNT_LOOP; \
 				programCounter = codeImage[ programCounter + 5 ]; \
-			else \
+			} else \
 				programCounter += 6; \
 			VMINT_NEXT2
 		VMINT_CASE(VMINT_OP_LOCAL_CONST_EQ):
@@ -1308,6 +1334,10 @@ vmint_call:
 		VMINT_NEXT;
 #endif
 	}
+
+endless:
+	Com_Error( ERR_DROP, "VM %s: a loop without end", vm->name );
+	return 0;
 
 done:
 	vm->currentlyInterpreting = qfalse;

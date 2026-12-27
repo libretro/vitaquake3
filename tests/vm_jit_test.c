@@ -14,6 +14,8 @@
  *   jumps, block copies, and calls and jumps out of range, which must be
  *   errors in both (with Com_Error leaving through the compiled code)
  *
+ * - damaged programs: they end in an error, also those that would not end
+ *
  * It links only the VM sources and stubs for the engine around them, so it
  * runs wherever the compiler is built for, also under an emulator. Where no
  * compiler is built (NO_VM_COMPILED), it says so and passes. */
@@ -693,6 +695,77 @@ static void vmjt_test_damaged(void)
 		vmjt_target(at, vmjt_count);
 		vmjt_prepare("off the end");
 		vmjt_call(0, 0, 0);
+		vmjt_expect_error();
+	}
+
+	/* loops without end: a jump to itself, one with a compare of each kind, and
+	 * one through a computed jump. Those that end do so. */
+	for (i = 0; i < 7; i++) {
+		int loop;
+
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		loop = vmjt_op4(OP_CONST, 0);
+		if (i == 0) {
+			vmjt_op(OP_POP);
+			vmjt_op4(OP_CONST, loop);
+			vmjt_op(OP_JUMP);
+		} else if (i == 6) {
+			/* with a system call: the jumps alone would be fewer */
+			vmjt_op(OP_POP);
+			vmjt_op4(OP_CONST, -1 - 2);
+			vmjt_op(OP_CALL);
+			vmjt_op(OP_POP);
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 2);
+			vmjt_op(OP_SUB);
+			vmjt_op(OP_STORE4);
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 0);
+			vmjt_op4(OP_NE, loop);
+		} else if (i == 1) {
+			vmjt_op4(OP_CONST, 0);
+			vmjt_op4(OP_EQ, loop);
+		} else if (i == 2) {
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_LEU, loop);
+		} else if (i == 3) {
+			vmjt_op4(OP_CONST, 0);
+			vmjt_op4(OP_EQF, loop);
+		} else if (i == 4) {
+			vmjt_op(OP_POP);
+			vmjt_op4(OP_LOCAL, VMJT_ARG(2));
+			vmjt_op(OP_LOAD4);
+			vmjt_op(OP_JUMP);
+		} else {
+			/* a1 counts down to 0, then its address is the result */
+			vmjt_op(OP_POP);
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 1);
+			vmjt_op(OP_SUB);
+			vmjt_op(OP_STORE4);
+			vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 0);
+			vmjt_op4(OP_NE, loop);
+		}
+		vmjt_op4(OP_CONST, 7);
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_prepare(i == 5 ? "a long loop" : "loop without end");
+		vmjt_call(VM_LOOP_LIMIT - 10, loop, 0);
+		if (i == 5) {
+			if (vmjt_interp.dropped || vmjt_interp.r != 7) {
+				vmjt_failures++;
+				printf("FAIL: a long loop is taken for one without end\n");
+			}
+			vmjt_call(VM_LOOP_LIMIT + 10, loop, 0);
+		}
 		vmjt_expect_error();
 	}
 

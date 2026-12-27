@@ -16,7 +16,7 @@ for target in x86_64 aarch64 aarch64-switch arm i686; do
 	cc=$arch-linux-android21-clang
 	[ "$arch" = arm ] && cc=armv7a-linux-androideabi21-clang
 	"$bin/$cc" -O2 -Wall -fno-math-errno -fno-emulated-tls -std=gnu99 -static \
-		-D__LIBRETRO__ -DANDROID -DBOTLIB -DARCH_STRING=\"$arch\" \
+		-DVM_LOOP_LIMIT=0x100000 -D__LIBRETRO__ -DANDROID -DBOTLIB -DARCH_STRING=\"$arch\" \
 		$flags -I"$code/qcommon" -I"$code/libretro-common/include" -o "$out/vm_jit_test_$target" \
 		"$(dirname "$0")/vm_jit_test.c" "$code/qcommon/vm_interpreted.c" "$code/qcommon/vm_jit.c" \
 		"$code/qcommon/vm_x86_64.c" "$code/qcommon/vm_aarch64.c" \
