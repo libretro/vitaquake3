@@ -106,7 +106,7 @@ INCFLAGS   := $(foreach dir,$(INCLUDES), -I$(dir))
 
 # The renderers. RENDERER_ONCE is of both of them; GL1_RENDERER is what draws with
 # Vulkan, Direct3D, Metal and deko3d as well.
-RENDERER_ONCE := $(foreach f,image_bmp image_jpg image_pcx image_png image_tga noise,$(CORE_DIR)/code/renderercommon/tr_$(f).c)
+RENDERER_ONCE := $(foreach f,image_bmp image_jpg image_pcx image_png image_tga model_check noise,$(CORE_DIR)/code/renderercommon/tr_$(f).c)
 RENDERER_BOTH := $(foreach f,api font vm,$(CORE_DIR)/code/renderercommon/tr_$(f).c) \
 					$(foreach f,glfog mds zombie,$(CORE_DIR)/code/wolf/tr_$(f).c)
 GL1_RENDERER  := $(wildcard $(CORE_DIR)/code/renderergl1/*.c) $(RENDERER_BOTH) \

@@ -145,6 +145,9 @@ void R_InitFreeType( void );
 void R_DoneFreeType( void );
 void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font);
 
+/* tr_model_check.c: NULL, or what is wrong with a model's file */
+const char *R_CheckModel( const void *buf, int len );
+
 /*
 =============================================================
 

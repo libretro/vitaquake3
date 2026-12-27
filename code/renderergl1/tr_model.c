@@ -40,6 +40,16 @@ static void R_CopyLod(model_t *mod, int lod)
 	mod->mdc[lod] = mod->mdc[lod + 1];
 }
 
+/* or it is said why it is not */
+static qboolean R_ModelIsWhole( const void *buf, int len, const char *name ) {
+	const char	*wrong = R_CheckModel( buf, len );
+
+	if ( wrong ) {
+		ri.Printf( PRINT_WARNING, "WARNING: %s is damaged (%s)\n", name, wrong );
+	}
+	return wrong == NULL;
+}
+
 /*
 ====================
 R_RegisterMD3
@@ -51,6 +61,7 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 		unsigned *u;
 		void *v;
 	} buf;
+	int			size;
 	int			lod;
 	int			ident;
 	qboolean	loaded = qfalse;
@@ -81,13 +92,13 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 		/* its own compressed kind goes first */
 		if ( com_wolf && !Q_stricmp( fext, "md3" ) ) {
 			namebuf[strlen( namebuf ) - 1] = 'c';
-			ri.FS_ReadFileLent( namebuf, &buf.v );
+			size = ri.FS_ReadFileLent( namebuf, &buf.v );
 			if ( !buf.u ) {
 				namebuf[strlen( namebuf ) - 1] = '3';
-				ri.FS_ReadFileLent( namebuf, &buf.v );
+				size = ri.FS_ReadFileLent( namebuf, &buf.v );
 			}
 		} else
-		ri.FS_ReadFileLent( namebuf, &buf.v );
+		size = ri.FS_ReadFileLent( namebuf, &buf.v );
 		if(!buf.u)
 		{
 			if(numLoaded)
@@ -95,6 +106,14 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 			continue;
 		}
 		loaded = qfalse;
+		if ( !R_ModelIsWhole( buf.v, size, namebuf ) ) {
+			/* as if it was not there */
+			ri.FS_FreeFile( buf.v );
+			if ( numLoaded ) {
+				R_CopyLod( mod, lod );
+			}
+			continue;
+		}
 		
 		ident = LittleLong(* (unsigned *) buf.u);
 		if (com_wolf && ident == MDC_IDENT)
@@ -141,15 +160,16 @@ qhandle_t R_RegisterMDS(const char *name, model_t *mod)
 	} buf;
 	int	ident;
 	qboolean loaded = qfalse;
+	int filesize;
 
-	ri.FS_ReadFileLent(name, (void **) &buf.v);
+	filesize = ri.FS_ReadFileLent(name, (void **) &buf.v);
 	if(!buf.u)
 	{
 		mod->type = MOD_BAD;
 		return 0;
 	}
 	
-	ident = LittleLong(*(unsigned *)buf.u);
+	ident = R_ModelIsWhole( buf.v, filesize, name ) ? LittleLong(*(unsigned *)buf.u) : 0;
 	if(ident == MDS_IDENT)
 		loaded = R_LoadMDS(mod, buf.u, name);
 
@@ -187,7 +207,7 @@ qhandle_t R_RegisterMDR(const char *name, model_t *mod)
 		return 0;
 	}
 	
-	ident = LittleLong(*(unsigned *)buf.u);
+	ident = R_ModelIsWhole( buf.v, filesize, name ) ? LittleLong(*(unsigned *)buf.u) : 0;
 	if(ident == MDR_IDENT)
 		loaded = R_LoadMDR(mod, buf.u, filesize, name);
 
