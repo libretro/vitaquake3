@@ -954,7 +954,7 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	target = (byte *)malloc( count + 1 );
 	if ( !st.buf || !st.insOfs || !ins || !target || !VM_JitDecode( header, ins ) )
 		goto fail;
-	VM_JitMarkTargets( vm, ins, count, target );
+	VM_JitMarkTargets( vm, header, ins, count, target );
 
 	VM_JitPrologue( &st, vm );
 	for ( i = 0; i < count; i++ ) {

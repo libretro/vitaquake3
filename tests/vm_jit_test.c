@@ -120,8 +120,9 @@ static intptr_t vmjt_syscall(intptr_t *args)
 static byte vmjt_code[VMJT_CODE];
 static int vmjt_len, vmjt_count;
 static int vmjt_jtrg[64], vmjt_numJtrg;
+static int vmjt_data[16], vmjt_numData;		/* the data segment, words */
 
-static void vmjt_begin(void) { vmjt_len = vmjt_count = vmjt_numJtrg = 0; }
+static void vmjt_begin(void) { vmjt_len = vmjt_count = vmjt_numJtrg = vmjt_numData = 0; }
 
 /* returns the instruction's index */
 static int vmjt_op(int op)
@@ -184,15 +185,18 @@ static const char *vmjt_what;
 
 static void vmjt_header(vmHeader_t **out)
 {
-	static byte buf[sizeof(vmHeader_t) + VMJT_CODE];
+	static byte buf[sizeof(vmHeader_t) + sizeof(vmjt_data) + VMJT_CODE];
 	vmHeader_t *h = (vmHeader_t *)buf;
 
 	memset(h, 0, sizeof(*h));
 	h->vmMagic = VM_MAGIC;
 	h->instructionCount = vmjt_count;
-	h->codeOffset = sizeof(vmHeader_t);
+	h->dataOffset = sizeof(vmHeader_t);
+	h->dataLength = vmjt_numData * 4;
+	memcpy(buf + h->dataOffset, vmjt_data, h->dataLength);
+	h->codeOffset = h->dataOffset + h->dataLength;
 	h->codeLength = vmjt_len;
-	memcpy(buf + sizeof(vmHeader_t), vmjt_code, vmjt_len);
+	memcpy(buf + h->codeOffset, vmjt_code, vmjt_len);
 	*out = h;
 }
 
@@ -250,6 +254,7 @@ static void vmjt_call1(vmjtRun_t *run, const int *args)
 	for (i = 0; i < MAX_VMMAIN_ARGS; i++)
 		a[i] = args[i];
 	memcpy(run->mem, vmjt_seed, VMJT_MEM);
+	memcpy(run->mem, vmjt_data, vmjt_numData * 4);
 	memset(run->mem + VMJT_MEM, 0, 16);
 	run->vm.programStack = VMJT_MEM;
 	currentVM = &run->vm;
@@ -619,6 +624,59 @@ static void vmjt_test_jumps(void)
 		vmjt_call(t1, 5, 0);
 		vmjt_call(t2, 5, 0);
 		vmjt_call(vmjt_count, 5, 0);
+		vmjt_call(-1, 5, 0);
+	}
+
+	/* a switch with its table in the data, listed and not; each case is where
+	 * the compiler would take two instructions as one, and a case comes from
+	 * the one before it as well, with something left in registers */
+	for (pass = 0; pass < 2; pass++) {
+		int end;
+
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_op4(OP_LOCAL, 8);
+		vmjt_op4(OP_LOCAL, VMJT_ARG(2));
+		vmjt_op(OP_LOAD4);
+		vmjt_op(OP_STORE4);
+		vmjt_op4(OP_LOCAL, 8);			/* what is under the switch */
+		vmjt_op4(OP_LOCAL, 8);
+		vmjt_op(OP_LOAD4);
+		vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+		vmjt_op(OP_LOAD4);
+		vmjt_op4(OP_CONST, 2);
+		vmjt_op(OP_LSH);
+		vmjt_op4(OP_CONST, 4);			/* the table, after a word */
+		vmjt_op(OP_ADD);
+		vmjt_op(OP_LOAD4);
+		vmjt_op(OP_JUMP);
+		t0 = vmjt_op4(OP_CONST, 3);
+		vmjt_op(OP_ADD);
+		t1 = vmjt_op4(OP_CONST, 5);
+		vmjt_op(OP_MULI);
+		t2 = vmjt_op(OP_SUB);			/* by the address under it */
+		vmjt_op4(OP_LOCAL, 8);
+		vmjt_op(OP_SUB);
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op(OP_JUMP);
+		end = vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_target(vmjt_len - 5 - 1 - 4, end);
+		vmjt_data[0] = -1; vmjt_data[1] = t0; vmjt_data[2] = t1; vmjt_data[3] = t2;
+		vmjt_numData = 4;
+		if (pass) {
+			vmjt_jtrg[0] = t0; vmjt_jtrg[1] = t1; vmjt_jtrg[2] = t2;
+			vmjt_numJtrg = 3;
+		}
+		vmjt_prepare(pass ? "a switch, its targets listed" : "a switch, its targets in the data");
+		for (a = 0; a < 3; a++) {
+			static const int want[3] = { -40, -25, -5 };
+
+			vmjt_call(a, 5, 0);
+			if (vmjt_interp.dropped || vmjt_interp.r != want[a]) {
+				vmjt_failures++;
+				printf("FAIL: %s: case %d gives %d\n", vmjt_what, a, vmjt_interp.r);
+			}
+		}
 		vmjt_call(-1, 5, 0);
 	}
 

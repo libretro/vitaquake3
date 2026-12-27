@@ -95,10 +95,24 @@ qboolean VM_JitDecode( vmHeader_t *header, vmjitIns_t *ins ) {
 	return qtrue;
 }
 
+/* Whether a jump is one through the table of a switch, as q3lcc writes them:
+ * its last instructions add the table's address, a constant, and load. */
+static qboolean VM_JitIsSwitch( const vmjitIns_t *ins, int i ) {
+	return i >= 3 && ins[i - 1].op == OP_LOAD4 && ins[i - 2].op == OP_ADD
+		&& ins[i - 3].op == OP_CONST ? qtrue : qfalse;
+}
+
 /* Instructions code can arrive at other than from the one before: branch
- * and jump table targets, functions, and the returns from calls. Without a
- * jump table and with a computed jump, any of them. */
-void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target ) {
+ * and jump table targets, functions, and the returns from calls.
+ *
+ * The first format of a .qvm, which is that of Quake III's own, has no list of
+ * the jump table targets. The tables are in its data, though, among the words
+ * there: q3asm puts every address into that segment. Those that could be an
+ * instruction's are taken for one. If a computed jump is not a switch's, any
+ * instruction is a target. */
+void VM_JitMarkTargets( vm_t *vm, const vmHeader_t *header, const vmjitIns_t *ins, int count, byte *target ) {
+	const byte *data = (const byte *)header + header->dataOffset;
+	qboolean switches = qfalse;
 	int i;
 
 	memset( target, 0, count + 1 );
@@ -125,12 +139,28 @@ void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target
 				target[ins[i].operand] = 1;
 			break;
 		case OP_JUMP:
-			if ( !vm->jumpTableTargets )
+			/* (none is the first instruction of a program that runs) */
+			if ( i == 0 )
+				break;
+			if ( vm->jumpTableTargets || ins[i - 1].op == OP_CONST )
+				break;
+			if ( !VM_JitIsSwitch( ins, i ) ) {
 				memset( target, 1, count + 1 );
+				return;
+			}
+			switches = qtrue;
 			break;
 		default:
 			break;
 		}
+	}
+	for ( i = 0; switches && i + 4 <= header->dataLength; i += 4 ) {
+		int t;
+
+		memcpy( &t, data + i, 4 );
+		t = LittleLong( t );
+		if ( t >= 0 && t < count )
+			target[t] = 1;
 	}
 	for ( i = 0; i < vm->numJumpTableTargets; i++ ) {
 		int t = ((int *)vm->jumpTableTargets)[i];

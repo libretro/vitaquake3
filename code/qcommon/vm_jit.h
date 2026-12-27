@@ -32,7 +32,7 @@ typedef struct {
 } vmjitIns_t;
 
 qboolean VM_JitDecode( vmHeader_t *header, vmjitIns_t *ins );
-void VM_JitMarkTargets( vm_t *vm, const vmjitIns_t *ins, int count, byte *target );
+void VM_JitMarkTargets( vm_t *vm, const vmHeader_t *header, const vmjitIns_t *ins, int count, byte *target );
 
 qboolean VM_JitLoops( const vmjitIns_t *ins, int i );
 
