@@ -72,6 +72,9 @@ int AAS_UpdateEntity(int entnum, bot_entitystate_t *state)
 		return BLERR_NOAASFILE;
 	} //end if
 
+	if (entnum < 0 || entnum >= aasworld.maxentities)
+		return BLERR_INVALIDENTITYNUMBER;
+
 	ent = &aasworld.entities[entnum];
 
 	if (!state) {

@@ -231,6 +231,22 @@ float LibVarValue(const char *var_name, const char *value)
 	return v->value;
 } //end of the function LibVarValue
 //===========================================================================
+// The game sets these, and tables are made by them
+//
+// Parameter:				-
+// Returns:					-
+// Changes Globals:		-
+//===========================================================================
+int LibVarCount(const char *var_name, const char *value)
+{
+	float count;
+
+	count = LibVarValue(var_name, value);
+	//(not true of a NaN)
+	if (count >= 1 && count <= 1048576) return (int) count;
+	return atoi(value);
+} //end of the function LibVarCount
+//===========================================================================
 //
 // Parameter:				-
 // Returns:					-

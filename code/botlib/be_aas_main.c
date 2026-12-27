@@ -296,8 +296,8 @@ int AAS_Setup(void)
 {
 	aasload_lib = &aaslib;
 	aasload_world = &aasworld;
-	aasworld.maxclients = (int) LibVarValue("maxclients", "128");
-	aasworld.maxentities = (int) LibVarValue("maxentities", "1024");
+	aasworld.maxclients = LibVarCount("maxclients", "128");
+	aasworld.maxentities = LibVarCount("maxentities", "1024");
 	// as soon as it's set to 1 the routing cache will be saved
 	saveroutingcache = LibVar("saveroutingcache", "0");
 	//allocate memory for the entities

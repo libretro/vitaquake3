@@ -76,7 +76,7 @@ int botlibsetup = qfalse;
 //===========================================================================
 qboolean ValidClientNumber(int num, char *str)
 {
-	if (num < 0 || num > botlibglobals.maxclients)
+	if (num < 0 || num >= botlibglobals.maxclients)
 	{
 		//weird: the disabled stuff results in a crash
 		botimport.Print(PRT_ERROR, "%s: invalid client number %d, [0, %d]\n",
@@ -93,7 +93,7 @@ qboolean ValidClientNumber(int num, char *str)
 //===========================================================================
 qboolean ValidEntityNumber(int num, char *str)
 {
-	if (num < 0 || num > botlibglobals.maxentities)
+	if (num < 0 || num >= botlibglobals.maxentities)
 	{
 		botimport.Print(PRT_ERROR, "%s: invalid entity number %d, [0, %d]\n",
 										str, num, botlibglobals.maxentities);
@@ -139,8 +139,8 @@ int Export_BotLibSetup(void)
 
 	botimport.Print(PRT_MESSAGE, "------- BotLib Initialization -------\n");
 
-	botlibglobals.maxclients = (int) LibVarValue("maxclients", "128");
-	botlibglobals.maxentities = (int) LibVarValue("maxentities", "1024");
+	botlibglobals.maxclients = LibVarCount("maxclients", "128");
+	botlibglobals.maxentities = LibVarCount("maxentities", "1024");
 
 	errnum = AAS_Setup();			//be_aas_main.c
 	if (errnum != BLERR_NOERROR) return errnum;

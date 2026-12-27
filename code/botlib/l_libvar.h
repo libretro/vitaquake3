@@ -52,6 +52,9 @@ float LibVarGetValue(const char *var_name);
 libvar_t *LibVar(const char *var_name, const char *value);
 //creates the library variable if not existing already and returns the value
 float LibVarValue(const char *var_name, const char *value);
+//gets the number of things there is to be room for: the default where that
+//is no number for it
+int LibVarCount(const char *var_name, const char *value);
 //creates the library variable if not existing already and returns the value string
 char *LibVarString(const char *var_name, const char *value);
 //sets the library variable

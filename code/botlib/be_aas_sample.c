@@ -113,7 +113,7 @@ void AAS_InitAASLinkHeap(void)
 #ifdef BSPC
 		max_aaslinks = 6144;
 #else
-		max_aaslinks = com_wolf ? 4096 : (int) LibVarValue("max_aaslinks", "6144");
+		max_aaslinks = com_wolf ? 4096 : LibVarCount("max_aaslinks", "6144");
 #endif
 		if (max_aaslinks < 0) max_aaslinks = 0;
 		aasworld.linkheapsize = max_aaslinks;

@@ -276,7 +276,7 @@ itemconfig_t *LoadItemConfig(char *filename)
 	itemconfig_t *ic;
 	iteminfo_t *ii;
 
-	max_iteminfo = (int) LibVarValue("max_iteminfo", "256");
+	max_iteminfo = LibVarCount("max_iteminfo", "256");
 	if (max_iteminfo < 0)
 	{
 		botimport.Print(PRT_ERROR, "max_iteminfo = %d\n", max_iteminfo);
@@ -377,7 +377,7 @@ void InitLevelItemHeap(void)
 
 	if (levelitemheap) FreeMemory(levelitemheap);
 
-	max_levelitems = (int) LibVarValue("max_levelitems", com_stef ? "1024" : "256");
+	max_levelitems = LibVarCount("max_levelitems", com_stef ? "1024" : "256");
 	levelitemheap = (levelitem_t *) GetClearedMemory(max_levelitems * sizeof(levelitem_t));
 
 	for (i = 0; i < max_levelitems-1; i++)
