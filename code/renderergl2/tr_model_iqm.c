@@ -36,8 +36,10 @@ static float identityMatrix[12] = {
 static qboolean IQM_CheckRange( iqmHeader_t *header, int offset,
 				int count, int size ) {
 	// return true if the range specified by offset, count and size
-	// doesn't fit into the file (divided, for a large count not to wrap)
+	// doesn't fit into the file (divided, for a large count not to wrap), or
+	// starts where no number of its kind can
 	return ( count <= 0 ||
+		 ( offset & ( size & 3 ? ( size & 1 ? 0 : 1 ) : 3 ) ) ||
 		 offset <= 0 ||
 		 offset > (int)header->filesize ||
 		 count > ( (int)header->filesize - offset ) / size );
