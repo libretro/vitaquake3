@@ -650,6 +650,7 @@ void CL_UpdateLevelHunkUsage( void );
 // cl_ui.c
 //
 void CL_InitUI( void );
+void CL_UIMouseMoved( void );
 void CL_ShutdownUI( void );
 int Key_GetCatcher( void );
 void Key_SetCatcher( int catcher );

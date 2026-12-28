@@ -709,6 +709,52 @@ static int FloatAsInt( float f ) {
 }
 
 /*
+The menus that are a game's own draw the mouse pointer all the time, so a
+player on a gamepad has it sitting on the screen. As in the menus built
+into the core, it shows only while the mouse is in use: hidden until the
+mouse first moves, there for three seconds after it stops, then fading out.
+*/
+#define UI_POINTER_STAYS	3000
+#define UI_POINTER_FADES	500
+
+static qhandle_t	ui_pointerShader;
+static int			ui_pointerMoved;	// cls.realtime, 0 if not yet
+
+void CL_UIMouseMoved( void ) {
+	ui_pointerMoved = cls.realtime ? cls.realtime : 1;
+}
+
+static qhandle_t CL_UIRegisterPic( const char *name ) {
+	qhandle_t	shader = re.RegisterShaderNoMip( name );
+
+	if ( !Q_stricmp( name, "menu/art/3_cursor2" ) || ( com_wop && !Q_stricmp( name, "menu/art/cursor" ) ) ) {
+		ui_pointerShader = shader;
+	}
+	return shader;
+}
+
+/* qfalse where the picture is the pointer and is not to be seen */
+static qboolean CL_UIPointerFade( qhandle_t shader, float *alpha ) {
+	int		idle;
+
+	*alpha = 1.0f;
+	if ( !shader || shader != ui_pointerShader ) {
+		return qtrue;
+	}
+	if ( !ui_pointerMoved ) {
+		return qfalse;
+	}
+	idle = cls.realtime - ui_pointerMoved - UI_POINTER_STAYS;
+	if ( idle >= UI_POINTER_FADES || idle < -UI_POINTER_STAYS ) {
+		return qfalse;
+	}
+	if ( idle > 0 ) {
+		*alpha = 1.0f - (float)idle / UI_POINTER_FADES;
+	}
+	return qtrue;
+}
+
+/*
 ====================
 CL_UISystemCalls
 
@@ -717,6 +763,7 @@ The ui module is making a system call
 */
 intptr_t CL_UISystemCalls( intptr_t *args ) {
 	const int trap = com_wolf ? WOLF_UiTrap( (int)args[0] ) : com_stef ? STEF_UiTrap( (int)args[0] ) : (int)args[0];
+	float	alpha;
 
 	switch( trap ) {
 	case UI_ERROR:
@@ -818,7 +865,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return re.RegisterSkin( VMR(1) );
 
 	case UI_R_REGISTERSHADERNOMIP:
-		return re.RegisterShaderNoMip( VMR(1) );
+		return CL_UIRegisterPic( VMR(1) );
 
 	case UI_R_CLEARSCENE:
 		re.ClearScene();
@@ -865,7 +912,20 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_R_DRAWSTRETCHPIC:
+		if ( !CL_UIPointerFade( args[9], &alpha ) ) {
+			return 0;
+		}
+		if ( alpha < 1.0f ) {
+			vec4_t	faded;
+
+			VectorSet( faded, 1.0f, 1.0f, 1.0f );
+			faded[3] = alpha;
+			re.SetColor( faded );
+		}
 		re.DrawStretchPic( VMF(1), VMF(2), VMF(3), VMF(4), VMF(5), VMF(6), VMF(7), VMF(8), args[9] );
+		if ( alpha < 1.0f ) {
+			re.SetColor( NULL );
+		}
 		return 0;
 
   case UI_R_MODELBOUNDS:
@@ -1185,6 +1245,7 @@ void CL_InitUI( void ) {
 	qboolean	started, fallBack;
 	vmInterpret_t		interpret;
 
+	ui_pointerShader = 0;
 	// load the dll or bytecode
 	interpret = Cvar_VariableValue("vm_ui");
 	if(cl_connectedToPureServer && !com_wolf)
