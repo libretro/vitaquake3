@@ -306,6 +306,44 @@ def sevenzip(files):
     return (b'7z\xbc\xaf\x27\x1c\0\4' + struct.pack('<I', zlib.crc32(start)) + start + packed + header)
 
 
+def inno(files, how='lzma', wide=False, more=0):
+    """An installer of Inno Setup's: a program, the files as one, and what is
+    known of them in two blocks. more: how much longer an entry is"""
+    def string(s):
+        s = s.encode('utf-16-le' if wide else 'latin-1')
+        return struct.pack('<I', len(s)) + s
+
+    def pack(data, how):
+        if how == 'stored':
+            return data
+        two = how == 'lzma2'
+        size = 1 << 20
+        way = {'id': lzma.FILTER_LZMA2 if two else lzma.FILTER_LZMA1, 'preset': 0, 'dict_size': size}
+        return (bytes([16]) if two else b'\x5d' + struct.pack('<I', size)) + lzma.compress(data, lzma.FORMAT_RAW, filters=[way])
+
+    def block(data):
+        data = pack(data, 'lzma')
+        data = b''.join(struct.pack('<I', zlib.crc32(data[i:i + 4096])) + data[i:i + 4096] for i in range(0, len(data), 4096))
+        return struct.pack('<IIB', 0, len(data), 1) + data
+
+    files = {'readme.exe': bytes(range(256)) * 12, **files}
+    whole = b''.join(files.values())
+    packed = pack(whole, how)
+    entries = places = b''
+    at = 0
+    for n, (name, data) in enumerate(files.items()):
+        entries += (string('') + string('{app}\\' + name.replace('/', '\\')) + string('') * 8
+                    + struct.pack('<IIHIIH', 0, 0x4000000, 0, 0, 0, 0) + struct.pack('<I', n) + bytes(12) + b'\xff\xff' + bytes(5 + more))
+        places += struct.pack('<IIIQQQ', 0, 0, 0, at, len(data), len(packed)) + bytes(38 + more)
+        at += len(data)
+    first = string('A Game') * 9 + bytes(77) + string('{app}\\saves') + entries + string('') + string('{app}\\readme.exe') + bytes(99)
+    program = b'MZ' + bytes(range(256)) * 20
+    start = len(program) + 44
+    chunk = b'zlb\x1a' + packed
+    table = b'rDlPtS\xcd\xe6\xd7\x7b\x0b\x2a' + struct.pack('<8I', 1, 0, 0, 0, 0, start + len(chunk), start, 0)
+    return program + table + chunk + b'Inno Setup Setup Data (5.4.2)'.ljust(64, b'\0') + block(first) + block(places)
+
+
 def cue(name, tracks):
     """tracks: (kind, minute's 75ths it begins at)"""
     return ('FILE "%s" BINARY\r\n' % name + ''.join(
@@ -474,7 +512,10 @@ def made_up(out, core):
     zipped(base, os.path.join(out.path, 'top.zip'))
     out.put('dir.rar', rar(there))
     out.put('dir.7z', sevenzip(there))
-    for name in ('dir.zip', 'stored.zip', 'dir.rar', 'dir.7z'):
+    out.put('setup.exe', inno(pack))
+    out.put('setup2.exe', inno(pack, 'lzma2', True))
+    out.put('setup0.exe', inno(pack, 'stored', False, 3))
+    for name in ('dir.zip', 'stored.zip', 'dir.rar', 'dir.7z', 'setup.exe', 'setup2.exe', 'setup0.exe'):
         out.image(name, 'pack', game)
     out.image('top.zip', 'base', game)
     image = {'The Disc.cue': cue('The Disc.bin', [('MODE1/2352', 0)]), 'The Disc.bin': raw(cab, 1)}
@@ -500,8 +541,9 @@ def made_up(out, core):
     out.put('none.cue', cue('nowhere.bin', [('MODE1/2352', 0)]))
     out.put('gone.part1.rar', rar(image, 400000)[0])
     out.put('text.zip', b'this is none')
+    out.put('other.exe', b'MZ' + bytes(5000))
     out.put('empty.m3u', b'#EXTM3U\nnowhere.iso\n')
-    for name in ('none.iso', 'ring.iso', 'none.cue', 'gone.part1.rar', 'text.zip', 'empty.m3u'):
+    for name in ('none.iso', 'ring.iso', 'none.cue', 'gone.part1.rar', 'text.zip', 'other.exe', 'empty.m3u'):
         out.image(name, '-', '-')
 
 

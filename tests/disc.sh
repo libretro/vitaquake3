@@ -10,7 +10,7 @@ T=${TMPDIR:-/tmp}/disctest.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 
-SRC="tests/disc/disctest.c $DISC/disc.c
+SRC="tests/disc/disctest.c $DISC/disc.c $DISC/inno.c
  $LC/compat/compat_posix_string.c $LC/compat/compat_snprintf.c $LC/compat/compat_strcasestr.c
  $LC/compat/compat_strl.c $LC/compat/fopen_utf8.c $LC/encodings/encoding_crc32.c $LC/encodings/encoding_deflate.c
  $LC/encodings/encoding_utf.c $LC/features/features_cpu.c $LC/file/file_path.c
@@ -25,7 +25,7 @@ DEF="-D__LIBRETRO__ -DHAVE_RAR -DHAVE_7ZIP"
 python3 tests/disc/make_discs.py "$T/discs" $CORE
 ${CC:-cc} -O1 -g $CFLAGS $DEF $INC $SRC -o "$T/disctest" -lm -lpthread
 "$T/disctest" "$T/discs"
-for image in cab64.iso cabsplit.iso cabmarked.iso cabsixsplit.iso plain.iso long.iso cab.bin set_1.iso bare.zip dir.zip dir.rar dir.7z iso.zip split.part1.rar cooked.cue music.cue list.m3u; do
+for image in cab64.iso cabsplit.iso cabmarked.iso cabsixsplit.iso plain.iso long.iso cab.bin set_1.iso bare.zip dir.zip dir.rar dir.7z setup.exe setup2.exe setup0.exe iso.zip split.part1.rar cooked.cue music.cue list.m3u; do
    "$T/disctest" "$T/discs" "$image" ${DAMAGED:-150}
 done
 

@@ -25,6 +25,9 @@ bool Disc_IsImage(const char *path);
  * them. The game's other discs are looked for beside it (or are in an .m3u).
  * False: there is none, for Disc_Problem. frontend: its files, or NULL */
 bool Disc_Mount(const char *path, const struct retro_vfs_interface_info *frontend, retro_log_printf_t log);
+/* Before it: a directory that is there, for what is unpacked from an installer
+ * to stay in. Without one it is unpacked each time */
+void Disc_SetKeep(const char *path);
 /* After the last of its files was closed */
 void Disc_Unmount(void);
 

@@ -236,10 +236,56 @@ static void Images(const char *dir)
 }
 
 /* What lies beside a disc, and what is written */
+/* an installer is unpacked once */
+static void Kept(const char *dir)
+{
+   char path[2048], keep[2048], name[2048];
+   void *data;
+   int64_t size = 0;
+   bool ok;
+
+   snprintf(path, sizeof(path), "%s/setup.exe", dir);
+   snprintf(keep, sizeof(keep), "%s/keep", dir);
+   path_mkdir(keep);
+   Disc_SetKeep(keep);
+   snprintf(name, sizeof(name), "%s/as/pack", dir);
+   ok = Mount(path, NULL, Log) && SameDirectory(DISC_ROOT, name) > 0;
+   snprintf(name, sizeof(name), "%s/setup/%s", keep, Disc_Pack() + sizeof(DISC_ROOT));
+   Unmount();
+   Check("what is in an installer is kept", ok && path_get_size(name) > 0);
+   data = Whole(name, &size);
+   if (data && size)
+      ((char *)data)[size - 1] ^= 1;
+   filestream_write_file(name, data, size);
+   ok = data && Mount(path, NULL, Log);
+   if (ok)
+   {
+      int64_t now = 0;
+      void *again = Whole(Disc_Pack(), &now);
+
+      ok = again && now == size && !memcmp(again, data, (size_t)size);
+      free(again);
+      Unmount();
+   }
+   Check("...and read from there", ok);
+   filestream_write_file(name, "cut", 3);
+   snprintf(name, sizeof(name), "%s/as/pack", dir);
+   ok = Mount(path, NULL, Log) && SameDirectory(DISC_ROOT, name) > 0;
+   Unmount();
+   Check("...or unpacked again, if it is not all there", ok);
+   snprintf(keep, sizeof(keep), "%s/setup.exe", dir);
+   Disc_SetKeep(keep);
+   ok = Mount(path, NULL, Log) && SameDirectory(DISC_ROOT, name) > 0;
+   Unmount();
+   Check("...or from memory, where it cannot be written", ok);
+   Disc_SetKeep(NULL);
+   free(data);
+}
+
 static void Beside(const char *dir)
 {
    char path[2048], home[2048], disc[256], first[256];
-   const char *game = disc_games[0].dir;
+   const char *game = disc_games[disc_games[0].with ? 1 : 0].dir;
    void *data;
    int64_t size = 0;
    bool ok;
@@ -437,6 +483,7 @@ int main(int argc, char **argv)
    {
       Images(argv[1]);
       Beside(argv[1]);
+      Kept(argv[1]);
 #ifndef _WIN32
       Threads(argv[1], "music.cue", "cd");
       Threads(argv[1], "cab.bin", "pack");

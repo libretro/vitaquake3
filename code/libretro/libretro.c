@@ -1842,7 +1842,7 @@ void retro_get_system_info(struct retro_system_info *info)
       "|rar"
 #endif
 #ifdef HAVE_7ZIP
-      "|7z"
+      "|7z|exe"
 #endif
       ;
 }
@@ -2318,12 +2318,29 @@ static bool load_game(const char *content)
 	return true;
 }
 
+/* What the game that is in an installer is unpacked to: "<system>/vitaquake3" */
+static void installer_keep(void)
+{
+	const char *system_dir = NULL;
+	char dir[1024];
+
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_dir) || !system_dir || !*system_dir)
+	{
+		Disc_SetKeep(NULL);
+		return;
+	}
+	fill_pathname_join(dir, system_dir, "vitaquake3", sizeof(dir));
+	Disc_SetKeep(path_mkdir(dir) ? dir : NULL);
+}
+
 bool retro_load_game(const struct retro_game_info *info)
 {
 	if (!info || !info->path)
 		return false;
 	if (!Disc_IsImage(info->path))
 		return load_game(info->path);
+	if (strlen(info->path) > 4 && !strcasecmp(info->path + strlen(info->path) - 4, ".exe"))
+		installer_keep();
 	if (!Disc_Mount(info->path, &vfs_iface_info, log_cb))
 	{
 		struct retro_message msg = { Disc_Problem(), 600 };
