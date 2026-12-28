@@ -95,15 +95,7 @@ typedef struct {
 #define VMJIT_TO_ERROR		-1
 #define VMJIT_TO_SYSCALL	-2
 
-/* where a value of the operand stack is */
-enum { VMJIT_IN_SLOT, VMJIT_IS_CONST, VMJIT_IS_LOCAL, VMJIT_IN_REG, VMJIT_IN_XMM };
-
-typedef struct {
-	int		kind;
-	int		v;		/* the constant; the offset from the program stack; the register */
-} vmjitValue_t;
-
-#define VMJIT_NUM_REGS		12	/* eax to r11d; those that hold values: */
+/* registers that hold values */
 #define VMJIT_VALUE_REGS	( ( 1 << 0 ) | ( 1 << 1 ) | ( 1 << 2 ) | ( 1 << 6 ) | ( 1 << 7 ) \
 				| ( 1 << 8 ) | ( 1 << 9 ) | ( 1 << 10 ) | ( 1 << 11 ) )
 #define VMJIT_NUM_XMMS		6
@@ -114,6 +106,8 @@ typedef struct {
 #define VMJIT_EDX	2
 
 typedef struct {
+	vmjitValues_t	v;		/* the operand stack; first, as what writes a value gets this */
+
 	byte		*buf;
 	int		len;
 	int		cap;
@@ -134,11 +128,6 @@ typedef struct {
 	int		mask;		/* vm->dataMask */
 	int		first, end;	/* its instructions */
 	int		frame;		/* what its ENTER takes */
-	int		depth;		/* its values on the operand stack: value[1] to value[depth] */
-	vmjitValue_t	value[VMJIT_MAX_DEPTH + 2];
-	int		regHas[VMJIT_NUM_REGS];		/* the value in a register; 0 */
-	int		xmmHas[VMJIT_NUM_XMMS];
-	int		regLock, xmmLock;		/* registers an instruction is using */
 } vmjitState_t;
 
 /* what VM_JitDestroy needs: at the start of the executable buffer */
@@ -382,22 +371,10 @@ static void VM_JitSlotPlace( vmjitPlace_t *at, int k ) {
 	at->v = k;
 }
 
-/* takes a value out of its register, which is free then */
-static void VM_JitRelease( vmjitState_t *st, int k ) {
-	vmjitValue_t *val = &st->value[k];
-
-	if ( val->kind == VMJIT_IN_REG )
-		st->regHas[val->v] = 0;
-	else if ( val->kind == VMJIT_IN_XMM )
-		st->xmmHas[val->v] = 0;
-	val->kind = VMJIT_IN_SLOT;
-}
-
-static int VM_JitTakeReg( vmjitState_t *st );
-
 /* writes a value to its slot; it stays where it is as well */
-static void VM_JitWrite( vmjitState_t *st, int k ) {
-	const vmjitValue_t *val = &st->value[k];
+static void VM_JitWriteValue( vmjitValues_t *v, int k ) {
+	vmjitState_t *st = (vmjitState_t *)v;
+	const vmjitValue_t *val = &st->v.value[k];
 	vmjitPlace_t at;
 
 	VM_JitSlotPlace( &at, k );
@@ -407,7 +384,7 @@ static void VM_JitWrite( vmjitState_t *st, int k ) {
 		VM_JitInt( st, val->v );
 		break;
 	case VMJIT_IS_LOCAL: {
-		int reg = VM_JitTakeReg( st );
+		int reg = VM_JitTakeReg( &st->v );
 
 		VM_JitLocal( st, reg, val->v );
 		VM_JitOpMem( st, 0, 0x89, reg, &at, 0 );
@@ -416,7 +393,7 @@ static void VM_JitWrite( vmjitState_t *st, int k ) {
 	case VMJIT_IN_REG:
 		VM_JitOpMem( st, 0, 0x89, val->v, &at, 0 );	/* mov slot, reg */
 		break;
-	case VMJIT_IN_XMM:
+	case VMJIT_IN_FLOAT:
 		VM_JitOpMem( st, 0xf3, 0x0f11, val->v, &at, 0 );	/* movss slot, xmm */
 		break;
 	default:
@@ -424,73 +401,10 @@ static void VM_JitWrite( vmjitState_t *st, int k ) {
 	}
 }
 
-/* moves a value to its slot */
-static void VM_JitSpill( vmjitState_t *st, int k ) {
-	VM_JitWrite( st, k );
-	VM_JitRelease( st, k );
-}
-
-/* all values up to k; those in registers first, which leaves some for the rest.
- * Does not change the flags. */
-static void VM_JitSpillAll( vmjitState_t *st, int k ) {
-	int i;
-
-	for ( i = 1; i <= k; i++ )
-		if ( st->value[i].kind == VMJIT_IN_REG || st->value[i].kind == VMJIT_IN_XMM )
-			VM_JitSpill( st, i );
-	for ( i = 1; i <= k; i++ )
-		if ( st->value[i].kind != VMJIT_IN_SLOT )
-			VM_JitSpill( st, i );
-}
-
-/* A register that is not in use: if there is none, that of the value that is
- * furthest down, which is the last to be needed. It is not locked and has no
- * value yet. (An instruction locks three at most.) */
-static int VM_JitTakeReg( vmjitState_t *st ) {
-	int reg, best = -1;
-
-	for ( reg = 0; reg < VMJIT_NUM_REGS; reg++ ) {
-		if ( !( ( VMJIT_VALUE_REGS & ~st->regLock ) >> reg & 1 ) )
-			continue;
-		if ( !st->regHas[reg] )
-			return reg;
-		if ( best < 0 || st->regHas[reg] < st->regHas[best] )
-			best = reg;
-	}
-	VM_JitSpill( st, st->regHas[best] );
-	return best;
-}
-
-static int VM_JitTakeXmm( vmjitState_t *st ) {
-	int xmm, best = -1;
-
-	for ( xmm = 0; xmm < VMJIT_NUM_XMMS; xmm++ ) {
-		if ( st->xmmLock >> xmm & 1 )
-			continue;
-		if ( !st->xmmHas[xmm] )
-			return xmm;
-		if ( best < 0 || st->xmmHas[xmm] < st->xmmHas[best] )
-			best = xmm;
-	}
-	VM_JitSpill( st, st->xmmHas[best] );
-	return best;
-}
-
-static void VM_JitInReg( vmjitState_t *st, int k, int reg ) {
-	st->value[k].kind = VMJIT_IN_REG;
-	st->value[k].v = reg;
-	st->regHas[reg] = k;
-}
-
-static void VM_JitInXmm( vmjitState_t *st, int k, int xmm ) {
-	st->value[k].kind = VMJIT_IN_XMM;
-	st->value[k].v = xmm;
-	st->xmmHas[xmm] = k;
-}
-
-/* a register with what a value is, in reg; changes the flags */
-static void VM_JitCopyTo( vmjitState_t *st, int k, int reg ) {
-	const vmjitValue_t *val = &st->value[k];
+/* reg = a value; changes the flags */
+static void VM_JitCopyValue( vmjitValues_t *v, int k, int reg ) {
+	vmjitState_t *st = (vmjitState_t *)v;
+	const vmjitValue_t *val = &st->v.value[k];
 	vmjitPlace_t at;
 
 	switch ( val->kind ) {
@@ -503,7 +417,7 @@ static void VM_JitCopyTo( vmjitState_t *st, int k, int reg ) {
 	case VMJIT_IN_REG:
 		VM_JitMov( st, reg, val->v );
 		break;
-	case VMJIT_IN_XMM:
+	case VMJIT_IN_FLOAT:
 		VM_JitOpReg( st, 0x66, 0x0f7e, val->v, reg, 0 );	/* movd reg, xmm */
 		break;
 	default:
@@ -513,94 +427,39 @@ static void VM_JitCopyTo( vmjitState_t *st, int k, int reg ) {
 	}
 }
 
-/* a value in a register, which it returns, locked */
-static int VM_JitReg( vmjitState_t *st, int k ) {
-	int reg;
-
-	if ( st->value[k].kind == VMJIT_IN_REG ) {
-		reg = st->value[k].v;
-	} else {
-		reg = VM_JitTakeReg( st );
-		VM_JitCopyTo( st, k, reg );
-		VM_JitRelease( st, k );
-		VM_JitInReg( st, k, reg );
-	}
-	st->regLock |= 1 << reg;
-	return reg;
-}
-
-/* empties a register for an instruction that has to have it, and locks it */
-static void VM_JitClaimReg( vmjitState_t *st, int reg ) {
-	int k = st->regHas[reg];
-
-	st->regLock |= 1 << reg;
-	if ( k ) {
-		int to = VM_JitTakeReg( st );
-
-		VM_JitMov( st, to, reg );
-		st->regHas[reg] = 0;
-		VM_JitInReg( st, k, to );
-	}
-}
-
-/* a value in that register, locked */
-static void VM_JitRegIs( vmjitState_t *st, int k, int reg ) {
-	if ( st->value[k].kind == VMJIT_IN_REG && st->value[k].v == reg ) {
-		st->regLock |= 1 << reg;
-		return;
-	}
-	VM_JitClaimReg( st, reg );
-	VM_JitCopyTo( st, k, reg );
-	VM_JitRelease( st, k );
-	VM_JitInReg( st, k, reg );
-}
-
 /* a value in a float register, which it returns, locked */
 static int VM_JitXmm( vmjitState_t *st, int k ) {
-	vmjitValue_t *val = &st->value[k];
+	vmjitValue_t *val = &st->v.value[k];
 	vmjitPlace_t at;
 	int xmm;
 
-	if ( val->kind == VMJIT_IN_XMM ) {
-		st->xmmLock |= 1 << val->v;
+	if ( val->kind == VMJIT_IN_FLOAT ) {
+		st->v.floatLock |= 1 << val->v;
 		return val->v;
 	}
-	xmm = VM_JitTakeXmm( st );
+	xmm = VM_JitTakeFloat( &st->v );
 	if ( val->kind == VMJIT_IN_SLOT ) {
 		VM_JitSlotPlace( &at, k );
 		VM_JitOpMem( st, 0xf3, 0x0f10, xmm, &at, 0 );		/* movss xmm, slot */
 	} else if ( val->kind == VMJIT_IS_CONST && !val->v ) {
 		VM_JitOpReg( st, 0, 0x0f57, xmm, xmm, 0 );		/* xorps xmm, xmm */
 	} else {
-		int reg = VM_JitReg( st, k );
+		int reg = VM_JitReg( &st->v, k );
 
 		VM_JitOpReg( st, 0x66, 0x0f6e, xmm, reg, 0 );		/* movd xmm, reg */
-		st->regLock &= ~( 1 << reg );
+		st->v.regLock &= ~( 1 << reg );
 	}
-	VM_JitRelease( st, k );
-	VM_JitInXmm( st, k, xmm );
-	st->xmmLock |= 1 << xmm;
+	VM_JitRelease( &st->v, k );
+	VM_JitInFloat( &st->v, k, xmm );
+	st->v.floatLock |= 1 << xmm;
 	return xmm;
-}
-
-/* the value on top is no more */
-static void VM_JitDrop( vmjitState_t *st ) {
-	VM_JitRelease( st, st->depth );
-	st->depth--;
-}
-
-/* one more, of which the instruction then says where it is */
-static int VM_JitNew( vmjitState_t *st ) {
-	st->depth++;
-	st->value[st->depth].kind = VMJIT_IN_SLOT;
-	return st->depth;
 }
 
 /* The place an address is, of bytes bytes there. In the frame of the function,
  * with the arguments that vmMain has as well, it is in the data; others have the
  * mask, which is done in the register the address is in. */
 static void VM_JitPlace( vmjitState_t *st, int k, int bytes, vmjitPlace_t *at ) {
-	const vmjitValue_t *val = &st->value[k];
+	const vmjitValue_t *val = &st->v.value[k];
 
 	if ( val->kind == VMJIT_IS_CONST ) {
 		at->kind = VMJIT_AT_CONST;
@@ -611,7 +470,7 @@ static void VM_JitPlace( vmjitState_t *st, int k, int bytes, vmjitPlace_t *at ) 
 		at->v = val->v;
 	} else {
 		at->kind = VMJIT_AT_REG;
-		at->v = VM_JitReg( st, k );
+		at->v = VM_JitReg( &st->v, k );
 		VM_JitOpImm( st, VMJIT_AND, at->v, st->mask );
 	}
 }
@@ -619,7 +478,7 @@ static void VM_JitPlace( vmjitState_t *st, int k, int bytes, vmjitPlace_t *at ) 
 /* The same for a block of n bytes, which has no mask: as VM_BlockCopy has it,
  * one that is not all in the data is an error. */
 static void VM_JitBlockPlace( vmjitState_t *st, int k, int n, vmjitPlace_t *at ) {
-	const vmjitValue_t *val = &st->value[k];
+	const vmjitValue_t *val = &st->v.value[k];
 
 	if ( val->kind == VMJIT_IS_CONST && (unsigned)val->v < (unsigned)( st->mask + 1 - n ) ) {
 		at->kind = VMJIT_AT_CONST;
@@ -630,7 +489,7 @@ static void VM_JitBlockPlace( vmjitState_t *st, int k, int n, vmjitPlace_t *at )
 		at->v = val->v;
 	} else {
 		at->kind = VMJIT_AT_REG;
-		at->v = VM_JitReg( st, k );
+		at->v = VM_JitReg( &st->v, k );
 		VM_JitOpImm( st, VMJIT_CMP, at->v, st->mask + 1 - n );
 		VM_JitJump( st, VMJIT_JAE, VMJIT_TO_ERROR );
 	}
@@ -741,13 +600,13 @@ static void VM_JitSaveReturnPos( vmjitState_t *st, int retIntPc ) {
 /* CALL. Its address is on top, or known: to is the function, or a system call
  * if it is below 0. */
 static void VM_JitCall( vmjitState_t *st, qboolean known, int to, int retIntPc ) {
-	int below = st->depth - 1, past = 0;
+	int below = st->v.depth - 1, past = 0;
 
 	if ( !known )
-		VM_JitRegIs( st, st->depth, VMJIT_EAX );
-	VM_JitRelease( st, st->depth );
-	st->depth = below;
-	VM_JitSpillAll( st, below );
+		VM_JitRegIs( &st->v, st->v.depth, VMJIT_EAX );
+	VM_JitRelease( &st->v, st->v.depth );
+	st->v.depth = below;
+	VM_JitSpillAll( &st->v, below );
 	VM_JitSaveReturnPos( st, retIntPc );
 
 	if ( !known ) {
@@ -788,33 +647,33 @@ static void VM_JitCall( vmjitState_t *st, qboolean known, int to, int retIntPc )
 	}
 	if ( !known )
 		VM_JitHere( st, past );
-	VM_JitInReg( st, VM_JitNew( st ), VMJIT_EAX );
+	VM_JitInReg( &st->v, VM_JitNew( &st->v ), VMJIT_EAX );
 }
 
 /* the value on top is the address of what replaces it; fromByte: it is a byte
  * with a sign */
 static void VM_JitLoad( vmjitState_t *st, int op, qboolean isFloat, qboolean fromByte ) {
-	int k = st->depth, reg;
+	int k = st->v.depth, reg;
 	vmjitPlace_t at;
 
 	VM_JitPlace( st, k, op == OP_LOAD4 ? 4 : op == OP_LOAD2 ? 2 : 1, &at );
 	if ( op == OP_LOAD4 && isFloat ) {
-		reg = VM_JitTakeXmm( st );
+		reg = VM_JitTakeFloat( &st->v );
 		VM_JitOpMem( st, 0xf3, 0x0f10, reg, &at, 0 );	/* movss xmm, there */
-		VM_JitRelease( st, k );
-		VM_JitInXmm( st, k, reg );
+		VM_JitRelease( &st->v, k );
+		VM_JitInFloat( &st->v, k, reg );
 		return;
 	}
-	reg = at.kind == VMJIT_AT_REG ? at.v : VM_JitTakeReg( st );
+	reg = at.kind == VMJIT_AT_REG ? at.v : VM_JitTakeReg( &st->v );
 	VM_JitOpMem( st, 0, op == OP_LOAD4 ? 0x8b : op == OP_LOAD2 ? 0x0fb7 : fromByte ? 0x0fbe : 0x0fb6,
 		reg, &at, 0 );					/* mov, movzx or movsx reg, there */
-	VM_JitRelease( st, k );
-	VM_JitInReg( st, k, reg );
+	VM_JitRelease( &st->v, k );
+	VM_JitInReg( &st->v, k, reg );
 }
 
 /* the value on top to a place */
 static void VM_JitStore( vmjitState_t *st, int op, const vmjitPlace_t *at ) {
-	const vmjitValue_t *val = &st->value[st->depth];
+	const vmjitValue_t *val = &st->v.value[st->v.depth];
 
 	if ( val->kind == VMJIT_IS_CONST ) {
 		VM_JitOpMem( st, op == OP_STORE2 ? 0x66 : 0, op == OP_STORE1 ? 0xc6 : 0xc7, 0, at, 0 );
@@ -825,10 +684,10 @@ static void VM_JitStore( vmjitState_t *st, int op, const vmjitPlace_t *at ) {
 			if ( op == OP_STORE2 )
 				VM_JitByte( st, ( val->v >> 8 ) & 0xff );
 		}
-	} else if ( val->kind == VMJIT_IN_XMM && op == OP_STORE4 ) {
+	} else if ( val->kind == VMJIT_IN_FLOAT && op == OP_STORE4 ) {
 		VM_JitOpMem( st, 0xf3, 0x0f11, val->v, at, 0 );
 	} else {
-		int reg = VM_JitReg( st, st->depth );
+		int reg = VM_JitReg( &st->v, st->v.depth );
 
 		VM_JitOpMem( st, op == OP_STORE2 ? 0x66 : 0, op == OP_STORE1 ? 0x88 : 0x89, reg, at,
 			op == OP_STORE1 );
@@ -837,68 +696,33 @@ static void VM_JitStore( vmjitState_t *st, int op, const vmjitPlace_t *at ) {
 
 /* a register op the value k: opcode is for reg, reg/mem */
 static void VM_JitOpValue( vmjitState_t *st, int opcode, int reg, int k ) {
-	if ( st->value[k].kind == VMJIT_IN_SLOT ) {
+	if ( st->v.value[k].kind == VMJIT_IN_SLOT ) {
 		vmjitPlace_t at;
 
 		VM_JitSlotPlace( &at, k );
 		VM_JitOpMem( st, 0, opcode, reg, &at, 0 );
 	} else {
-		VM_JitOpReg( st, 0, opcode, reg, VM_JitReg( st, k ), 0 );
+		VM_JitOpReg( st, 0, opcode, reg, VM_JitReg( &st->v, k ), 0 );
 	}
-}
-
-/* what an instruction gives for two constants; false if it is left to the code */
-static qboolean VM_JitFold( int op, int a, int b, int *r ) {
-	unsigned x = (unsigned)a, y = (unsigned)b;
-
-	switch ( op ) {
-	case OP_ADD:  x += y; break;
-	case OP_SUB:  x -= y; break;
-	case OP_BAND: x &= y; break;
-	case OP_BOR:  x |= y; break;
-	case OP_BXOR: x ^= y; break;
-	case OP_MULI: case OP_MULU: x *= y; break;
-	case OP_LSH:  x <<= y & 31; break;
-	default:
-		return qfalse;
-	}
-	*r = (int)x;
-	return qtrue;
 }
 
 /* the two values on top, which one replaces: add, sub, and, or, xor, multiply */
 static void VM_JitIntBinary( vmjitState_t *st, int op ) {
-	int b = st->depth, a = b - 1, reg, c;
-	vmjitValue_t *va = &st->value[a], *vb = &st->value[b];
+	int b = st->v.depth, a = b - 1, reg, c;
+	vmjitValue_t *va = &st->v.value[a], *vb = &st->v.value[b];
 
-	if ( va->kind == VMJIT_IS_CONST && vb->kind == VMJIT_IS_CONST ) {
-		if ( VM_JitFold( op, va->v, vb->v, &va->v ) ) {
-			VM_JitDrop( st );
-			return;
-		}
-	}
-	/* an address in the frame, further on */
-	if ( va->kind == VMJIT_IS_LOCAL && vb->kind == VMJIT_IS_CONST && ( op == OP_ADD || op == OP_SUB ) ) {
-		VM_JitFold( op, va->v, vb->v, &va->v );
-		VM_JitDrop( st );
+	if ( VM_JitFold( &st->v, op ) )
 		return;
-	}
 	if ( va->kind == VMJIT_IS_CONST && op != OP_SUB ) {
-		if ( vb->kind == VMJIT_IS_LOCAL && op == OP_ADD ) {
-			VM_JitFold( op, va->v, vb->v, &va->v );
-			va->kind = VMJIT_IS_LOCAL;
-			VM_JitDrop( st );
-			return;
-		}
 		/* the other way round it is the same */
 		c = va->v;
-		reg = VM_JitReg( st, b );
-		VM_JitRelease( st, b );
-		VM_JitInReg( st, a, reg );
+		reg = VM_JitReg( &st->v, b );
+		VM_JitRelease( &st->v, b );
+		VM_JitInReg( &st->v, a, reg );
 		vb->kind = VMJIT_IS_CONST;
 		vb->v = c;
 	}
-	reg = VM_JitReg( st, a );
+	reg = VM_JitReg( &st->v, a );
 	if ( vb->kind == VMJIT_IS_CONST ) {
 		c = vb->v;
 		switch ( op ) {
@@ -936,44 +760,42 @@ static void VM_JitIntBinary( vmjitState_t *st, int op ) {
 		default:      VM_JitOpValue( st, 0x0faf, reg, b ); break;
 		}
 	}
-	VM_JitDrop( st );
+	VM_JitDrop( &st->v );
 }
 
 static void VM_JitShift( vmjitState_t *st, int op ) {
-	int b = st->depth, a = b - 1, reg;
+	int b = st->v.depth, a = b - 1, reg;
 	int which = op == OP_LSH ? 4 : op == OP_RSHI ? 7 : 5;		/* shl, sar, shr */
 
-	if ( st->value[b].kind == VMJIT_IS_CONST ) {
-		int n = st->value[b].v & 31;
+	if ( VM_JitFold( &st->v, op ) )
+		return;
+	if ( st->v.value[b].kind == VMJIT_IS_CONST ) {
+		int n = st->v.value[b].v & 31;
 
-		if ( st->value[a].kind == VMJIT_IS_CONST && VM_JitFold( op, st->value[a].v, n, &st->value[a].v ) ) {
-			VM_JitDrop( st );
-			return;
-		}
-		reg = VM_JitReg( st, a );
+		reg = VM_JitReg( &st->v, a );
 		if ( n ) {
 			VM_JitOpReg( st, 0, 0xc1, which, reg, 0 );
 			VM_JitByte( st, n );
 		}
 	} else {
-		VM_JitRegIs( st, b, VMJIT_ECX );
-		reg = VM_JitReg( st, a );
+		VM_JitRegIs( &st->v, b, VMJIT_ECX );
+		reg = VM_JitReg( &st->v, a );
 		VM_JitOpReg( st, 0, 0xd3, which, reg, 0 );		/* by cl */
 	}
-	VM_JitDrop( st );
+	VM_JitDrop( &st->v );
 }
 
 static void VM_JitDivide( vmjitState_t *st, int op ) {
-	int b = st->depth, a = b - 1, c = 0;
+	int b = st->v.depth, a = b - 1, c = 0;
 	qboolean isSigned = op == OP_DIVI || op == OP_MODI ? qtrue : qfalse;
 	qboolean rest = op == OP_MODI || op == OP_MODU ? qtrue : qfalse, plain = qfalse;
 
-	if ( st->value[b].kind == VMJIT_IS_CONST ) {
-		c = st->value[b].v;
+	if ( st->v.value[b].kind == VMJIT_IS_CONST ) {
+		c = st->v.value[b].v;
 		/* what has a case of its own below it is not */
 		plain = c && ( !isSigned || c != -1 ) ? qtrue : qfalse;
 		if ( !isSigned && c > 0 && !( c & ( c - 1 ) ) ) {
-			int reg = VM_JitReg( st, a ), n = 0;
+			int reg = VM_JitReg( &st->v, a ), n = 0;
 
 			while ( c >> n != 1 )
 				n++;
@@ -983,13 +805,13 @@ static void VM_JitDivide( vmjitState_t *st, int op ) {
 				VM_JitOpReg( st, 0, 0xc1, 5, reg, 0 );	/* shr reg, n */
 				VM_JitByte( st, n );
 			}
-			VM_JitDrop( st );
+			VM_JitDrop( &st->v );
 			return;
 		}
 	}
-	VM_JitRegIs( st, b, VMJIT_ECX );
-	VM_JitRegIs( st, a, VMJIT_EAX );
-	VM_JitClaimReg( st, VMJIT_EDX );
+	VM_JitRegIs( &st->v, b, VMJIT_ECX );
+	VM_JitRegIs( &st->v, a, VMJIT_EAX );
+	VM_JitClaimReg( &st->v, VMJIT_EDX );
 	if ( plain ) {
 		if ( isSigned )
 			VMJIT_EMIT( st, "\x99\xf7\xf9" );		/* cdq; idiv ecx */
@@ -1008,14 +830,14 @@ static void VM_JitDivide( vmjitState_t *st, int op ) {
 	} else {
 		VMJIT_EMIT( st, "\x85\xc9\x74\x08\x31\xd2\xf7\xf1\x89\xd0\xeb\x02\x31\xc0" );
 	}
-	VM_JitDrop( st );
+	VM_JitDrop( &st->v );
 }
 
 static void VM_JitFloatBinary( vmjitState_t *st, int opcode ) {
-	int b = st->depth, a = b - 1, xa;
+	int b = st->v.depth, a = b - 1, xa;
 
 	xa = VM_JitXmm( st, a );
-	if ( st->value[b].kind == VMJIT_IN_SLOT ) {
+	if ( st->v.value[b].kind == VMJIT_IN_SLOT ) {
 		vmjitPlace_t at;
 
 		VM_JitSlotPlace( &at, b );
@@ -1023,14 +845,14 @@ static void VM_JitFloatBinary( vmjitState_t *st, int opcode ) {
 	} else {
 		VM_JitOpReg( st, 0xf3, opcode, xa, VM_JitXmm( st, b ), 0 );
 	}
-	VM_JitDrop( st );
+	VM_JitDrop( &st->v );
 }
 
 /* a compare of the two values on top, then a branch */
 static void VM_JitCompare( vmjitState_t *st, int op, int target ) {
 	static const byte jcc[10] = { VMJIT_JE, VMJIT_JNE, VMJIT_JL, VMJIT_JLE, VMJIT_JG, VMJIT_JGE,
 		VMJIT_JB, VMJIT_JBE, VMJIT_JA, VMJIT_JAE };
-	int b = st->depth, a = b - 1;
+	int b = st->v.depth, a = b - 1;
 
 	if ( op >= OP_EQF ) {
 		int xa = VM_JitXmm( st, a ), xb = VM_JitXmm( st, b ), cond = 0, past = 0;
@@ -1040,9 +862,9 @@ static void VM_JitCompare( vmjitState_t *st, int op, int target ) {
 			VM_JitOpReg( st, 0, 0x0f2e, xb, xa, 0 );	/* ucomiss b, a */
 		else
 			VM_JitOpReg( st, 0, 0x0f2e, xa, xb, 0 );	/* ucomiss a, b */
-		VM_JitDrop( st );
-		VM_JitDrop( st );
-		VM_JitSpillAll( st, st->depth );
+		VM_JitDrop( &st->v );
+		VM_JitDrop( &st->v );
+		VM_JitSpillAll( &st->v, st->v.depth );
 		switch ( op ) {
 		case OP_EQF:
 			past = VM_JitSkip( st, 0x7a );			/* jp past */
@@ -1066,20 +888,20 @@ static void VM_JitCompare( vmjitState_t *st, int op, int target ) {
 	}
 
 	{
-		int reg = VM_JitReg( st, a );
+		int reg = VM_JitReg( &st->v, a );
 
-		if ( st->value[b].kind == VMJIT_IS_CONST ) {
-			if ( st->value[b].v )
-				VM_JitOpImm( st, VMJIT_CMP, reg, st->value[b].v );
+		if ( st->v.value[b].kind == VMJIT_IS_CONST ) {
+			if ( st->v.value[b].v )
+				VM_JitOpImm( st, VMJIT_CMP, reg, st->v.value[b].v );
 			else
 				VM_JitOpReg( st, 0, 0x85, reg, reg, 0 );	/* test reg, reg */
 		} else {
 			VM_JitOpValue( st, 0x3b, reg, b );
 		}
 	}
-	VM_JitDrop( st );
-	VM_JitDrop( st );
-	VM_JitSpillAll( st, st->depth );
+	VM_JitDrop( &st->v );
+	VM_JitDrop( &st->v );
+	VM_JitSpillAll( &st->v, st->v.depth );
 	VM_JitJump( st, jcc[op - OP_EQ], target );
 }
 
@@ -1109,7 +931,7 @@ static void VM_JitCopyPart( vmjitState_t *st, int toMemory, int size, int xmm, c
 
 /* the bytes at the address on top to the one under it */
 static void VM_JitCopy( vmjitState_t *st, int n ) {
-	int src = st->depth, dest = src - 1;
+	int src = st->v.depth, dest = src - 1;
 	vmjitPlace_t from, to;
 
 	if ( n > 0 && n <= VMJIT_NUM_XMMS * 16 && !( n & 3 ) && n <= st->mask ) {
@@ -1117,10 +939,10 @@ static void VM_JitCopy( vmjitState_t *st, int n ) {
 		 * overlap */
 		int pass, xmm;
 
-		VM_JitSpillAll( st, dest - 1 );
+		VM_JitSpillAll( &st->v, dest - 1 );
 		for ( xmm = 0; xmm < VMJIT_NUM_XMMS; xmm++ )
-			if ( st->xmmHas[xmm] )
-				VM_JitSpill( st, st->xmmHas[xmm] );
+			if ( st->v.floatHas[xmm] )
+				VM_JitSpill( &st->v, st->v.floatHas[xmm] );
 		VM_JitBlockPlace( st, dest, n, &to );
 		VM_JitBlockPlace( st, src, n, &from );
 		for ( pass = 0; pass < 2; pass++ ) {
@@ -1135,7 +957,7 @@ static void VM_JitCopy( vmjitState_t *st, int n ) {
 			}
 		}
 	} else {
-		VM_JitSpillAll( st, src );
+		VM_JitSpillAll( &st->v, src );
 		VM_JitSlotPlace( &to, dest );
 		VM_JitSlotPlace( &from, src );
 #if VMJIT_WIN64
@@ -1153,8 +975,8 @@ static void VM_JitCopy( vmjitState_t *st, int n ) {
 		VMJIT_EMIT( st, "\x48\x83\xc4\x20" );		/* add rsp, 32 */
 #endif
 	}
-	VM_JitDrop( st );
-	VM_JitDrop( st );
+	VM_JitDrop( &st->v );
+	VM_JitDrop( &st->v );
 }
 
 /* Instruction i, with others after it that it takes in. Returns how many. */
@@ -1166,7 +988,7 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 	int did = 1, k, reg, to;
 	vmjitPlace_t at;
 
-	st->regLock = st->xmmLock = 0;
+	st->v.regLock = st->v.floatLock = 0;
 	if ( in->op != OP_JUMP && VM_JitLoops( ins, i ) )
 		VM_JitCountLoop( st );
 
@@ -1183,33 +1005,33 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		VM_JitJump( st, VMJIT_JB, VMJIT_TO_ERROR );
 		break;
 	case OP_LEAVE:
-		if ( st->value[1].kind == VMJIT_IN_REG && st->value[1].v == VMJIT_EAX )
+		if ( st->v.value[1].kind == VMJIT_IN_REG && st->v.value[1].v == VMJIT_EAX )
 			;
 		else
-			VM_JitCopyTo( st, 1, VMJIT_EAX );
-		VM_JitDrop( st );
+			VM_JitCopyValue( &st->v, 1, VMJIT_EAX );
+		VM_JitDrop( &st->v );
 		VMJIT_EMIT( st, "\x41\x81\xc5" );		/* add r13d, n */
 		VM_JitInt( st, in->operand );
 		VMJIT_EMIT( st, "\x48\x83\xc4\x08\xc3" );	/* add rsp, 8; ret */
 		break;
 
 	case OP_CONST:
-		k = VM_JitNew( st );
-		st->value[k].kind = VMJIT_IS_CONST;
-		st->value[k].v = in->operand;
+		k = VM_JitNew( &st->v );
+		st->v.value[k].kind = VMJIT_IS_CONST;
+		st->v.value[k].v = in->operand;
 		if ( next == OP_CALL && in->operand < st->count ) {
 			if ( info[i].flags & VMJIT_KEEP )
-				VM_JitWrite( st, k );
+				VM_JitWriteValue( &st->v, k );
 			VM_JitCall( st, qtrue, in->operand, ins[i + 1].intPc + 1 );
 			if ( info[i + 1].flags & VMJIT_KEEP )
-				VM_JitWrite( st, k );
+				VM_JitWriteValue( &st->v, k );
 			return 2;
 		}
 		if ( next == OP_JUMP && in->operand > st->first && in->operand < st->end ) {
 			if ( info[i].flags & VMJIT_KEEP )
-				VM_JitWrite( st, k );
-			VM_JitDrop( st );
-			VM_JitSpillAll( st, st->depth );
+				VM_JitWriteValue( &st->v, k );
+			VM_JitDrop( &st->v );
+			VM_JitSpillAll( &st->v, st->v.depth );
 			if ( VM_JitLoops( ins, i + 1 ) )
 				VM_JitCountLoop( st );
 			if ( in->operand != i + 2 )
@@ -1219,16 +1041,16 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		result = qtrue;
 		break;
 	case OP_LOCAL:
-		k = VM_JitNew( st );
-		st->value[k].kind = VMJIT_IS_LOCAL;
-		st->value[k].v = in->operand;
+		k = VM_JitNew( &st->v );
+		st->v.value[k].kind = VMJIT_IS_LOCAL;
+		st->v.value[k].v = in->operand;
 		result = qtrue;
 		break;
 	case OP_PUSH:
-		VM_JitNew( st );				/* whatever the slot held */
+		VM_JitNew( &st->v );				/* whatever the slot held */
 		break;
 	case OP_POP:
-		VM_JitDrop( st );
+		VM_JitDrop( &st->v );
 		break;
 
 	case OP_LOAD1:
@@ -1249,10 +1071,10 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 	case OP_STORE1:
 	case OP_STORE2:
 	case OP_STORE4:
-		VM_JitPlace( st, st->depth - 1, in->op == OP_STORE4 ? 4 : in->op == OP_STORE2 ? 2 : 1, &at );
+		VM_JitPlace( st, st->v.depth - 1, in->op == OP_STORE4 ? 4 : in->op == OP_STORE2 ? 2 : 1, &at );
 		VM_JitStore( st, in->op, &at );
-		VM_JitDrop( st );
-		VM_JitDrop( st );
+		VM_JitDrop( &st->v );
+		VM_JitDrop( &st->v );
 		break;
 	case OP_ARG:
 		/* the address as a value on top, to have it like any other */
@@ -1260,15 +1082,15 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 			at.kind = VMJIT_AT_LOCAL;
 			at.v = in->operand;
 		} else {
-			reg = VM_JitTakeReg( st );
-			st->regLock |= 1 << reg;
+			reg = VM_JitTakeReg( &st->v );
+			st->v.regLock |= 1 << reg;
 			VM_JitLocal( st, reg, in->operand );
 			VM_JitOpImm( st, VMJIT_AND, reg, st->mask );
 			at.kind = VMJIT_AT_REG;
 			at.v = reg;
 		}
 		VM_JitStore( st, OP_STORE4, &at );
-		VM_JitDrop( st );
+		VM_JitDrop( &st->v );
 		break;
 	case OP_BLOCK_COPY:
 		VM_JitCopy( st, in->operand );
@@ -1279,10 +1101,10 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		result = qtrue;
 		break;
 	case OP_JUMP:
-		VM_JitRegIs( st, st->depth, VMJIT_EAX );
-		VM_JitClaimReg( st, VMJIT_ECX );
-		VM_JitDrop( st );
-		VM_JitSpillAll( st, st->depth );
+		VM_JitRegIs( &st->v, st->v.depth, VMJIT_EAX );
+		VM_JitClaimReg( &st->v, VMJIT_ECX );
+		VM_JitDrop( &st->v );
+		VM_JitSpillAll( &st->v, st->v.depth );
 		if ( VM_JitLoops( ins, i ) )
 			VM_JitCountLoop( st );
 		/* to where it is an instruction of this function, after its ENTER */
@@ -1314,20 +1136,20 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		result = qtrue;
 		break;
 	case OP_NEGI:
-		VM_JitOpReg( st, 0, 0xf7, 3, VM_JitReg( st, st->depth ), 0 );	/* neg reg */
+		VM_JitOpReg( st, 0, 0xf7, 3, VM_JitReg( &st->v, st->v.depth ), 0 );	/* neg reg */
 		result = qtrue;
 		break;
 	case OP_BCOM:
-		VM_JitOpReg( st, 0, 0xf7, 2, VM_JitReg( st, st->depth ), 0 );	/* not reg */
+		VM_JitOpReg( st, 0, 0xf7, 2, VM_JitReg( &st->v, st->v.depth ), 0 );	/* not reg */
 		result = qtrue;
 		break;
 	case OP_SEX8:
-		reg = VM_JitReg( st, st->depth );
+		reg = VM_JitReg( &st->v, st->v.depth );
 		VM_JitOpReg( st, 0, 0x0fbe, reg, reg, 1 );			/* movsx reg, its byte */
 		result = qtrue;
 		break;
 	case OP_SEX16:
-		reg = VM_JitReg( st, st->depth );
+		reg = VM_JitReg( &st->v, st->v.depth );
 		VM_JitOpReg( st, 0, 0x0fbf, reg, reg, 0 );			/* movsx reg, its word */
 		result = qtrue;
 		break;
@@ -1337,24 +1159,24 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 	case OP_MULF: VM_JitFloatBinary( st, 0x0f59 ); result = qtrue; break;
 	case OP_DIVF: VM_JitFloatBinary( st, 0x0f5e ); result = qtrue; break;
 	case OP_NEGF:
-		VM_JitOpImm( st, VMJIT_XOR, VM_JitReg( st, st->depth ), (int)0x80000000 );
+		VM_JitOpImm( st, VMJIT_XOR, VM_JitReg( &st->v, st->v.depth ), (int)0x80000000 );
 		result = qtrue;
 		break;
 	case OP_CVIF:
-		k = st->depth;
-		reg = VM_JitReg( st, k );
-		to = VM_JitTakeXmm( st );
+		k = st->v.depth;
+		reg = VM_JitReg( &st->v, k );
+		to = VM_JitTakeFloat( &st->v );
 		VM_JitOpReg( st, 0, 0x0f57, to, to, 0 );			/* xorps xmm, xmm */
 		VM_JitOpReg( st, 0xf3, 0x0f2a, to, reg, 0 );			/* cvtsi2ss xmm, reg */
-		VM_JitRelease( st, k );
-		VM_JitInXmm( st, k, to );
+		VM_JitRelease( &st->v, k );
+		VM_JitInFloat( &st->v, k, to );
 		result = qtrue;
 		break;
 	case OP_CVFI:
 		/* a cast: towards zero, keep the low 32 bits of a long */
-		k = st->depth;
+		k = st->v.depth;
 		to = VM_JitXmm( st, k );
-		reg = VM_JitTakeReg( st );
+		reg = VM_JitTakeReg( &st->v );
 #if VMJIT_WIN64
 		VM_JitOpReg( st, 0xf3, 0x0f2c, reg, to, 0 );			/* cvttss2si reg, xmm */
 #else
@@ -1364,8 +1186,8 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		VM_JitByte( st, 0x2c );
 		VM_JitByte( st, 0xc0 | ( ( reg & 7 ) << 3 ) | to );
 #endif
-		VM_JitRelease( st, k );
-		VM_JitInReg( st, k, reg );
+		VM_JitRelease( &st->v, k );
+		VM_JitInReg( &st->v, k, reg );
 		result = qtrue;
 		break;
 
@@ -1374,20 +1196,8 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 	}
 
 	if ( result && ( info[i].flags & VMJIT_KEEP ) )
-		VM_JitWrite( st, st->depth );
+		VM_JitWriteValue( &st->v, st->v.depth );
 	return did;
-}
-
-/* All values are in their slots: how each place that is jumped to starts */
-static void VM_JitStart( vmjitState_t *st, int depth ) {
-	int k;
-
-	for ( k = 1; k <= depth; k++ )
-		st->value[k].kind = VMJIT_IN_SLOT;
-	memset( st->regHas, 0, sizeof( st->regHas ) );
-	memset( st->xmmHas, 0, sizeof( st->xmmHas ) );
-	st->regLock = st->xmmLock = 0;
-	st->depth = depth;
 }
 
 static void VM_JitDestroy( vm_t *self ) {
@@ -1473,6 +1283,10 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 		goto fail;
 
 	st.mask = vm->dataMask;
+	st.v.regs = VMJIT_VALUE_REGS;
+	st.v.floats = VMJIT_VALUE_XMMS;
+	st.v.write = VM_JitWriteValue;
+	st.v.copy = VM_JitCopyValue;
 	VM_JitPrologue( &st );
 	for ( i = 0; i < count; ) {
 		int done;
@@ -1486,14 +1300,14 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 			/* code comes here from elsewhere too, and from the one before if
 			 * that goes on to it */
 			if ( ins[i].op != OP_ENTER )
-				VM_JitSpillAll( &st, st.depth );
-			VM_JitStart( &st, info[i].depth );
+				VM_JitSpillAll( &st.v, st.v.depth );
+			VM_JitStart( &st.v, info[i].depth );
 			st.insOfs[i] = st.len;
 		} else {
 			/* nothing jumps here; a computed jump that does is an error */
 			st.insOfs[i] = -1;
-			if ( st.depth != info[i].depth )
-				VM_JitStart( &st, info[i].depth );
+			if ( st.v.depth != info[i].depth )
+				VM_JitStart( &st.v, info[i].depth );
 		}
 		for ( done = VM_JitInstruction( &st, ins, info, target, i++ ); done > 1; done-- )
 			st.insOfs[i++] = -1;

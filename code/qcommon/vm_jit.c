@@ -428,6 +428,165 @@ qboolean VM_JitAnalyze( const vm_t *vm, const vmjitIns_t *ins, int count, const 
 
 /*
 =================
+Values
+=================
+*/
+
+/* All values are in their slots: how each place that is jumped to starts */
+void VM_JitStart( vmjitValues_t *v, int depth ) {
+	int k;
+
+	for ( k = 1; k <= depth; k++ )
+		v->value[k].kind = VMJIT_IN_SLOT;
+	memset( v->regHas, 0, sizeof( v->regHas ) );
+	memset( v->floatHas, 0, sizeof( v->floatHas ) );
+	v->regLock = v->floatLock = 0;
+	v->depth = depth;
+}
+
+/* one more value, of which the instruction then says where it is */
+int VM_JitNew( vmjitValues_t *v ) {
+	v->depth++;
+	v->value[v->depth].kind = VMJIT_IN_SLOT;
+	return v->depth;
+}
+
+/* takes a value out of its register, which is free then */
+void VM_JitRelease( vmjitValues_t *v, int k ) {
+	vmjitValue_t *val = &v->value[k];
+
+	if ( val->kind == VMJIT_IN_REG )
+		v->regHas[val->v] = 0;
+	else if ( val->kind == VMJIT_IN_FLOAT )
+		v->floatHas[val->v] = 0;
+	val->kind = VMJIT_IN_SLOT;
+}
+
+/* the value on top is no more */
+void VM_JitDrop( vmjitValues_t *v ) {
+	VM_JitRelease( v, v->depth );
+	v->depth--;
+}
+
+/* moves a value to its slot */
+void VM_JitSpill( vmjitValues_t *v, int k ) {
+	v->write( v, k );
+	VM_JitRelease( v, k );
+}
+
+/* all values up to k; those in registers first, which leaves some for the rest */
+void VM_JitSpillAll( vmjitValues_t *v, int k ) {
+	int i;
+
+	for ( i = 1; i <= k; i++ )
+		if ( v->value[i].kind == VMJIT_IN_REG || v->value[i].kind == VMJIT_IN_FLOAT )
+			VM_JitSpill( v, i );
+	for ( i = 1; i <= k; i++ )
+		if ( v->value[i].kind != VMJIT_IN_SLOT )
+			VM_JitSpill( v, i );
+}
+
+void VM_JitInReg( vmjitValues_t *v, int k, int reg ) {
+	v->value[k].kind = VMJIT_IN_REG;
+	v->value[k].v = reg;
+	v->regHas[reg] = k;
+}
+
+void VM_JitInFloat( vmjitValues_t *v, int k, int reg ) {
+	v->value[k].kind = VMJIT_IN_FLOAT;
+	v->value[k].v = reg;
+	v->floatHas[reg] = k;
+}
+
+/* A register that is not in use: if there is none, that of the value that is
+ * furthest down, which is the last to be needed. It is not locked and has no
+ * value yet. (An instruction locks three at most.) */
+static int VM_JitTake( vmjitValues_t *v, unsigned usable, const int *has ) {
+	int reg, best = -1;
+
+	for ( reg = 0; reg < 32; reg++ ) {
+		if ( !( usable >> reg & 1 ) )
+			continue;
+		if ( !has[reg] )
+			return reg;
+		if ( best < 0 || has[reg] < has[best] )
+			best = reg;
+	}
+	VM_JitSpill( v, has[best] );
+	return best;
+}
+
+int VM_JitTakeReg( vmjitValues_t *v ) {
+	return VM_JitTake( v, v->regs & ~v->regLock, v->regHas );
+}
+
+int VM_JitTakeFloat( vmjitValues_t *v ) {
+	return VM_JitTake( v, v->floats & ~v->floatLock, v->floatHas );
+}
+
+/* moves a value to a register that is free */
+static void VM_JitToReg( vmjitValues_t *v, int k, int reg ) {
+	v->copy( v, k, reg );
+	VM_JitRelease( v, k );
+	VM_JitInReg( v, k, reg );
+}
+
+/* a value in a register, which it returns, locked */
+int VM_JitReg( vmjitValues_t *v, int k ) {
+	if ( v->value[k].kind != VMJIT_IN_REG )
+		VM_JitToReg( v, k, VM_JitTakeReg( v ) );
+	v->regLock |= 1u << v->value[k].v;
+	return v->value[k].v;
+}
+
+/* empties a register for an instruction that has to have it, and locks it */
+void VM_JitClaimReg( vmjitValues_t *v, int reg ) {
+	int k = v->regHas[reg];
+
+	v->regLock |= 1u << reg;
+	if ( k )
+		VM_JitToReg( v, k, VM_JitTakeReg( v ) );
+}
+
+/* a value in that register, locked */
+void VM_JitRegIs( vmjitValues_t *v, int k, int reg ) {
+	if ( v->value[k].kind != VMJIT_IN_REG || v->value[k].v != reg ) {
+		VM_JitClaimReg( v, reg );
+		VM_JitToReg( v, k, reg );
+	}
+	v->regLock |= 1u << reg;
+}
+
+/* Makes one of the two values on top if they are constants, or an address in the
+ * frame and a constant; false if the instruction is left to the code. */
+qboolean VM_JitFold( vmjitValues_t *v, int op ) {
+	vmjitValue_t *a = &v->value[v->depth - 1], *b = &v->value[v->depth];
+	unsigned x = (unsigned)a->v, y = (unsigned)b->v;
+
+	if ( b->kind == VMJIT_IS_LOCAL && a->kind == VMJIT_IS_CONST && op == OP_ADD )
+		a->kind = VMJIT_IS_LOCAL;
+	else if ( b->kind != VMJIT_IS_CONST || ( a->kind != VMJIT_IS_CONST
+			&& !( a->kind == VMJIT_IS_LOCAL && ( op == OP_ADD || op == OP_SUB ) ) ) )
+		return qfalse;
+	switch ( op ) {
+	case OP_ADD:  x += y; break;
+	case OP_SUB:  x -= y; break;
+	case OP_BAND: x &= y; break;
+	case OP_BOR:  x |= y; break;
+	case OP_BXOR: x ^= y; break;
+	case OP_MULI: case OP_MULU: x *= y; break;
+	case OP_LSH:  x <<= y & 31; break;
+	case OP_RSHU: x >>= y & 31; break;
+	default:
+		return qfalse;
+	}
+	a->v = (int)x;
+	VM_JitDrop( v );
+	return qtrue;
+}
+
+/*
+=================
 Called from compiled code
 =================
 */

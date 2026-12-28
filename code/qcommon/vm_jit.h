@@ -52,6 +52,45 @@ int VM_JitGoesTo( const vmjitIns_t *ins, const byte *target, int i );
 qboolean VM_JitAnalyze( const vm_t *vm, const vmjitIns_t *ins, int count, const byte *target,
 	vmjitInfo_t *info );
 
+/* The operand stack of a function as a compiler follows it: where each of its
+ * values is. One in a register has nothing in its slot in memory, unless the
+ * instruction that put it there had to write it. */
+enum { VMJIT_IN_SLOT, VMJIT_IS_CONST, VMJIT_IS_LOCAL, VMJIT_IN_REG, VMJIT_IN_FLOAT };
+
+typedef struct {
+	int		kind;
+	int		v;		/* the constant; the offset from the program stack; the register */
+} vmjitValue_t;
+
+typedef struct vmjitValues_s {
+	int		depth;			/* value[1] to value[depth] */
+	vmjitValue_t	value[VMJIT_MAX_DEPTH + 2];
+	int		regHas[32];		/* the value in a register; 0 */
+	int		floatHas[32];
+	unsigned	regs, floats;		/* the registers that may hold values */
+	unsigned	regLock, floatLock;	/* those that an instruction is using */
+
+	/* writes a value to its slot; does not change the flags */
+	void		( *write )( struct vmjitValues_s *v, int k );
+	/* puts a value in a register as well */
+	void		( *copy )( struct vmjitValues_s *v, int k, int reg );
+} vmjitValues_t;
+
+void VM_JitStart( vmjitValues_t *v, int depth );
+int VM_JitNew( vmjitValues_t *v );
+void VM_JitDrop( vmjitValues_t *v );
+void VM_JitRelease( vmjitValues_t *v, int k );
+void VM_JitSpill( vmjitValues_t *v, int k );
+void VM_JitSpillAll( vmjitValues_t *v, int k );
+void VM_JitInReg( vmjitValues_t *v, int k, int reg );
+void VM_JitInFloat( vmjitValues_t *v, int k, int reg );
+int VM_JitTakeReg( vmjitValues_t *v );
+int VM_JitTakeFloat( vmjitValues_t *v );
+int VM_JitReg( vmjitValues_t *v, int k );
+void VM_JitClaimReg( vmjitValues_t *v, int reg );
+void VM_JitRegIs( vmjitValues_t *v, int k, int reg );
+qboolean VM_JitFold( vmjitValues_t *v, int op );
+
 /* called from compiled code */
 int VM_JitSyscall( vm_t *vm, int programStack, int target );
 void VM_JitBlockCopy( int dest, int src, int n );
