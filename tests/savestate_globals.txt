@@ -36,8 +36,6 @@ msg debug: oldsize pcount
 msg scratch: string
 net_chan const: netsrcString
 net_chan cvar: qport showdrop showpackets
-puff const: distcode lencode virgin
-puff scratch: distcnt distsym lencnt lensym
 q_math const: axisDefault bytedirs colorBlack colorBlue colorCyan colorDkGrey colorGreen colorLtGrey colorMagenta colorMdGrey colorRed colorWhite colorYellow g_color_table vec3_origin
 q_shared scratch: com_lines com_parsename com_token com_tokenline index string value valueindex backup_lines backup_text vecs
 savestate alloc: ss_nonce ss_numStatic ss_regions ss_sizeHigh ss_static
