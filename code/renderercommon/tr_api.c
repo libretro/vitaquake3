@@ -98,6 +98,9 @@ refexport_t *GetRefAPI( int apiVersion, refimport_t *rimp ) {
 	re.AddLightToScene = RE_AddLightToScene;
 	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
 	re.inPVS = R_inPVS;
+	re.CullWorldBox = R_CullWorldBox;
+	re.CullPointAndRadius = R_CullPointAndRadius;
+	re.GetFrustum = R_GetFrustum;
 
 	// Elite Force
 	re.RegisterShader3D = RE_RegisterShader3D;

@@ -16,6 +16,8 @@ static const struct
 	const char *mark;	/* what one of its packs has in it, and no other game's */
 } disc_games[] =
 {
+	/* (it has a small baseq3 of its own) */
+	{ "smokinguns", { "sg_pak0.pk3", NULL }, "baseq3", "maps/dm_dry.bsp" },
 	{ "baseq3", { "pak0.pk3", NULL }, NULL, "maps/q3dm1.bsp" },
 	{ "main", { "pak0.pk3", NULL }, NULL, "maps/escape1.bsp" },
 	{ "baseef", { "pak0.pk3", NULL }, NULL, "maps/hm_borg" },

@@ -40,6 +40,7 @@
 #define RB_CalcDeformNormals hwr_RB_CalcDeformNormals
 #define RB_CalcDeformVertexes hwr_RB_CalcDeformVertexes
 #define RB_CalcDiffuseColor hwr_RB_CalcDiffuseColor
+#define RB_CalcEnvironment360TexCoords hwr_RB_CalcEnvironment360TexCoords
 #define RB_CalcEnvironmentTexCoords hwr_RB_CalcEnvironmentTexCoords
 #define RB_CalcFireRiseEnvTexCoords hwr_RB_CalcFireRiseEnvTexCoords
 #define RB_CalcFogTexCoords hwr_RB_CalcFogTexCoords
@@ -189,6 +190,7 @@
 #define R_CullLocalBox hwr_R_CullLocalBox
 #define R_CullLocalPointAndRadius hwr_R_CullLocalPointAndRadius
 #define R_CullPointAndRadius hwr_R_CullPointAndRadius
+#define R_CullWorldBox hwr_R_CullWorldBox
 #define R_CurveFree hwr_R_CurveFree
 #define R_CurveFromPatch hwr_R_CurveFromPatch
 #define R_CurveInsertColumn hwr_R_CurveInsertColumn
@@ -219,6 +221,7 @@
 #define R_GetCommandBufferReserved hwr_R_GetCommandBufferReserved
 #define R_GetConfig hwr_R_GetConfig
 #define R_GetEntityToken hwr_R_GetEntityToken
+#define R_GetFrustum hwr_R_GetFrustum
 #define R_GetModeInfo hwr_R_GetModeInfo
 #define R_GetModelByHandle hwr_R_GetModelByHandle
 #define R_GetPortalOrientations hwr_R_GetPortalOrientations

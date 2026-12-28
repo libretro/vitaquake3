@@ -1402,7 +1402,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				continue;
 			}
 
-			if ( !Q_stricmp( token, "environment" ) )
+			if ( !Q_stricmp( token, "environment" ) || ( com_sg && !Q_stricmp( token, "environment_360" ) ) )
 			{
 				stage->bundle[0].tcGen = TCGEN_ENVIRONMENT_MAPPED;
 			}

@@ -1068,6 +1068,9 @@ static void ComputeTexCoords( shaderStage_t *pStage ) {
 		case TCGEN_ENVIRONMENT_MAPPED:
 			RB_CalcEnvironmentTexCoords( ( float * ) tess.svars.texcoords[b] );
 			break;
+		case TCGEN_SG_ENVIRONMENT_360:
+			RB_CalcEnvironment360TexCoords( pStage->bundle[b].tcGenVectors[1], ( float * ) tess.svars.texcoords[b] );
+			break;
 		case TCGEN_FIRERISEENV_MAPPED:
 			RB_CalcFireRiseEnvTexCoords( ( float * ) tess.svars.texcoords[b] );
 			break;

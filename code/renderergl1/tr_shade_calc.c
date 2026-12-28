@@ -963,6 +963,42 @@ void RB_CalcEnvironmentTexCoords( float *st )
 
 	trk_environment( v, normal, tess.numVertexes, backEnd.or.viewOrigin, st );
 }
+
+/*
+** RB_CalcEnvironment360TexCoords
+**
+** Smokin' Guns's water: all of a sky that is one picture, by the direction
+** that is reflected. The picture goes round, so each corner takes the turn
+** that is nearest to the one before it.
+*/
+void RB_CalcEnvironment360TexCoords( const vec3_t weight, float *st )
+{
+	const float	*v = tess.xyz[0];
+	const float	*normal = tess.normal[0];
+	float		last = 0.5f;
+	int			i;
+
+	for ( i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 )
+	{
+		vec3_t	viewer, reflected;
+		float	d;
+		int		j;
+
+		VectorSubtract( backEnd.or.viewOrigin, v, viewer );
+		VectorNormalizeFast( viewer );
+		d = DotProduct( normal, viewer );
+		for ( j = 0 ; j < 3 ; j++ ) {
+			reflected[j] = normal[j] * weight[j] * d - viewer[j];
+		}
+		VectorNormalizeFast( reflected );
+
+		st[0] = 0.5f + atan2( reflected[1], reflected[0] ) / ( 2 * M_PI );
+		st[1] = 0.99f - fabs( reflected[2] * 0.98f );
+		st[0] += floor( last - st[0] + 0.5f );
+		last = st[0];
+	}
+}
+
 void RB_CalcFireRiseEnvTexCoords( float *st ) {
 	int i;
 	float       *v, *normal;

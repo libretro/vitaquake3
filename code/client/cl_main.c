@@ -3687,6 +3687,17 @@ void CL_Init( void ) {
 		Cvar_Get( "model", "bj2", CVAR_USERINFO | CVAR_ARCHIVE );
 		Cvar_Get( "head", "default", CVAR_USERINFO | CVAR_ARCHIVE );
 		Cvar_Get( "color", "4", CVAR_USERINFO | CVAR_ARCHIVE );
+	} else if ( com_sg ) {
+		Cvar_Get ("model", "wq_male1", CVAR_USERINFO | CVAR_ARCHIVE );
+		Cvar_Get ("headmodel", "wq_male1", CVAR_USERINFO | CVAR_ARCHIVE );
+		Cvar_Get ("team_model", "wq_male1", CVAR_USERINFO | CVAR_ARCHIVE );
+		Cvar_Get ("team_headmodel", "wq_male1", CVAR_USERINFO | CVAR_ARCHIVE );
+		Cvar_Get ("g_redteam", "Lawmen", CVAR_SERVERINFO | CVAR_ARCHIVE);
+		Cvar_Get ("g_blueteam", "Outlaws", CVAR_SERVERINFO | CVAR_ARCHIVE);
+		// its servers turn away who does not say what engine it is
+		Cvar_Get ("cl_version", "vitaQuakeIII", CVAR_ROM | CVAR_USERINFO );
+		// it can ask the renderer for what is in view (CG_SG_CULL_BBOX...)
+		Cvar_Get ("sa_engine_inuse", "1", CVAR_ROM );
 	} else if ( com_stef ) {
 		Cvar_Get ("model", "munro/red", CVAR_USERINFO | CVAR_ARCHIVE );
 	} else {

@@ -1093,6 +1093,13 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 			{
 				stage->bundle[0].tcGen = TCGEN_ENVIRONMENT_MAPPED;
 			}
+			else if ( com_sg && !Q_stricmp( token, "environment_360" ) )
+			{
+				ParseVector( text, 3, stage->bundle[0].tcGenVectors[0] );
+				ParseVector( text, 3, stage->bundle[0].tcGenVectors[1] );
+
+				stage->bundle[0].tcGen = TCGEN_SG_ENVIRONMENT_360;
+			}
 			else if ( com_wolf && !Q_stricmp( token, "firerisenv" ) )    {
 				stage->bundle[0].tcGen = TCGEN_FIRERISEENV_MAPPED;
 			} else if ( !Q_stricmp( token, "lightmap" ) )

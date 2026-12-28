@@ -3703,6 +3703,11 @@ static void FS_Startup( const char *gameName )
 		Com_Error( ERR_DROP, "Invalid fs_game '%s'", fs_gamedirvar->string );
 	}
 
+	// Smokin' Guns has some of its pictures where Quake III has its paks
+	if (com_sg && fs_basepath->string[0]) {
+		FS_AddGameDirectory( fs_basepath->string, "baseq3" );
+	}
+
 	// add search path elements in reverse priority order
 	fs_gogpath = Cvar_Get ("fs_gogpath", Sys_GogPath(), CVAR_INIT|CVAR_PROTECTED );
 	if (fs_gogpath->string[0]) {

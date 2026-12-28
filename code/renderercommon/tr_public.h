@@ -111,6 +111,11 @@ typedef struct {
 	void	(*RemapShader)(const char *oldShader, const char *newShader, const char *offsetTime);
 	qboolean (*GetEntityToken)( char *buffer, int size );
 	qboolean (*inPVS)( const vec3_t p1, const vec3_t p2 );
+
+	// what of the last view can be seen: Smokin' Guns asks
+	int		(*CullWorldBox)( vec3_t corners[8] );
+	int		(*CullPointAndRadius)( const vec3_t pt, float radius );
+	void	(*GetFrustum)( cplane_t frustum[4] );
 	void ( *ZombieFXAddNewHit )( int entityNum, const vec3_t hitPos, const vec3_t hitDir );
 
 	void (*TakeVideoFrame)( int h, int w, byte* captureBuffer, byte *encodeBuffer, qboolean motionJpeg );

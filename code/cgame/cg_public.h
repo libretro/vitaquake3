@@ -170,6 +170,12 @@ typedef enum {
 	// World of Padman
 	CG_WOP_GET_VOIP_TIMES,
 
+	// Smokin' Guns
+	CG_SG_CULL_BBOX = 150,
+	CG_SG_CULL_SPHERE,
+	CG_SG_FRUSTUM,
+	CG_SG_GETENV,
+
 /*
 	CG_LOADCAMERA,
 	CG_STARTCAMERA,

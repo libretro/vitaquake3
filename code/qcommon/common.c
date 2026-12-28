@@ -37,9 +37,16 @@ int demo_protocols[3];	// Com_Init: up to two, then 0
 #define MAX_NUM_ARGVS	50
 
 #define MIN_DEDICATED_COMHUNKMEGS 1
-#define MIN_COMHUNKMEGS		( com_wolf ? 128 : com_wop ? 96 : 56 )
-#define DEF_COMHUNKMEGS_S	( com_wolf || com_wop ? "256" : "128" )
-#define DEF_COMZONEMEGS		( com_wolf ? 48 : com_stef ? 32 : com_wop ? 96 : 24 )
+/* (what its own configuration asks for is too little for its larger maps, and
+ * renderergl2 has a model's frames in several times the room) */
+#ifdef RENDERER_GL2
+#define SG_COMHUNKMEGS		256
+#else
+#define SG_COMHUNKMEGS		128
+#endif
+#define MIN_COMHUNKMEGS		( com_wolf ? 128 : com_wop ? 96 : com_sg ? SG_COMHUNKMEGS : 56 )
+#define DEF_COMHUNKMEGS_S	( com_wolf || com_wop || com_sg ? "256" : "128" )
+#define DEF_COMZONEMEGS		( com_wolf ? 48 : com_stef ? 32 : com_wop ? 96 : com_sg ? 48 : 24 )
 
 int		com_argc;
 char	*com_argv[MAX_NUM_ARGVS+1];

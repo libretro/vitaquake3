@@ -175,6 +175,7 @@ typedef enum {
 	TCGEN_TEXTURE,
 	TCGEN_ENVIRONMENT_MAPPED,
 	TCGEN_FIRERISEENV_MAPPED,
+	TCGEN_SG_ENVIRONMENT_360,
 	TCGEN_FOG,
 	TCGEN_VECTOR			// S and T from world coordinates
 } texCoordGen_t;
@@ -1224,7 +1225,9 @@ void R_AddDrawSurf( surfaceType_t *surface, shader_t *shader, int fogIndex, int 
 void R_LocalNormalToWorld (vec3_t local, vec3_t world);
 void R_LocalPointToWorld (vec3_t local, vec3_t world);
 int R_CullLocalBox (vec3_t bounds[2]);
-int R_CullPointAndRadius( vec3_t origin, float radius );
+int R_CullPointAndRadius( const vec3_t origin, float radius );
+int R_CullWorldBox( vec3_t corners[8] );
+void R_GetFrustum( cplane_t frustum[4] );
 int R_CullLocalPointAndRadius( vec3_t origin, float radius );
 
 void R_SetupProjection(viewParms_t *dest, float zProj, qboolean computeFrustum);
@@ -1631,6 +1634,7 @@ void	R_TransformClipToWindow( const vec4_t clip, const viewParms_t *view, vec4_t
 void	RB_DeformTessGeometry( void );
 
 void	RB_CalcEnvironmentTexCoords( float *dstTexCoords );
+void	RB_CalcEnvironment360TexCoords( const vec3_t weight, float *dstTexCoords );
 void    RB_CalcFireRiseEnvTexCoords( float *st );
 void	RB_CalcFogTexCoords( float *dstTexCoords );
 void	RB_CalcVboColor( const shaderStage_t *pStage, byte color[4] );

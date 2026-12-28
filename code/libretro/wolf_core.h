@@ -73,7 +73,7 @@ static bool wolf_content(const char *path)
    static const char *const paks[]    = { "sp_pak1.pk3", "mp_pak0.pk3" };
    /* what the others need theirs to be called */
    static const char *const folders[] = {
-      "baseq3", "missionpack", "baseoa", "baseq3r", "q3ut4", "baseEF", "wop"
+      "baseq3", "missionpack", "baseoa", "baseq3r", "q3ut4", "baseEF", "wop", "smokinguns"
    };
    char dir[1024], folder[256], pak[1100];
    const char *base;

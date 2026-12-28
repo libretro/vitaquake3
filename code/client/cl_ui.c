@@ -727,7 +727,8 @@ void CL_UIMouseMoved( void ) {
 static qhandle_t CL_UIRegisterPic( const char *name ) {
 	qhandle_t	shader = re.RegisterShaderNoMip( name );
 
-	if ( !Q_stricmp( name, "menu/art/3_cursor2" ) || ( com_wop && !Q_stricmp( name, "menu/art/cursor" ) ) ) {
+	if ( !Q_stricmp( name, "menu/art/3_cursor2" ) || ( com_wop && !Q_stricmp( name, "menu/art/cursor" ) )
+			|| ( com_sg && !Q_stricmpn( name, "ui/wq3_assets/cursor", 20 ) ) ) {
 		ui_pointerShader = shader;
 	}
 	return shader;

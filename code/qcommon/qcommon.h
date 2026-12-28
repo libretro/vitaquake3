@@ -297,7 +297,7 @@ extern int demo_protocols[];
 #endif
 // override on command line, config files etc.
 #ifndef MASTER_SERVER_NAME
-#define MASTER_SERVER_NAME	( com_wolf ? "master.gmistudios.com" : com_stef ? STEF_MASTER_SERVER_NAME : com_wop ? "master.worldofpadman.com" : "master.quake3arena.com" )
+#define MASTER_SERVER_NAME	( com_wolf ? "master.gmistudios.com" : com_stef ? STEF_MASTER_SERVER_NAME : com_wop ? "master.worldofpadman.com" : com_sg ? "master.smokin-guns.org" : "master.quake3arena.com" )
 #endif
 
 #ifndef AUTHORIZE_SERVER_NAME

@@ -119,3 +119,39 @@ void R_VmEntity( refEntity_t *to, const void *vmEntity ) {
 	to->reFlags = 0;
 	to->entityNum = 0;
 }
+
+/*
+=====================
+R_CullWorldBox, R_GetFrustum
+
+Smokin' Guns leaves out effects that are not in view, by the view that was
+drawn last.
+=====================
+*/
+int R_CullWorldBox( vec3_t corners[8] ) {
+	int		result = CULL_IN;
+	int		i, j;
+
+	if ( r_nocull->integer ) {
+		return CULL_CLIP;
+	}
+	for ( i = 0 ; i < 4 ; i++ ) {
+		const cplane_t	*plane = &tr.viewParms.frustum[i];
+		int				inside = 0;
+
+		for ( j = 0 ; j < 8 ; j++ ) {
+			inside += DotProduct( corners[j], plane->normal ) > plane->dist;
+		}
+		if ( !inside ) {
+			return CULL_OUT;
+		}
+		if ( inside < 8 ) {
+			result = CULL_CLIP;
+		}
+	}
+	return result;
+}
+
+void R_GetFrustum( cplane_t frustum[4] ) {
+	Com_Memcpy( frustum, tr.viewParms.frustum, 4 * sizeof( cplane_t ) );
+}

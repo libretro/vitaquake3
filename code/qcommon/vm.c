@@ -958,7 +958,7 @@ static qboolean VM_UseEmbeddedUI( const char *module )
  * there. Elite Force's and World of Padman's menus are not Quake III's. */
 static qboolean VM_HasEmbedded( const char *module )
 {
-	return com_wolf || ( !com_stef && !com_wop && !Q_stricmp( module, "ui" ) ) ? qtrue : qfalse;
+	return com_wolf || ( !com_stef && !com_wop && !com_sg && !Q_stricmp( module, "ui" ) ) ? qtrue : qfalse;
 }
 
 /* The core's own one of a module; NULL if there is none */

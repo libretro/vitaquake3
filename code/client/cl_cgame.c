@@ -539,6 +539,17 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 	case CG_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
+	case CG_SG_CULL_BBOX:
+		return re.CullWorldBox( VMA(1) );
+	case CG_SG_CULL_SPHERE:
+		return re.CullPointAndRadius( VMA(1), VMF(2) );
+	case CG_SG_FRUSTUM:
+		re.GetFrustum( VMA(1) );
+		return 0;
+	case CG_SG_GETENV:				// (of the host's nothing is told)
+		if ( args[3] > 0 )
+			*(char *)VMA(2) = '\0';
+		return 0;
 	case CG_WOP_GET_VOIP_TIMES:		// nobody has spoken
 		VM_CheckRange( args[1], MAX_CLIENTS * sizeof( int ) );
 		Com_Memset( VMR(1), 0, MAX_CLIENTS * sizeof( int ) );

@@ -33,6 +33,7 @@ extern char is_oa;
 extern char is_standalone;
 
 extern char com_wop;	// World of Padman runs
+extern char com_sg;		// Smokin' Guns runs
 extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 
 #define CLIENT_WINDOW_TITLE		( com_wolf ? "Return To Castle Wolfenstein" : "ioquake3" )
@@ -43,7 +44,7 @@ extern int com_stef;	// Star Trek: Voyager - Elite Force runs: stef.h
 #define STEAMPATH_NAME			( com_wolf ? "Return To Castle Wolfenstein" : "Quake 3 Arena" )
 #define STEAMPATH_APPID			( com_wolf ? "9010" : "2200" )
 #define GOGPATH_ID				( com_wolf ? "1441704976" : "1441704920" )
-#define GAMENAME_FOR_MASTER		( com_wolf ? "wolfsp" : com_stef ? "EliteForce" : com_wop ? "WorldofPadman" : "Quake3Arena" )
+#define GAMENAME_FOR_MASTER		( com_wolf ? "wolfsp" : com_stef ? "EliteForce" : com_wop ? "WorldofPadman" : com_sg ? "smokinguns" : "Quake3Arena" )
 #define LEGACY_PROTOCOL
 
 // Heartbeat for dpmaster protocol. You shouldn't change this unless you know what you're doing

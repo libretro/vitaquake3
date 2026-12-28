@@ -29,11 +29,15 @@ A game that is not installed is loaded as it is, see [Discs and archives](#discs
 | Urban Terror | `q3ut4`, beside `baseq3` | the mod's |
 | Q3 Rally | `baseq3r` | free download |
 | World of Padman 1.7 | `wop` | free download; the whole folder, with its `default.cfg` |
+| Smokin' Guns 1.1 | `smokinguns`, beside its own `baseq3` | free download; its Windows installer `Smokin_Guns_1_1.exe` as it is, or the folders it installs. Load `sg_pak0.pk3` |
 | Star Trek: Voyager – Elite Force, Holomatch | `baseEF` | the retail game's `pak0.pk3` and the 1.2 patch's paks |
 | Return to Castle Wolfenstein, single player | `main` | the retail game's, or id's free single-player demo |
 
 - **World of Padman** has all of its game types, with bots or online. Other versions
   than 1.7 have not been tried.
+- **Smokin' Guns** has deathmatch, team deathmatch, round teamplay, bank robbery and
+  duels, with bots or online. It needs no Quake III: its `baseq3` has a small
+  `pak0.pk3` that is not the retail game's.
 - **Elite Force** is its multiplayer half, Holomatch, with bots or online. Its
   single-player campaign is another program and does not run here. This core
   replaces vitaVoyager.
@@ -42,7 +46,8 @@ A game that is not installed is loaded as it is, see [Discs and archives](#discs
 
 ## Discs and archives
 
-These are loaded like a `.pk3`, and nothing of them is unpacked to the disk:
+These are loaded like a `.pk3`. But for an installer's, nothing of them is unpacked to
+the disk:
 
 - **Disc images**: `.iso`, `.img`, `.bin`, or the `.cue` or `.ccd` sheet of one. The
   game may lie on the disc in the open or be in its setup program's InstallShield
@@ -50,6 +55,10 @@ These are loaded like a `.pk3`, and nothing of them is unpacked to the disk:
 - **Archives**: a `.zip`, `.7z` or `.rar` of the game's folder or of such an image. A
   RAR 5 may be in volumes (load `part1.rar`), and may not be solid. What is in a `.7z`
   or `.rar` is held in memory, so the others are better for a large game.
+- **Installers** made with Inno Setup 5: the `.exe`. What a game needs of it is
+  unpacked the first time, which can take half a minute, and stays in `vitaquake3` in
+  the frontend's system directory: about 400 MB for Smokin' Guns. To delete that is
+  safe, and then it is unpacked again.
 - **Games on several discs**: put the images together and give them the same name but
   for the number, such as `Wolfenstein (Disc 1).iso` and `Wolfenstein (Disc 2).iso`,
   and load any of them. Or list them in an `.m3u`.
@@ -99,6 +108,11 @@ what each button does.
 
 World of Padman has buttons of its own: A uses the item that is carried, Y drops the
 cartridge, L2 zooms and L3 walks on Gamepad Modern.
+
+So has Smokin' Guns. On Gamepad Modern Y opens the menu to buy weapons, X reloads, A
+opens doors, L2 is the weapon's other way to fire, R3 uses an item, L3 crouches and
+D-pad down drops the weapon. On the others Select opens the menu to buy. There the
+left stick or the D-pad moves the pointer, A buys and B closes it.
 
 In menus the D-pad or left stick moves the highlight, A selects and B goes back. X
 deletes, and Y opens an on-screen keyboard for text such as the player's name. A

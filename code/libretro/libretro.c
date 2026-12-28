@@ -379,6 +379,26 @@ static const gp_own_bind_t gp_wop_binds[] = {
    { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "dropCartridge", "Drop Cartridge" }
 };
 
+static const gp_own_bind_t gp_sg_binds[] = {
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+button6",     "Alternate Fire" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_B,      "JOY_B",      "+moveup",      "Jump" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_A,      "JOY_A",      "+button7",     "Activate" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_X,      "JOY_X",      "+button5",     "Reload" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_Y,      "JOY_Y",      "wq_buy",       "Buy Menu" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+movedown",    "Crouch" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+button2",     "Use Item" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_DOWN,   "JOY_DOWN",   "dropweapon",   "Drop Weapon" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_X,      "JOY_X",      "+button7",     "Activate" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+button6",     "Alternate Fire" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_R2,     "JOY_R2",     "+button2",     "Use Item" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+button5",     "Reload" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "wq_buy",       "Buy Menu" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+button6",     "Alternate Fire" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+button7",     "Activate" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+button5",     "Reload" },
+   { &classic_alt, RETRO_DEVICE_ID_JOYPAD_SELECT, "JOY_SELECT", "wq_buy",       "Buy Menu" }
+};
+
 gp_layout_t *gp_layoutp = NULL;
 
 static const gp_own_bind_t *gp_own_binds(unsigned *count)
@@ -392,6 +412,11 @@ static const gp_own_bind_t *gp_own_binds(unsigned *count)
    {
       *count = sizeof(gp_wop_binds) / sizeof(gp_wop_binds[0]);
       return gp_wop_binds;
+   }
+   if (com_sg)
+   {
+      *count = sizeof(gp_sg_binds) / sizeof(gp_sg_binds[0]);
+      return gp_sg_binds;
    }
    *count = com_stef ? sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]) : 0;
    return gp_stef_binds;
@@ -1994,6 +2019,7 @@ static void core_teardown(void)
    if (BASEGAME) { free(BASEGAME); BASEGAME = NULL; }
    com_wolf = 0;
    com_wop = false;
+   com_sg  = false;
 
    /* Reset one-shot guards so a second load re-runs init from scratch. */
    core_halted            = false;
@@ -2147,6 +2173,7 @@ char *BASEGAME;                    /* the folder its paks are in */
 char is_oa;                        /* OpenArena */
 char is_standalone;                /* no CD key, and none of Quake III's paks */
 char com_wop;                      /* World of Padman */
+char com_sg;                       /* Smokin' Guns */
 char is_missionpack = false;
 char is_urt = false;
 char is_rally = false;
@@ -2269,6 +2296,7 @@ static bool load_game(const char *content)
 		extract_basename(folder, g_rom_dir, sizeof(folder));
 		com_stef = !com_wolf && !Q_stricmp(folder, STEF_BASEGAME);
 		com_wop  = !com_wolf && !Q_stricmp(folder, "wop");
+		com_sg   = !com_wolf && !Q_stricmp(folder, "smokinguns");
 		BASEGAME = (char*)malloc(256);
 		snprintf(BASEGAME, 256, "%s", folder);
 	}
@@ -2288,7 +2316,7 @@ static bool load_game(const char *content)
 	D3D12R_SetCacheDir(g_save_dir);
 #endif
 	
-	if (com_wolf || com_stef || com_wop) {
+	if (com_wolf || com_stef || com_wop || com_sg) {
 		/* none of Quake III's paks, nor its CD key */
 		is_standalone = true;
 		Sys_SetBinaryPath(g_rom_dir);
@@ -3171,6 +3199,15 @@ static const int in_gp_menu_keys[IN_GP_SRC_COUNT] = {
 	0, 0, 0, 0,
 	K_LEFTARROW, K_RIGHTARROW, K_UPARROW, K_DOWNARROW
 };
+/* Smokin' Guns's menu for buying is drawn by its cgame and wants a mouse: the
+ * D-pad and the left stick move the pointer (in_gp_pointer) */
+static const int in_gp_buy_keys[IN_GP_SRC_COUNT] = {
+	K_MOUSE2, K_MOUSE1, K_MOUSE2, K_ESCAPE,              /* B Y Select Start */
+	0, 0, 0, 0,
+	K_MOUSE1, 0, 0, 0,                                   /* A X L R */
+	0, K_MOUSE1, 0, 0,                                   /* L2 R2 L3 R3 */
+	0, 0, 0, 0
+};
 /* with the keyboard open: B and Y close it, Start is Enter (K_KP_ENTER
  * there), L shifts (K_PGUP), R types a space (K_PGDN), L2 and R2 are
  * Home and End */
@@ -3191,10 +3228,12 @@ typedef struct in_gp_port_s
 	int stick_dir;                        /* menu stick source, -1 none */
 	int menu_last;                        /* menu had focus last frame */
 	int look_carry[2];                    /* right stick look below one unit */
+	int pointer_carry[2];                 /* and the pointer, of a frame rate */
 } in_gp_port_t;
 
 static in_gp_port_t in_gp_ports[MAX_PADS];
 
+/* 1 in a menu, 2 where a pointer is wanted */
 static int in_gp_menu_active(void)
 {
 	int catcher;
@@ -3202,7 +3241,11 @@ static int in_gp_menu_active(void)
 	if (!in_gp_menu_nav)
 		return 0;
 	catcher = Key_GetCatcher();
-	return (catcher & KEYCATCH_UI) && !(catcher & KEYCATCH_CONSOLE);
+	if (catcher & KEYCATCH_CONSOLE)
+		return 0;
+	if (catcher & KEYCATCH_UI)
+		return 1;
+	return com_sg && (catcher & KEYCATCH_CGAME) ? 2 : 0;
 }
 
 static int in_gp_is_arrow(int key)
@@ -3282,6 +3325,27 @@ static uint32_t in_gp_stick_mask(in_gp_port_t *gp, int port, int menu)
 	return mask;
 }
 
+/* 320 of the menu's 640 units a second */
+static void in_gp_pointer(in_gp_port_t *gp, uint32_t mask, int time)
+{
+	int move[2], i;
+
+#define IN_GP_ON(src) ((int)((mask >> (src)) & 1))
+	move[0] = (IN_GP_ON(RETRO_DEVICE_ID_JOYPAD_RIGHT) | IN_GP_ON(IN_GP_SRC_LSTICK_RIGHT))
+		- (IN_GP_ON(RETRO_DEVICE_ID_JOYPAD_LEFT) | IN_GP_ON(IN_GP_SRC_LSTICK_LEFT));
+	move[1] = (IN_GP_ON(RETRO_DEVICE_ID_JOYPAD_DOWN) | IN_GP_ON(IN_GP_SRC_LSTICK_DOWN))
+		- (IN_GP_ON(RETRO_DEVICE_ID_JOYPAD_UP) | IN_GP_ON(IN_GP_SRC_LSTICK_UP));
+#undef IN_GP_ON
+	for (i = 0; i < 2; i++)
+	{
+		gp->pointer_carry[i] = move[i] ? gp->pointer_carry[i] + move[i] * 320 : 0;
+		move[i] = gp->pointer_carry[i] / framerate;
+		gp->pointer_carry[i] -= move[i] * framerate;
+	}
+	if (move[0] || move[1])
+		Com_QueueEvent(time, SE_MOUSE, move[0], move[1], 0, NULL);
+}
+
 /* A pad key down or up: to the on-screen keyboard if it was pressed
  * there, else to the engine. */
 static void in_gp_send(int key, int down, int time)
@@ -3322,10 +3386,13 @@ static void in_gp_frame(int port, int time)
 		mask |= in_gp_stick_mask(gp, port, menu);
 
 	/* the keyboard types into menus only */
-	if (!menu && OSK_IsOpen())
+	if (menu != 1 && OSK_IsOpen())
 		OSK_Close();
-	osk  = menu && OSK_IsOpen();
-	keys = osk ? in_gp_osk_keys : menu ? in_gp_menu_keys : in_gp_game_keys;
+	osk  = menu == 1 && OSK_IsOpen();
+	keys = osk ? in_gp_osk_keys : menu == 2 ? in_gp_buy_keys
+		: menu ? in_gp_menu_keys : in_gp_game_keys;
+	if (menu == 2)
+		in_gp_pointer(gp, mask, time);
 
 	for (src = 0; src < IN_GP_SRC_COUNT; src++)
 	{
