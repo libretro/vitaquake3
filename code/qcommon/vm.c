@@ -955,10 +955,10 @@ static qboolean VM_UseEmbeddedUI( const char *module )
 }
 
 /* Whether the core has something in place of a module that is damaged or not
- * there. Elite Force's menus are not Quake III's. */
+ * there. Elite Force's and World of Padman's menus are not Quake III's. */
 static qboolean VM_HasEmbedded( const char *module )
 {
-	return com_wolf || ( !com_stef && !Q_stricmp( module, "ui" ) ) ? qtrue : qfalse;
+	return com_wolf || ( !com_stef && !com_wop && !Q_stricmp( module, "ui" ) ) ? qtrue : qfalse;
 }
 
 /* The core's own one of a module; NULL if there is none */

@@ -32,8 +32,8 @@ renderer restart since (Com_SavestateGeneration).
 #endif
 /* The size reported before a map is loaded; an OpenArena bot match takes
  * 15 MB. */
-/* (twice what the maps of Wolfenstein's demo take) */
-#define SS_SIZE_BOUND	( ( com_wolf ? 96u : 24u ) << 20 )
+/* (twice what the maps of Wolfenstein's demo take; World of Padman's take 38) */
+#define SS_SIZE_BOUND	( ( com_wolf ? 96u : com_wop ? 56u : 24u ) << 20 )
 
 typedef struct {
 	unsigned	magic;

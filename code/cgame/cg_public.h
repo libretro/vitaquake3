@@ -30,6 +30,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 
 #define	MAX_ENTITIES_IN_SNAPSHOT	256
+#ifndef Q3_VM
+#define	GAME_ENTITIES_IN_SNAPSHOT	( com_wop ? 512 : MAX_ENTITIES_IN_SNAPSHOT )
+#endif
 
 // snapshots are a view of the server at a given time
 
@@ -164,6 +167,8 @@ typedef enum {
 	CG_R_INPVS,
 	// 1.32
 	CG_FS_SEEK,
+	// World of Padman
+	CG_WOP_GET_VOIP_TIMES,
 
 /*
 	CG_LOADCAMERA,

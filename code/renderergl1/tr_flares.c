@@ -330,16 +330,16 @@ void RB_TestFlare( flare_t *f ) {
 	qboolean	visible;
 	float		fade;
 
-	if ( !com_stef && !com_wolf ) {
+	if ( !com_stef && !com_wolf && !com_wop ) {
 		return;
 	}
 
 	backEnd.pc.c_flareTests++;
 
-	if ( com_wolf ) {
+	if ( com_wolf || com_wop ) {
 		// the game has looked already for its coronas; one that is up to 24 units
 		// into something is meant to be seen
-		visible = ( f->flags & 1 ) != 0;
+		visible = com_wop || ( f->flags & 1 );
 		if ( visible && !( f->flags & FLARE_TRACED ) ) {
 			CM_BoxTrace( &trace, backEnd.viewParms.or.origin, f->origin, vec3_origin, vec3_origin,
 				0, CONTENTS_SOLID, qfalse );

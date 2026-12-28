@@ -161,7 +161,8 @@ NET
 
 #define	MAX_PACKET_USERCMDS		32		// max number of usercmd_t in a packet
 
-#define	MAX_SNAPSHOT_ENTITIES	256
+#define	MOST_SNAPSHOT_ENTITIES	512
+#define	MAX_SNAPSHOT_ENTITIES	( com_wop ? MOST_SNAPSHOT_ENTITIES : 256 )
 
 #define	PORT_ANY			-1
 
@@ -283,7 +284,7 @@ PROTOCOL
 ==============================================================
 */
 
-#define	PROTOCOL_VERSION	( com_wolf ? 50 : com_stef ? STEF_PROTOCOL_VERSION : 71 )
+#define	PROTOCOL_VERSION	( com_wolf ? 50 : com_stef ? STEF_PROTOCOL_VERSION : com_wop ? 72 : 71 )
 #define PROTOCOL_LEGACY_VERSION	( com_wolf ? 49 : com_stef ? STEF_PROTOCOL_LEGACY_VERSION : 68 )
 // 1.31 - 67
 
@@ -296,7 +297,7 @@ extern int demo_protocols[];
 #endif
 // override on command line, config files etc.
 #ifndef MASTER_SERVER_NAME
-#define MASTER_SERVER_NAME	( com_wolf ? "master.gmistudios.com" : com_stef ? STEF_MASTER_SERVER_NAME : "master.quake3arena.com" )
+#define MASTER_SERVER_NAME	( com_wolf ? "master.gmistudios.com" : com_stef ? STEF_MASTER_SERVER_NAME : com_wop ? "master.worldofpadman.com" : "master.quake3arena.com" )
 #endif
 
 #ifndef AUTHORIZE_SERVER_NAME
@@ -655,7 +656,7 @@ issues.
 #ifdef DEDICATED
 #	define Q3CONFIG_CFG ( com_wolf ? "wolfconfig_server.cfg" : "q3config_server.cfg" )
 #else
-#	define Q3CONFIG_CFG ( com_wolf ? "wolfconfig.cfg" : com_stef ? STEF_CONFIG_CFG : "q3config.cfg" )
+#	define Q3CONFIG_CFG ( com_wolf ? "wolfconfig.cfg" : com_stef ? STEF_CONFIG_CFG : com_wop ? "wopconfig.cfg" : "q3config.cfg" )
 #endif
 
 qboolean FS_Initialized( void );

@@ -752,7 +752,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		//
 		else if ( !Q_stricmp( token, "animMap" ) )
 		{
-			const int	mostImages = com_wolf ? MAX_IMAGE_ANIMATIONS : 8;
+			const int	mostImages = com_wolf || com_wop ? MAX_IMAGE_ANIMATIONS : 8;
 			int	totalImages = 0;
 
 			token = COM_ParseExt( text, qfalse );

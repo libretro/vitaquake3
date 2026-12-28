@@ -260,6 +260,11 @@ static void S_MusicClose( void )
 static qboolean S_MusicOpen( const char *name )
 {
 	S_MusicClose();
+	if ( com_wop && !strcmp( name, "<nextsongCMD>" ) ) {
+		/* its menus have a list, and a command that starts the next of it */
+		Cbuf_ExecuteText( EXEC_APPEND, "wop_nextsong\n" );
+		return qfalse;
+	}
 	s_musicStream = S_CodecOpenStream( name );
 	if ( !s_musicStream ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: couldn't open music file %s\n", name );

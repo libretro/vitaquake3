@@ -4,7 +4,7 @@ A libretro core for **Quake III: Arena** and the games built on its engine, for
 RetroArch and other libretro frontends. It is based on ioquake3 by way of
 vitaQuakeIII, and shows up in the frontend as `vitaQuakeIII`.
 
-- Seven games in one core, picked by the file you load
+- Eight games in one core, picked by the file you load
 - OpenGL, OpenGL ES, Vulkan, Direct3D 9, 11 and 12, Metal and deko3d
 - 50 to 360 fps, and up to 3840x2160
 - Savestates, rewind and run-ahead
@@ -28,9 +28,12 @@ A game that is not installed is loaded as it is, see [Discs and archives](#discs
 | OpenArena | `baseoa` | free download |
 | Urban Terror | `q3ut4`, beside `baseq3` | the mod's |
 | Q3 Rally | `baseq3r` | free download |
+| World of Padman 1.7 | `wop` | free download; the whole folder, with its `default.cfg` |
 | Star Trek: Voyager – Elite Force, Holomatch | `baseEF` | the retail game's `pak0.pk3` and the 1.2 patch's paks |
 | Return to Castle Wolfenstein, single player | `main` | the retail game's, or id's free single-player demo |
 
+- **World of Padman** has all of its game types, with bots or online. Other versions
+  than 1.7 have not been tried.
 - **Elite Force** is its multiplayer half, Holomatch, with bots or online. Its
   single-player campaign is another program and does not run here. This core
   replaces vitaVoyager.
@@ -93,6 +96,9 @@ what each button does.
 | Gamepad Classic | moves with the D-pad or stick, strafes and swims with the face buttons |
 | Gamepad Classic Alt | looks with the face buttons |
 | RetroKeyboard + Mouse | the keyboard as it is, and the mouse to look |
+
+World of Padman has buttons of its own: A uses the item that is carried, Y drops the
+cartridge, L2 zooms and L3 walks on Gamepad Modern.
 
 In menus the D-pad or left stick moves the highlight, A selects and B goes back. X
 deletes, and Y opens an on-screen keyboard for text such as the player's name. A

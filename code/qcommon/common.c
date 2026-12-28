@@ -37,9 +37,9 @@ int demo_protocols[3];	// Com_Init: up to two, then 0
 #define MAX_NUM_ARGVS	50
 
 #define MIN_DEDICATED_COMHUNKMEGS 1
-#define MIN_COMHUNKMEGS		( com_wolf ? 128 : 56 )
-#define DEF_COMHUNKMEGS_S	( com_wolf ? "256" : "128" )
-#define DEF_COMZONEMEGS		( com_wolf ? 48 : com_stef ? 32 : 24 )
+#define MIN_COMHUNKMEGS		( com_wolf ? 128 : com_wop ? 96 : 56 )
+#define DEF_COMHUNKMEGS_S	( com_wolf || com_wop ? "256" : "128" )
+#define DEF_COMZONEMEGS		( com_wolf ? 48 : com_stef ? 32 : com_wop ? 96 : 24 )
 
 int		com_argc;
 char	*com_argv[MAX_NUM_ARGVS+1];

@@ -392,6 +392,9 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case G_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
 
+	case G_WOP_GLOBALMESSAGE:
+		return 0;
+
 	case G_LOCATE_GAME_DATA:
 		/* the engine goes by the number of an entity or a client, of which the
 		 * game has them all from the start */

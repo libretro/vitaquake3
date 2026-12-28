@@ -56,6 +56,22 @@ void R_GetConfig( void *client ) {
 
 /*
 =====================
+R_WopEntity
+
+World of Padman has a flag that takes an entity's alpha whatever the shader says,
+as Elite Force has, but with the number of RF_CROSSHAIR. Its cross hair has
+RF_DEPTHHACK too.
+=====================
+*/
+void R_WopEntity( refEntity_t *ent, int *flags ) {
+	if ( ( ent->renderfx & ( RF_CROSSHAIR | RF_DEPTHHACK ) ) == RF_CROSSHAIR ) {
+		ent->renderfx &= ~RF_CROSSHAIR;
+		*flags |= STEF_RF_FORCE_ENT_ALPHA;
+	}
+}
+
+/*
+=====================
 R_VmEntity
 
 A QVM's entity as the renderer has it: Wolfenstein's as it is

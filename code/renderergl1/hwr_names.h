@@ -314,6 +314,7 @@
 #define R_TryStitchingPatch hwr_R_TryStitchingPatch
 #define R_VmEntity hwr_R_VmEntity
 #define R_WolfMarkFragments hwr_R_WolfMarkFragments
+#define R_WopEntity hwr_R_WopEntity
 #define R_WorldToLocal hwr_R_WorldToLocal
 #define R_inPVS hwr_R_inPVS
 #define backEnd hwr_backEnd

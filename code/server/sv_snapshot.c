@@ -271,7 +271,7 @@ Build a client snapshot structure
 
 typedef struct {
 	int		numSnapshotEntities;
-	int		snapshotEntities[MAX_SNAPSHOT_ENTITIES];	
+	int		snapshotEntities[MOST_SNAPSHOT_ENTITIES];	
 } snapshotEntityNumbers_t;
 
 /*

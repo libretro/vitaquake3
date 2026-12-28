@@ -228,6 +228,8 @@ typedef enum {
 	
 	// 1.32
 	G_FS_SEEK,
+	// World of Padman
+	G_WOP_GLOBALMESSAGE,			// ( const char *user, const char *msg ): to a chat elsewhere
 
 	BOTLIB_SETUP = 200,				// ( void );
 	BOTLIB_SHUTDOWN,				// ( void );
@@ -386,7 +388,9 @@ typedef enum {
 	BOTLIB_PC_LOAD_SOURCE,
 	BOTLIB_PC_FREE_SOURCE,
 	BOTLIB_PC_READ_TOKEN,
-	BOTLIB_PC_SOURCE_FILE_AND_LINE
+	BOTLIB_PC_SOURCE_FILE_AND_LINE,
+	// World of Padman
+	BOTLIB_WOP_AAS_BESTREACHABLEAREA
 
 } gameImport_t;
 

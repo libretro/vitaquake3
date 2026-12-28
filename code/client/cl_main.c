@@ -3214,7 +3214,7 @@ void CL_InitRenderer( void ) {
 
 	// load character sets
 	cls.charSetShader = com_stef ? re.RegisterShaderNoMip( "gfx/2d/charsgrid_med" )
-		: re.RegisterShader( "gfx/2d/bigchars" );
+		: re.RegisterShader( com_wop ? "fontascii" : "gfx/2d/bigchars" );
 	cls.whiteShader = re.RegisterShader( "white" );
 	cls.consoleShader = re.RegisterShader( "console" );
 	if ( com_wolf ) {

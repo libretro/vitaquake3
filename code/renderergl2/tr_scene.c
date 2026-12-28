@@ -238,6 +238,8 @@ void RE_AddRefEntityToScene( const void *vmEntity ) {
 	R_VmEntity( ent, vmEntity );
 	backEndData->entities[r_numentities].lightingCalculated = qfalse;
 	backEndData->entities[r_numentities].stefFlags = 0;
+	if ( com_wop )
+		R_WopEntity( &backEndData->entities[r_numentities].e, &backEndData->entities[r_numentities].stefFlags );
 
 	CrossProduct(ent->axis[0], ent->axis[1], cross);
 	backEndData->entities[r_numentities].mirrored = (DotProduct(ent->axis[2], cross) < 0.f);

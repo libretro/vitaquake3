@@ -1035,6 +1035,9 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return com_stef;	// (Elite Force asks whether it is a good one)
 	
 	case UI_SET_PBCLSTATUS:
+	case UI_WOP_GET_VOICEMUTECLIENT:	// (there is no voice chat)
+	case UI_WOP_GET_VOICEMUTEALL:
+	case UI_WOP_GET_VOICEGAIN:
 		return 0;	
 
 	case UI_R_REGISTERFONT:

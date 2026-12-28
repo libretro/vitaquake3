@@ -317,8 +317,9 @@ gp_layout_t classic_alt = {
    },
 };
 
-/* What Elite Force has other buttons for, whose weapons fire in two ways, and
- * Wolfenstein, where there are things to use, to lean around and to read. The
+/* What Elite Force has other buttons for, whose weapons fire in two ways,
+ * Wolfenstein, where there are things to use, to lean around and to read, and
+ * World of Padman, where there are cartridges to throw to others. The
  * rest is as in the layout. */
 typedef struct {
    gp_layout_t *layout;
@@ -367,6 +368,17 @@ static const gp_own_bind_t gp_stef_binds[] = {
    { &classic_alt, RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+use",       "Use Object" }
 };
 
+static const gp_own_bind_t gp_wop_binds[] = {
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L2,     "JOY_L2",     "+zoom",         "Zoom" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_B,      "JOY_B",      "+moveup",       "Jump" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_A,      "JOY_A",      "+button2",      "Use Item" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_X,      "JOY_X",      "+movedown",     "Crouch" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_Y,      "JOY_Y",      "dropCartridge", "Drop Cartridge" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_L3,     "JOY_L3",     "+speed",        "Walk" },
+   { &modern,      RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "+button3",      "Taunt" },
+   { &classic,     RETRO_DEVICE_ID_JOYPAD_R3,     "JOY_R3",     "dropCartridge", "Drop Cartridge" }
+};
+
 gp_layout_t *gp_layoutp = NULL;
 
 static const gp_own_bind_t *gp_own_binds(unsigned *count)
@@ -375,6 +387,11 @@ static const gp_own_bind_t *gp_own_binds(unsigned *count)
    {
       *count = sizeof(gp_wolf_binds) / sizeof(gp_wolf_binds[0]);
       return gp_wolf_binds;
+   }
+   if (com_wop)
+   {
+      *count = sizeof(gp_wop_binds) / sizeof(gp_wop_binds[0]);
+      return gp_wop_binds;
    }
    *count = com_stef ? sizeof(gp_stef_binds) / sizeof(gp_stef_binds[0]) : 0;
    return gp_stef_binds;
@@ -1976,6 +1993,7 @@ static void core_teardown(void)
 
    if (BASEGAME) { free(BASEGAME); BASEGAME = NULL; }
    com_wolf = 0;
+   com_wop = false;
 
    /* Reset one-shot guards so a second load re-runs init from scratch. */
    core_halted            = false;
@@ -2128,6 +2146,7 @@ int  com_wolf;                     /* Return to Castle Wolfenstein */
 char *BASEGAME;                    /* the folder its paks are in */
 char is_oa;                        /* OpenArena */
 char is_standalone;                /* no CD key, and none of Quake III's paks */
+char com_wop;                      /* World of Padman */
 char is_missionpack = false;
 char is_urt = false;
 char is_rally = false;
@@ -2249,6 +2268,7 @@ static bool load_game(const char *content)
 
 		extract_basename(folder, g_rom_dir, sizeof(folder));
 		com_stef = !com_wolf && !Q_stricmp(folder, STEF_BASEGAME);
+		com_wop  = !com_wolf && !Q_stricmp(folder, "wop");
 		BASEGAME = (char*)malloc(256);
 		snprintf(BASEGAME, 256, "%s", folder);
 	}
@@ -2268,7 +2288,7 @@ static bool load_game(const char *content)
 	D3D12R_SetCacheDir(g_save_dir);
 #endif
 	
-	if (com_wolf || com_stef) {
+	if (com_wolf || com_stef || com_wop) {
 		/* none of Quake III's paks, nor its CD key */
 		is_standalone = true;
 		Sys_SetBinaryPath(g_rom_dir);

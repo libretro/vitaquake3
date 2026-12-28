@@ -231,6 +231,8 @@ void RE_AddRefEntityToScene( const void *vmEntity ) {
 	R_VmEntity( &backEndData->entities[r_numentities].e, vmEntity );
 	backEndData->entities[r_numentities].lightingCalculated = qfalse;
 	backEndData->entities[r_numentities].stefFlags = 0;
+	if ( com_wop )
+		R_WopEntity( &backEndData->entities[r_numentities].e, &backEndData->entities[r_numentities].stefFlags );
 
 	r_numentities++;
 }

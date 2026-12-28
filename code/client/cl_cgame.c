@@ -188,6 +188,7 @@ qboolean	CL_GetSnapshot( int snapshotNumber, void *vmSnapshot ) {
 	const clSnapshot_t	*clSnap = CL_FindSnapshot( snapshotNumber );
 	const size_t		entitySize = GAME_ENTITYSTATE_SIZE;
 	byte				*to = (byte *)vmSnapshot;
+	const int			most = GAME_ENTITIES_IN_SNAPSHOT;
 	int					i, count;
 
 	if ( !clSnap ) {
@@ -210,9 +211,9 @@ qboolean	CL_GetSnapshot( int snapshotNumber, void *vmSnapshot ) {
 	}
 
 	count = clSnap->numEntities;
-	if ( count > MAX_ENTITIES_IN_SNAPSHOT ) {
-		Com_DPrintf( "CL_GetSnapshot: truncated %i entities to %i\n", count, MAX_ENTITIES_IN_SNAPSHOT );
-		count = MAX_ENTITIES_IN_SNAPSHOT;
+	if ( count > most ) {
+		Com_DPrintf( "CL_GetSnapshot: truncated %i entities to %i\n", count, most );
+		count = most;
 	}
 	*(int *)to = count;
 	to += sizeof( int );
@@ -220,7 +221,7 @@ qboolean	CL_GetSnapshot( int snapshotNumber, void *vmSnapshot ) {
 		Com_Memcpy( to + i * entitySize,
 			&cl.parseEntities[ ( clSnap->parseEntitiesNum + i ) & (MAX_PARSE_ENTITIES-1) ], entitySize );
 	}
-	to += MAX_ENTITIES_IN_SNAPSHOT * entitySize;
+	to += most * entitySize;
 
 	// (numServerCommands is not used)
 	( (int *)to )[1] = clSnap->serverCommandNum;
@@ -538,6 +539,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0;
 	case CG_FS_SEEK:
 		return FS_Seek( args[1], args[2], args[3] );
+	case CG_WOP_GET_VOIP_TIMES:		// nobody has spoken
+		VM_CheckRange( args[1], MAX_CLIENTS * sizeof( int ) );
+		Com_Memset( VMR(1), 0, MAX_CLIENTS * sizeof( int ) );
+		return 0;
 	case CG_SENDCONSOLECOMMAND:
 		Cbuf_AddText( VMR(1) );
 		return 0;
@@ -747,7 +752,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_GETSNAPSHOT:
 		VM_CheckRange( args[2], offsetof( snapshot_t, ps ) + 3 * sizeof( int )
 			+ ( com_stef ? sizeof( stefPlayerState_t ) : GAME_PLAYERSTATE_SIZE )
-			+ MAX_ENTITIES_IN_SNAPSHOT * GAME_ENTITYSTATE_SIZE );
+			+ GAME_ENTITIES_IN_SNAPSHOT * GAME_ENTITYSTATE_SIZE );
 		return CL_GetSnapshot( args[1], VMR(2) );
 	case CG_GETSERVERCOMMAND:
 		return CL_GetServerCommand( args[1] );

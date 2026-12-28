@@ -795,6 +795,10 @@ intptr_t SV_BotSystemCall( int trap, intptr_t *args ) {
 		return botlib_export->PC_ReadTokenHandle( args[1], VMR(2) );
 	case BOTLIB_PC_SOURCE_FILE_AND_LINE:
 		return botlib_export->PC_SourceFileAndLine( args[1], VMR(2), VMR(3) );
+#ifndef WOLF
+	case BOTLIB_WOP_AAS_BESTREACHABLEAREA:
+		return botlib_export->aas.AAS_BestReachableArea( VMR(1), VMR(2), VMR(3), VMR(4) );
+#endif
 
 	case BOTLIB_START_FRAME:
 		return botlib_export->BotLibStartFrame( VMF(1) );

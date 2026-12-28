@@ -1292,6 +1292,7 @@ void		RE_BeginRegistration( glconfig_t *glconfig );
 /* tr_vm.c */
 void		R_GetConfig( void *client );
 void		R_VmEntity( refEntity_t *to, const void *vmEntity );
+void		R_WopEntity( refEntity_t *ent, int *flags );
 void		RE_LoadWorldMap( const char *mapname );
 void		RE_SetWorldVisData( const byte *vis );
 qhandle_t	RE_RegisterModel( const char *name );

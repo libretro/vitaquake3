@@ -20,6 +20,7 @@ static const struct
 	{ "main", { "pak0.pk3", NULL }, NULL, "maps/escape1.bsp" },
 	{ "baseef", { "pak0.pk3", NULL }, NULL, "maps/hm_borg" },
 	{ "baseoa", { "pak0.pk3", NULL }, NULL, "maps/oa_dm1.bsp" },
+	{ "wop", { NULL, NULL }, NULL, "maps/wop_padkitchen.bsp" },
 	{ "baseq3r", { NULL, NULL }, NULL, NULL },
 	{ "q3ut4", { NULL, NULL }, "baseq3", NULL },
 	{ "missionpack", { "pak0.pk3", NULL }, "baseq3", NULL }
