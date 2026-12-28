@@ -19,8 +19,7 @@ for target in x86_64 aarch64 aarch64-switch arm i686; do
 		-DVM_LOOP_LIMIT=0x100000 -D__LIBRETRO__ -DANDROID -DBOTLIB -DARCH_STRING=\"$arch\" \
 		$flags -I"$code/qcommon" -I"$code/libretro-common/include" -o "$out/vm_jit_test_$target" \
 		"$(dirname "$0")/vm_jit_test.c" "$code/qcommon/vm_interpreted.c" "$code/qcommon/vm_jit.c" \
-		"$code/qcommon/vm_x86_64.c" "$code/qcommon/vm_aarch64.c" \
-		"$code/qcommon/vm_armv7.c" "$code/qcommon/vm_x86.c" -lm
+		"$code/qcommon/vm_aarch64.c" "$code/qcommon/vm_armv7.c" "$code/qcommon/vm_x86.c" -lm
 	run=
 	case "$(uname -m)-$arch" in
 	x86_64-i686|"$arch-$arch") ;;

@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-/* What the QVM compilers (vm_x86_64.c, vm_aarch64.c, vm_armv7.c, vm_x86.c)
+/* What the QVM compilers (vm_x86.c, vm_aarch64.c, vm_armv7.c)
  * share: decoding the bytecode, finding the instructions code can jump to,
  * what compiled code calls, and executable memory. */
 

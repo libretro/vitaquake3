@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 /* ARMv7 compiler for QVM bytecode, for ARM Android, webOS and Linux.
  *
- * As vm_aarch64.c and vm_x86_64.c, which says more, in ARM (A32) code: a
+ * As vm_aarch64.c and vm_x86.c, which says more, in ARM (A32) code: a
  * function of the program becomes a function here, with its values in registers.
  * They go to the operand stack in memory where code comes together or parts,
  * before a call, and when the registers run out. A program that does not keep to

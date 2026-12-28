@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 /* ARM64 compiler for QVM bytecode.
  *
- * As vm_x86_64.c, which says more: a function of the program becomes a function
+ * As vm_x86.c, which says more: a function of the program becomes a function
  * here, with its values in registers. They go to the operand stack in memory
  * where code comes together or parts, before a call, and when the registers run
  * out. A program that does not keep to the rules in vm_jit.c (VM_JitAnalyze) is
