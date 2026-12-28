@@ -111,7 +111,9 @@ echo "ok   $(basename "$core") plays one game after another"
 # ...and after one that is left as it starts, that quits itself, or that
 # cannot start: what shut itself down has to be let go of all the same. (With
 # its variables left in the list the next game wrote a config without end: no
-# file gets to be large here.)
+# file gets to be large here. The limit is 2 GB and not less, as lavapipe has
+# its video memory in a file, 200 MB and more of it where a game of Direct3D 12
+# follows another.)
 mkdir -p "$out/nothing/baseoa"
 : > "$out/nothing/baseoa/pak0.pk3"
 for first in early quits nothing; do
@@ -127,7 +129,7 @@ for first in early quits nothing; do
 	fi
 	printf "$cfg" > "$out/$first/baseoa/autoexec.cfg"
 	(
-		ulimit -f 400000
+		ulimit -f 4000000
 		env "$preload" HEADLESS_THEN="$out/then1/baseoa/pak0.pk3" HEADLESS_HASHES="$out/$first.txt" timeout 600 \
 			$harness "$core" "$out/$first/baseoa/pak0.pk3" $n "$out/${first}_" > "$out/$first.log" 2>&1
 	) || true
