@@ -23,27 +23,28 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 /* ARM64 compiler for QVM bytecode.
  *
- * As vm_x86_64.c: each QVM instruction becomes native code that does exactly
- * what vm_interpreted.c does with it - the same 256-entry operand stack,
- * wrapping the same way, every value written to its slot; every load and
- * store masked with dataMask; integers that wrap, division by zero giving 0,
- * shift counts mod 32; single-precision floats with no fused multiply-add;
- * float to int as a cast to long and then int (fcvtzs to 64 bits).
- * CALL writes the same return position into the VM's stack frame.
+ * As vm_x86_64.c, which says more: a function of the program becomes a function
+ * here, with its values in registers. They go to the operand stack in memory
+ * where code comes together or parts, before a call, and when the registers run
+ * out. A program that does not keep to the rules in vm_jit.c (VM_JitAnalyze) is
+ * interpreted.
  *
- * As there, CALL pushes the native return address on a return stack in the
- * entry frame, and LEAVE pops it and returns there; the bottom one returns to
- * the entry stub. Calls use bl and returns ret, the return address being the
- * one bl sets, so the CPU predicts returns.
+ * What a program does is what it does in the interpreter: loads and stores have
+ * the mask, but for those in the function's frame, which is in the data; integers
+ * wrap, division by zero gives 0, shift counts are mod 32; single-precision
+ * floats have no fused multiply-add; float to int is a cast to long and then int
+ * (fcvtzs to 64 bits). CALL writes the same return position into the frame.
  *
  * Registers while VM code runs:
- *   w0   top of the operand stack, when cached; w1 the slot under it
  *   x19  VM data image
- *   w20  VM program stack
- *   x21  operand stack base; w22 its index, 0-255; x27 the top slot
+ *   w20  VM program stack; x24 is where that is in the image
+ *   x21  operand stack; w22 how much of it the callers have in use, 0-255;
+ *        x27 the slot after those: this function's value 0
  *   x23  vm->instructionPointers: native address of each instruction
- *   x24  return stack top; x26 its end
  *   x25  the vm_t
+ *   x26  as far as sp may go down
+ *   w28  jumps left until it is taken for a loop without end
+ *   w0-w15 and s0-s7 hold values; x16 and x17 are for what is in between
  *
  * Code is generated once, when the VM is loaded, into a heap buffer, then
  * copied into executable memory (vm_jit.c), with the instruction cache
@@ -58,30 +59,29 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <stddef.h>
 
-/* A constant that an instruction pops again is left above the top, which is one
- * past the last slot where damaged code has taken more off than there was. That
- * is not to be the return stack, so there is room between the two. */
-#define VMJIT_OPSTACK_BYTES	( 256 * 4 + 16 )
-#define VMJIT_RSTACK_DEPTH	1024
-#define VMJIT_FRAME		( VMJIT_OPSTACK_BYTES + VMJIT_RSTACK_DEPTH * 8 )
+/* the entry frame: 256 ints, and room for a function's values that starts at the
+ * last of them */
+#define VMJIT_FRAME		( ( ( 256 + VMJIT_MAX_DEPTH + 4 ) * 4 + 15 ) & ~15 )
+/* calls inside of one another, of 16 bytes each */
+#define VMJIT_CALL_DEPTH	1024
+
+#define VMJIT_VALUE_REGS	0xffff
+#define VMJIT_VALUE_FLOATS	0xff
+#define VMJIT_NUM_FLOATS	8
 
 /* registers */
-#define R_TOP	0
-#define R_SEC	1
-#define R_T2	2
-#define R_T3	3
 #define R_IP0	16
+#define R_IP1	17
 #define R_IMAGE	19
 #define R_PS	20
 #define R_OPS	21
 #define R_OPI	22
 #define R_TABLE	23
-#define R_RS	24
+#define R_FRAME	24
 #define R_VM	25
-#define R_RSEND	26
+#define R_LIMIT	26
 #define R_SLOT	27
 #define R_LOOPS	28
-#define R_LR	30
 #define R_ZR	31
 #define R_SP	31
 
@@ -104,24 +104,33 @@ typedef struct {
 } vmjitPatch_t;
 
 #define VMJIT_TO_ERROR		-1
+#define VMJIT_TO_SYSCALL	-2
+#define VMJIT_TO_NEAR_ERROR	-3	/* a b to the error stub, after the function */
 
 typedef struct {
+	vmjitValues_t	v;		/* the operand stack; first, as what writes a value gets this */
+
 	unsigned	*buf;		/* instruction words */
 	int		len;
 	int		cap;
 	qboolean	overflow;
 
-	int		*insOfs;	/* word offset of each instruction; [count] is the end */
+	int		*insOfs;	/* word offset of each instruction; -1 if nothing jumps there */
 	int		count;
 
 	vmjitPatch_t	*patches;
 	int		numPatches;
 	int		capPatches;
 
-	qboolean	topCached;	/* w0 holds the top slot's value */
-	qboolean	secCached;	/* w1 holds the one under it */
-
 	int		errorOfs;
+	int		syscallOfs;
+
+	/* the function that is being compiled */
+	int		mask;		/* vm->dataMask */
+	int		first, end;	/* its instructions */
+	int		frame;		/* what its ENTER takes */
+	int		firstPatch;
+	qboolean	isFar;		/* too long for the range of a b.cond */
 } vmjitState_t;
 
 /* what VM_JitDestroy needs: at the start of the executable buffer */
@@ -151,7 +160,7 @@ static void VM_JitWord( vmjitState_t *st, unsigned w ) {
 	st->buf[st->len++] = w;
 }
 
-/* b or bl to an instruction or the error stub, filled in later */
+/* a branch to an instruction or a stub, filled in later */
 static void VM_JitBranchTo( vmjitState_t *st, unsigned op, int target ) {
 	if ( st->numPatches >= st->capPatches ) {
 		int cap = st->capPatches ? st->capPatches * 2 : 1024;
@@ -173,15 +182,41 @@ static void VM_JitBranchTo( vmjitState_t *st, unsigned op, int target ) {
 #define VM_JitB( st, target )	VM_JitBranchTo( st, 0x14000000, target )
 #define VM_JitBl( st, target )	VM_JitBranchTo( st, 0x94000000, target )
 
-/* skip the next instruction if cond holds: b.cond +8 */
-static void VM_JitSkipIf( vmjitState_t *st, int cond ) {
-	VM_JitWord( st, 0x54000000 | ( 2 << 5 ) | (unsigned)cond );
+#define VM_JitB( st, target )	VM_JitBranchTo( st, 0x14000000, target )
+#define VM_JitBl( st, target )	VM_JitBranchTo( st, 0x94000000, target )
+
+/* a branch that has a condition, op: a b.cond, cbz or cbnz, of which another bit
+ * makes it the opposite; within the function, or to the error stub */
+static void VM_JitBranchIf( vmjitState_t *st, unsigned op, unsigned opposite, int target ) {
+	if ( st->isFar ) {
+		VM_JitWord( st, ( op ^ opposite ) | ( 2 << 5 ) );	/* past the b */
+		VM_JitB( st, target );
+	} else {
+		VM_JitBranchTo( st, op, target == VMJIT_TO_ERROR ? VMJIT_TO_NEAR_ERROR : target );
+	}
 }
 
-/* to the error stub unless cond holds */
-static void VM_JitErrorUnless( vmjitState_t *st, int cond ) {
-	VM_JitSkipIf( st, cond );		/* when it holds, past the b */
-	VM_JitB( st, VMJIT_TO_ERROR );
+static void VM_JitBCond( vmjitState_t *st, int cond, int target ) {
+	VM_JitBranchIf( st, 0x54000000 | (unsigned)cond, 1, target );
+}
+
+/* a branch over what comes next, to where VM_JitHere is called */
+static int VM_JitSkip( vmjitState_t *st, unsigned op ) {
+	VM_JitWord( st, op );
+	return st->len - 1;
+}
+
+static void VM_JitHere( vmjitState_t *st, int from ) {
+	unsigned n = (unsigned)( st->len - from );
+
+	if ( st->overflow )
+		return;
+	if ( ( st->buf[from] & 0x7c000000 ) == 0x14000000 )
+		st->buf[from] |= n & 0x3ffffff;			/* b */
+	else if ( ( st->buf[from] & 0x7e000000 ) == 0x36000000 )
+		st->buf[from] |= ( n & 0x3fff ) << 5;		/* tbz, tbnz */
+	else
+		st->buf[from] |= ( n & 0x7ffff ) << 5;		/* b.cond, cbz, cbnz */
 }
 
 /* wd = v */
@@ -226,88 +261,137 @@ static void VM_JitRrr( vmjitState_t *st, unsigned op, int rd, int rn, int rm ) {
 #define OP_LSRVW	0x1ac02400
 #define OP_ASRVW	0x1ac02800
 
-/* wd = wn + imm, any imm */
+#define OP_ADDW		0x0b000000
+#define OP_SUBW		0x4b000000
+#define OP_ANDW		0x0a000000
+#define OP_ORRW		0x2a000000
+#define OP_EORW		0x4a000000
+#define OP_MULW		0x1b007c00	/* madd with wzr */
+#define OP_SDIVW	0x1ac00c00
+#define OP_UDIVW	0x1ac00800
+#define OP_LSLVW	0x1ac02000
+#define OP_LSRVW	0x1ac02400
+#define OP_ASRVW	0x1ac02800
+#define OP_CMPW		0x6b000000	/* subs, to wzr */
+
+static void VM_JitMov( vmjitState_t *st, int rd, int rm ) {
+	if ( rd != rm )
+		VM_JitRrr( st, OP_ORRW, rd, R_ZR, rm );
+}
+
+/* wd = wn + imm */
 static void VM_JitAddImm( vmjitState_t *st, int rd, int rn, int imm ) {
-	if ( imm >= 0 && imm < 4096 ) {
-		VM_JitWord( st, 0x11000000 | ( (unsigned)imm << 10 ) | ( (unsigned)rn << 5 ) | (unsigned)rd );
-	} else if ( imm < 0 && imm > -4096 ) {
-		VM_JitWord( st, 0x51000000 | ( (unsigned)-imm << 10 ) | ( (unsigned)rn << 5 ) | (unsigned)rd );
+	unsigned u = (unsigned)imm, op = 0x11000000;		/* add; sub is with bit 30 */
+
+	if ( u > 0x80000000u ) {
+		u = 0u - u;
+		op |= 0x40000000;
+	}
+	if ( u < 4096 ) {
+		if ( u || rd != rn )
+			VM_JitWord( st, op | ( u << 10 ) | ( (unsigned)rn << 5 ) | (unsigned)rd );
+	} else if ( u < 4096 * 4096 && !( u & 4095 ) ) {
+		VM_JitWord( st, op | 0x400000 | ( ( u >> 12 ) << 10 ) | ( (unsigned)rn << 5 ) | (unsigned)rd );
 	} else {
 		VM_JitMovW( st, R_IP0, imm );
 		VM_JitRrr( st, OP_ADDW, rd, rn, R_IP0 );
 	}
 }
 
-/* wd = wn & mask; dataMask is 2^n - 1 */
-static void VM_JitMask( vmjitState_t *st, int rd, int rn, int mask ) {
-	int n = 0;
-
-	while ( n < 32 && ( (unsigned)mask >> n ) & 1 )
-		n++;
-	if ( n == 32 || ( (unsigned)mask >> n ) != 0 ) {
-		/* not 2^n - 1, or all ones: by register */
-		VM_JitMovW( st, R_IP0, mask );
-		VM_JitRrr( st, OP_ANDW, rd, rn, R_IP0 );
-		return;
-	}
-	VM_JitWord( st, 0x12000000 | ( (unsigned)( n - 1 ) << 10 ) | ( (unsigned)rn << 5 ) | (unsigned)rd );
-}
-
-/* cmp wn, imm, any imm */
+/* cmp wn, imm */
 static void VM_JitCmpImm( vmjitState_t *st, int rn, int imm ) {
-	if ( imm >= 0 && imm < 4096 ) {
-		VM_JitWord( st, 0x71000000 | ( (unsigned)imm << 10 ) | ( (unsigned)rn << 5 ) | R_ZR );
+	unsigned u = (unsigned)imm;
+
+	if ( u < 4096 ) {
+		VM_JitWord( st, 0x71000000 | ( u << 10 ) | ( (unsigned)rn << 5 ) | R_ZR );
+	} else if ( 0u - u < 4096 ) {
+		VM_JitWord( st, 0x31000000 | ( ( 0u - u ) << 10 ) | ( (unsigned)rn << 5 ) | R_ZR );	/* cmn */
+	} else if ( u < 4096 * 4096 && !( u & 4095 ) ) {
+		VM_JitWord( st, 0x71400000 | ( ( u >> 12 ) << 10 ) | ( (unsigned)rn << 5 ) | R_ZR );
 	} else {
 		VM_JitMovW( st, R_IP0, imm );
-		VM_JitRrr( st, 0x6b000000, R_ZR, rn, R_IP0 );	/* subs wzr */
+		VM_JitRrr( st, OP_CMPW, R_ZR, rn, R_IP0 );
 	}
 }
 
-/* the operand stack index changes by delta; x27 follows it */
-static void VM_JitMoveIndex( vmjitState_t *st, int delta ) {
-	if ( delta > 0 )
-		VM_JitWord( st, 0x11000000 | ( (unsigned)delta << 10 ) | ( R_OPI << 5 ) | R_OPI );	/* add w22, w22, d */
-	else
-		VM_JitWord( st, 0x51000000 | ( (unsigned)-delta << 10 ) | ( R_OPI << 5 ) | R_OPI );	/* sub w22, w22, d */
-	VM_JitWord( st, 0x12001c00 | ( R_OPI << 5 ) | R_OPI );					/* and w22, w22, 255 */
-	VM_JitWord( st, 0x8b204800 | ( R_OPI << 16 ) | ( R_OPS << 5 ) | R_SLOT );		/* add x27, x21, w22, uxtw 2 */
+/* and, orr, eor or ands (the opcode with registers) of wn and imm. What fits an
+ * instruction is a run of ones, rotated, in 2, 4, 8, 16 or 32 bits that repeat. */
+static void VM_JitLogicalImm( vmjitState_t *st, unsigned op, int rd, int rn, int imm ) {
+	unsigned u = (unsigned)imm;
+	int size, rot, ones;
+
+	for ( size = 2; size <= 32 && u && ~u; size *= 2 ) {
+		unsigned all = size == 32 ? ~0u : ( 1u << size ) - 1, part = u & all;
+
+		if ( size < 32 && u != part * ( ~0u / all ) )
+			continue;		/* does not repeat */
+		for ( ones = 0, rot = 0; rot < size; rot++ )
+			ones += (int)( part >> rot & 1 );
+		for ( rot = 0; rot < size; rot++ ) {
+			unsigned run = ( 1u << ones ) - 1;
+
+			/* rotated to the right by rot */
+			if ( rot )
+				run = ( run >> rot | run << ( size - rot ) ) & all;
+			if ( run == part ) {
+				VM_JitWord( st, ( op & 0x60000000 ) | 0x12000000 | ( (unsigned)rot << 16 )
+					| ( ( ( 0x3eu * (unsigned)( size == 32 ? 0 : size ) & 0x3f )
+						| (unsigned)( ones - 1 ) ) << 10 )
+					| ( (unsigned)rn << 5 ) | (unsigned)rd );
+				return;
+			}
+		}
+		break;
+	}
+	VM_JitMovW( st, R_IP0, imm );
+	VM_JitRrr( st, op, rd, rn, R_IP0 );
 }
 
-#define VM_JitInc( st )		VM_JitMoveIndex( st, 1 )
-#define VM_JitDec( st )		VM_JitMoveIndex( st, -1 )
-#define VM_JitDec2( st )	VM_JitMoveIndex( st, -2 )
+/* a place in memory */
+enum { VMJIT_AT_SLOT, VMJIT_AT_CONST, VMJIT_AT_LOCAL, VMJIT_AT_REG };
 
-static void VM_JitLoadTop( vmjitState_t *st )	{ VM_JitWord( st, 0xb9400000 | ( R_SLOT << 5 ) | R_TOP ); }	/* ldr w0, [x27] */
-static void VM_JitStoreTop( vmjitState_t *st )	{ VM_JitWord( st, 0xb9000000 | ( R_SLOT << 5 ) | R_TOP ); }	/* str w0, [x27] */
-static void VM_JitLoadSec( vmjitState_t *st )	{ VM_JitWord( st, 0xb85fc000 | ( R_SLOT << 5 ) | R_SEC ); }	/* ldur w1, [x27, -4] */
+typedef struct {
+	int		kind;
+	int		v;		/* slot; address; offset from the program stack; register */
+} vmjitPlace_t;
 
-/* the slot above the top = wt, as a CONST that an instruction then popped
- * leaves it */
-static void VM_JitStoreAbove( vmjitState_t *st, int rt ) {
-	VM_JitWord( st, 0xb9000400 | ( R_SLOT << 5 ) | (unsigned)rt );		/* str wt, [x27, 4] */
-}
+/* loads and stores: [xn, wm, uxtw] */
+#define OP_LDRW		0xb8604800
+#define OP_LDRH		0x78604800
+#define OP_LDRB		0x38604800
+#define OP_LDRSH	0x78e04800
+#define OP_LDRSB	0x38e04800
+#define OP_STRW		0xb8204800
+#define OP_STRH		0x78204800
+#define OP_STRB		0x38204800
+#define OP_LDRS		0xbc604800
+#define OP_STRS		0xbc204800
 
-/* the interpreter's return position, at image[programStack], which has to be in
- * the data; dataMask is 2^n - 1 */
-static void VM_JitSaveReturnPos( vmjitState_t *st, int mask, int retIntPc ) {
-	int k = 0;
+static void VM_JitMem( vmjitState_t *st, unsigned op, int rt, const vmjitPlace_t *at ) {
+	const int shift = (int)( op >> 30 );
+	int base = R_IMAGE, index = at->v, n = at->v;
 
-	while ( k < 32 && !( ( (unsigned)mask >> ( 31 - k ) ) & 1 ) )
-		k++;
-	VM_JitWord( st, 0x7200001f | ( (unsigned)k << 16 ) | ( (unsigned)( k - 1 ) << 10 )
-		| ( R_PS << 5 ) );				/* tst w20, the k bits above the mask */
-	VM_JitErrorUnless( st, C_EQ );
-	VM_JitMovW( st, R_IP0, retIntPc );
-	VM_JitWord( st, 0xb8204800 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_IP0 );	/* str w16, [x19, w20, uxtw] */
-}
-
-/* push the native return address, which is just after the bl or blr that
- * follows this */
-static void VM_JitPushReturn( vmjitState_t *st ) {
-	VM_JitRrr( st, 0xeb000000, R_ZR, R_RS, R_RSEND );	/* cmp x24, x26 */
-	VM_JitErrorUnless( st, C_LO );
-	VM_JitWord( st, 0x10000000 | ( 3 << 5 ) | R_IP0 );	/* adr x16, +12 */
-	VM_JitWord( st, 0xf8008400 | ( R_RS << 5 ) | R_IP0 );	/* str x16, [x24], 8 */
+	if ( at->kind == VMJIT_AT_SLOT ) {
+		base = R_SLOT;
+		n *= 4;
+	} else if ( at->kind == VMJIT_AT_LOCAL ) {
+		base = R_FRAME;
+	}
+	if ( at->kind != VMJIT_AT_REG ) {
+		if ( !( n & ( ( 1 << shift ) - 1 ) ) && n >> shift < 4096 ) {
+			VM_JitWord( st, ( op & 0xffc00000 ) | 0x01000000 | ( (unsigned)( n >> shift ) << 10 )
+				| ( (unsigned)base << 5 ) | (unsigned)rt );
+			return;
+		}
+		if ( n < 256 ) {
+			VM_JitWord( st, ( op & 0xffc00000 ) | ( (unsigned)n << 12 )
+				| ( (unsigned)base << 5 ) | (unsigned)rt );
+			return;
+		}
+		index = R_IP1;
+		VM_JitMovW( st, index, n );
+	}
+	VM_JitRrr( st, op, rt, base, index );
 }
 
 typedef void ( *vmjitHelper_t )( void );
@@ -322,421 +406,671 @@ static void VM_JitCallHelper( vmjitState_t *st, vmjitHelper_t fn ) {
 
 /*
 =================
-Register cache, as in vm_x86_64.c: every pushed value is written to its
-slot; between instructions w0 may also hold the top slot's value and w1 the
-one under it. Code that is jumped to starts with nothing cached.
+Values
 =================
 */
 
-static void VM_JitTop( vmjitState_t *st ) {
-	if ( !st->topCached ) {
-		VM_JitLoadTop( st );
-		st->topCached = qtrue;
+static void VM_JitSlotPlace( vmjitPlace_t *at, int k ) {
+	at->kind = VMJIT_AT_SLOT;
+	at->v = k;
+}
+
+/* wd = a value */
+static void VM_JitCopyValue( vmjitValues_t *v, int k, int reg ) {
+	vmjitState_t *st = (vmjitState_t *)v;
+	const vmjitValue_t *val = &st->v.value[k];
+	vmjitPlace_t at;
+
+	switch ( val->kind ) {
+	case VMJIT_IS_CONST:
+		VM_JitMovW( st, reg, val->v );
+		break;
+	case VMJIT_IS_LOCAL:
+		VM_JitAddImm( st, reg, R_PS, val->v );
+		break;
+	case VMJIT_IN_REG:
+		VM_JitMov( st, reg, val->v );
+		break;
+	case VMJIT_IN_FLOAT:
+		VM_JitWord( st, 0x1e260000 | ( (unsigned)val->v << 5 ) | (unsigned)reg );	/* fmov wd, sn */
+		break;
+	default:
+		VM_JitSlotPlace( &at, k );
+		VM_JitMem( st, OP_LDRW, reg, &at );
+		break;
 	}
 }
 
-static void VM_JitSec( vmjitState_t *st ) {
-	if ( !st->secCached ) {
-		VM_JitLoadSec( st );
-		st->secCached = qtrue;
+/* writes a value to its slot; it stays where it is as well */
+static void VM_JitWriteValue( vmjitValues_t *v, int k ) {
+	vmjitState_t *st = (vmjitState_t *)v;
+	const vmjitValue_t *val = &st->v.value[k];
+	vmjitPlace_t at;
+
+	VM_JitSlotPlace( &at, k );
+	if ( val->kind == VMJIT_IN_FLOAT ) {
+		VM_JitMem( st, OP_STRS, val->v, &at );
+	} else if ( val->kind == VMJIT_IN_REG ) {
+		VM_JitMem( st, OP_STRW, val->v, &at );
+	} else if ( val->kind == VMJIT_IS_CONST && !val->v ) {
+		VM_JitMem( st, OP_STRW, R_ZR, &at );
+	} else if ( val->kind != VMJIT_IN_SLOT ) {
+		VM_JitCopyValue( v, k, R_IP1 );
+		VM_JitMem( st, OP_STRW, R_IP1, &at );
 	}
 }
 
-static void VM_JitPushing( vmjitState_t *st ) {
-	if ( st->topCached )
-		VM_JitRrr( st, OP_ORRW, R_SEC, R_ZR, R_TOP );		/* mov w1, w0 */
-	st->secCached = st->topCached;
-	VM_JitInc( st );
+/* a value in a register for an instruction that only reads it: a constant 0 has
+ * one of its own */
+static int VM_JitRegOrZero( vmjitState_t *st, int k ) {
+	if ( st->v.value[k].kind == VMJIT_IS_CONST && !st->v.value[k].v )
+		return R_ZR;
+	return VM_JitReg( &st->v, k );
 }
 
-static void VM_JitPushed( vmjitState_t *st ) {
-	VM_JitStoreTop( st );
-	st->topCached = qtrue;
+/* a value in a float register, which it returns, locked */
+static int VM_JitFloat( vmjitState_t *st, int k ) {
+	vmjitValue_t *val = &st->v.value[k];
+	vmjitPlace_t at;
+	int reg;
+
+	if ( val->kind == VMJIT_IN_FLOAT ) {
+		st->v.floatLock |= 1u << val->v;
+		return val->v;
+	}
+	reg = VM_JitTakeFloat( &st->v );
+	if ( val->kind == VMJIT_IN_SLOT ) {
+		VM_JitSlotPlace( &at, k );
+		VM_JitMem( st, OP_LDRS, reg, &at );
+	} else {
+		unsigned u = (unsigned)val->v, e = u >> 25 & 0x3f;
+
+		if ( val->kind == VMJIT_IS_CONST && !( u & 0x7ffff ) && ( e == 0x20 || e == 0x1f ) ) {
+			/* 1, 0.5, 10 and so on are in the instruction */
+			VM_JitWord( st, 0x1e201000 | ( ( ( u >> 24 & 0x80 ) | ( u >> 19 & 0x7f ) ) << 13 )
+				| (unsigned)reg );				/* fmov sd, c */
+		} else {
+			int from = val->v;
+
+			if ( val->kind != VMJIT_IN_REG ) {
+				from = val->kind == VMJIT_IS_CONST && !u ? R_ZR : R_IP1;
+				if ( from == R_IP1 )
+					VM_JitCopyValue( &st->v, k, from );
+			}
+			VM_JitWord( st, 0x1e270000 | ( (unsigned)from << 5 ) | (unsigned)reg );	/* fmov sd, wn */
+		}
+	}
+	VM_JitRelease( &st->v, k );
+	VM_JitInFloat( &st->v, k, reg );
+	st->v.floatLock |= 1u << reg;
+	return reg;
 }
 
-static void VM_JitPopped( vmjitState_t *st ) {
-	if ( st->secCached )
-		VM_JitRrr( st, OP_ORRW, R_TOP, R_ZR, R_SEC );		/* mov w0, w1 */
-	st->topCached = st->secCached;
-	st->secCached = qfalse;
+/* an offset in the frame of the function, with the arguments that vmMain has as
+ * well: bytes bytes from there are in the data */
+static qboolean VM_JitInFrame( const vmjitState_t *st, int n, int bytes ) {
+	return n >= 0 && n <= st->frame + 8 + 4 * MAX_VMMAIN_ARGS - bytes ? qtrue : qfalse;
 }
 
-static void VM_JitForget( vmjitState_t *st ) {
-	st->topCached = st->secCached = qfalse;
+/* The place an address is, of bytes bytes there. Those that are not in the frame
+ * have the mask, which is done in the register the address is in. */
+static void VM_JitPlace( vmjitState_t *st, int k, int bytes, vmjitPlace_t *at ) {
+	const vmjitValue_t *val = &st->v.value[k];
+
+	at->v = val->v;
+	if ( val->kind == VMJIT_IS_CONST ) {
+		at->kind = VMJIT_AT_CONST;
+		at->v &= st->mask;
+	} else if ( val->kind == VMJIT_IS_LOCAL && VM_JitInFrame( st, val->v, bytes ) ) {
+		at->kind = VMJIT_AT_LOCAL;
+	} else {
+		at->kind = VMJIT_AT_REG;
+		at->v = VM_JitReg( &st->v, k );
+		VM_JitLogicalImm( st, OP_ANDW, at->v, at->v, st->mask );
+	}
 }
+
+/*
+=================
+Code generation
+=================
+*/
 
 /* n more loops; an error if they are too many. Changes the flags. */
 static void VM_JitCountLoop( vmjitState_t *st, int n ) {
 	VM_JitWord( st, 0x71000000 | ( (unsigned)n << 10 ) | ( R_LOOPS << 5 ) | R_LOOPS );	/* subs w28, w28, n */
-	VM_JitErrorUnless( st, C_MI ^ 1 );
+	VM_JitBCond( st, C_MI, VMJIT_TO_ERROR );
 }
 
-/* the system call whose number is in w2; its result goes on the stack */
-static void VM_JitSyscallFromW2( vmjitState_t *st ) {
-	VM_JitCountLoop( st, VM_LOOP_SYSCALL );
-	VM_JitRrr( st, OP_ORRW, 1, R_ZR, R_PS );		/* mov w1, w20 */
-	VM_JitRrr( st, OP_ORRW, 0, R_ZR, R_VM );		/* mov w0... */
-	st->buf[st->len - 1] = 0xaa0003e0 | ( R_VM << 16 );	/* ...as mov x0, x25 */
-	VM_JitCallHelper( st, (vmjitHelper_t)VM_JitSyscall );
-	VM_JitInc( st );
-	VM_JitForget( st );
-	VM_JitPushed( st );
+/* what an ENTER starts with, and no other instruction that is jumped to: a
+ * computed call looks for it */
+#define VMJIT_ENTER_CODE	0xf81f0ffe		/* str x30, [sp, -16]! */
+
+/* the callers have n more values on the operand stack, or less */
+static void VM_JitMoveSlots( vmjitState_t *st, int n ) {
+	VM_JitAddImm( st, R_OPI, R_OPI, n );
+	VM_JitWord( st, 0x12001c00 | ( R_OPI << 5 ) | R_OPI );				/* and w22, w22, 255 */
+	VM_JitWord( st, 0x8b204800 | ( R_OPI << 16 ) | ( R_OPS << 5 ) | R_SLOT );	/* add x27, x21, w22, uxtw 2 */
 }
 
-/* branch to an instruction if cond holds */
-static void VM_JitBranchIf( vmjitState_t *st, int cond, int target ) {
-	VM_JitSkipIf( st, cond ^ 1 );		/* when it does not, past the b */
-	VM_JitB( st, target );
+/* CALL. Its address is on top, or known: to is the function, or a system call
+ * if it is below 0. */
+static void VM_JitCall( vmjitState_t *st, qboolean known, int to, int retIntPc ) {
+	int below = st->v.depth - 1, past = 0;
+
+	if ( !known )
+		VM_JitRegIs( &st->v, st->v.depth, 0 );
+	VM_JitDrop( &st->v );
+	VM_JitSpillAll( &st->v, below );
+	VM_JitMovW( st, R_IP0, retIntPc );		/* the interpreter's return position */
+	VM_JitWord( st, 0xb9000000 | ( R_FRAME << 5 ) | R_IP0 );	/* str w16, [x24] */
+
+	if ( !known ) {
+		int function = VM_JitSkip( st, 0x36f80000 );		/* tbz w0, 31, function */
+
+		VM_JitMov( st, 2, 0 );
+		VM_JitBl( st, VMJIT_TO_SYSCALL );
+		past = VM_JitSkip( st, 0x14000000 );			/* b past */
+		VM_JitHere( st, function );
+		VM_JitCmpImm( st, 0, st->count );
+		VM_JitBCond( st, C_HS, VMJIT_TO_ERROR );
+		VM_JitWord( st, 0xf8605800 | ( R_TABLE << 5 ) | R_IP1 );	/* ldr x17, [x23, w0, uxtw 3] */
+		VM_JitWord( st, 0xb9400000 | ( R_IP1 << 5 ) | 1 );	/* ldr w1, [x17] */
+		VM_JitMovW( st, R_IP0, (int)VMJIT_ENTER_CODE );
+		VM_JitRrr( st, OP_CMPW, R_ZR, 1, R_IP0 );
+		VM_JitBCond( st, C_NE, VMJIT_TO_ERROR );
+	} else if ( to < 0 ) {
+		VM_JitMovW( st, 2, to );
+		VM_JitBl( st, VMJIT_TO_SYSCALL );
+	}
+	if ( !known || to >= 0 ) {
+		if ( below )
+			VM_JitMoveSlots( st, below );
+		if ( known )
+			VM_JitBl( st, to );
+		else
+			VM_JitWord( st, 0xd63f0000 | ( R_IP1 << 5 ) );	/* blr x17 */
+		if ( below )
+			VM_JitMoveSlots( st, -below );
+	}
+	if ( !known )
+		VM_JitHere( st, past );
+	VM_JitInReg( &st->v, VM_JitNew( &st->v ), 0 );
 }
 
-static void VM_JitCompareOperands( vmjitState_t *st ) {
-	VM_JitTop( st );
-	VM_JitSec( st );
-	VM_JitDec2( st );
-	VM_JitForget( st );
+/* the value on top is the address of what replaces it */
+static void VM_JitLoad( vmjitState_t *st, unsigned op ) {
+	int k = st->v.depth, reg;
+	vmjitPlace_t at;
+
+	VM_JitPlace( st, k, 1 << ( op >> 30 ), &at );
+	if ( op == OP_LDRS ) {
+		reg = VM_JitTakeFloat( &st->v );
+		VM_JitMem( st, op, reg, &at );
+		VM_JitRelease( &st->v, k );
+		VM_JitInFloat( &st->v, k, reg );
+		return;
+	}
+	reg = at.kind == VMJIT_AT_REG ? at.v : VM_JitTakeReg( &st->v );
+	VM_JitMem( st, op, reg, &at );
+	VM_JitRelease( &st->v, k );
+	VM_JitInReg( &st->v, k, reg );
 }
 
-static void VM_JitIntBinary( vmjitState_t *st, unsigned op ) {
-	VM_JitTop( st );
-	VM_JitSec( st );
-	VM_JitRrr( st, op, R_TOP, R_SEC, R_TOP );		/* w0 = w1 op w0 */
-	VM_JitDec( st );
-	st->secCached = qfalse;
-	VM_JitPushed( st );
+/* the value on top to a place */
+static void VM_JitStore( vmjitState_t *st, unsigned op, const vmjitPlace_t *at ) {
+	const vmjitValue_t *val = &st->v.value[st->v.depth];
+
+	if ( val->kind == VMJIT_IN_FLOAT && op == OP_STRW )
+		VM_JitMem( st, OP_STRS, val->v, at );
+	else
+		VM_JitMem( st, op, VM_JitRegOrZero( st, st->v.depth ), at );
 }
 
-/* w0 = w1 % w0 by udiv or sdiv; 0 for a divisor of 0 (or -1, signed) */
-static void VM_JitRemainder( vmjitState_t *st, unsigned div ) {
-	VM_JitTop( st );
-	VM_JitSec( st );
-	VM_JitRrr( st, div, R_T2, R_SEC, R_TOP );		/* w2 = w1 / w0 */
-	VM_JitWord( st, 0x1b008000 | ( R_TOP << 16 ) | ( R_SEC << 10 ) | ( R_T2 << 5 ) | R_T2 );	/* msub w2, w2, w0, w1 */
-	VM_JitCmpImm( st, R_TOP, 0 );
-	VM_JitWord( st, 0x1a800000 | ( R_ZR << 16 ) | ( C_NE << 12 ) | ( R_T2 << 5 ) | R_TOP );	/* csel w0, w2, wzr, ne */
-	VM_JitDec( st );
-	st->secCached = qfalse;
-	VM_JitPushed( st );
+/* how far a power of two is shifted; -1 for what is none */
+static int VM_JitPowerOf2( int c ) {
+	int n = 0;
+
+	if ( !c || ( c & (int)( (unsigned)c - 1 ) ) )
+		return -1;
+	while ( (unsigned)c >> n != 1 )
+		n++;
+	return n;
+}
+
+/* wd = wn shifted by n, 0 to 31 */
+static void VM_JitShiftImm( vmjitState_t *st, int op, int reg, int n ) {
+	if ( !n )
+		return;
+	if ( op == OP_LSH )
+		VM_JitWord( st, 0x53000000 | ( (unsigned)( 32 - n ) << 16 ) | ( (unsigned)( 31 - n ) << 10 )
+			| ( (unsigned)reg << 5 ) | (unsigned)reg );		/* lsl */
+	else
+		VM_JitWord( st, ( op == OP_RSHI ? 0x13007c00 : 0x53007c00 ) | ( (unsigned)n << 16 )
+			| ( (unsigned)reg << 5 ) | (unsigned)reg );		/* asr, lsr */
+}
+
+/* the two values on top, which one replaces */
+static void VM_JitIntBinary( vmjitState_t *st, int op ) {
+	const int b = st->v.depth, a = b - 1;
+	vmjitValue_t *va = &st->v.value[a], *vb = &st->v.value[b];
+	qboolean notZero = vb->kind == VMJIT_IS_CONST && vb->v ? qtrue : qfalse;
+	unsigned code;
+	int reg, other, c, n;
+
+	if ( VM_JitFold( &st->v, op ) )
+		return;
+	if ( va->kind == VMJIT_IS_CONST && ( op == OP_ADD || op == OP_BAND || op == OP_BOR || op == OP_BXOR
+			|| op == OP_MULI || op == OP_MULU ) ) {
+		/* the other way round it is the same */
+		c = va->v;
+		reg = VM_JitReg( &st->v, b );
+		VM_JitRelease( &st->v, b );
+		VM_JitInReg( &st->v, a, reg );
+		vb->kind = VMJIT_IS_CONST;
+		vb->v = c;
+	}
+	if ( vb->kind == VMJIT_IS_CONST ) {
+		c = vb->v;
+		n = VM_JitPowerOf2( c );
+		reg = VM_JitReg( &st->v, a );
+		switch ( op ) {
+		case OP_ADD:  VM_JitAddImm( st, reg, reg, c ); goto done;
+		case OP_SUB:  VM_JitAddImm( st, reg, reg, (int)( 0u - (unsigned)c ) ); goto done;
+		case OP_BAND: VM_JitLogicalImm( st, OP_ANDW, reg, reg, c ); goto done;
+		case OP_BOR:  VM_JitLogicalImm( st, OP_ORRW, reg, reg, c ); goto done;
+		case OP_BXOR: VM_JitLogicalImm( st, OP_EORW, reg, reg, c ); goto done;
+		case OP_LSH: case OP_RSHI: case OP_RSHU:
+			VM_JitShiftImm( st, op, reg, c & 31 );
+			goto done;
+		case OP_MULI: case OP_MULU:
+			if ( n >= 0 ) {
+				VM_JitShiftImm( st, OP_LSH, reg, n );
+				goto done;
+			}
+			break;
+		case OP_DIVU:
+			if ( n >= 0 ) {
+				VM_JitShiftImm( st, OP_RSHU, reg, n );
+				goto done;
+			}
+			break;
+		case OP_MODU:
+			if ( n >= 0 ) {
+				VM_JitLogicalImm( st, OP_ANDW, reg, reg, c - 1 );
+				goto done;
+			}
+			break;
+		default:
+			break;
+		}
+	}
+	reg = VM_JitReg( &st->v, a );
+	other = VM_JitRegOrZero( st, b );
+	switch ( op ) {
+	case OP_ADD:  code = OP_ADDW; break;
+	case OP_SUB:  code = OP_SUBW; break;
+	case OP_BAND: code = OP_ANDW; break;
+	case OP_BOR:  code = OP_ORRW; break;
+	case OP_BXOR: code = OP_EORW; break;
+	case OP_LSH:  code = OP_LSLVW; break;
+	case OP_RSHI: code = OP_ASRVW; break;
+	case OP_RSHU: code = OP_LSRVW; break;
+	/* these give 0 for a divisor of 0; INT_MIN / -1 is INT_MIN, as -x */
+	case OP_DIVI: case OP_MODI: code = OP_SDIVW; break;
+	case OP_DIVU: case OP_MODU: code = OP_UDIVW; break;
+	default:      code = OP_MULW; break;
+	}
+	if ( op == OP_MODI || op == OP_MODU ) {
+		VM_JitRrr( st, code, R_IP0, reg, other );
+		VM_JitWord( st, 0x1b008000 | ( (unsigned)other << 16 ) | ( (unsigned)reg << 10 )
+			| ( R_IP0 << 5 ) | (unsigned)reg );		/* msub reg, w16, other, reg */
+		if ( other == R_ZR ) {
+			VM_JitMovW( st, reg, 0 );
+		} else if ( !notZero ) {
+			/* 0 for a divisor of 0, too */
+			VM_JitCmpImm( st, other, 0 );
+			VM_JitWord( st, 0x1a800000 | ( R_ZR << 16 ) | ( C_NE << 12 )
+				| ( (unsigned)reg << 5 ) | (unsigned)reg );	/* csel reg, reg, wzr, ne */
+		}
+	} else {
+		VM_JitRrr( st, code, reg, reg, other );
+	}
+done:
+	VM_JitDrop( &st->v );
 }
 
 static void VM_JitFloatBinary( vmjitState_t *st, unsigned op ) {
-	VM_JitTop( st );
-	VM_JitSec( st );
-	VM_JitWord( st, 0x1e270000 | ( R_SEC << 5 ) | 0 );	/* fmov s0, w1 */
-	VM_JitWord( st, 0x1e270000 | ( R_TOP << 5 ) | 1 );	/* fmov s1, w0 */
-	VM_JitWord( st, op | ( 1 << 16 ) | ( 0 << 5 ) | 0 );	/* op s0, s0, s1 */
-	VM_JitWord( st, 0x1e260000 | ( 0 << 5 ) | R_TOP );	/* fmov w0, s0 */
-	VM_JitDec( st );
-	st->secCached = qfalse;
-	VM_JitPushed( st );
+	int fa = VM_JitFloat( st, st->v.depth - 1 ), fb = VM_JitFloat( st, st->v.depth );
+
+	VM_JitRrr( st, op, fa, fa, fb );
+	VM_JitDrop( &st->v );
 }
 
-/* w0 = [image + (w0 & mask)], by size */
-static void VM_JitLoadFrom( vmjitState_t *st, int op, int addrReg ) {
-	unsigned base = op == OP_LOAD4 ? 0xb8604800 : op == OP_LOAD2 ? 0x78604800 : 0x38604800;
+/* a compare of the two values on top, then a branch */
+static void VM_JitCompare( vmjitState_t *st, int op, int target ) {
+	static const byte conds[16] = { C_EQ, C_NE, C_LT, C_LE, C_GT, C_GE, C_LO, C_LS, C_HI, C_HS,
+		/* unordered sets C and V: false except != */
+		C_EQ, C_NE, C_MI, C_LS, C_GT, C_GE };
+	const int b = st->v.depth, a = b - 1;
+	int zero = -1;
 
-	VM_JitWord( st, base | ( (unsigned)addrReg << 16 ) | ( R_IMAGE << 5 ) | R_TOP );	/* ldr w0, [x19, wA, uxtw] */
-}
+	if ( op >= OP_EQF ) {
+		int fa = VM_JitFloat( st, a ), fb = 0;
+		qboolean isZero = st->v.value[b].kind == VMJIT_IS_CONST && !st->v.value[b].v ? qtrue : qfalse;
 
-static int VM_JitIsLoad( int op ) {
-	return op == OP_LOAD4 || op == OP_LOAD2 || op == OP_LOAD1;
-}
+		if ( !isZero )
+			fb = VM_JitFloat( st, b );
+		VM_JitWord( st, 0x1e202000 | ( (unsigned)fb << 16 ) | ( (unsigned)fa << 5 )
+			| ( isZero ? 8 : 0 ) );				/* fcmp fa, fb or 0 */
+	} else {
+		int reg = VM_JitReg( &st->v, a );
 
-/* An instruction and the next as one, where nothing jumps to the next.
- * Returns 2, or 0 for none. Each leaves the operand stack, above its top
- * too, as the two would. */
-static int VM_JitPair( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, const byte *target, int i ) {
-	const vmjitIns_t *in = &ins[i], *next = &ins[i + 1];
-	int c = in->operand;
-
-	if ( i + 1 >= st->count || target[i + 1] )
-		return 0;
-
-	if ( in->op == OP_LOCAL && VM_JitIsLoad( next->op ) ) {
-		VM_JitPushing( st );
-		VM_JitAddImm( st, R_TOP, R_PS, c );
-		VM_JitMask( st, R_TOP, R_TOP, vm->dataMask );
-		VM_JitLoadFrom( st, next->op, R_TOP );
-		VM_JitPushed( st );
-		return 2;
-	}
-	if ( in->op != OP_CONST )
-		return 0;
-	if ( VM_JitIsLoad( next->op ) ) {
-		VM_JitPushing( st );
-		VM_JitMovW( st, R_T2, c & vm->dataMask );
-		VM_JitLoadFrom( st, next->op, R_T2 );
-		VM_JitPushed( st );
-		return 2;
-	}
-
-	switch ( next->op ) {
-	case OP_ADD: case OP_SUB: case OP_BAND: case OP_BOR: case OP_BXOR:
-	case OP_MULI: case OP_MULU: case OP_LSH: case OP_RSHI: case OP_RSHU: {
-		unsigned op;
-
-		switch ( next->op ) {
-		case OP_ADD:  op = OP_ADDW; break;
-		case OP_SUB:  op = OP_SUBW; break;
-		case OP_BAND: op = OP_ANDW; break;
-		case OP_BOR:  op = OP_ORRW; break;
-		case OP_BXOR: op = OP_EORW; break;
-		case OP_LSH:  op = OP_LSLVW; break;
-		case OP_RSHI: op = OP_ASRVW; break;
-		case OP_RSHU: op = OP_LSRVW; break;
-		default:      op = OP_MULW; break;
+		if ( st->v.value[b].kind == VMJIT_IS_CONST ) {
+			if ( !st->v.value[b].v && ( op == OP_EQ || op == OP_NE ) )
+				zero = reg;
+			else
+				VM_JitCmpImm( st, reg, st->v.value[b].v );
+		} else {
+			VM_JitRrr( st, OP_CMPW, R_ZR, reg, VM_JitReg( &st->v, b ) );
 		}
-		VM_JitTop( st );
-		VM_JitMovW( st, R_T2, c );
-		VM_JitRrr( st, op, R_TOP, R_TOP, R_T2 );	/* w0 = w0 op c */
-		VM_JitStoreAbove( st, R_T2 );
-		VM_JitPushed( st );
-		return 2;
 	}
-	case OP_JUMP:
-		if ( c < 0 || c >= st->count )
-			return 0;
-		if ( VM_JitLoops( ins, i + 1 ) )
-			VM_JitCountLoop( st, 1 );
-		VM_JitMovW( st, R_T2, c );
-		VM_JitStoreAbove( st, R_T2 );
-		VM_JitB( st, c );
-		VM_JitForget( st );
-		return 2;
-	case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-	case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU: {
-		static const int conds[10] = { C_EQ, C_NE, C_LT, C_LE, C_GT, C_GE, C_LO, C_LS, C_HI, C_HS };
-
-		if ( VM_JitLoops( ins, i + 1 ) )
-			VM_JitCountLoop( st, 1 );
-		VM_JitTop( st );
-		VM_JitMovW( st, R_T2, c );
-		VM_JitStoreAbove( st, R_T2 );
-		VM_JitDec( st );
-		VM_JitForget( st );
-		VM_JitRrr( st, 0x6b000000, R_ZR, R_TOP, R_T2 );	/* cmp w0, w2 */
-		VM_JitBranchIf( st, conds[next->op - OP_EQ], next->operand );
-		return 2;
-	}
-	default:
-		return 0;
-	}
+	VM_JitDrop( &st->v );
+	VM_JitDrop( &st->v );
+	VM_JitSpillAll( &st->v, st->v.depth );
+	if ( zero >= 0 )						/* cbz, cbnz */
+		VM_JitBranchIf( st, ( op == OP_EQ ? 0x34000000 : 0x35000000 ) | (unsigned)zero, 0x01000000, target );
+	else
+		VM_JitBCond( st, conds[op - OP_EQ], target );
 }
 
-static void VM_JitInstruction( vmjitState_t *st, vm_t *vm, const vmjitIns_t *ins, int i ) {
-	const vmjitIns_t *in = &ins[i];
-	int mask = vm->dataMask;
-	int count = st->count;
+/* xd = where a block of n bytes is. That has no mask: as VM_BlockCopy has it, one
+ * that is not all in the data is an error. */
+static void VM_JitBlockAddress( vmjitState_t *st, int k, int n, int rd ) {
+	const vmjitValue_t *val = &st->v.value[k];
 
-	if ( VM_JitLoops( ins, i ) )
+	if ( val->kind == VMJIT_IS_LOCAL && VM_JitInFrame( st, val->v, n + 1 ) ) {
+		if ( val->v < 4096 ) {
+			VM_JitWord( st, 0x91000000 | ( (unsigned)val->v << 10 ) | ( R_FRAME << 5 )
+				| (unsigned)rd );				/* add xd, x24, n */
+		} else {
+			VM_JitMovW( st, rd, val->v );
+			VM_JitWord( st, 0x8b204000 | ( (unsigned)rd << 16 ) | ( R_FRAME << 5 ) | (unsigned)rd );
+		}
+		return;
+	}
+	if ( val->kind == VMJIT_IS_CONST && (unsigned)val->v < (unsigned)( st->mask + 1 - n ) ) {
+		VM_JitMovW( st, rd, val->v );
+	} else {
+		int reg = VM_JitReg( &st->v, k );
+
+		VM_JitCmpImm( st, reg, st->mask + 1 - n );
+		VM_JitBCond( st, C_HS, VMJIT_TO_ERROR );
+		VM_JitMov( st, rd, reg );
+	}
+	VM_JitWord( st, 0x8b204000 | ( (unsigned)rd << 16 ) | ( R_IMAGE << 5 ) | (unsigned)rd );	/* add xd, x19, wd, uxtw */
+}
+
+/* the bytes at the address on top to the one under it */
+static void VM_JitCopy( vmjitState_t *st, int n ) {
+	const int src = st->v.depth, dest = src - 1;
+	vmjitPlace_t at;
+
+	if ( n > 0 && n <= VMJIT_NUM_FLOATS * 16 && !( n & 3 ) && n <= st->mask ) {
+		/* all of it into registers, then out of them, so that the two may
+		 * overlap */
+		int pass, reg;
+
+		for ( reg = 0; reg < VMJIT_NUM_FLOATS; reg++ )
+			if ( st->v.floatHas[reg] )
+				VM_JitSpill( &st->v, st->v.floatHas[reg] );
+		VM_JitBlockAddress( st, dest, n, 2 );
+		VM_JitBlockAddress( st, src, n, R_IP1 );
+		for ( pass = 0; pass < 2; pass++ ) {
+			int ofs = 0;
+
+			for ( reg = 0; ofs < n; reg++ ) {
+				int size = n - ofs >= 16 ? 4 : n - ofs >= 8 ? 3 : 2;
+				unsigned op = size == 4 ? 0x3d800000 : size == 3 ? 0xfd000000 : 0xbd000000;
+
+				VM_JitWord( st, ( op | ( pass ? 0 : 0x00400000 ) )
+					| ( (unsigned)( ofs >> size ) << 10 )
+					| ( (unsigned)( pass ? 2 : R_IP1 ) << 5 )
+					| (unsigned)reg );		/* ldr or str q, d or s, [xn, ofs] */
+				ofs += 1 << size;
+			}
+		}
+	} else {
+		VM_JitSpillAll( &st->v, src );
+		VM_JitSlotPlace( &at, dest );
+		VM_JitMem( st, OP_LDRW, 0, &at );
+		VM_JitSlotPlace( &at, src );
+		VM_JitMem( st, OP_LDRW, 1, &at );
+		VM_JitMovW( st, 2, n );
+		VM_JitCallHelper( st, (vmjitHelper_t)VM_JitBlockCopy );
+	}
+	VM_JitDrop( &st->v );
+	VM_JitDrop( &st->v );
+}
+
+/* Instruction i, with others after it that it takes in. Returns how many. */
+static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmjitInfo_t *info,
+	const byte *target, int i ) {
+	const vmjitIns_t *in = &ins[i];
+	const int next = i + 1 < st->end && !target[i + 1] ? ins[i + 1].op : -1;
+	qboolean result = qfalse;	/* the value on top is what it gives */
+	int did = 1, k, reg, to;
+	unsigned op;
+	vmjitPlace_t at;
+
+	st->v.regLock = st->v.floatLock = 0;
+	if ( in->op != OP_JUMP && VM_JitLoops( ins, i ) )
 		VM_JitCountLoop( st, 1 );
 
 	switch ( in->op ) {
+	case OP_ENTER:
+		st->frame = in->operand;
+		VM_JitWord( st, VMJIT_ENTER_CODE );
+		VM_JitAddImm( st, R_PS, R_PS, -in->operand );
+		VM_JitLogicalImm( st, 0x6a000000, R_ZR, R_PS, ~st->mask );	/* tst w20, ~mask */
+		VM_JitBCond( st, C_NE, VMJIT_TO_ERROR );
+		VM_JitWord( st, 0xeb206000 | ( R_LIMIT << 16 ) | ( R_SP << 5 ) | R_ZR );	/* cmp sp, x26 */
+		VM_JitBCond( st, C_LO, VMJIT_TO_ERROR );
+		VM_JitWord( st, 0x8b204000 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_FRAME );	/* add x24, x19, w20, uxtw */
+		break;
+	case OP_LEAVE:
+		VM_JitCopyValue( &st->v, 1, 0 );
+		VM_JitDrop( &st->v );
+		VM_JitAddImm( st, R_PS, R_PS, in->operand );
+		VM_JitWord( st, 0x8b204000 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_FRAME );
+		VM_JitWord( st, 0xf84107fe );				/* ldr x30, [sp], 16 */
+		VM_JitWord( st, 0xd65f03c0 );				/* ret */
+		break;
+
 	case OP_CONST:
-		if ( i + 1 < count && ins[i + 1].op == OP_CALL && in->operand < count ) {
-			/* a call to a constant address; the constant is left above the
-			 * top */
-			VM_JitMovW( st, R_T2, in->operand );
-			VM_JitStoreAbove( st, R_T2 );
-			VM_JitSaveReturnPos( st, mask, ins[i + 1].intPc + 1 );
-			if ( in->operand >= 0 ) {
-				VM_JitPushReturn( st );
-				VM_JitBl( st, in->operand );
-			} else
-				VM_JitSyscallFromW2( st );
-			VM_JitB( st, i + 2 );
-			VM_JitForget( st );
-			break;
+		k = VM_JitNew( &st->v );
+		st->v.value[k].kind = VMJIT_IS_CONST;
+		st->v.value[k].v = in->operand;
+		if ( next == OP_CALL && in->operand < st->count ) {
+			if ( info[i].flags & VMJIT_KEEP )
+				VM_JitWriteValue( &st->v, k );
+			VM_JitCall( st, qtrue, in->operand, ins[i + 1].intPc + 1 );
+			if ( info[i + 1].flags & VMJIT_KEEP )
+				VM_JitWriteValue( &st->v, k );
+			return 2;
 		}
-		VM_JitPushing( st );
-		VM_JitMovW( st, R_TOP, in->operand );
-		VM_JitPushed( st );
+		if ( next == OP_JUMP && in->operand > st->first && in->operand < st->end ) {
+			if ( info[i].flags & VMJIT_KEEP )
+				VM_JitWriteValue( &st->v, k );
+			VM_JitDrop( &st->v );
+			VM_JitSpillAll( &st->v, st->v.depth );
+			if ( VM_JitLoops( ins, i + 1 ) )
+				VM_JitCountLoop( st, 1 );
+			if ( in->operand != i + 2 )
+				VM_JitB( st, in->operand );
+			return 2;
+		}
+		result = qtrue;
 		break;
-
 	case OP_LOCAL:
-		VM_JitPushing( st );
-		VM_JitAddImm( st, R_TOP, R_PS, in->operand );
-		VM_JitPushed( st );
+		k = VM_JitNew( &st->v );
+		st->v.value[k].kind = VMJIT_IS_LOCAL;
+		st->v.value[k].v = in->operand;
+		result = qtrue;
+		break;
+	case OP_PUSH:
+		VM_JitNew( &st->v );				/* whatever the slot held */
+		break;
+	case OP_POP:
+		VM_JitDrop( &st->v );
 		break;
 
-	case OP_LOAD4:
-	case OP_LOAD2:
 	case OP_LOAD1:
-		VM_JitTop( st );
-		VM_JitMask( st, R_TOP, R_TOP, mask );
-		VM_JitLoadFrom( st, in->op, R_TOP );
-		VM_JitPushed( st );
+	case OP_LOAD2:
+		op = in->op == OP_LOAD1 ? OP_LDRB : OP_LDRH;
+		if ( next == ( in->op == OP_LOAD1 ? OP_SEX8 : OP_SEX16 ) && !( info[i].flags & VMJIT_KEEP ) ) {
+			op = in->op == OP_LOAD1 ? OP_LDRSB : OP_LDRSH;
+			i++;
+			did = 2;
+		}
+		VM_JitLoad( st, op );
+		result = qtrue;
 		break;
-
-	case OP_STORE4:
+	case OP_LOAD4:
+		VM_JitLoad( st, ( info[i].flags & VMJIT_FLOAT )
+			|| ( next == OP_NEGF && ( info[i + 1].flags & VMJIT_FLOAT ) ) ? OP_LDRS : OP_LDRW );
+		result = qtrue;
+		break;
+	case OP_STORE1:
 	case OP_STORE2:
-	case OP_STORE1: {
-		unsigned base = in->op == OP_STORE4 ? 0xb8204800 : in->op == OP_STORE2 ? 0x78204800 : 0x38204800;
-
-		VM_JitTop( st );
-		VM_JitSec( st );
-		VM_JitMask( st, R_SEC, R_SEC, mask );
-		VM_JitWord( st, base | ( R_SEC << 16 ) | ( R_IMAGE << 5 ) | R_TOP );	/* str w0, [x19, w1, uxtw] */
-		VM_JitDec2( st );
-		VM_JitForget( st );
+	case OP_STORE4:
+		op = in->op == OP_STORE4 ? OP_STRW : in->op == OP_STORE2 ? OP_STRH : OP_STRB;
+		VM_JitPlace( st, st->v.depth - 1, 1 << ( op >> 30 ), &at );
+		VM_JitStore( st, op, &at );
+		VM_JitDrop( &st->v );
+		VM_JitDrop( &st->v );
 		break;
-	}
-
 	case OP_ARG:
-		VM_JitTop( st );
-		VM_JitAddImm( st, R_T2, R_PS, in->operand );
-		VM_JitMask( st, R_T2, R_T2, mask );
-		VM_JitWord( st, 0xb8204800 | ( R_T2 << 16 ) | ( R_IMAGE << 5 ) | R_TOP );	/* str w0, [x19, w2, uxtw] */
-		VM_JitDec( st );
-		VM_JitPopped( st );
+		if ( VM_JitInFrame( st, in->operand, 4 ) ) {
+			at.kind = VMJIT_AT_LOCAL;
+			at.v = in->operand;
+		} else {
+			at.kind = VMJIT_AT_REG;
+			at.v = VM_JitTakeReg( &st->v );
+			st->v.regLock |= 1u << at.v;
+			VM_JitAddImm( st, at.v, R_PS, in->operand );
+			VM_JitLogicalImm( st, OP_ANDW, at.v, at.v, st->mask );
+		}
+		VM_JitStore( st, OP_STRW, &at );
+		VM_JitDrop( &st->v );
 		break;
-
 	case OP_BLOCK_COPY:
-		VM_JitWord( st, 0xb85fc000 | ( R_SLOT << 5 ) | 0 );	/* ldur w0, [x27, -4]: dest */
-		VM_JitWord( st, 0xb9400000 | ( R_SLOT << 5 ) | 1 );	/* ldr w1, [x27]: src */
-		VM_JitMovW( st, 2, in->operand );
-		VM_JitCallHelper( st, (vmjitHelper_t)VM_JitBlockCopy );
-		VM_JitDec2( st );
-		VM_JitForget( st );
+		VM_JitCopy( st, in->operand );
 		break;
 
 	case OP_CALL:
-		VM_JitTop( st );
-		VM_JitDec( st );
-		VM_JitSaveReturnPos( st, mask, in->intPc + 1 );
-		VM_JitRrr( st, OP_ORRW, R_T2, R_ZR, R_TOP );		/* mov w2, w0 */
-		/* tbnz w0, 31, syscall: past the call below */
-		VM_JitWord( st, 0x37f80000 | ( 0 << 5 ) | R_TOP );
-		{
-			int tb = st->len - 1, n;
-
-			VM_JitCmpImm( st, R_TOP, count );
-			VM_JitErrorUnless( st, C_LO );
-			VM_JitWord( st, 0xf8605800 | ( R_TOP << 16 ) | ( R_TABLE << 5 ) | R_T3 );	/* ldr x3, [x23, w0, uxtw 3] */
-			VM_JitPushReturn( st );
-			VM_JitWord( st, 0xd63f0000 | ( R_T3 << 5 ) );					/* blr x3 */
-			VM_JitB( st, i + 1 );
-			n = st->len - tb;
-			if ( !st->overflow )
-				st->buf[tb] |= (unsigned)( n & 0x3fff ) << 5;
-		}
-		VM_JitSyscallFromW2( st );
-		VM_JitForget( st );
+		VM_JitCall( st, qfalse, 0, in->intPc + 1 );
+		result = qtrue;
 		break;
-
-	case OP_PUSH:
-		VM_JitPushing( st );
-		st->topCached = qfalse;
-		break;
-	case OP_POP:
-		VM_JitDec( st );
-		VM_JitPopped( st );
-		break;
-
-	case OP_ENTER:
-		VM_JitAddImm( st, R_PS, R_PS, -in->operand );
-		break;
-	case OP_LEAVE:
-		VM_JitAddImm( st, R_PS, R_PS, in->operand );
-		VM_JitWord( st, 0xf85f8c00 | ( R_RS << 5 ) | R_LR );	/* ldr x30, [x24, -8]! */
-		VM_JitWord( st, 0xd65f03c0 );				/* ret */
-		VM_JitForget( st );
-		break;
-
 	case OP_JUMP:
-		VM_JitTop( st );
-		VM_JitDec( st );
-		VM_JitCmpImm( st, R_TOP, count );
-		VM_JitErrorUnless( st, C_LO );
-		VM_JitWord( st, 0xf8605800 | ( R_TOP << 16 ) | ( R_TABLE << 5 ) | R_IP0 );	/* ldr x16, [x23, w0, uxtw 3] */
-		VM_JitWord( st, 0xd61f0000 | ( R_IP0 << 5 ) );		/* br x16 */
-		VM_JitForget( st );
+		reg = VM_JitReg( &st->v, st->v.depth );
+		VM_JitDrop( &st->v );
+		VM_JitSpillAll( &st->v, st->v.depth );
+		if ( VM_JitLoops( ins, i ) )
+			VM_JitCountLoop( st, 1 );
+		/* to where it is an instruction of this function, after its ENTER */
+		VM_JitAddImm( st, R_IP1, reg, -( st->first + 1 ) );
+		VM_JitCmpImm( st, R_IP1, st->end - ( st->first + 1 ) );
+		VM_JitBCond( st, C_HS, VMJIT_TO_ERROR );
+		VM_JitWord( st, 0xf8605800 | ( (unsigned)reg << 16 ) | ( R_TABLE << 5 ) | R_IP0 );	/* ldr x16, [x23, wreg, uxtw 3] */
+		VM_JitWord( st, 0xd61f0000 | ( R_IP0 << 5 ) );			/* br x16 */
 		break;
 
-	case OP_EQ:  VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_EQ, in->operand ); break;
-	case OP_NE:  VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_NE, in->operand ); break;
-	case OP_LTI: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_LT, in->operand ); break;
-	case OP_LEI: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_LE, in->operand ); break;
-	case OP_GTI: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_GT, in->operand ); break;
-	case OP_GEI: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_GE, in->operand ); break;
-	case OP_LTU: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_LO, in->operand ); break;
-	case OP_LEU: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_LS, in->operand ); break;
-	case OP_GTU: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_HI, in->operand ); break;
-	case OP_GEU: VM_JitCompareOperands( st ); VM_JitRrr( st, 0x6b000000, R_ZR, R_SEC, R_TOP ); VM_JitBranchIf( st, C_HS, in->operand ); break;
-
-	/* fcmp s0 (SEC), s1 (TOP); unordered sets C and V: false except != */
-	case OP_EQF: case OP_NEF: case OP_LTF: case OP_LEF: case OP_GTF: case OP_GEF: {
-		static const int conds[6] = { C_EQ, C_NE, C_MI, C_LS, C_GT, C_GE };
-
-		VM_JitCompareOperands( st );
-		VM_JitWord( st, 0x1e270000 | ( R_SEC << 5 ) | 0 );	/* fmov s0, w1 */
-		VM_JitWord( st, 0x1e270000 | ( R_TOP << 5 ) | 1 );	/* fmov s1, w0 */
-		VM_JitWord( st, 0x1e202000 | ( 1 << 16 ) | ( 0 << 5 ) );	/* fcmp s0, s1 */
-		VM_JitBranchIf( st, conds[in->op - OP_EQF], in->operand );
+	case OP_EQ: case OP_NE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+	case OP_LTU: case OP_LEU: case OP_GTU: case OP_GEU:
+	case OP_EQF: case OP_NEF: case OP_LTF: case OP_LEF: case OP_GTF: case OP_GEF:
+		VM_JitCompare( st, in->op, in->operand );
 		break;
-	}
 
+	case OP_ADD: case OP_SUB: case OP_BAND: case OP_BOR: case OP_BXOR:
+	case OP_MULI: case OP_MULU: case OP_DIVI: case OP_DIVU: case OP_MODI: case OP_MODU:
+	case OP_LSH: case OP_RSHI: case OP_RSHU:
+		VM_JitIntBinary( st, in->op );
+		result = qtrue;
+		break;
 	case OP_NEGI:
-		VM_JitTop( st );
-		VM_JitRrr( st, OP_SUBW, R_TOP, R_ZR, R_TOP );		/* neg w0, w0 */
-		VM_JitPushed( st );
+		reg = VM_JitReg( &st->v, st->v.depth );
+		VM_JitRrr( st, OP_SUBW, reg, R_ZR, reg );
+		result = qtrue;
 		break;
 	case OP_BCOM:
-		VM_JitTop( st );
-		VM_JitRrr( st, 0x2a200000, R_TOP, R_ZR, R_TOP );	/* mvn w0, w0 */
-		VM_JitPushed( st );
-		break;
-	case OP_ADD:  VM_JitIntBinary( st, OP_ADDW ); break;
-	case OP_SUB:  VM_JitIntBinary( st, OP_SUBW ); break;
-	case OP_BAND: VM_JitIntBinary( st, OP_ANDW ); break;
-	case OP_BOR:  VM_JitIntBinary( st, OP_ORRW ); break;
-	case OP_BXOR: VM_JitIntBinary( st, OP_EORW ); break;
-	case OP_MULI:
-	case OP_MULU: VM_JitIntBinary( st, OP_MULW ); break;
-	/* both give 0 for a divisor of 0; INT_MIN / -1 is INT_MIN, as -x */
-	case OP_DIVI: VM_JitIntBinary( st, OP_SDIVW ); break;
-	case OP_DIVU: VM_JitIntBinary( st, OP_UDIVW ); break;
-	case OP_MODI: VM_JitRemainder( st, OP_SDIVW ); break;
-	case OP_MODU: VM_JitRemainder( st, OP_UDIVW ); break;
-	case OP_LSH:  VM_JitIntBinary( st, OP_LSLVW ); break;
-	case OP_RSHI: VM_JitIntBinary( st, OP_ASRVW ); break;
-	case OP_RSHU: VM_JitIntBinary( st, OP_LSRVW ); break;
-
-	case OP_NEGF:
-		VM_JitTop( st );
-		VM_JitWord( st, 0x52010000 | ( R_TOP << 5 ) | R_TOP );	/* eor w0, w0, 0x80000000 */
-		VM_JitPushed( st );
-		break;
-	case OP_ADDF: VM_JitFloatBinary( st, 0x1e202800 ); break;
-	case OP_SUBF: VM_JitFloatBinary( st, 0x1e203800 ); break;
-	case OP_MULF: VM_JitFloatBinary( st, 0x1e200800 ); break;
-	case OP_DIVF: VM_JitFloatBinary( st, 0x1e201800 ); break;
-
-	case OP_CVIF:
-		VM_JitTop( st );
-		VM_JitWord( st, 0x1e220000 | ( R_TOP << 5 ) | 0 );	/* scvtf s0, w0 */
-		VM_JitWord( st, 0x1e260000 | ( 0 << 5 ) | R_TOP );	/* fmov w0, s0 */
-		VM_JitPushed( st );
-		break;
-	case OP_CVFI:
-		VM_JitTop( st );
-		VM_JitWord( st, 0x1e270000 | ( R_TOP << 5 ) | 0 );	/* fmov s0, w0 */
-		VM_JitWord( st, 0x9e380000 | ( 0 << 5 ) | R_TOP );	/* fcvtzs x0, s0 */
-		VM_JitPushed( st );
+		reg = VM_JitReg( &st->v, st->v.depth );
+		VM_JitRrr( st, 0x2a200000, reg, R_ZR, reg );			/* mvn */
+		result = qtrue;
 		break;
 	case OP_SEX8:
-		VM_JitTop( st );
-		VM_JitWord( st, 0x13001c00 | ( R_TOP << 5 ) | R_TOP );	/* sxtb w0, w0 */
-		VM_JitPushed( st );
-		break;
 	case OP_SEX16:
-		VM_JitTop( st );
-		VM_JitWord( st, 0x13003c00 | ( R_TOP << 5 ) | R_TOP );	/* sxth w0, w0 */
-		VM_JitPushed( st );
+		reg = VM_JitReg( &st->v, st->v.depth );
+		VM_JitWord( st, ( in->op == OP_SEX8 ? 0x13001c00 : 0x13003c00 )
+			| ( (unsigned)reg << 5 ) | (unsigned)reg );		/* sxtb, sxth */
+		result = qtrue;
+		break;
+
+	case OP_ADDF: VM_JitFloatBinary( st, 0x1e202800 ); result = qtrue; break;
+	case OP_SUBF: VM_JitFloatBinary( st, 0x1e203800 ); result = qtrue; break;
+	case OP_MULF: VM_JitFloatBinary( st, 0x1e200800 ); result = qtrue; break;
+	case OP_DIVF: VM_JitFloatBinary( st, 0x1e201800 ); result = qtrue; break;
+	case OP_NEGF:
+		if ( ( info[i].flags & VMJIT_FLOAT ) || st->v.value[st->v.depth].kind == VMJIT_IN_FLOAT ) {
+			reg = VM_JitFloat( st, st->v.depth );
+			VM_JitWord( st, 0x1e214000 | ( (unsigned)reg << 5 ) | (unsigned)reg );	/* fneg */
+		} else {
+			reg = VM_JitReg( &st->v, st->v.depth );
+			VM_JitLogicalImm( st, OP_EORW, reg, reg, (int)0x80000000 );
+		}
+		result = qtrue;
+		break;
+	case OP_CVIF:
+		k = st->v.depth;
+		reg = VM_JitReg( &st->v, k );
+		to = VM_JitTakeFloat( &st->v );
+		VM_JitWord( st, 0x1e220000 | ( (unsigned)reg << 5 ) | (unsigned)to );	/* scvtf */
+		VM_JitRelease( &st->v, k );
+		VM_JitInFloat( &st->v, k, to );
+		result = qtrue;
+		break;
+	case OP_CVFI:
+		k = st->v.depth;
+		to = VM_JitFloat( st, k );
+		reg = VM_JitTakeReg( &st->v );
+		VM_JitWord( st, 0x9e380000 | ( (unsigned)to << 5 ) | (unsigned)reg );	/* fcvtzs, to 64 bits */
+		VM_JitRelease( &st->v, k );
+		VM_JitInReg( &st->v, k, reg );
+		result = qtrue;
 		break;
 
 	default:	/* OP_UNDEF, OP_IGNORE, OP_BREAK and bytes that are no opcode */
 		break;
 	}
+
+	if ( result && ( info[i].flags & VMJIT_KEEP ) )
+		VM_JitWriteValue( &st->v, st->v.depth );
+	return did;
+}
+
+/* the function's own way to the error stub, as a b.cond does not reach that */
+static void VM_JitEndFunction( vmjitState_t *st ) {
+	int i;
+
+	for ( i = st->firstPatch; i < st->numPatches; i++ ) {
+		if ( st->patches[i].target == VMJIT_TO_NEAR_ERROR ) {
+			st->patches[i].target = VMJIT_TO_ERROR;
+			if ( !st->overflow )
+				st->buf[st->patches[i].pos] |= ( (unsigned)( st->len - st->patches[i].pos ) & 0x7ffff ) << 5;
+			st->patches[i].pos = -1;	/* done */
+		}
+	}
+	VM_JitB( st, VMJIT_TO_ERROR );
 }
 
 /*
@@ -755,31 +1089,22 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 	VM_JitWord( st, 0xa90363f7 );				/* stp x23, x24, [sp, 48] */
 	VM_JitWord( st, 0xa9046bf9 );				/* stp x25, x26, [sp, 64] */
 	VM_JitWord( st, 0xa90573fb );				/* stp x27, x28, [sp, 80] */
-	VM_JitWord( st, 0xd1400000 | ( ( VMJIT_FRAME >> 12 ) << 10 ) | ( R_SP << 5 ) | R_SP );	/* sub sp, sp, FRAME hi */
-	VM_JitWord( st, 0xd1000000 | ( ( VMJIT_FRAME & 0xfff ) << 10 ) | ( R_SP << 5 ) | R_SP );	/* sub sp, sp, FRAME lo */
+	VM_JitWord( st, 0xd1000000 | ( VMJIT_FRAME << 10 ) | ( R_SP << 5 ) | R_SP );	/* sub sp, sp, FRAME */
 
 	VM_JitWord( st, 0xaa0003f9 );				/* mov x25, x0 */
 	VM_JitWord( st, 0xaa0103f3 );				/* mov x19, x1 */
 	VM_JitWord( st, 0x2a0203f4 );				/* mov w20, w2 */
 	VM_JitWord( st, 0xf9400000 | ( (unsigned)( offsetof( vm_t, instructionPointers ) / 8 ) << 10 )
 		| ( 0 << 5 ) | R_TABLE );			/* ldr x23, [x0, instructionPointers] */
+	VM_JitWord( st, 0x8b204000 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_FRAME );	/* add x24, x19, w20, uxtw */
 	VM_JitWord( st, 0x910003f5 );				/* mov x21, sp */
-	VM_JitWord( st, 0x91000000 | ( VMJIT_OPSTACK_BYTES << 10 ) | ( R_OPS << 5 ) | R_RS );	/* add x24, x21, OPSTACK */
-	VM_JitWord( st, 0x91400000 | ( ( VMJIT_RSTACK_DEPTH * 8 >> 12 ) << 10 ) | ( R_RS << 5 ) | R_RSEND );	/* add x26, x24, depth */
-	VM_JitWord( st, 0x52800000 | R_OPI );			/* mov w22, 0 */
 	VM_JitWord( st, 0xaa1503fb );				/* mov x27, x21 */
+	VM_JitWord( st, 0x52800000 | R_OPI );			/* mov w22, 0 */
+	VM_JitWord( st, 0xd1400000 | ( ( VMJIT_CALL_DEPTH * 16 >> 12 ) << 10 ) | ( R_SP << 5 ) | R_LIMIT );	/* sub x26, sp, CALLS */
 	VM_JitMovW( st, R_LOOPS, VM_LOOP_LIMIT );
-	VM_JitMovW( st, R_IP0, (int)0xdeadbeef );
-	VM_JitWord( st, 0xb9000000 | ( R_OPS << 5 ) | R_IP0 );	/* str w16, [x21] */
-	VM_JitPushReturn( st );					/* vmMain returns below */
 	VM_JitBl( st, 0 );
 
-	/* vmMain returns here with its result on the stack */
-	VM_JitCmpImm( st, R_OPI, 1 );
-	VM_JitErrorUnless( st, C_EQ );
-	VM_JitLoadTop( st );
-	VM_JitWord( st, 0x91400000 | ( ( VMJIT_FRAME >> 12 ) << 10 ) | ( R_SP << 5 ) | R_SP );	/* add sp, sp, FRAME hi */
-	VM_JitWord( st, 0x91000000 | ( ( VMJIT_FRAME & 0xfff ) << 10 ) | ( R_SP << 5 ) | R_SP );	/* add sp, sp, FRAME lo */
+	VM_JitWord( st, 0x91000000 | ( VMJIT_FRAME << 10 ) | ( R_SP << 5 ) | R_SP );	/* add sp, sp, FRAME */
 	VM_JitWord( st, 0xa94573fb );				/* ldp x27, x28, [sp, 80] */
 	VM_JitWord( st, 0xa9446bf9 );				/* ldp x25, x26, [sp, 64] */
 	VM_JitWord( st, 0xa94363f7 );				/* ldp x23, x24, [sp, 48] */
@@ -788,11 +1113,22 @@ static void VM_JitPrologue( vmjitState_t *st ) {
 	VM_JitWord( st, 0xa8c67bfd );				/* ldp x29, x30, [sp], 96 */
 	VM_JitWord( st, 0xd65f03c0 );				/* ret */
 
-	/* error: out of range jump, call or return; Com_Error does not return */
+	/* error: out of range jump or call; Com_Error does not return */
 	st->errorOfs = st->len;
 	VM_JitWord( st, 0xaa1903e0 );				/* mov x0, x25 */
 	VM_JitCallHelper( st, (vmjitHelper_t)VM_JitError );
 	VM_JitWord( st, 0xd4200000 );				/* brk 0 */
+
+	/* the system call whose number is in w2, and its result */
+	st->syscallOfs = st->len;
+	st->isFar = qtrue;
+	VM_JitCountLoop( st, VM_LOOP_SYSCALL );
+	VM_JitWord( st, 0xf81f0ffe );				/* str x30, [sp, -16]! */
+	VM_JitMov( st, 1, R_PS );
+	VM_JitWord( st, 0xaa1903e0 );				/* mov x0, x25 */
+	VM_JitCallHelper( st, (vmjitHelper_t)VM_JitSyscall );
+	VM_JitWord( st, 0xf84107fe );				/* ldr x30, [sp], 16 */
+	VM_JitWord( st, 0xd65f03c0 );				/* ret */
 }
 
 static void VM_JitDestroy( vm_t *self ) {
@@ -809,6 +1145,7 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	vmjitState_t st;
 	vmjitIns_t *ins = NULL;
 	byte *target = NULL;
+	vmjitInfo_t *info = NULL;
 	int count = header->instructionCount;
 	int headerSize, i;
 	size_t total;
@@ -820,44 +1157,73 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 
 	memset( &st, 0, sizeof( st ) );
 	st.count = count;
-	st.cap = count * 8 + 1024;
+	st.cap = count * 3 + 1024;
 	st.buf = (unsigned *)malloc( st.cap * sizeof( unsigned ) );
-	st.insOfs = (int *)malloc( ( count + 1 ) * sizeof( int ) );
+	st.insOfs = (int *)malloc( count * sizeof( int ) );
 	ins = (vmjitIns_t *)malloc( count * sizeof( *ins ) );
 	target = (byte *)malloc( count + 1 );
-	if ( !st.buf || !st.insOfs || !ins || !target || !VM_JitDecode( header, ins ) )
+	info = (vmjitInfo_t *)malloc( count * sizeof( *info ) );
+	if ( !st.buf || !st.insOfs || !ins || !target || !info || !VM_JitDecode( header, ins ) )
 		goto fail;
 	VM_JitMarkTargets( vm, header, ins, count, target );
+	if ( !VM_JitAnalyze( vm, ins, count, target, info ) )
+		goto fail;
 
+	st.mask = vm->dataMask;
+	st.v.regs = VMJIT_VALUE_REGS;
+	st.v.floats = VMJIT_VALUE_FLOATS;
+	st.v.write = VM_JitWriteValue;
+	st.v.copy = VM_JitCopyValue;
 	VM_JitPrologue( &st );
-	for ( i = 0; i < count; i++ ) {
+	for ( i = 0; i < count; ) {
 		int done;
 
-		st.insOfs[i] = st.len;
-		if ( target[i] )
-			VM_JitForget( &st );
-		done = VM_JitPair( &st, vm, ins, target, i );
-		if ( !done ) {
-			VM_JitInstruction( &st, vm, ins, i );
-			continue;
+		if ( ins[i].op == OP_ENTER ) {
+			st.first = i;
+			for ( st.end = i + 1; st.end < count && ins[st.end].op != OP_ENTER; st.end++ )
+				;
+			st.firstPatch = st.numPatches;
+			/* a b.cond goes as far as 2^18 instructions of ours */
+			st.isFar = st.end - st.first > 8192 ? qtrue : qfalse;
 		}
-		/* nothing jumps into a pair; a computed jump there is an error */
-		while ( --done ) {
-			i++;
+		if ( target[i] ) {
+			/* code comes here from elsewhere too, and from the one before if
+			 * that goes on to it */
+			if ( ins[i].op != OP_ENTER )
+				VM_JitSpillAll( &st.v, st.v.depth );
+			VM_JitStart( &st.v, info[i].depth );
+			st.insOfs[i] = st.len;
+		} else {
+			/* nothing jumps here; a computed jump that does is an error */
 			st.insOfs[i] = -1;
+			if ( st.v.depth != info[i].depth )
+				VM_JitStart( &st.v, info[i].depth );
 		}
+		for ( done = VM_JitInstruction( &st, ins, info, target, i++ ); done > 1; done-- )
+			st.insOfs[i++] = -1;
+		if ( i == st.end )
+			VM_JitEndFunction( &st );
 	}
-	st.insOfs[count] = st.len;
-	VM_JitB( &st, VMJIT_TO_ERROR );
 	if ( st.overflow )
 		goto fail;
 
 	for ( i = 0; i < st.numPatches; i++ ) {
 		const vmjitPatch_t *p = &st.patches[i];
-		int to = p->target == VMJIT_TO_ERROR || st.insOfs[p->target] < 0
-			? st.errorOfs : st.insOfs[p->target];
+		int to;
 
-		st.buf[p->pos] |= (unsigned)( to - p->pos ) & 0x3ffffff;
+		if ( p->pos < 0 )
+			continue;
+		to = p->target == VMJIT_TO_ERROR ? st.errorOfs
+			: p->target == VMJIT_TO_SYSCALL ? st.syscallOfs
+			: st.insOfs[p->target] < 0 ? st.errorOfs : st.insOfs[p->target];
+		to -= p->pos;
+		if ( ( st.buf[p->pos] & 0x7c000000 ) == 0x14000000 ) {
+			st.buf[p->pos] |= (unsigned)to & 0x3ffffff;		/* b, bl */
+		} else {
+			if ( to < -0x40000 || to >= 0x40000 )
+				goto fail;
+			st.buf[p->pos] |= ( (unsigned)to & 0x7ffff ) << 5;	/* b.cond, cbz, cbnz */
+		}
 	}
 
 	headerSize = (int)( ( sizeof( vmjitHeader_t ) + 15 ) & ~15 );
@@ -888,6 +1254,7 @@ void VM_Compile( vm_t *vm, vmHeader_t *header ) {
 	free( st.patches );
 	free( ins );
 	free( target );
+	free( info );
 	return;
 
 fail:
@@ -897,6 +1264,7 @@ fail:
 	free( st.patches );
 	free( ins );
 	free( target );
+	free( info );
 	vm->compiled = qfalse;
 }
 
