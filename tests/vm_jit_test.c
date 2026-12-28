@@ -12,8 +12,12 @@
  *   both mask the same way
  * - calls with arguments, recursion, system calls, computed calls and
  *   jumps, block copies, and calls and jumps out of range, which must be
- *   errors in both (with Com_Error leaving through the compiled code)
+ *   errors in both, and an error in a system call (with Com_Error leaving
+ *   through the compiled code)
  *
+ * - programs made at random as a compiler would make them: expressions of any
+ *   depth with calls, choices, switches and copies in them (as many as the
+ *   argument says)
  * - damaged programs: they end in an error, also those that would not end
  *
  * It links only the VM sources and stubs for the engine around them, so it
@@ -100,15 +104,19 @@ void VM_BlockCopy(unsigned int dest, unsigned int src, size_t n)
 {
 	unsigned int dataMask = currentVM->dataMask;
 
-	if ((dest & dataMask) != dest || (src & dataMask) != src
+	if (n > dataMask || (dest & dataMask) != dest || (src & dataMask) != src
 		|| ((dest + n) & dataMask) != dest + n || ((src + n) & dataMask) != src + n)
 		Com_Error(ERR_DROP, "OP_BLOCK_COPY out of range!");
 	memmove(currentVM->dataBase + dest, currentVM->dataBase + src, n);
 }
 
+#define VMJT_SYS_ERROR	99
+
 /* system call n returns n * 1000 + its first three arguments mixed */
 static intptr_t vmjt_syscall(intptr_t *args)
 {
+	if (args[0] == VMJT_SYS_ERROR)
+		Com_Error(ERR_DROP, "from a system call");
 	return args[0] * 1000 + args[1] * 3 - args[2] + (args[3] ^ 0x55);
 }
 
@@ -182,6 +190,7 @@ static vmjtRun_t vmjt_interp, vmjt_jit;
 static byte vmjt_seed[VMJT_MEM];
 static int vmjt_failures, vmjt_checks;
 static const char *vmjt_what;
+static int vmjt_damaged;	/* the compiler may leave the program to the interpreter */
 
 static void vmjt_header(vmHeader_t **out)
 {
@@ -231,8 +240,11 @@ static void vmjt_load(vmjtRun_t *run, int compiled)
 	if (compiled) {
 		VM_Compile(vm, h);
 		if (!vm->compiled) {
-			printf("FAIL: %s: the compiler refused the program\n", vmjt_what);
-			vmjt_failures++;
+			if (!vmjt_damaged) {
+				printf("FAIL: %s: the compiler refused the program\n", vmjt_what);
+				vmjt_failures++;
+			}
+			VM_PrepareInterpreter(vm, h);
 		}
 	} else {
 		VM_PrepareInterpreter(vm, h);
@@ -590,6 +602,9 @@ static void vmjt_test_calls(void)
 	vmjt_call(-1 - 7, 14, 0);
 	vmjt_call(vmjt_count, 14, 0);
 	vmjt_call(0x7fffffff, 14, 0);
+	vmjt_call(-1 - VMJT_SYS_ERROR, 14, 0);		/* an error that leaves from there */
+	vmjt_expect_error();
+	vmjt_call(f, 14, 0);
 	printf("%s calls, recursion, system calls, errors\n", vmjt_failures == before ? "ok  " : "FAIL");
 }
 
@@ -694,6 +709,30 @@ static void vmjt_test_jumps(void)
 	for (a = 0; a < 4; a++)
 		vmjt_call(0x100 + a * 0x40, 0, 0x1000 + a * 7);
 	vmjt_call(0x1fff0, 0, 0x100);
+	vmjt_call(0x1ffc0, 0, 0x100);
+	vmjt_call(0x100, 0, 0x1ffbf);
+	vmjt_call(0x100, 0, 0x1ffc0);
+	vmjt_call(0x20100, 0, 0x100);
+	vmjt_call(0x100, 0, -0x100);
+	for (a = -16; a <= 16; a += 4)			/* over one another */
+		vmjt_call(0x1000, 0, 0x1000 + a);
+	for (a = 0; a <= 132; a += a < 16 ? 1 : 4) {	/* each size, to and from a local */
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, 160);
+		vmjt_op4(OP_LOCAL, 12);
+		vmjt_op4(OP_CONST, 0x204);
+		vmjt_op4(OP_BLOCK_COPY, a);
+		vmjt_op4(OP_CONST, 0x20c);
+		vmjt_op4(OP_LOCAL, 12);
+		vmjt_op4(OP_BLOCK_COPY, a);
+		vmjt_op4(OP_CONST, 0x210);
+		vmjt_op4(OP_CONST, 0x208);
+		vmjt_op4(OP_BLOCK_COPY, a);
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op4(OP_LEAVE, 160);
+		vmjt_prepare("a block copy of each size");
+		vmjt_call(0, 0, 0);
+	}
 	printf("%s jumps and block copies\n", vmjt_failures == before ? "ok  " : "FAIL");
 }
 
@@ -705,6 +744,8 @@ static void vmjt_test_damaged(void)
 	static const int frames[] = { 0x10000, 0x7000, 16, 0x7ffffff0 };
 	static const int leaves[] = { 0x10008, 0x1000, (int)0x80000000, 0x7ffffff0 };
 	int before = vmjt_failures, i, at, sys;
+
+	vmjt_damaged = 1;
 
 	/* f() { f(); } */
 	for (i = 0; i < VMJT_N(frames); i++) {
@@ -877,10 +918,341 @@ static void vmjt_test_damaged(void)
 		}
 		vmjt_checks++;
 	}
+	vmjt_damaged = 0;
 	printf("%s damaged programs end in an error\n", vmjt_failures == before ? "ok  " : "FAIL");
 }
 
-int main(void)
+/* ---- programs made at random, as a compiler would make them ---- */
+
+/* Functions that call those after them, with locals and arguments, in which
+ * expressions of any depth have calls, choices, switches and copies in them. The
+ * same values must come out, in the result and in all of the memory. */
+#define VMJT_FUNCS	5
+#define VMJT_LOCALS	24		/* the first local, after the arguments of calls */
+#define VMJT_WORDS	12		/* locals of a function */
+#define VMJT_FUNCFRAME	(VMJT_LOCALS + VMJT_WORDS * 4)
+
+static unsigned vmjt_rand_state;
+static int vmjt_func;			/* the one being made */
+static int vmjt_calls[256][2], vmjt_numCalls;	/* where a function's address goes */
+static int vmjt_budget;			/* of instructions, for it */
+
+static int vmjt_rand(int n)
+{
+	vmjt_rand_state = vmjt_rand_state * 1103515245u + 12345u;
+	return (int)((vmjt_rand_state >> 16) % (unsigned)n);
+}
+
+static int vmjt_rand_local(void) { return VMJT_LOCALS + 4 * vmjt_rand(VMJT_WORDS); }
+
+static void vmjt_make(int depth, int isfloat);
+
+/* the address of a local or a word of the data */
+static void vmjt_make_address(int depth, int bytes)
+{
+	switch (vmjt_rand(5)) {
+	case 0:
+		vmjt_op4(OP_CONST, 0x100 + 4 * vmjt_rand(256));
+		break;
+	case 1:						/* in an array */
+		vmjt_make(depth + 1, 0);
+		vmjt_op4(OP_CONST, 0x3ff & -bytes);
+		vmjt_op(OP_BAND);
+		vmjt_op4(OP_CONST, 0x800);
+		vmjt_op(OP_ADD);
+		break;
+	case 2:						/* in one that is a local */
+		vmjt_make(depth + 1, 0);
+		vmjt_op4(OP_CONST, 31 & -bytes);
+		vmjt_op(OP_BAND);
+		vmjt_op4(OP_LOCAL, VMJT_LOCALS);
+		vmjt_op(OP_ADD);
+		break;
+	case 3:
+		vmjt_op4(OP_LOCAL, VMJT_LOCALS);
+		vmjt_op4(OP_CONST, 4 * vmjt_rand(VMJT_WORDS));
+		vmjt_op(OP_ADD);
+		break;
+	default:
+		vmjt_op4(OP_LOCAL, vmjt_rand_local());
+		break;
+	}
+}
+
+static void vmjt_make_call(int depth)
+{
+	int i, n = vmjt_rand(4);
+
+	/* what the arguments call has to be done before the first is put there */
+	if (depth > 8 || vmjt_func + 1 >= VMJT_FUNCS || vmjt_numCalls >= 256)
+		n = 0;
+	for (i = 0; i < n; i++) {
+		if (vmjt_rand(2))
+			vmjt_op4(OP_CONST, vmjt_rand(1000));
+		else {
+			vmjt_op4(OP_LOCAL, vmjt_rand_local());
+			vmjt_op(OP_LOAD4);
+		}
+		vmjt_arg(8 + 4 * i);
+	}
+	if (vmjt_func + 1 >= VMJT_FUNCS || vmjt_numCalls >= 256 || !vmjt_rand(4)) {
+		vmjt_op4(OP_CONST, -1 - vmjt_rand(9));
+	} else {
+		vmjt_calls[vmjt_numCalls][0] = vmjt_len + 1;
+		vmjt_calls[vmjt_numCalls++][1] = vmjt_func + 1 + vmjt_rand(VMJT_FUNCS - vmjt_func - 1);
+		vmjt_op4(OP_CONST, 0);
+		if (!vmjt_rand(3)) {			/* its address is computed */
+			vmjt_op4(OP_LOCAL, 20);
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 0);
+			vmjt_op(OP_BAND);
+			vmjt_op(OP_ADD);
+		}
+	}
+	vmjt_op(OP_CALL);
+}
+
+/* one value on top of the operand stack */
+static void vmjt_make(int depth, int isfloat)
+{
+	static const int intops[] = { OP_ADD, OP_SUB, OP_MULI, OP_MULU, OP_DIVI, OP_DIVU, OP_MODI, OP_MODU,
+		OP_BAND, OP_BOR, OP_BXOR, OP_LSH, OP_RSHI, OP_RSHU, OP_ADD, OP_SUB };
+	static const int intone[] = { OP_NEGI, OP_BCOM, OP_SEX8, OP_SEX16 };
+	static const int floatops[] = { OP_ADDF, OP_SUBF, OP_MULF };
+	int at, to;
+
+	vmjt_budget--;
+	if (depth > 40 || vmjt_budget < 0 || !vmjt_rand(depth < 3 ? 6 : 3)) {
+		if (isfloat) {
+			vmjt_op4(OP_CONST, vmjt_fbits((float)(vmjt_rand(4001) - 2000) / 16.0f));
+		} else if (vmjt_rand(2)) {
+			vmjt_op4(OP_CONST, vmjt_rand(3) ? vmjt_rand(300) - 40 : vmjt_ints[vmjt_rand(VMJT_N(vmjt_ints))]);
+		} else {
+			vmjt_op4(OP_LOCAL, vmjt_rand_local());
+			vmjt_op(OP_LOAD4);
+		}
+		return;
+	}
+	if (!isfloat && vmjt_rand(12) == 0) {			/* a ? b : c, with what is under it */
+		vmjt_make(depth, vmjt_rand(4) == 0 ? (at = 1) : (at = 0));
+		vmjt_make(depth + 1, at);
+		at = vmjt_branch(at ? OP_EQF + vmjt_rand(6) : OP_EQ + vmjt_rand(10));
+		vmjt_make(depth, 0);
+		to = vmjt_branch(OP_CONST);
+		vmjt_op(OP_JUMP);
+		vmjt_target(at, vmjt_count);
+		vmjt_make(depth, 0);
+		vmjt_target(to, vmjt_count);
+		return;
+	}
+	if (isfloat) {
+		switch (vmjt_rand(5)) {
+		case 0:						/* one that is no large number */
+			vmjt_make(depth, 0);
+			vmjt_op4(OP_CONST, 0xffff);
+			vmjt_op(OP_BAND);
+			vmjt_op(OP_CVIF);
+			break;
+		case 1:
+			vmjt_make(depth, 1);
+			vmjt_op(OP_NEGF);
+			break;
+		case 2:
+			vmjt_make(depth, 1);
+			vmjt_op4(OP_CONST, vmjt_fbits((float)(vmjt_rand(9) + 1) / 4.0f));
+			vmjt_op(OP_DIVF);
+			break;
+		default:
+			vmjt_make(depth, 1);
+			vmjt_make(depth + 1, 1);
+			vmjt_op(floatops[vmjt_rand(3)]);
+			break;
+		}
+		return;
+	}
+	switch (vmjt_rand(9)) {
+	case 0:
+		vmjt_make(depth, 0);
+		vmjt_op(intone[vmjt_rand(4)]);
+		break;
+	case 1:
+		vmjt_make(depth, 1);
+		vmjt_op(OP_CVFI);
+		break;
+	case 2:
+		vmjt_make_address(depth, 1);
+		vmjt_op(OP_LOAD1);
+		if (vmjt_rand(2))
+			vmjt_op(OP_SEX8);
+		break;
+	case 3:
+		vmjt_make_address(depth, 2);
+		vmjt_op(OP_LOAD2);
+		if (vmjt_rand(2))
+			vmjt_op(OP_SEX16);
+		break;
+	case 4:
+		vmjt_make_address(depth, 4);
+		vmjt_op(OP_LOAD4);
+		break;
+	case 5:
+		vmjt_make_call(depth);
+		break;
+	default:
+		vmjt_make(depth, 0);
+		vmjt_make(depth + 1, 0);
+		vmjt_op(intops[vmjt_rand(VMJT_N(intops))]);
+		break;
+	}
+}
+
+static void vmjt_make_statement(int nested, int under)
+{
+	static const int stores[] = { OP_STORE1, OP_STORE2, OP_STORE4 };
+	int at, i, to, cases[3], ends[3], table;
+
+	switch (vmjt_rand(nested ? 6 : 10)) {
+	case 0:
+		vmjt_make_address(under, 4);			/* a float */
+		vmjt_make(under + 1, 1);
+		vmjt_op(OP_STORE4);
+		break;
+	case 1:
+		vmjt_make(under, 0);
+		vmjt_op(OP_POP);
+		break;
+	case 2:							/* a struct */
+		vmjt_op4(OP_CONST, 0x100 + 4 * vmjt_rand(64));
+		if (vmjt_rand(2))
+			vmjt_op4(OP_CONST, 0x100 + 4 * vmjt_rand(64));
+		else
+			vmjt_op4(OP_LOCAL, VMJT_LOCALS);
+		vmjt_op4(OP_BLOCK_COPY, 4 * vmjt_rand(VMJT_WORDS + 1));
+		break;
+	case 6:							/* if */
+		vmjt_make(under, 0);
+		vmjt_make(under + 1, 0);
+		at = vmjt_branch(OP_EQ + vmjt_rand(10));
+		vmjt_make_statement(1, under);
+		vmjt_make_statement(1, under);
+		vmjt_target(at, vmjt_count);
+		break;
+	case 7:							/* a few times over */
+		vmjt_op4(OP_LOCAL, 20);
+		vmjt_op4(OP_CONST, 1 + vmjt_rand(3));
+		vmjt_op(OP_STORE4);
+		to = vmjt_count;
+		vmjt_make_statement(1, under);
+		vmjt_op4(OP_LOCAL, 20);
+		vmjt_op4(OP_LOCAL, 20);
+		vmjt_op(OP_LOAD4);
+		vmjt_op4(OP_CONST, 1);
+		vmjt_op(OP_SUB);
+		vmjt_op(OP_STORE4);
+		vmjt_op4(OP_LOCAL, 20);
+		vmjt_op(OP_LOAD4);
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op4(OP_GTI, to);
+		break;
+	case 8:							/* switch */
+		if (vmjt_numData + 3 > VMJT_N(vmjt_data))
+			break;
+		table = vmjt_numData;
+		vmjt_numData += 3;
+		vmjt_make(under, 0);
+		vmjt_op4(OP_CONST, 3);
+		vmjt_op(OP_MODU);
+		vmjt_op4(OP_CONST, 2);
+		vmjt_op(OP_LSH);
+		vmjt_op4(OP_CONST, table * 4);
+		vmjt_op(OP_ADD);
+		vmjt_op(OP_LOAD4);
+		vmjt_op(OP_JUMP);
+		for (i = 0; i < 3; i++) {
+			cases[i] = vmjt_count;
+			vmjt_make_statement(1, under);
+			ends[i] = -1;
+			if (vmjt_rand(3)) {
+				ends[i] = vmjt_branch(OP_CONST);
+				vmjt_op(OP_JUMP);
+			}
+			vmjt_data[table + i] = cases[i];
+			vmjt_jtrg[vmjt_numJtrg++] = cases[i];
+		}
+		for (i = 0; i < 3; i++)
+			if (ends[i] >= 0)
+				vmjt_target(ends[i], vmjt_count);
+		break;
+	case 9:							/* with a value under it */
+		vmjt_make(under, 0);
+		vmjt_make_statement(1, under + 1);
+		vmjt_make_address(under + 1, 4);
+		vmjt_op(OP_LOAD4);
+		vmjt_op(OP_ADD);
+		vmjt_op(OP_POP);
+		if (vmjt_rand(2)) {				/* and what there was, again */
+			vmjt_op(OP_PUSH);
+			vmjt_op(OP_POP);
+		}
+		break;
+	default:
+		vmjt_make_address(under, 4);
+		vmjt_make(under + 1, 0);
+		vmjt_op(stores[vmjt_rand(3)]);
+		break;
+	}
+}
+
+static void vmjt_test_random(int programs)
+{
+	int before = vmjt_failures, n, i, refused = 0;
+	char what[64];
+
+	for (n = 0; n < programs; n++) {
+		int starts[VMJT_FUNCS];
+
+		vmjt_rand_state = (unsigned)n * 7919u + 17u;
+		vmjt_begin();
+		vmjt_numCalls = 0;
+		for (vmjt_func = 0; vmjt_func < VMJT_FUNCS; vmjt_func++) {
+			int statements = 1 + vmjt_rand(8);
+
+			vmjt_budget = 300;
+			starts[vmjt_func] = vmjt_op4(OP_ENTER, VMJT_FUNCFRAME);
+			/* all of its locals, and the count of a loop */
+			for (i = -1; i < VMJT_WORDS; i++) {
+				vmjt_op4(OP_LOCAL, VMJT_LOCALS + 4 * i);
+				if (i >= 0 && i < 3) {
+					vmjt_op4(OP_LOCAL, VMJT_FUNCFRAME + 8 + 4 * i);
+					vmjt_op(OP_LOAD4);
+				} else {
+					vmjt_op4(OP_CONST, vmjt_rand(5000) - 2500);
+				}
+				vmjt_op(OP_STORE4);
+			}
+			while (statements--)
+				vmjt_make_statement(0, 0);
+			if (vmjt_rand(3))
+				vmjt_make(0, 0);
+			else
+				vmjt_op(OP_PUSH);		/* no result: what was there */
+			vmjt_op4(OP_LEAVE, VMJT_FUNCFRAME);
+		}
+		for (i = 0; i < vmjt_numCalls; i++)
+			vmjt_target(vmjt_calls[i][0], starts[vmjt_calls[i][1]]);
+		sprintf(what, "random program %d", n);
+		vmjt_prepare(what);
+		if (!vmjt_jit.vm.compiled)
+			refused++;
+		vmjt_call(n, -n, 77);
+		vmjt_call(-5, n * 1234567, 1 << (n & 31));
+	}
+	printf("%s random programs\n", vmjt_failures == before ? "ok  " : "FAIL");
+	if (refused)
+		printf("     %d of them not compiled\n", refused);
+}
+
+int main(int argc, char **argv)
 {
 	static const int intops[] = { OP_ADD, OP_SUB, OP_MULI, OP_MULU, OP_DIVI, OP_DIVU,
 		OP_MODI, OP_MODU, OP_BAND, OP_BOR, OP_BXOR, OP_LSH, OP_RSHI, OP_RSHU,
@@ -901,6 +1273,7 @@ int main(void)
 	vmjt_test_calls();
 	vmjt_test_jumps();
 	vmjt_test_damaged();
+	vmjt_test_random(argc > 1 ? atoi(argv[1]) : 1500);
 
 	if (vmjt_failures) {
 		printf("%d of %d calls differ\n", vmjt_failures, vmjt_checks);

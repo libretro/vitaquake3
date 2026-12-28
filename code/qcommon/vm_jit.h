@@ -36,6 +36,22 @@ void VM_JitMarkTargets( vm_t *vm, const vmHeader_t *header, const vmjitIns_t *in
 
 qboolean VM_JitLoops( const vmjitIns_t *ins, int i );
 
+/* What VM_JitAnalyze finds out about an instruction */
+#define VMJIT_MAX_DEPTH		60	/* values a function may have on the operand stack */
+
+typedef struct {
+	byte		depth;		/* values of its function on the operand stack before it */
+	byte		flags;
+} vmjitInfo_t;
+
+#define VMJIT_KEEP		1	/* its result has to be in its operand stack slot */
+#define VMJIT_FLOAT		2	/* its result is for a float instruction */
+#define VMJIT_TO_FUNC		4	/* CONST: the function that the CALL after it is to */
+
+int VM_JitGoesTo( const vmjitIns_t *ins, const byte *target, int i );
+qboolean VM_JitAnalyze( const vm_t *vm, const vmjitIns_t *ins, int count, const byte *target,
+	vmjitInfo_t *info );
+
 /* called from compiled code */
 int VM_JitSyscall( vm_t *vm, int programStack, int target );
 void VM_JitBlockCopy( int dest, int src, int n );

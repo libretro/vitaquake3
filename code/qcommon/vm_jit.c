@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #if defined( __APPLE__ ) && defined( __aarch64__ )
 #include <pthread.h>
 #endif
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -177,6 +178,252 @@ qboolean VM_JitLoops( const vmjitIns_t *ins, int i ) {
 		return ins[i].operand <= i ? qtrue : qfalse;
 	return ins[i].op == OP_JUMP && !( i > 0 && ins[i - 1].op == OP_CONST && ins[i - 1].operand > i )
 		? qtrue : qfalse;
+}
+
+/*
+=================
+Analysis
+
+What q3lcc writes keeps to rules that a .qvm need not: a function is all the
+instructions from its ENTER to the next, code gets to it through that ENTER only
+and leaves it by a LEAVE of the same size, and at each instruction the operand
+stack has as many values of the function's however the code got there. A
+compiler can keep the values in registers then.
+=================
+*/
+
+/* how many values an instruction takes off the operand stack, and puts there */
+static void VM_JitStackUse( int op, int *pops, int *pushes ) {
+	*pops = *pushes = 0;
+	switch ( op ) {
+	case OP_PUSH: case OP_CONST: case OP_LOCAL:
+		*pushes = 1;
+		break;
+	case OP_LEAVE: case OP_POP: case OP_JUMP: case OP_ARG:
+		*pops = 1;
+		break;
+	case OP_CALL: case OP_LOAD1: case OP_LOAD2: case OP_LOAD4:
+	case OP_SEX8: case OP_SEX16: case OP_NEGI: case OP_BCOM: case OP_NEGF:
+	case OP_CVIF: case OP_CVFI:
+		*pops = *pushes = 1;
+		break;
+	case OP_STORE1: case OP_STORE2: case OP_STORE4: case OP_BLOCK_COPY:
+		*pops = 2;
+		break;
+	default:
+		if ( op >= OP_EQ && op <= OP_GEF ) {
+			*pops = 2;
+		} else if ( op >= OP_ADD && op <= OP_MULF ) {
+			*pops = 2;
+			*pushes = 1;
+		}
+		break;
+	}
+}
+
+static qboolean VM_JitIsFloatOp( int op ) {
+	return ( op >= OP_EQF && op <= OP_GEF ) || ( op >= OP_ADDF && op <= OP_MULF ) || op == OP_CVFI
+		? qtrue : qfalse;
+}
+
+/* the place in its function that an instruction goes to, if it is known; -1 */
+int VM_JitGoesTo( const vmjitIns_t *ins, const byte *target, int i ) {
+	if ( ins[i].op >= OP_EQ && ins[i].op <= OP_GEF )
+		return ins[i].operand;
+	if ( ins[i].op == OP_JUMP && !target[i] && ins[i - 1].op == OP_CONST )
+		return ins[i - 1].operand;
+	return -1;
+}
+
+/* One function, from its ENTER at first to before end: the depth at each
+ * instruction, and what uses the values. False if it breaks a rule. */
+static qboolean VM_JitAnalyzeFunction( const vmjitIns_t *ins, int first, int end, const byte *target,
+	vmjitInfo_t *info ) {
+	int from[VMJIT_MAX_DEPTH + 1];		/* what put each value there */
+	int depth = 0, i, k;
+	int jumped = 0;				/* the depth at a computed jump, so at its cases */
+	qboolean reached = qtrue;
+
+	for ( i = first; i < end; i++ ) {
+		int op = ins[i].op, pops, pushes, to;
+
+		/* depth 255 is one that is not known yet */
+		if ( !reached ) {
+			depth = info[i].depth == 255 ? jumped : info[i].depth;
+			for ( k = 1; k <= depth; k++ )
+				from[k] = -1;
+			reached = qtrue;
+		} else if ( info[i].depth != 255 ) {
+			if ( info[i].depth != depth )
+				return qfalse;
+			for ( k = 1; k <= depth; k++ )
+				from[k] = -1;		/* from here or there */
+		}
+		info[i].depth = (byte)depth;
+
+		VM_JitStackUse( op, &pops, &pushes );
+		if ( depth < pops || depth - pops + pushes > VMJIT_MAX_DEPTH )
+			return qfalse;
+		if ( VM_JitIsFloatOp( op ) ) {
+			for ( k = 0; k < pops; k++ )
+				if ( from[depth - k] >= 0 )
+					info[from[depth - k]].flags |= VMJIT_FLOAT;
+		}
+		depth += pushes - pops;
+		if ( pushes )
+			from[depth] = i;
+
+		switch ( op ) {
+		case OP_ENTER:
+			if ( i != first )
+				return qfalse;
+			break;
+		case OP_LEAVE:
+			if ( ins[i].operand != ins[first].operand || depth )
+				return qfalse;
+			reached = qfalse;
+			break;
+		case OP_CALL:
+			if ( !target[i] && ins[i - 1].op == OP_CONST && ins[i - 1].operand >= 0 )
+				info[i - 1].flags |= VMJIT_TO_FUNC;
+			break;
+		case OP_JUMP:
+			reached = qfalse;
+			if ( VM_JitGoesTo( ins, target, i ) == -1 )
+				jumped = depth;
+			break;
+		default:
+			break;
+		}
+
+		to = VM_JitGoesTo( ins, target, i );
+		if ( to != -1 ) {
+			if ( to <= first || to >= end )
+				return qfalse;
+			if ( info[to].depth == 255 )
+				info[to].depth = (byte)depth;
+			else if ( info[to].depth != depth )
+				return qfalse;
+		}
+	}
+	return reached ? qfalse : qtrue;		/* it does not run on into the next */
+}
+
+/* A PUSH puts nothing on the stack: its value is what was there last, so the
+ * instruction that put it there has to write it. A set of slots, from slot 1
+ * up, for each instruction: those that may be read by a PUSH before anything
+ * else is put there. Against the order of the code, until nothing changes.
+ * True if something did in what the function's callers have to know. */
+typedef struct {
+	unsigned	lo, hi;
+} vmjitSlots_t;
+
+static void VM_JitSlotsAdd( vmjitSlots_t *to, vmjitSlots_t what ) {
+	to->lo |= what.lo;
+	to->hi |= what.hi;
+}
+
+static qboolean VM_JitSlotsHas( vmjitSlots_t s, int slot ) {
+	return ( slot < 32 ? s.lo >> slot : s.hi >> ( slot - 32 ) ) & 1 ? qtrue : qfalse;
+}
+
+static qboolean VM_JitReadsUnset( const vmjitIns_t *ins, int first, int end, const byte *target,
+	vmjitInfo_t *info, vmjitSlots_t *slots ) {
+	const vmjitSlots_t entry = slots[first];
+	vmjitSlots_t anywhere;		/* a computed jump may go to any target of it */
+	qboolean changed = qtrue;
+	int i;
+
+	anywhere.lo = anywhere.hi = 0;
+	while ( changed ) {
+		vmjitSlots_t after;
+
+		changed = qfalse;
+		after.lo = after.hi = 0;
+		for ( i = end - 1; i >= first; i-- ) {
+			int op = ins[i].op, pops, pushes, to = VM_JitGoesTo( ins, target, i ), slot;
+
+			if ( op == OP_LEAVE || op == OP_JUMP )
+				after.lo = after.hi = 0;
+			if ( to != -1 )
+				VM_JitSlotsAdd( &after, slots[to] );
+			else if ( op == OP_JUMP )
+				VM_JitSlotsAdd( &after, anywhere );
+
+			VM_JitStackUse( op, &pops, &pushes );
+			slot = info[i].depth - pops + 1;
+			if ( op == OP_PUSH ) {
+				if ( slot < 32 )
+					after.lo |= 1u << slot;
+				else
+					after.hi |= 1u << ( slot - 32 );
+			} else if ( pushes ) {
+				if ( VM_JitSlotsHas( after, slot ) )
+					info[i].flags |= VMJIT_KEEP;
+				if ( slot < 32 )
+					after.lo &= ~( 1u << slot );
+				else
+					after.hi &= ~( 1u << ( slot - 32 ) );
+				/* a function finds its address there, which the call took */
+				if ( op == OP_CALL && ( !( info[i - 1].flags & VMJIT_TO_FUNC )
+						|| VM_JitSlotsHas( slots[ins[i - 1].operand], 1 ) ) ) {
+					if ( slot < 32 )
+						after.lo |= 1u << slot;
+					else
+						after.hi |= 1u << ( slot - 32 );
+				}
+			}
+			if ( after.lo & ~slots[i].lo || after.hi & ~slots[i].hi ) {
+				VM_JitSlotsAdd( &slots[i], after );
+				changed = qtrue;
+			}
+			if ( target[i] )
+				VM_JitSlotsAdd( &anywhere, after );
+		}
+	}
+	return entry.lo != slots[first].lo || entry.hi != slots[first].hi ? qtrue : qfalse;
+}
+
+/* The whole program; false if a compiler cannot go by the rules */
+qboolean VM_JitAnalyze( const vm_t *vm, const vmjitIns_t *ins, int count, const byte *target,
+	vmjitInfo_t *info ) {
+	vmjitSlots_t *slots;
+	qboolean changed = qtrue;
+	int first, end, i;
+
+	for ( i = 0; i < count; i++ ) {
+		info[i].depth = 255;
+		info[i].flags = 0;
+	}
+	if ( count < 1 || ins[0].op != OP_ENTER )
+		return qfalse;
+	for ( first = 0; first < count; first = end ) {
+		for ( end = first + 1; end < count && ins[end].op != OP_ENTER; end++ )
+			;
+		if ( ins[first].operand < 0 || ins[first].operand > vm->dataMask || ( ins[first].operand & 3 )
+				|| !VM_JitAnalyzeFunction( ins, first, end, target, info ) )
+			return qfalse;
+	}
+	for ( i = 0; i < count; i++ ) {
+		if ( ( info[i].flags & VMJIT_TO_FUNC )
+				&& ( ins[i].operand >= count || ins[ins[i].operand].op != OP_ENTER ) )
+			return qfalse;
+	}
+
+	slots = (vmjitSlots_t *)calloc( (size_t)count, sizeof( *slots ) );
+	if ( !slots )
+		return qfalse;
+	while ( changed ) {
+		changed = qfalse;
+		for ( first = 0; first < count; first = end ) {
+			for ( end = first + 1; end < count && ins[end].op != OP_ENTER; end++ )
+				;
+			if ( VM_JitReadsUnset( ins, first, end, target, info, slots ) )
+				changed = qtrue;
+		}
+	}
+	free( slots );
+	return qtrue;
 }
 
 /*
