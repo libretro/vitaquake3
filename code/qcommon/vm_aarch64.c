@@ -627,17 +627,6 @@ static void VM_JitStore( vmjitState_t *st, unsigned op, const vmjitPlace_t *at )
 		VM_JitMem( st, op, VM_JitRegOrZero( st, st->v.depth ), at );
 }
 
-/* how far a power of two is shifted; -1 for what is none */
-static int VM_JitPowerOf2( int c ) {
-	int n = 0;
-
-	if ( !c || ( c & (int)( (unsigned)c - 1 ) ) )
-		return -1;
-	while ( (unsigned)c >> n != 1 )
-		n++;
-	return n;
-}
-
 /* wd = wn shifted by n, 0 to 31 */
 static void VM_JitShiftImm( vmjitState_t *st, int op, int reg, int n ) {
 	if ( !n )

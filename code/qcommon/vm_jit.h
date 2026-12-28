@@ -90,6 +90,7 @@ int VM_JitReg( vmjitValues_t *v, int k );
 void VM_JitClaimReg( vmjitValues_t *v, int reg );
 void VM_JitRegIs( vmjitValues_t *v, int k, int reg );
 qboolean VM_JitFold( vmjitValues_t *v, int op );
+int VM_JitPowerOf2( int c );
 
 /* called from compiled code */
 int VM_JitSyscall( vm_t *vm, int programStack, int target );

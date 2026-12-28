@@ -557,6 +557,17 @@ void VM_JitRegIs( vmjitValues_t *v, int k, int reg ) {
 	v->regLock |= 1u << reg;
 }
 
+/* how far a power of two is shifted; -1 for what is none */
+int VM_JitPowerOf2( int c ) {
+	int n = 0;
+
+	if ( !c || ( c & (int)( (unsigned)c - 1 ) ) )
+		return -1;
+	while ( (unsigned)c >> n != 1 )
+		n++;
+	return n;
+}
+
 /* Makes one of the two values on top if they are constants, or an address in the
  * frame and a constant; false if the instruction is left to the code. */
 qboolean VM_JitFold( vmjitValues_t *v, int op ) {
