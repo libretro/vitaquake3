@@ -51,6 +51,7 @@ void WOLF_UsercmdToVM( wolfUsercmd_t *to, const usercmd_t *from )
 
 void WOLF_UsercmdFromVM( usercmd_t *to, const wolfUsercmd_t *from )
 {
+	Com_Memset( to, 0, sizeof( *to ) );	/* and the padding */
 	to->serverTime = from->serverTime;
 	to->buttons = from->buttons;
 	to->wbuttons = from->wbuttons;

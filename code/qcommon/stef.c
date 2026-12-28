@@ -274,6 +274,7 @@ void STEF_UsercmdToVM( stefUsercmd_t *to, const usercmd_t *from )
 
 void STEF_UsercmdFromVM( usercmd_t *to, const stefUsercmd_t *from )
 {
+	Com_Memset( to, 0, sizeof( *to ) );	/* and what is Wolfenstein's */
 	to->serverTime = from->serverTime;
 	to->buttons = from->buttons;
 	to->weapon = from->weapon;

@@ -1755,6 +1755,9 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	key ^= MSG_HashKey(cl->reliableCommands[ cl->reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ], 32);
 
 	Com_Memset( &nullcmd, 0, sizeof(nullcmd) );
+	// Wolfenstein's fields are read from no other game's packets, and the last
+	// command is in the savestates: not with what was on the stack
+	Com_Memset( cmds, 0, cmdCount * sizeof( cmds[0] ) );
 	oldcmd = &nullcmd;
 	for ( i = 0 ; i < cmdCount ; i++ ) {
 		cmd = &cmds[i];
