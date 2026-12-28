@@ -31,7 +31,7 @@
 
 RETRO_BEGIN_DECLS
 
-/* Internal pair for scoped file reads. Start *spare at NULL, free it
+/* Internal pair for scoped file reads and writes. Start *spare at NULL, free it
  * after the batch. Only return handles opened with a non-NULL spare.
  * An escaped handle may instead be closed by the ordinary close. */
 libretro_vfs_implementation_file *retro_vfs_file_open_cached_impl(
@@ -134,6 +134,10 @@ int retro_vfs_file_flush_impl(libretro_vfs_implementation_file *stream);
 int retro_vfs_file_remove_impl(const char *path);
 
 int retro_vfs_file_rename_impl(const char *old_path, const char *new_path);
+
+/* Whether that rename can move the file at @new_path aside, and so leave
+ * it as "<name>.old" or, that taken, "<name>.old2" to "<name>.old99". */
+bool retro_vfs_rename_leaves_aside_impl(void);
 
 const char *retro_vfs_file_get_path_impl(libretro_vfs_implementation_file *stream);
 
@@ -277,6 +281,10 @@ void retro_vfs_file_prefetch_impl(
 int retro_vfs_stat_impl(const char *path, int32_t *size);
 
 int retro_vfs_stat_64_impl(const char *path, int64_t *size);
+
+/* 1 when @path is there, 0 when it is not, -1 when the network share
+ * it is on did not say. */
+int retro_vfs_presence_impl(const char *path);
 #ifdef HAVE_ZIP_ASSETS
 bool retro_vfs_is_native_directory(const char *path);
 bool retro_vfs_native_path_missing(const char *path);
@@ -311,6 +319,10 @@ int retro_vfs_dirent_stat_impl(libretro_vfs_implementation_dir *rdir, int64_t *s
 libretro_vfs_implementation_dir *retro_vfs_opendir_impl(const char *dir, bool include_hidden);
 
 bool retro_vfs_readdir_impl(libretro_vfs_implementation_dir *dirstream);
+
+/* True once a retro_vfs_readdir_impl() on @dirstream has failed with
+ * an error rather than at the end of the directory; it stays set. */
+bool retro_vfs_dirent_error_impl(libretro_vfs_implementation_dir *dirstream);
 
 const char *retro_vfs_dirent_get_name_impl(libretro_vfs_implementation_dir *dirstream);
 
