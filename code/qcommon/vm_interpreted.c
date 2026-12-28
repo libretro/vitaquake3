@@ -788,6 +788,8 @@ vmint_call:
 				Com_Error( ERR_DROP, "VM program counter out of range in OP_CALL" );
 				return 0;
 			} else {
+				/* functions that call others twice over do not end either */
+				VMINT_COUNT_LOOP;
 				programCounter = vm->instructionPointers[ programCounter ];
 			}
 			VMINT_NEXT;

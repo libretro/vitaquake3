@@ -286,6 +286,9 @@ static qboolean VM_JitAnalyzeFunction( const vmjitIns_t *ins, int first, int end
 		case OP_CALL:
 			if ( !target[i] && ins[i - 1].op == OP_CONST && ins[i - 1].operand >= 0 )
 				info[i - 1].flags |= VMJIT_TO_FUNC;
+			/* one that has system calls only is over soon, and those count */
+			if ( target[i] || ins[i - 1].op != OP_CONST || ins[i - 1].operand >= 0 )
+				info[first].flags |= VMJIT_CALLS;
 			break;
 		case OP_JUMP:
 			reached = qfalse;

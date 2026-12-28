@@ -866,10 +866,15 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		VM_JitWord( st, 0xe1b00020 | ( R_IP << 12 )
 			| ( (unsigned)VM_JitPowerOf2( st->mask + 1 ) << 7 ) | R_PS );	/* lsrs r12, r5, bits of the mask */
 		VM_JitBranchIf( st, C_NE, VMJIT_TO_ERROR );
-		VM_JitLdr( st, R_IP, R_ENTRY, VMJIT_LIMIT_SLOT );
-		VM_JitCmp( st, R_SP, R_IP );
-		VM_JitBranchIf( st, C_LO, VMJIT_TO_ERROR );
 		VM_JitRrr( st, OP_ADDR, R_FRAME, R_IMAGE, R_PS );
+		/* how deep calls go, and how many there are: one that calls no
+		 * other is at most one deeper */
+		if ( info[i].flags & VMJIT_CALLS ) {
+			VM_JitLdr( st, R_IP, R_ENTRY, VMJIT_LIMIT_SLOT );
+			VM_JitCmp( st, R_SP, R_IP );
+			VM_JitBranchIf( st, C_LO, VMJIT_TO_ERROR );
+			VM_JitCountLoop( st, 1 );
+		}
 		break;
 	case OP_LEAVE:
 		VM_JitCopyValue( &st->v, 1, 0 );

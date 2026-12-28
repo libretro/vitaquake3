@@ -868,6 +868,50 @@ static void vmjt_test_damaged(void)
 		vmjt_expect_error();
 	}
 
+	/* f(n) is n < 1 ? 1 : f(n - 1) + f(n - 1): for 40 it goes no deeper than
+	 * that, and does not end for all that */
+	{
+		int f, over;
+
+		vmjt_begin();
+		vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_op4(OP_LOCAL, VMJT_ARG(1));
+		vmjt_op(OP_LOAD4);
+		vmjt_arg(8);
+		at = vmjt_len + 1;
+		vmjt_op4(OP_CONST, 0);
+		vmjt_op(OP_CALL);
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		f = vmjt_op4(OP_ENTER, VMJT_FRAME);
+		vmjt_target(at, f);
+		vmjt_op4(OP_LOCAL, VMJT_FRAME + 8);
+		vmjt_op(OP_LOAD4);
+		vmjt_op4(OP_CONST, 1);
+		over = vmjt_branch(OP_LTI);
+		for (i = 0; i < 2; i++) {
+			vmjt_op4(OP_LOCAL, VMJT_FRAME + 8);
+			vmjt_op(OP_LOAD4);
+			vmjt_op4(OP_CONST, 1);
+			vmjt_op(OP_SUB);
+			vmjt_arg(8);
+			vmjt_op4(OP_CONST, f);
+			vmjt_op(OP_CALL);
+		}
+		vmjt_op(OP_ADD);
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_target(over, vmjt_count);
+		vmjt_op4(OP_CONST, 1);
+		vmjt_op4(OP_LEAVE, VMJT_FRAME);
+		vmjt_prepare("calls without end");
+		vmjt_call(10, 0, 0);
+		if (vmjt_interp.dropped || vmjt_interp.r != 1024) {
+			vmjt_failures++;
+			printf("FAIL: 1024 calls are taken for calls without end\n");
+		}
+		vmjt_call(40, 0, 0);
+		vmjt_expect_error();
+	}
+
 	/* more taken off the operand stack than there was, then a constant left
 	 * above its top, for a compare, a sum and a call */
 	for (i = 0; i < 3; i++) {

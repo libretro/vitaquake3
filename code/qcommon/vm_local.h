@@ -235,8 +235,9 @@ int VM_SymbolToValue( vm_t *vm, const char *symbol );
 const char *VM_ValueToSymbol( vm_t *vm, int value );
 void VM_LogSyscalls( int *args );
 
-/* How many times one call of a VM may jump, back in compiled code, until it is
- * taken for one that never ends. The steps of a program and not time, so that it
+/* How many times one call of a VM may jump, back in compiled code, or call a
+ * function, in compiled code one that calls others, until it is taken for one
+ * that never ends. The steps of a program and not time, so that it
  * is the same on every machine. */
 #ifndef VM_LOOP_LIMIT
 #define VM_LOOP_LIMIT		0x10000000

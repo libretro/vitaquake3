@@ -863,9 +863,14 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 		VM_JitAddImm( st, R_PS, R_PS, -in->operand );
 		VM_JitLogicalImm( st, 0x6a000000, R_ZR, R_PS, ~st->mask );	/* tst w20, ~mask */
 		VM_JitBCond( st, C_NE, VMJIT_TO_ERROR );
-		VM_JitWord( st, 0xeb206000 | ( R_LIMIT << 16 ) | ( R_SP << 5 ) | R_ZR );	/* cmp sp, x26 */
-		VM_JitBCond( st, C_LO, VMJIT_TO_ERROR );
 		VM_JitWord( st, 0x8b204000 | ( R_PS << 16 ) | ( R_IMAGE << 5 ) | R_FRAME );	/* add x24, x19, w20, uxtw */
+		/* how deep calls go, and how many there are: one that calls no
+		 * other is at most one deeper */
+		if ( info[i].flags & VMJIT_CALLS ) {
+			VM_JitWord( st, 0xeb206000 | ( R_LIMIT << 16 ) | ( R_SP << 5 ) | R_ZR );	/* cmp sp, x26 */
+			VM_JitBCond( st, C_LO, VMJIT_TO_ERROR );
+			VM_JitCountLoop( st, 1 );
+		}
 		break;
 	case OP_LEAVE:
 		VM_JitCopyValue( &st->v, 1, 0 );

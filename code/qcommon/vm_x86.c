@@ -688,15 +688,20 @@ static void VM_JitCountLoop( vmjitState_t *st ) {
  * call looks for it */
 #define VMJIT_ENTER_CODE	"\x48\x83\xec\x08"	/* sub rsp, 8 */
 
-static void VM_JitEnter( vmjitState_t *st, int n ) {
+/* How deep calls go, and how many there are, is for a function that calls others
+ * to see to: one that does not is at most one deeper. */
+static void VM_JitEnter( vmjitState_t *st, int n, qboolean calls ) {
 	VMJIT_EMIT( st, VMJIT_ENTER_CODE );
 	VMJIT_EMIT( st, "\x41\x81\xed" );		/* sub r13d, n */
 	VM_JitInt( st, n );
 	VMJIT_EMIT( st, "\x41\xf7\xc5" );		/* test r13d, ~mask */
 	VM_JitInt( st, ~st->mask );
 	VM_JitJump( st, VMJIT_JNE, VMJIT_TO_ERROR );
-	VMJIT_EMIT( st, "\x48\x3b\x65\x28" );		/* cmp rsp, [rbp+40] */
-	VM_JitJump( st, VMJIT_JB, VMJIT_TO_ERROR );
+	if ( calls ) {
+		VMJIT_EMIT( st, "\x48\x3b\x65\x28" );	/* cmp rsp, [rbp+40] */
+		VM_JitJump( st, VMJIT_JB, VMJIT_TO_ERROR );
+		VM_JitCountLoop( st );
+	}
 }
 
 static void VM_JitLeave( vmjitState_t *st, int n ) {
@@ -810,14 +815,17 @@ static void VM_JitCountLoop( vmjitState_t *st ) {
 
 #define VMJIT_ENTER_CODE	"\x83\xec\x0c\x81"	/* sub esp, 12, and what a sub starts with */
 
-static void VM_JitEnter( vmjitState_t *st, int n ) {
+static void VM_JitEnter( vmjitState_t *st, int n, qboolean calls ) {
 	VMJIT_EMIT( st, VMJIT_ENTER_CODE "\xee" );	/* sub esp, 12; sub esi, n */
 	VM_JitInt( st, n );
 	VMJIT_EMIT( st, "\xf7\xc6" );			/* test esi, ~mask */
 	VM_JitInt( st, ~st->mask );
 	VM_JitJump( st, VMJIT_JNE, VMJIT_TO_ERROR );
-	VMJIT_ABS( st, "\x3b\x25", &st->run->limit );	/* cmp esp, [run->limit] */
-	VM_JitJump( st, VMJIT_JB, VMJIT_TO_ERROR );
+	if ( calls ) {
+		VMJIT_ABS( st, "\x3b\x25", &st->run->limit );	/* cmp esp, [run->limit] */
+		VM_JitJump( st, VMJIT_JB, VMJIT_TO_ERROR );
+		VM_JitCountLoop( st );
+	}
 }
 
 static void VM_JitLeave( vmjitState_t *st, int n ) {
@@ -1270,7 +1278,7 @@ static int VM_JitInstruction( vmjitState_t *st, const vmjitIns_t *ins, const vmj
 	switch ( in->op ) {
 	case OP_ENTER:
 		st->frame = in->operand;
-		VM_JitEnter( st, in->operand );
+		VM_JitEnter( st, in->operand, info[i].flags & VMJIT_CALLS ? qtrue : qfalse );
 		break;
 	case OP_LEAVE:
 		if ( st->v.value[1].kind == VMJIT_IN_REG && st->v.value[1].v == VMJIT_EAX )

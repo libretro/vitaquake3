@@ -47,6 +47,7 @@ typedef struct {
 #define VMJIT_KEEP		1	/* its result has to be in its operand stack slot */
 #define VMJIT_FLOAT		2	/* its result is for a float instruction */
 #define VMJIT_TO_FUNC		4	/* CONST: the function that the CALL after it is to */
+#define VMJIT_CALLS		8	/* ENTER: its function calls others, so it counts as a loop */
 
 int VM_JitGoesTo( const vmjitIns_t *ins, const byte *target, int i );
 qboolean VM_JitAnalyze( const vm_t *vm, const vmjitIns_t *ins, int count, const byte *target,
