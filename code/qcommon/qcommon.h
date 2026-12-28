@@ -461,6 +461,9 @@ void Cbuf_Clear( void );
 void Cbuf_AddText( const char *text );
 // Adds command text at the end of the buffer, does NOT add a final \n
 
+void Cbuf_InsertText( const char *text );
+// Puts a command before what is waiting, and does add the \n
+
 void Cbuf_ExecuteText( int exec_when, const char *text );
 // this can be used in place of either Cbuf_AddText or Cbuf_InsertText
 

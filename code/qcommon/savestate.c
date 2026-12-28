@@ -11,7 +11,8 @@ the process that wrote it. It holds:
    that never change once loaded (the *_StaticRegions functions),
  - the data of the VMs loaded above the marks, cgame and ui (SS_Vm),
  - the game's zone blocks (Z_StateWrite).
-The renderer, music, cinematics and file system are not part of it and keep
+The renderer, music, cinematics (see CIN_GoneBack) and file system are not
+part of it and keep
 their own state across a load. A load is refused unless the layout it was
 saved against still stands: same process, and no map change or VM or
 renderer restart since (Com_SavestateGeneration).

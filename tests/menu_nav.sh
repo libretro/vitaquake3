@@ -97,10 +97,11 @@ HEADLESS_OPTIONS=vitaquakeiii_menu_nav=disabled run optoff menu 260 stay "$dpad"
 mkdir -p "$out/q3/baseq3"
 for p in "$data"/*.pk3; do ln -sf "$p" "$out/q3/baseq3/"; done
 ln -sf "$vm" "$out/q3/baseq3/zzz-vm.pk3"
-# level <name> <map it must start> <keys...>: from the main menu
+# level <name> <map it must start> <keys...>: from the main menu, past the
+# film that is shown first
 level() {
 	name=$1; want=$2; shift 2
-	pad="80:a 84:-"; t=160
+	pad="40:a 44:- 80:a 84:-"; t=160
 	for key in "$@"; do pad="$pad $t:$key $((t + 4)):-"; t=$((t + 16)); done
 	pad="$pad $((t + 60)):a $((t + 64)):-"
 	rm -f "$out/q3/baseq3/q3config.cfg"

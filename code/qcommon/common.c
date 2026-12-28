@@ -570,6 +570,11 @@ qboolean Com_AddStartupCommands( void ) {
 			continue;
 		}
 
+		// nothing but the space before the first +: not a command
+		if ( !com_consoleLines[i][strspn( com_consoleLines[i], " " )] ) {
+			continue;
+		}
+
 		// set commands already added with Com_StartupVariable
 		if ( !Q_stricmpn( com_consoleLines[i], "set ", 4 ) ) {
 			continue;
@@ -3112,14 +3117,17 @@ void Com_Init( char *commandLine ) {
 	// add + commands from command line
 	if ( !Com_AddStartupCommands() ) {
 		// if the user didn't give any commands, run default action
+		// (before what waits in autoexec.cfg: a map started there ends the film)
 		if ( !com_dedicated->integer ) {
 			if ( com_wolf ) {
 				if ( !com_introPlayed->integer ) {
 					Cvar_Set( com_introPlayed->name, "1" );
-					Cbuf_AddText( "cinematic wolfintro.RoQ 3\n" );
+					Cbuf_InsertText( "cinematic wolfintro.RoQ 3" );
 				}
+			} else if ( com_wop ) {
+				Cbuf_InsertText( "cinematic wopintro512.roq" );
 			} else if (!is_oa && !com_stef) {
-				Cbuf_AddText ("cinematic idlogo.RoQ\n");
+				Cbuf_InsertText( "cinematic idlogo.RoQ" );
 				if( !com_introPlayed->integer ) {
 					Cvar_Set( com_introPlayed->name, "1" );
 					Cvar_Set( "nextmap", "cinematic intro.RoQ" );

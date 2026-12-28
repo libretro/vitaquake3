@@ -1315,7 +1315,9 @@ void CL_KeyDownEvent( int key, unsigned time )
 
 
 	// keys can still be used for bound actions
-	if ( ( key < 128 || key == K_MOUSE1 ) &&
+	// (and the four face buttons of a gamepad skip a film, as Start does)
+	if ( ( key < 128 || key == K_MOUSE1 ||
+		( clc.state == CA_CINEMATIC && key >= K_AUX1 && key <= K_AUX4 ) ) &&
 		( clc.demoplaying || clc.state == CA_CINEMATIC ) && Key_GetCatcher( ) == 0 ) {
 
 		if (Cvar_VariableValue ("com_cameraMode") == 0) {

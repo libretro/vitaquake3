@@ -102,7 +102,7 @@ cartridge, L2 zooms and L3 walks on Gamepad Modern.
 
 In menus the D-pad or left stick moves the highlight, A selects and B goes back. X
 deletes, and Y opens an on-screen keyboard for text such as the player's name. A
-mouse works as well.
+mouse works as well. A, B, X, Y and Start skip a film.
 
 ## Link Play
 

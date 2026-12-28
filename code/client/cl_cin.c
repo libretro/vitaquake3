@@ -1299,6 +1299,22 @@ static void RoQ_init( void )
 
 }
 
+/* a film that had the screen to itself has ended */
+static void CIN_Over( void ) {
+	const char	*s;
+
+	clc.state = CA_DISCONNECTED;
+	// we can't just do a vstr nextmap, because
+	// if we are aborting the intro cinematic with
+	// a devmap command, nextmap would be valid by
+	// the time it was referenced
+	s = Cvar_VariableString( "nextmap" );
+	if ( s[0] ) {
+		Cbuf_ExecuteText( EXEC_APPEND, va("%s\n", s) );
+		Cvar_Set( "nextmap", "" );
+	}
+}
+
 /******************************************************************************
 *
 * Function:		
@@ -1308,8 +1324,6 @@ static void RoQ_init( void )
 ******************************************************************************/
 
 static void RoQShutdown( void ) {
-	const char *s;
-
 	if ( cinTable[currentHandle].status == FMV_IDLE ) {
 		return;
 	}
@@ -1322,16 +1336,7 @@ static void RoQShutdown( void ) {
 	}
 
 	if (cinTable[currentHandle].alterGameState) {
-		clc.state = CA_DISCONNECTED;
-		// we can't just do a vstr nextmap, because
-		// if we are aborting the intro cinematic with
-		// a devmap command, nextmap would be valid by
-		// the time it was referenced
-		s = Cvar_VariableString( "nextmap" );
-		if ( s[0] ) {
-			Cbuf_ExecuteText( EXEC_APPEND, va("%s\n", s) );
-			Cvar_Set( "nextmap", "" );
-		}
+		CIN_Over();
 		CL_handle = -1;
 	}
 	cinTable[currentHandle].fileName[0] = 0;
@@ -1372,6 +1377,42 @@ static int CIN_FrameNow( void )
 	const int passed = CL_ScaledMilliseconds() - cinTable[currentHandle].startTime;
 
 	return (int)( (int64_t)passed * ( com_wolf ? cinTable[currentHandle].roqFPS : 30 ) / 1000 );
+}
+
+/* A film reads on in its file and is not in a savestate. After a load the time
+ * can be before the picture that it has got to. Run-ahead goes back a few
+ * frames all the time, so a little is only waited out; for more the film is
+ * read again from its start, unheard, up to where it was. */
+#define CIN_WAITED_OUT	8
+
+static qboolean CIN_GoneBack( int thisTime )
+{
+	const int		startTime = cinTable[currentHandle].startTime;
+	const qboolean	silent = cinTable[currentHandle].silent;
+	const long		now = CIN_FrameNow();
+
+	if ( cinTable[currentHandle].numQuads <= now ) {
+		return qfalse;
+	}
+	if ( cinTable[currentHandle].numQuads - now <= CIN_WAITED_OUT ) {
+		cinTable[currentHandle].lastTime = thisTime;
+		return qtrue;
+	}
+	RoQReset();
+	cinTable[currentHandle].status = FMV_PLAY;
+	if ( !silent ) {
+		S_RawReset();
+	}
+	if ( now < 0 ) {
+		return qfalse;		// from before it began: it begins now
+	}
+	cinTable[currentHandle].silent = qtrue;
+	while ( cinTable[currentHandle].status == FMV_PLAY && cinTable[currentHandle].numQuads < now ) {
+		RoQInterrupt();
+		cinTable[currentHandle].startTime = startTime;
+	}
+	cinTable[currentHandle].silent = silent;
+	return qfalse;
 }
 
 /*
@@ -1419,6 +1460,9 @@ e_status CIN_RunCinematic (int handle)
 	late = thisTime - cinTable[currentHandle].lastTime;
 	if ( cinTable[currentHandle].shader && ( com_wolf ? late : abs( late ) ) > 100 ) {
 		cinTable[currentHandle].startTime += late;
+	}
+	if ( cinTable[currentHandle].status == FMV_PLAY && CIN_GoneBack( thisTime ) ) {
+		return cinTable[currentHandle].status;
 	}
 	cinTable[currentHandle].tfps = CIN_FrameNow();
 
@@ -1718,6 +1762,9 @@ void SCR_RunCinematic (void)
 {
 	if (CL_handle >= 0 && CL_handle < MAX_VIDEO_HANDLES) {
 		CIN_RunCinematic(CL_handle);
+	} else if ( clc.state == CA_CINEMATIC ) {
+		// a savestate of a film that is over by now: it is over there too
+		CIN_Over();
 	}
 }
 
