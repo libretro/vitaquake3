@@ -306,10 +306,11 @@ def sevenzip(files):
     return (b'7z\xbc\xaf\x27\x1c\0\4' + struct.pack('<I', zlib.crc32(start)) + start + packed + header)
 
 
-def inno(files, how='lzma', wide=False, more=0, split=None):
+def inno(files, how='lzma', wide=False, more=0, split=None, parts=None):
     """An installer of Inno Setup's: a program, the files as one, and what is
     known of them in two blocks. more: how much longer an entry is. split: the
-    data is in slices of this length, and those are given too"""
+    data is in slices of this length, and those are given too. parts: each file
+    is in ones of this length, as GOG has them"""
     def string(s):
         s = s.encode('utf-16-le' if wide else 'latin-1')
         return struct.pack('<I', len(s)) + s
@@ -328,6 +329,17 @@ def inno(files, how='lzma', wide=False, more=0, split=None):
         return struct.pack('<IIB', 0, len(data), 1) + data
 
     files = {'readme.exe': bytes(range(256)) * 12, **files}
+    calls = {}
+    if parts:
+        cut = {}
+        for name, data in files.items():
+            pieces = [data[i:i + parts] for i in range(0, len(data), parts)] or [b'']
+            for n, piece in enumerate(pieces):
+                part = '{tmp}/%s/%d' % (name, n)
+                cut[part] = zlib.compress(piece, 1)
+                calls[part] = ("after_install('%032x', '%d', '%d')" % (n, len(cut[part]), len(piece)),
+                               '' if n else "before_install('%032x', '%s', %d)" % (n, name.replace('/', '\\'), len(pieces)))
+        files = cut
     whole = b''.join(files.values())
     packed = pack(whole, how)
     slices = [b'']
@@ -338,7 +350,8 @@ def inno(files, how='lzma', wide=False, more=0, split=None):
     entries = places = b''
     at = 0
     for n, (name, data) in enumerate(files.items()):
-        entries += (string('') + string('{app}\\' + name.replace('/', '\\')) + string('') * 8
+        entries += (string('') + string(('' if parts else '{app}\\') + name.replace('/', '\\')) + string('') * 6
+                    + b''.join(string(call) for call in calls.get(name, ('', '')))
                     + struct.pack('<IIHIIH', 0, 0x4000000, 0, 0, 0, 0) + struct.pack('<I', n) + bytes(12) + b'\xff\xff' + bytes(5 + more))
         places += struct.pack('<IIIQQQ', 0, last, 12 if split else 0, at, len(data), len(packed)) + bytes(38 + more)
         at += len(data)
@@ -522,11 +535,12 @@ def made_up(out, core):
     out.put('setup.exe', inno(pack))
     out.put('setup2.exe', inno(pack, 'lzma2', True))
     out.put('setup0.exe', inno(pack, 'stored', False, 3))
-    for name, how in (('sliced', 'lzma'), ('slices', 'stored'), ('lacking', 'lzma')):
-        for n, data in enumerate(inno(pack, how, True, 0, 200000)):
+    out.put('parts.exe', inno(pack, 'lzma2', True, 0, None, 100000))
+    for name, how, parts in (('sliced', 'lzma', None), ('slices', 'stored', 70000), ('lacking', 'lzma', None)):
+        for n, data in enumerate(inno(pack, how, True, 0, 200000, parts)):
             if not (n == 2 and name == 'lacking'):
                 out.put('%s-%d.bin' % (name, n) if n else name + '.exe', data)
-    for name in ('dir.zip', 'stored.zip', 'dir.rar', 'dir.7z', 'setup.exe', 'setup2.exe', 'setup0.exe', 'sliced.exe', 'slices.exe'):
+    for name in ('dir.zip', 'stored.zip', 'dir.rar', 'dir.7z', 'setup.exe', 'setup2.exe', 'setup0.exe', 'sliced.exe', 'slices.exe', 'parts.exe'):
         out.image(name, 'pack', game)
     out.image('top.zip', 'base', game)
     image = {'The Disc.cue': cue('The Disc.bin', [('MODE1/2352', 0)]), 'The Disc.bin': raw(cab, 1)}

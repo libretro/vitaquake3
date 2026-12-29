@@ -25,7 +25,7 @@ DEF="-D__LIBRETRO__ -DHAVE_RAR -DHAVE_7ZIP"
 python3 tests/disc/make_discs.py "$T/discs" $CORE
 ${CC:-cc} -O1 -g $CFLAGS $DEF $INC $SRC -o "$T/disctest" -lm -lpthread
 "$T/disctest" "$T/discs"
-for image in cab64.iso cabsplit.iso cabmarked.iso cabsixsplit.iso plain.iso long.iso cab.bin set_1.iso bare.zip dir.zip dir.rar dir.7z setup.exe setup2.exe setup0.exe sliced.exe slices.exe iso.zip split.part1.rar cooked.cue music.cue list.m3u; do
+for image in cab64.iso cabsplit.iso cabmarked.iso cabsixsplit.iso plain.iso long.iso cab.bin set_1.iso bare.zip dir.zip dir.rar dir.7z setup.exe setup2.exe setup0.exe sliced.exe slices.exe parts.exe iso.zip split.part1.rar cooked.cue music.cue list.m3u; do
    "$T/disctest" "$T/discs" "$image" ${DAMAGED:-150}
 done
 

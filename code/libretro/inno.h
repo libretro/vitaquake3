@@ -3,7 +3,7 @@
 
 /* The files in an installer made with Inno Setup (versions 5.2.5 to 6.4),
  * packed with LZMA or LZMA2 or stored, in the .exe or in the slices beside it
- * ("setup-1.bin"). */
+ * ("setup-1.bin"). GOG's too, whose files are in parts. */
 
 #ifndef INNO_H
 #define INNO_H

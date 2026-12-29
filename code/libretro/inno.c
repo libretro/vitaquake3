@@ -9,21 +9,30 @@
  * How the first is laid out differs from version to version, by a few bytes in
  * dozens of tables. Only that of the files is of use here, so it is looked for
  * by what it is: entries one after another that each have a name, eight more
- * strings and the number of a file, with the same few bytes after each. */
+ * strings and the number of a file, with the same few bytes after each.
+ *
+ * GOG's newer installers ("Galaxy") have each file in parts of some megabytes,
+ * deflated and called by their checksums. What they are parts of is in two of
+ * the strings, which are calls of the installer's own script:
+ * before_install('checksum', 'base\pak000.pk4', parts) with the first of them,
+ * after_install('checksum', packed, unpacked) with each. */
 
 #include <stdlib.h>
 #include <string.h>
 
+#include <encodings/deflate.h>
 #include <7z/r7z_lzma2.h>
 #include <7z/r7z_lzma_stream.h>
 
 #include "inno.h"
 
 #define INPUT		65536
+#define OUTPUT		(256 * 1024)
 #define BLOCK_MOST	(32 * 1024 * 1024)	/* unpacked, of the list */
 #define DICT_MOST	(256u * 1024 * 1024)
 #define PROGRAM_MOST	(4 * 1024 * 1024)	/* the table is in there */
 #define FILES_MOST	32768
+#define TRIES_MOST	(16 * 1024 * 1024)
 #define NAME_MOST	240
 #define STRINGS_AFTER	8
 #define SLICE_HEAD	12
@@ -32,11 +41,18 @@
 
 typedef struct
 {
-	char *name;
 	uint32_t chunk;
 	int slice;			/* that the chunk begins in */
 	int64_t begin, size;
 	bool packed;
+} place_t;
+
+typedef struct
+{
+	char *name;
+	int64_t size;
+	int part, numparts;		/* in parts */
+	bool deflated;			/* each of them */
 } ifile_t;
 
 struct inno_s
@@ -49,6 +65,8 @@ struct inno_s
 	int numslices;
 	int64_t slices[INNO_SLICES + 1];	/* where each begins in that */
 
+	place_t *places;
+	int *parts;			/* the place of each */
 	ifile_t *files;
 	int numfiles;
 
@@ -62,6 +80,9 @@ struct inno_s
 	uint16_t *probs;
 	uint8_t *dict, *input;
 	size_t given, used;
+
+	void *inflate;
+	uint8_t *output;
 };
 
 static uint32_t Le32(const uint8_t *p)
@@ -352,10 +373,12 @@ static size_t Entries_Find(const uint8_t *b, size_t size, uint32_t count, size_t
 {
 	size_t at, first, end, name, best = 0, gap;
 	uint32_t number;
-	int n;
+	int n, tried = 0;
 
 	*entries = 0;
-	for (at = 1 ; at + 8 < size ; at++)
+	/* (each file has an entry at least, so that it is mostly done with the
+	 * first. One that is made to take long does not) */
+	for (at = 1 ; at + 8 < size && tried < TRIES_MOST ; at++)
 	{
 		first = Entry_End(b, size, at, count, &name, &number);
 		if (!first)
@@ -365,6 +388,7 @@ static size_t Entries_Find(const uint8_t *b, size_t size, uint32_t count, size_t
 			for (n = 1, end = first ; n < FILES_MOST ; n++)
 				if (!(end = Entry_End(b, size, end + gap, count, &name, &number)))
 					break;
+			tried += n;
 			if (n > *entries)
 			{
 				*entries = n;
@@ -409,33 +433,217 @@ static size_t Places_Entry(const uint8_t *b, size_t size, bool cut)
 	return 0;
 }
 
-/* "{app}\baseq3\pak0.pk3", in letters of one byte or two */
-static char *Name_Of(const uint8_t *b, size_t at)
+/* A string, in letters of one byte or two, as one that ends with 0. false: it
+ * is too long */
+static bool Text_Of(const uint8_t *b, size_t at, char *text, size_t room)
 {
-	size_t n = Le32(b + at), i, k, step;
-	char *name;
+	const size_t n = Le32(b + at), step = n > 1 && !b[at + 5] ? 2 : 1;
+	size_t i, k;
 
 	b += at + 4;
-	step = n > 1 && !b[1] ? 2 : 1;
-	for (i = 0 ; i < n && b[i] != '}' ; i += step)
-		;
-	i += step;
-	if (i < n && b[i] == '\\')
-		i += step;
-	if (i >= n || (n - i) / step > NAME_MOST || !(name = (char *)malloc((n - i) / step + 1)))
+	for (i = k = 0 ; i + step <= n && k + 1 < room ; i += step)
+		text[k++] = b[i] < 32 || b[i] > 126 || (step == 2 && b[i + 1]) ? '_' : (char)b[i];
+	text[k] = 0;
+	return i + step > n;
+}
+
+/* "{app}\baseq3\pak0.pk3" */
+static char *Name_Of(const char *text)
+{
+	const char *p = *text == '{' ? strchr(text, '}') : NULL;
+	char *name, *c;
+
+	text = p ? p + 1 : text;
+	if (*text == '\\')
+		text++;
+	if (!*text || strlen(text) > NAME_MOST || !(name = strdup(text)))
 		return NULL;
-	for (k = 0 ; i + step <= n ; i += step)
-		name[k++] = b[i] == '\\' ? '/' : b[i] < 32 || b[i] > 126 || (step == 2 && b[i + 1]) ? '_' : (char)b[i];
-	name[k] = 0;
+	for (c = name ; *c ; c++)
+		if (*c == '\\')
+			*c = '/';
 	return name;
+}
+
+#define ARGS	3
+
+/* The arguments of a call of this function (or of its name with _dependency
+ * after it). How many there are; the text is cut up. */
+static int Call_Of(char *text, const char *function, char **args)
+{
+	const size_t n = strlen(function);
+	char *p = text + strspn(text, " \t"), *out;
+	int count = 0;
+
+	if (strncmp(p, function, n))
+		return 0;
+	p += n;
+	if (!strncmp(p, "_dependency", 11))
+		p += 11;
+	p += strspn(p, " \t");
+	if (*p++ != '(')
+		return 0;
+	while (count < ARGS)
+	{
+		p += strspn(p, " \t");
+		args[count++] = out = p;
+		if (*p == '\'')		/* (one in it is there twice) */
+		{
+			for (p++ ; *p && (*p != '\'' || p[1] == '\'') ; p++)
+			{
+				if (*p == '\'')
+					p++;
+				*out++ = *p;
+			}
+			if (!*p++)
+				return 0;
+			p += strspn(p, " \t");
+		}
+		else
+		{
+			p += strcspn(p, ",) \t");
+			out = p;
+			p += strspn(p, " \t");
+		}
+		if (*p != ',')
+		{
+			*out = 0;
+			return count;
+		}
+		p++;
+		*out = 0;
+	}
+	return count;
+}
+
+static const int *sort_parts;
+
+static int Files_ByPlace(const void *a, const void *b)
+{
+	const int x = sort_parts[((const ifile_t *)a)->part], y = sort_parts[((const ifile_t *)b)->part];
+
+	return x < y ? -1 : x > y;
+}
+
+/* Where each is. Stored, a chunk is as long as all that is in it. (Packed, it
+ * is that long only by chance.) */
+static bool Places_Read(inno_t *inno, const uint8_t *b, size_t entry, uint32_t count)
+{
+	uint32_t i, k, n;
+
+	inno->places = (place_t *)calloc(count, sizeof(place_t));
+	if (!inno->places)
+		return false;
+	for (i = 0 ; i < count ; i++)
+	{
+		const uint8_t *p = b + (size_t)i * entry;
+		place_t *at = &inno->places[i];
+
+		at->slice = (int)Le32(p);
+		at->chunk = Le32(p + 8);
+		at->begin = Le64(p + 12);
+		at->size = Le64(p + 20);
+	}
+	for (i = 0 ; i < count ; i = n)
+	{
+		const place_t *first = &inno->places[i], *last;
+
+		for (n = i + 1 ; n < count && inno->places[n].chunk == first->chunk && inno->places[n].slice == first->slice ; n++)
+			;
+		last = &inno->places[n - 1];
+		for (k = i ; k < n ; k++)
+			inno->places[k].packed = last->begin + last->size != Le64(b + (size_t)(n - 1) * entry + 28);
+	}
+	return true;
+}
+
+static bool Files_Read(inno_t *inno, const uint8_t *b, size_t size, size_t at, size_t between, int entries, uint32_t count)
+{
+	char text[1024], *args[ARGS];
+	uint8_t *taken = (uint8_t *)calloc(count, 1);
+	size_t name, end, string;
+	ifile_t *f = NULL;
+	uint32_t number;
+	int i, k, n, parts = 0, awaited = 0;
+
+	inno->files = (ifile_t *)calloc((size_t)entries, sizeof(ifile_t));
+	inno->parts = (int *)calloc((size_t)entries, sizeof(int));
+	if (!taken || !inno->files || !inno->parts)
+	{
+		free(taken);
+		return false;
+	}
+	for (i = 0 ; i < entries && (end = Entry_End(b, size, at, count, &name, &number)) != 0 ; i++, at = end + between)
+	{
+		if (number >= count)
+			continue;
+		for (k = 0, string = name ; k < STRINGS_AFTER - 1 ; k++)
+			string = String_End(b, size, string);
+		/* (that is after_install, and before_install is after it) */
+		if (Text_Of(b, String_End(b, size, string), text, sizeof(text)) && (n = Call_Of(text, "before_install", args)) > 1
+			&& (f = &inno->files[inno->numfiles], f->name = Name_Of(args[1])) != NULL)
+		{
+			inno->numfiles++;
+			f->part = parts;
+			f->deflated = true;
+			awaited = n > 2 ? atoi(args[2]) : 1;
+			if (awaited < 1)
+				awaited = 1;
+		}
+		if (Text_Of(b, string, text, sizeof(text)) && Call_Of(text, "after_install", args) == ARGS)
+		{
+			/* (without the first of them it is of no use) */
+			if (awaited)
+			{
+				const int64_t whole = (int64_t)strtoul(args[2], NULL, 10);
+
+				f->size += whole;
+				f->numparts++;
+				inno->parts[parts++] = (int)number;
+				awaited--;
+			}
+			continue;
+		}
+		if (awaited)		/* one that is not whole */
+		{
+			f->size = -1;
+			awaited = 0;
+			continue;
+		}
+		/* (one that is installed under two names is there once) */
+		if (taken[number] || !Text_Of(b, name, text, sizeof(text)))
+			continue;
+		f = &inno->files[inno->numfiles];
+		f->name = Name_Of(text);
+		if (!f->name)
+			continue;
+		inno->numfiles++;
+		taken[number] = 1;
+		f->size = inno->places[number].size;
+		f->part = parts;
+		f->numparts = 1;
+		inno->parts[parts++] = (int)number;
+	}
+	if (awaited && f)
+		f->size = -1;
+	free(taken);
+	for (i = k = 0 ; i < inno->numfiles ; i++)
+		if (inno->files[i].size >= 0 && inno->files[i].numparts)
+			inno->files[k++] = inno->files[i];
+		else
+			free(inno->files[i].name);
+	inno->numfiles = k;
+	/* as they lie in it */
+	sort_parts = inno->parts;
+	qsort(inno->files, (size_t)k, sizeof(ifile_t), Files_ByPlace);
+	return k > 0;
 }
 
 static bool List_Read(inno_t *inno, int64_t at)
 {
-	size_t size = 0, psize = 0, entry, end, between = 0, name;
+	size_t size = 0, psize = 0, entry, begin, between = 0;
 	uint8_t *b, *places = NULL;
-	uint32_t count = 0, number;
-	int i, k, n;
+	uint32_t count = 0;
+	int n;
 	bool ok = false;
 
 	b = Block_Read(inno, &at, &size);
@@ -446,57 +654,8 @@ static bool List_Read(inno_t *inno, int64_t at)
 		entry = Places_Entry(places, psize, true);
 	if (entry)
 		count = (uint32_t)((psize + entry - 1) / entry);
-	if (!count || count > FILES_MOST || !(end = Entries_Find(b, size, count, &between, &n))
-		|| !(inno->files = (ifile_t *)calloc(count, sizeof(ifile_t))))
-		goto done;
-	inno->numfiles = (int)count;
-	for (i = 0 ; i < n ; i++)
-	{
-		end = Entry_End(b, size, end, count, &name, &number);
-		if (!end)
-			break;
-		end += between;
-		/* (one that is installed under two names is there once) */
-		if (number < count && !inno->files[number].name)
-			inno->files[number].name = Name_Of(b, name);
-	}
-	for (i = k = 0 ; i < (int)count ; i++)
-	{
-		const uint8_t *p = places + (size_t)i * entry;
-		ifile_t *f = &inno->files[i];
-
-		if (!f->name)
-			continue;
-		f->slice = (int)Le32(p);
-		f->chunk = Le32(p + 8);
-		f->begin = Le64(p + 12);
-		f->size = Le64(p + 20);
-		/* (packed, it is as long as it is stored only by chance) */
-		f->packed = true;
-		inno->files[k++] = *f;
-	}
-	/* stored: the chunk is as long as all of its files are */
-	for (i = 0 ; i < k ; i = n)
-	{
-		int64_t whole = 0, stored = 0;
-		int m;
-
-		for (n = i ; n < k && inno->files[n].chunk == inno->files[i].chunk
-			&& inno->files[n].slice == inno->files[i].slice ; n++)
-			;
-		for (m = 0 ; m < (int)count ; m++)
-			if (Le32(places + (size_t)m * entry + 8) == inno->files[i].chunk
-				&& (int)Le32(places + (size_t)m * entry) == inno->files[i].slice)
-			{
-				whole = Le64(places + (size_t)m * entry + 12) + Le64(places + (size_t)m * entry + 20);
-				stored = Le64(places + (size_t)m * entry + 28);
-			}
-		for (m = i ; m < n ; m++)
-			inno->files[m].packed = whole != stored;
-	}
-	inno->numfiles = k;
-	ok = k > 0;
-done:
+	if (count && count <= FILES_MOST && (begin = Entries_Find(b, size, count, &between, &n)) != 0)
+		ok = Places_Read(inno, places, entry, count) && Files_Read(inno, b, size, begin, between, n, count);
 	free(b);
 	free(places);
 	return ok;
@@ -546,6 +705,11 @@ void Inno_Close(inno_t *inno)
 	for (i = 0 ; i < inno->numfiles ; i++)
 		free(inno->files[i].name);
 	free(inno->files);
+	free(inno->parts);
+	free(inno->places);
+	free(inno->output);
+	if (inno->inflate)
+		rinflate_free(inno->inflate);
 	free(inno);
 }
 
@@ -553,21 +717,75 @@ int Inno_Count(const inno_t *inno) { return inno->numfiles; }
 const char *Inno_Name(const inno_t *inno, int i) { return inno->files[i].name; }
 int64_t Inno_Size(const inno_t *inno, int i) { return inno->files[i].size; }
 
+static bool Place_Unpack(inno_t *inno, const place_t *p, inno_out_t out, void *of)
+{
+	const int64_t chunk = Data_Place(inno, p->slice, p->chunk);
+
+	if (((inno->going && inno->chunk == chunk && inno->out <= p->begin) || Chunk_Begin(inno, chunk, p->packed))
+		&& Chunk_Next(inno, NULL, NULL, p->begin - inno->out) && Chunk_Next(inno, out, of, p->size))
+		return true;
+	Chunk_End(inno);
+	return false;
+}
+
+typedef struct
+{
+	inno_t *inno;
+	inno_out_t out;
+	void *of;
+	int64_t left;
+	bool ended;
+} inflated_t;
+
+/* Between the two: what is unpacked is deflated once more */
+static bool Inflate_Out(void *of, const uint8_t *data, size_t size)
+{
+	inflated_t *t = (inflated_t *)of;
+	inno_t *inno = t->inno;
+
+	rinflate_set_in(inno->inflate, data, size);
+	while (!t->ended)
+	{
+		size_t used = 0, wrote = 0;
+		int how;
+
+		rinflate_set_out(inno->inflate, inno->output, OUTPUT);
+		how = rinflate_process(inno->inflate, &used, &wrote);
+		if ((how != RDEFLATE_PROCESS_NEXT && how != RDEFLATE_PROCESS_END) || (int64_t)wrote > t->left
+			|| (wrote && !t->out(t->of, inno->output, wrote)))
+			return false;
+		t->left -= (int64_t)wrote;
+		t->ended = how == RDEFLATE_PROCESS_END;
+		if (wrote < OUTPUT)
+			break;		/* (it has all of the input) */
+	}
+	return true;
+}
+
 bool Inno_Extract(inno_t *inno, int i, inno_out_t out, void *of)
 {
 	const ifile_t *f = &inno->files[i];
-	const int64_t chunk = Data_Place(inno, f->slice, f->chunk);
+	inflated_t t;
+	int k;
 
-	if (!inno->going || inno->chunk != chunk || inno->out > f->begin)
-		if (!Chunk_Begin(inno, chunk, f->packed))
-		{
-			Chunk_End(inno);
-			return false;
-		}
-	if (!Chunk_Next(inno, NULL, NULL, f->begin - inno->out) || !Chunk_Next(inno, out, of, f->size))
-	{
-		Chunk_End(inno);
+	if (!f->deflated)
+		return Place_Unpack(inno, &inno->places[inno->parts[f->part]], out, of);
+	if (!inno->inflate)
+		inno->inflate = rinflate_new(15);
+	if (!inno->output)
+		inno->output = (uint8_t *)malloc(OUTPUT);
+	if (!inno->inflate || !inno->output)
 		return false;
+	t.inno = inno;
+	t.out = out;
+	t.of = of;
+	t.left = f->size;
+	for (k = 0 ; k < f->numparts ; k++)
+	{
+		rinflate_reset(inno->inflate, 15);
+		t.ended = false;
+		if (!Place_Unpack(inno, &inno->places[inno->parts[f->part + k]], Inflate_Out, &t) || !t.ended)
+			return false;
 	}
-	return true;
+	return t.left == 0;
 }
