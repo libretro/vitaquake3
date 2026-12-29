@@ -3620,12 +3620,10 @@ typedef int SOCKET;
 #	define SOCKET_ERROR			-1
 #endif
 
-#	define closesocket			close
-#	define ioctlsocket			ioctl
-typedef int	ioctlarg_t;
 #ifdef _WIN32
 #	define socketError		WSAGetLastError( )
 #else
+#	define closesocket			close	/* (a socket is no file on Windows) */
 #	define socketError			errno
 #endif
 static qboolean usingSocks = qfalse;
