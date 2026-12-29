@@ -26,6 +26,7 @@
 #define FILES_MOST	32768
 #define NAME_MOST	240
 #define STRINGS_AFTER	8
+#define SLICE_HEAD	12
 #define PLACE		36			/* bytes that are read of where one is */
 #define VERSIONS	20			/* of Windows, that a file is for */
 
@@ -33,24 +34,29 @@ typedef struct
 {
 	char *name;
 	uint32_t chunk;
+	int slice;			/* that the chunk begins in */
 	int64_t begin, size;
 	bool packed;
 } ifile_t;
 
 struct inno_s
 {
-	inno_read_t read;
-	void *of;
+	inno_in_t from;
 	int64_t size, data;
+
+	/* the slices, one after the other as one run of bytes */
+	bool sliced;
+	int numslices;
+	int64_t slices[INNO_SLICES + 1];	/* where each begins in that */
 
 	ifile_t *files;
 	int numfiles;
 
 	/* what is unpacked now, and how far */
 	bool going, packed, two;
-	uint32_t chunk;
-	int64_t in, out, end;		/* in the file; of the chunk; where it cannot go past */
-	size_t from, dict_size;
+	int64_t chunk;
+	int64_t in, out;		/* in the data; of the chunk */
+	size_t given_to, dict_size;
 	rlzma_stream_t lzma;
 	rlzma2_dec_t lzma2;
 	uint16_t *probs;
@@ -66,6 +72,54 @@ static uint32_t Le32(const uint8_t *p)
 static int64_t Le64(const uint8_t *p)
 {
 	return (int64_t)(((uint64_t)Le32(p + 4) << 32) | Le32(p));
+}
+
+/* ----------------------------------------------------------- the data */
+
+/* The place in the data of one in a slice, -1: it is not there. A slice has
+ * SLICE_HEAD bytes of its own before that, and is counted with those. */
+static int64_t Data_Place(inno_t *inno, int slice, uint32_t at)
+{
+	uint8_t head[SLICE_HEAD];
+	int64_t size;
+
+	if (!inno->sliced)
+		return slice ? -1 : inno->data + at;
+	if (at < SLICE_HEAD)
+		return -1;
+	while (inno->numslices <= slice)
+	{
+		const int n = inno->numslices;
+
+		if (n == INNO_SLICES || (size = inno->from.slice(inno->from.of, n)) < SLICE_HEAD
+			|| !inno->from.read(inno->from.of, n, head, 0, SLICE_HEAD) || memcmp(head, "idska32\x1a", 8))
+			return -1;
+		inno->slices[n + 1] = inno->slices[n] + size - SLICE_HEAD;
+		inno->numslices++;
+	}
+	return inno->slices[slice] + at - SLICE_HEAD;
+}
+
+/* Up to size bytes of it, as many as are in one piece. 0: there is no more */
+static size_t Data_Read(inno_t *inno, uint8_t *out, int64_t at, size_t size)
+{
+	int64_t end = inno->size, begin = 0;
+	int slice = -1;
+
+	if (inno->sliced)
+	{
+		for (slice = 0 ; slice < inno->numslices && at >= inno->slices[slice + 1] ; slice++)
+			;
+		if (slice == inno->numslices && Data_Place(inno, slice, SLICE_HEAD) < 0)
+			return 0;
+		begin = inno->slices[slice] - SLICE_HEAD;
+		end = inno->slices[slice + 1];
+	}
+	if (at < 0 || at >= end)
+		return 0;
+	if ((int64_t)size > end - at)
+		size = (size_t)(end - at);
+	return inno->from.read(inno->from.of, slice, out, at - begin, (int64_t)size) ? size : 0;
 }
 
 /* ---------------------------------------------------------- unpacking */
@@ -114,25 +168,27 @@ static bool Lzma2_Begin(inno_t *inno, uint8_t prop)
 	return true;
 }
 
-static bool Chunk_Begin(inno_t *inno, uint32_t chunk, bool packed)
+static bool Chunk_Begin(inno_t *inno, int64_t chunk, bool packed)
 {
 	uint8_t head[4 + 7];
-	const int64_t at = inno->data + chunk;
 	const uint8_t *p = head + 4;
+	size_t n, got;
 
 	Chunk_End(inno);
-	if (at > inno->size - (int64_t)sizeof(head) || !inno->read(inno->of, head, at, sizeof(head)) || memcmp(head, "zlb\x1a", 4))
+	for (n = 0 ; n < sizeof(head) ; n += got)
+		if (!(got = Data_Read(inno, head + n, chunk + (int64_t)n, sizeof(head) - n)))
+			break;
+	if (chunk < 0 || n < (packed ? sizeof(head) : 4) || memcmp(head, "zlb\x1a", 4))
 		return false;
 	inno->chunk = chunk;
 	inno->packed = packed;
-	inno->in = at + 4;
-	inno->end = inno->size;
+	inno->in = chunk + 4;
 	inno->out = 0;
-	inno->from = inno->given = inno->used = 0;
+	inno->given_to = inno->given = inno->used = 0;
 	inno->going = true;
-	if (!packed)
-		return true;
 	inno->input = (uint8_t *)malloc(INPUT);
+	if (!packed)
+		return inno->input != NULL;
 	/* Which of the two is not said here. The first of LZMA2's own bytes
 	 * empties the dictionary (1, or 0xe0 and up); LZMA has its dictionary's
 	 * size there, the lower part of it, and after it a byte that is 0 */
@@ -147,15 +203,23 @@ static bool Chunk_Begin(inno_t *inno, uint32_t chunk, bool packed)
 }
 
 /* size bytes more of it, to nowhere if out is NULL */
-static bool Chunk_Next(inno_t *inno, uint8_t *out, int64_t size)
+static bool Chunk_Next(inno_t *inno, inno_out_t out, void *of, int64_t size)
 {
-	if (!inno->packed)
+	if (!inno->packed && !out)
 	{
-		if (size > inno->end - inno->in || (out && size && !inno->read(inno->of, out, inno->in, size)))
-			return false;
 		inno->in += size;
 		inno->out += size;
 		return true;
+	}
+	while (size > 0 && !inno->packed)
+	{
+		const size_t n = Data_Read(inno, inno->input, inno->in, size < INPUT ? (size_t)size : INPUT);
+
+		if (!n || !out(of, inno->input, n))
+			return false;
+		inno->in += (int64_t)n;
+		inno->out += (int64_t)n;
+		size -= (int64_t)n;
 	}
 	while (size > 0)
 	{
@@ -163,12 +227,10 @@ static bool Chunk_Next(inno_t *inno, uint8_t *out, int64_t size)
 		size_t got, limit, n;
 		int status, r;
 
-		if (inno->used == inno->given && inno->in < inno->end)
+		if (inno->used == inno->given)
 		{
-			inno->given = (size_t)(inno->end - inno->in < INPUT ? inno->end - inno->in : INPUT);
+			inno->given = Data_Read(inno, inno->input, inno->in, INPUT);
 			inno->used = 0;
-			if (!inno->read(inno->of, inno->input, inno->in, (int64_t)inno->given))
-				return false;
 			inno->in += (int64_t)inno->given;
 		}
 		limit = inno->dict_size - *pos;
@@ -180,19 +242,16 @@ static bool Chunk_Next(inno_t *inno, uint8_t *out, int64_t size)
 		if (r != RLZMA_OK)
 			return false;
 		inno->used += n;
-		got = *pos - inno->from;
+		got = *pos - inno->given_to;
 		if (!got && !n)
 			return false;		/* (it is at its end) */
-		if (out)
-		{
-			memcpy(out, inno->dict + inno->from, got);
-			out += got;
-		}
+		if (out && got && !out(of, inno->dict + inno->given_to, got))
+			return false;
 		inno->out += (int64_t)got;
 		size -= (int64_t)got;
-		inno->from = *pos;
+		inno->given_to = *pos;
 		if (*pos == inno->dict_size)
-			inno->from = *pos = 0;
+			inno->given_to = *pos = 0;
 	}
 	return true;
 }
@@ -208,12 +267,12 @@ static uint8_t *Block_Read(inno_t *inno, int64_t *at, size_t *size)
 	int status = 0, r;
 	size_t took;
 
-	if (*at > inno->size - 9 || !inno->read(inno->of, head, *at, 9))
+	if (*at > inno->size - 9 || !inno->from.read(inno->from.of, -1, head, *at, 9))
 		return NULL;
 	stored = Le32(head + 4);
 	*at += 9;
 	if (stored < 5 || stored > BLOCK_MOST || stored > inno->size - *at || !(raw = (uint8_t *)malloc(stored))
-		|| !inno->read(inno->of, raw, *at, stored))
+		|| !inno->from.read(inno->from.of, -1, raw, *at, stored))
 		goto fail;
 	*at += stored;
 	for (i = 0, n = 0 ; stored - i > 4 ; i += 4 + piece, n += piece)
@@ -336,11 +395,12 @@ static size_t Places_Entry(const uint8_t *b, size_t size, bool cut)
 		{
 			const uint8_t *p = b + i;
 
-			/* (one of several files, and with the numbers in order) */
-			if (Le32(p) || Le32(p + 4) || !Is_Length(p + 12) || !Is_Length(p + 20) || !Is_Length(p + 28)
-				|| (i && Le32(p + 8) == Le32(p - entry + 8)
+			/* (with the numbers in order) */
+			if (Le32(p) > Le32(p + 4) || Le32(p + 4) >= INNO_SLICES || (i ? Le32(p) < Le32(p - entry) : Le32(p) != 0)
+				|| !Is_Length(p + 12) || !Is_Length(p + 20) || !Is_Length(p + 28)
+				|| (i && Le32(p + 8) == Le32(p - entry + 8) && Le32(p) == Le32(p - entry)
 				&& Le64(p + 12) != Le64(p - entry + 12) + Le64(p - entry + 20))
-				|| (i ? Le32(p + 8) < Le32(p - entry + 8) : Le32(p + 8) != 0))
+				|| (i && Le32(p) == Le32(p - entry) && Le32(p + 8) < Le32(p - entry + 8)))
 				break;
 		}
 		if (i >= size)
@@ -407,6 +467,7 @@ static bool List_Read(inno_t *inno, int64_t at)
 
 		if (!f->name)
 			continue;
+		f->slice = (int)Le32(p);
 		f->chunk = Le32(p + 8);
 		f->begin = Le64(p + 12);
 		f->size = Le64(p + 20);
@@ -420,10 +481,12 @@ static bool List_Read(inno_t *inno, int64_t at)
 		int64_t whole = 0, stored = 0;
 		int m;
 
-		for (n = i ; n < k && inno->files[n].chunk == inno->files[i].chunk ; n++)
+		for (n = i ; n < k && inno->files[n].chunk == inno->files[i].chunk
+			&& inno->files[n].slice == inno->files[i].slice ; n++)
 			;
 		for (m = 0 ; m < (int)count ; m++)
-			if (Le32(places + (size_t)m * entry + 8) == inno->files[i].chunk)
+			if (Le32(places + (size_t)m * entry + 8) == inno->files[i].chunk
+				&& (int)Le32(places + (size_t)m * entry) == inno->files[i].slice)
 			{
 				whole = Le64(places + (size_t)m * entry + 12) + Le64(places + (size_t)m * entry + 20);
 				stored = Le64(places + (size_t)m * entry + 28);
@@ -439,7 +502,7 @@ done:
 	return ok;
 }
 
-inno_t *Inno_Open(inno_read_t read, void *of, int64_t size)
+inno_t *Inno_Open(const inno_in_t *in, int64_t size)
 {
 	const size_t room = (size_t)(size < PROGRAM_MOST ? size : PROGRAM_MOST);
 	inno_t *inno;
@@ -449,7 +512,7 @@ inno_t *Inno_Open(inno_read_t read, void *of, int64_t size)
 
 	if (size < 1024 || !(program = (uint8_t *)malloc(room)))
 		return NULL;
-	if (read(of, program, 0, (int64_t)room))
+	if (in->read(in->of, -1, program, 0, (int64_t)room))
 		for (i = 0 ; i + 44 <= room && !list ; i++)
 			if (program[i] == 'r' && !memcmp(program + i, "rDlPtS", 6) && Le32(program + i + 12) == 1)
 			{
@@ -457,13 +520,14 @@ inno_t *Inno_Open(inno_read_t read, void *of, int64_t size)
 				data = Le32(program + i + 36);
 			}
 	free(program);
-	if (!list || !data || list > size - 64 || data > size || !read(of, head, list, sizeof(head))
-		|| memcmp(head, "Inno Setup Setup Data (5.", 25) || !(inno = (inno_t *)calloc(1, sizeof(*inno))))
+	/* (no place for the data: it is in slices) */
+	if (!list || list > size - 64 || data > size || !in->read(in->of, -1, head, list, sizeof(head))
+		|| memcmp(head, "Inno Setup Setup Data (", 23) || (head[23] != '5' && head[23] != '6') || !(inno = (inno_t *)calloc(1, sizeof(*inno))))
 		return NULL;
-	inno->read = read;
-	inno->of = of;
+	inno->from = *in;
 	inno->size = size;
 	inno->data = data;
+	inno->sliced = !data;
 	if (!List_Read(inno, list + 64))
 	{
 		Inno_Close(inno);
@@ -489,14 +553,18 @@ int Inno_Count(const inno_t *inno) { return inno->numfiles; }
 const char *Inno_Name(const inno_t *inno, int i) { return inno->files[i].name; }
 int64_t Inno_Size(const inno_t *inno, int i) { return inno->files[i].size; }
 
-bool Inno_Extract(inno_t *inno, int i, uint8_t *out)
+bool Inno_Extract(inno_t *inno, int i, inno_out_t out, void *of)
 {
 	const ifile_t *f = &inno->files[i];
+	const int64_t chunk = Data_Place(inno, f->slice, f->chunk);
 
-	if (!inno->going || inno->chunk != f->chunk || inno->out > f->begin)
-		if (!Chunk_Begin(inno, f->chunk, f->packed))
+	if (!inno->going || inno->chunk != chunk || inno->out > f->begin)
+		if (!Chunk_Begin(inno, chunk, f->packed))
+		{
+			Chunk_End(inno);
 			return false;
-	if (!Chunk_Next(inno, NULL, f->begin - inno->out) || !Chunk_Next(inno, out, f->size))
+		}
+	if (!Chunk_Next(inno, NULL, NULL, f->begin - inno->out) || !Chunk_Next(inno, out, of, f->size))
 	{
 		Chunk_End(inno);
 		return false;

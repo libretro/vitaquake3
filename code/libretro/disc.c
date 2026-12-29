@@ -149,7 +149,18 @@ static reader_t loader;			/* what is read while a game is loaded */
 static int fresh;			/* the files from here on are the disc's that is gone through */
 
 /* The discs of a game that is on several, each with its archive if it is in one */
-static struct { archive_t archive; void *reader; int source; int first; } discs[MAX_DISCS];
+typedef struct
+{
+	archive_t archive;
+	void *reader;
+	int source, first;
+#ifdef HAVE_7ZIP
+	int slices[INNO_SLICES];	/* of an installer, */
+	char installer[NAME_ROOM];	/* and what it is called */
+#endif
+} disc_t;
+
+static disc_t discs[MAX_DISCS];
 static int numdiscs;
 #define DISC_NOW	discs[numdiscs - 1]
 
@@ -159,10 +170,10 @@ static bool beside_game, beside_with;	/* it has a directory of the game's */
 static int mounted_game;
 static char home[1024];			/* where what is written goes */
 static char keep[1024];			/* where what is unpacked from an installer stays */
-static char installer[128];		/* its directory there */
 static bool home_beside;		/* and that is the game's directory beside the image */
 
 static char said[512];
+static char absent[NAME_ROOM];		/* a part of an installer that is not there */
 
 static int64_t Reader_Read(reader_t *r, int n, void *out, int64_t at, int64_t size);
 #define Source_Read(n, out, at, size) Reader_Read(&loader, n, out, at, size)
@@ -180,6 +191,8 @@ static void Put32(uint8_t *p, uint32_t v)
 
 static void Disc_Say(const char *what, const char *name)
 {
+	if (absent[0])
+		what = absent;
 	snprintf(said, sizeof(said), "%s: %s", path_basename(name), what);
 	if (disc_log)
 		disc_log(RETRO_LOG_WARN, DISC_CORE ": %s: %s\n", name, what);
@@ -1605,19 +1618,45 @@ static bool Seven_List(void)
 	return true;
 }
 
-static bool Inno_ReadAt(void *of, void *out, int64_t at, int64_t size)
+static bool Inno_ReadAt(void *of, int slice, void *out, int64_t at, int64_t size)
 {
-	return Source_Read(*(int *)of, out, at, size) == size;
+	disc_t *d = (disc_t *)of;
+
+	return Source_Read(slice < 0 ? d->source : d->slices[slice], out, at, size) == size;
+}
+
+/* What did not fit in the .exe: "setup-1.bin" and on, beside "setup.exe" */
+static int64_t Inno_Slice(void *of, int slice)
+{
+	disc_t *d = (disc_t *)of;
+	const char *path = sources[d->source].path;
+	char name[2048];
+	int n;
+
+	if (!path || slice >= INNO_SLICES || strlen(path) + 8 > sizeof(name))
+		return -1;
+	snprintf(name, sizeof(name), "%.*s-%d.bin", (int)strlen(path) - 4, path, slice + 1);
+	n = Source_Open(name);
+	if (n < 0)
+	{
+		snprintf(absent, sizeof(absent), "%s has to be beside it", path_basename(name));
+		return -1;
+	}
+	d->slices[slice] = n;
+	return sources[n].size;
 }
 
 /* An installer */
 static bool Inno_List(void)
 {
-	inno_t *a = Inno_Open(Inno_ReadAt, &DISC_NOW.source, sources[DISC_NOW.source].size);
+	inno_in_t in = { Inno_ReadAt, Inno_Slice, NULL };
+	inno_t *a;
 	char name[NAME_ROOM];
 	int i;
 	dfile_t *f;
 
+	in.of = &DISC_NOW;
+	a = Inno_Open(&in, sources[DISC_NOW.source].size);
 	if (!a)
 		return false;
 	DISC_NOW.reader = a;
@@ -1656,44 +1695,63 @@ static void Keep_Dirs(char *path, size_t at)
  * read before all of it is: it is done once. (It is written under another
  * name, so that one that has its name is whole. Where it cannot be written, it
  * is in memory.) */
+typedef struct { uint8_t *memory; vfile_t *file; } unpacked_t;
+
+static bool Inno_Out(void *of, const uint8_t *data, size_t size)
+{
+	unpacked_t *u = (unpacked_t *)of;
+	int64_t n;
+
+	if (u->memory)
+	{
+		memcpy(u->memory, data, size);
+		u->memory += size;
+		return true;
+	}
+	for ( ; size ; data += n, size -= (size_t)n)
+		if ((n = inner.write(u->file, data, size)) <= 0)
+			return false;
+	return true;
+}
+
 static int Kept_Source(dfile_t *f)
 {
-	char path[sizeof(keep) + sizeof(installer) + NAME_ROOM + 8], part[sizeof(path) + 8];
+	inno_t *a = (inno_t *)discs[f->disc].reader;
+	char path[sizeof(keep) + NAME_ROOM * 2 + 8], part[sizeof(path) + 8];
 	uint8_t *memory;
-	vfile_t *file;
-	int64_t done = 0, n;
+	unpacked_t to = { NULL, NULL };
 	bool whole;
 	int source;
 
-	snprintf(path, sizeof(path), "%s/%s/%s", keep, installer, f->name + 3);
-	if (keep[0] && (source = Source_Open(path)) >= 0 && sources[source].size == f->size)
-		return source;
-	memory = (uint8_t *)malloc((size_t)f->size + 1);
-	if (!memory || !Inno_Extract((inno_t *)discs[f->disc].reader, (int)f->index, memory))
+	if (keep[0])
+	{
+		snprintf(path, sizeof(path), "%s/%s/%s", keep, discs[f->disc].installer, f->name + 3);
+		if ((source = Source_Open(path)) >= 0 && sources[source].size == f->size)
+			return source;
+		Keep_Dirs(path, strlen(keep) + 1);
+		snprintf(part, sizeof(part), "%s.part", path);
+		to.file = inner.open(part, RETRO_VFS_FILE_ACCESS_WRITE, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+	}
+	if (to.file)
+	{
+		whole = Inno_Extract(a, (int)f->index, Inno_Out, &to);
+		if (inner.close(to.file))
+			whole = false;
+		if (whole)
+		{
+			inner.remove(path);
+			if (!inner.rename(part, path) && (source = Source_Open(path)) >= 0)
+				return source;
+		}
+		inner.remove(part);
+		to.file = NULL;
+	}
+	to.memory = memory = (uint8_t *)malloc((size_t)f->size + 1);
+	if (!memory || !Inno_Extract(a, (int)f->index, Inno_Out, &to))
 	{
 		free(memory);
 		return -1;
 	}
-	if (!keep[0])
-		return Source_Memory(memory, f->size);
-	Keep_Dirs(path, strlen(keep) + 1);
-	snprintf(part, sizeof(part), "%s.part", path);
-	file = inner.open(part, RETRO_VFS_FILE_ACCESS_WRITE, RETRO_VFS_FILE_ACCESS_HINT_NONE);
-	for (done = 0 ; file && done < f->size ; done += n)
-		if ((n = inner.write(file, memory + done, (uint64_t)(f->size - done))) <= 0)
-			break;
-	whole = file && done == f->size;
-	if (file && inner.close(file))
-		whole = false;
-	if (whole)
-		inner.remove(path);
-	if (whole && !inner.rename(part, path) && (source = Source_Open(path)) >= 0)
-	{
-		free(memory);
-		return source;
-	}
-	if (file)
-		inner.remove(part);
 	return Source_Memory(memory, f->size);
 }
 #endif
@@ -2870,8 +2928,8 @@ static bool Disc_List(const char *path)
 	}
 	else if (!memcmp(head, "MZ", 2))
 	{
-		strlcpy(installer, path_basename(path), sizeof(installer));
-		path_remove_extension(installer);
+		strlcpy(DISC_NOW.installer, path_basename(path), sizeof(DISC_NOW.installer));
+		path_remove_extension(DISC_NOW.installer);
 		ok = Inno_List();
 	}
 #endif
@@ -2997,7 +3055,7 @@ bool Disc_Mount(const char *path, const struct retro_vfs_interface_info *fronten
 
 	Disc_Unmount();
 	disc_log = log;
-	said[0] = 0;
+	said[0] = absent[0] = 0;
 	Disc_Inner(frontend);
 	strlcpy(image, path, sizeof(image));
 	ask[0] = 0;

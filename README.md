@@ -55,7 +55,8 @@ the disk:
 - **Archives**: a `.zip`, `.7z` or `.rar` of the game's folder or of such an image. A
   RAR 5 may be in volumes (load `part1.rar`), and may not be solid. What is in a `.7z`
   or `.rar` is held in memory, so the others are better for a large game.
-- **Installers** made with Inno Setup 5: the `.exe`. What a game needs of it is
+- **Installers** made with Inno Setup 5 or 6: the `.exe`, with its `-1.bin` and so on
+  beside it if it has them. What a game needs of it is
   unpacked the first time, which can take half a minute, and stays in `vitaquake3` in
   the frontend's system directory: about 400 MB for Smokin' Guns. To delete that is
   safe, and then it is unpacked again.
