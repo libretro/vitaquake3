@@ -137,8 +137,10 @@ open; opening it later joins the match.
 - All need the same game and the same paks.
 - The match runs on the console that started it, and ends when that player leaves.
 - Savestates, rewind and run-ahead work while linked.
-- In the other games, start a server in the multiplayer menu. The others find it
-  among the local servers, or type `connect link0` in the console.
+- In the other games, such as Smokin' Guns and World of Padman, one starts a match in
+  the multiplayer menu (Create) and the others choose Join. While there is a link that
+  looks for local servers, and the match shows up by itself. In Smokin' Guns, press
+  Up and then A to join the one that is selected.
 
 ## Rendering
 

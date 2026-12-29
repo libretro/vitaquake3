@@ -56,9 +56,9 @@ not_said() { ! grep "$3" "$out/$1.$2.log" || fail "$1: console $2 said that"; }
 
 small=vitaquakeiii_resolution=480x272
 export LINK_OPTIONS0=$small LINK_OPTIONS1=$small LINK_OPTIONS2=$small
-# Down twice to LINK PLAY, A: the menu opens on FIGHT
-in0="80:down 84:- 88:down 92:- 100:a 104:-"
-in1="100:down 104:- 108:down 112:- 120:a 124:-"
+# X skips the opening film, if there is one. Down twice to LINK PLAY, A: the menu opens on FIGHT
+in0="40:x 44:- 80:down 84:- 88:down 92:- 100:a 104:-"
+in1="40:x 44:- 100:down 104:- 108:down 112:- 120:a 124:-"
 move0="330:lup 370:lup+rright/40 400:lup+r2 440:rleft/60+lup 470:-"
 move1="340:lup+rleft/40 380:lup+r2 420:lup+a 450:rright/70+r2 480:-"
 

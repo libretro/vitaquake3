@@ -41,6 +41,9 @@ qboolean	NETLINK_MayBe( netadr_t from, netadr_t known );
 /* The server that this console plays on has been heard. */
 void		NETLINK_HostHeard( void );
 
+/* Whether another console is there */
+qboolean	NETLINK_Others( void );
+
 /* Whether it is another console on the link bus */
 qboolean	NETLINK_OnLink( void );
 

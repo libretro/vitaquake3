@@ -1233,6 +1233,7 @@ qboolean	Sys_StringToAdr( const char *s, netadr_t *a, netadrtype_t family );
 //Does NOT parse port numbers, only base addresses.
 
 qboolean	Sys_IsLANAddress (netadr_t adr);
+qboolean	Sys_IsOwnAddress( netadr_t adr );
 void		Sys_ShowIP(void);
 
 Q_FILE	*Sys_FOpen( const char *ospath, const char *mode );

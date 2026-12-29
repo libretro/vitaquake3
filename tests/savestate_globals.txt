@@ -94,7 +94,7 @@ libretro config: BASEGAME com_sg com_wolf com_wop is_oa is_standalone in_gp_menu
 libretro const: gp_stef_binds
 libretro scratch: desc error list pak_fname port_1 ports s search
 libretro session: glimp_context_count glimp_frontend_context context_needs_reinit core_initialized first_boot first_reset initial_resolution_set libretro_shared_context hwr_context hwr_hw_render core_halted sys_exit_armed sys_exit_jmp
-net_link io: s_netlink s_netlinkInRun s_netlinkPort
+net_link io: s_netlink s_netlinkInRun s_netlinkBrowse s_netlinkPort
 snd_main cvar: s_doppler s_musicVolume s_volume
 snd_main config: s_disabled s_limitRise s_outputRate s_registration s_started s_stepDecay
 snd_main alloc: s_numWalks s_walks s_knownSfx s_numSfx s_sfxHash

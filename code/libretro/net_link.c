@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define NETLINK_SAY_MSEC	500			/* how often a console says what it is up to */
 #define NETLINK_HEARD_MSEC	1800		/* and for how long that holds */
 #define NETLINK_GONE_MSEC	3000		/* silent since somebody left: it was that one */
+#define NETLINK_LATE_MSEC	100			/* until all that was sent before that has landed */
 #define NETLINK_YIELD_MSEC	5000		/* after starting a match in which another's goes first */
 #define NETLINK_SINGLE_PLAYER	2		/* g_gametype */
 
@@ -57,6 +58,7 @@ typedef struct {
 static struct retro_link_interface	s_netlink;
 static retro_link_port_t			*s_netlinkPort;		/* NULL: no link bus */
 static qboolean						s_netlinkInRun;		/* the bus takes packets now */
+static int							s_netlinkBrowse;	/* the browsers are set: 1 for a link, -1 for none */
 
 static struct {
 	uint64_t			tick;			/* where this console stands on its port's clock */
@@ -115,6 +117,7 @@ void NETLINK_Unload( void )
 		s_netlink.detach( s_netlinkPort );
 	s_netlinkPort = NULL;
 	s_netlinkInRun = qfalse;
+	s_netlinkBrowse = 0;
 	Com_Memset( &s_netlinkState, 0, sizeof( s_netlinkState ) );
 	s_netlinkState.self = -1;
 }
@@ -189,12 +192,19 @@ qboolean NETLINK_StringToAdr( const char *s, netadr_t *adr )
 
 void NETLINK_HostHeard( void )
 {
-	s_netlinkState.hostHeard = qtrue;
+	/* (what it sent before it went is still on its way for a frame) */
+	if ( !s_netlinkState.changed || com_frameTime - s_netlinkState.changed > NETLINK_LATE_MSEC )
+		s_netlinkState.hostHeard = qtrue;
 }
 
 qboolean NETLINK_OnLink( void )
 {
 	return clc.state >= CA_CONNECTING && clc.serverAddress.type == NA_LINK;
+}
+
+qboolean NETLINK_Others( void )
+{
+	return s_netlinkInRun && s_netlinkState.others;
 }
 
 qboolean NETLINK_MayBe( netadr_t from, netadr_t known )
@@ -231,6 +241,23 @@ static void NETLINK_Say( const char *map )
 		com_gamename->string, com_protocol->integer, name, map ? map : "" );
 }
 
+/* A game's own list of the local servers is of those that were there when it was
+ * opened. One that has started since then is asked for what it is, and its
+ * answer puts it in the list. */
+static void NETLINK_List( int from )
+{
+	netadr_t	server;
+	int			i;
+
+	if ( clc.state != CA_DISCONNECTED || com_sv_running->integer || cls.pingUpdateSource != AS_LOCAL )
+		return;
+	NETLINK_StringToAdr( va( "link%i", from ), &server );
+	for ( i = 0; i < cls.numlocalservers; i++ )
+		if ( NET_CompareAdr( server, cls.localServers[i].adr ) )
+			return;
+	NET_OutOfBandPrint( NS_CLIENT, server, "getinfo xxx" );
+}
+
 static void NETLINK_Hear( int from, const char *text )
 {
 	netlinkStation_t *station;
@@ -244,6 +271,8 @@ static void NETLINK_Hear( int from, const char *text )
 	Q_strncpyz( station->name, Cmd_Argv( 3 ), sizeof( station->name ) );
 	Q_strncpyz( station->map, Cmd_Argv( 4 ), sizeof( station->map ) );
 	station->heard = com_frameTime + 1;
+	if ( station->map[0] )
+		NETLINK_List( from );
 
 	/* Two have started a match at the same time: the first console's goes
 	 * ahead, if nobody has joined the other yet. */
@@ -330,10 +359,45 @@ static void NETLINK_CheckGone( void )
 		Com_Error( ERR_DROP, "The other console is not on the link any more" );
 }
 
+/* Where the games' own server browsers look: 0 are the local ones, which the
+ * other consoles are among. A browser keeps its choice, so what it was is kept
+ * too, and is put back when the game is next played without a link. */
+static void NETLINK_Browse( qboolean link )
+{
+	static const char *const	sources[][2] = {
+		{ "ui_netSource", "link_netSource" }, { "ui_browserMaster", "link_browserMaster" }
+	};
+	size_t						i;
+
+	s_netlinkBrowse = link ? 1 : -1;
+	for ( i = 0; i < ARRAY_LEN( sources ); i++ ) {
+		char	was[MAX_CVAR_VALUE_STRING];
+
+		Cvar_VariableStringBuffer( sources[i][link ? 0 : 1], was, sizeof( was ) );
+		if ( !was[0] )
+			continue;
+		if ( link ) {
+			if ( !atoi( was ) )
+				continue;
+			Cvar_Get( sources[i][1], "", CVAR_ARCHIVE );
+			Cvar_Set( sources[i][1], was );
+			Cvar_Set( sources[i][0], "0" );
+		} else {
+			if ( !Cvar_VariableIntegerValue( sources[i][0] ) )
+				Cvar_Set( sources[i][0], was );
+			Cvar_Set( sources[i][1], "" );
+		}
+	}
+}
+
 void NETLINK_Frame( void )
 {
 	int lobby;
 
+	/* (the menus have their cvars once they are up) */
+	if ( uivm && s_netlinkBrowse != ( s_netlinkInRun && s_netlinkState.others ? 1 : -1 )
+		&& s_netlinkBrowse != 1 )
+		NETLINK_Browse( s_netlinkInRun && s_netlinkState.others );
 	if ( !s_netlinkInRun )
 		return;
 

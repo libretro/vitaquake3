@@ -4099,6 +4099,32 @@ void Sys_SendPacket( int length, const void *data, netadr_t to ) {
 
 //=============================================================================
 
+/* The address that this machine has towards adr: its own, if that is itself.
+ * (Nothing is sent for that.) */
+qboolean Sys_IsOwnAddress( netadr_t adr ) {
+	struct sockaddr_in	to, own;
+	socklen_t			length = sizeof( own );
+	SOCKET				s;
+	qboolean			same;
+
+	if ( adr.type != NA_IP )
+		return qfalse;
+	if ( adr.ip[0] == 127 )
+		return qtrue;
+	s = socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
+	if ( s == INVALID_SOCKET )
+		return qfalse;
+	memset( &to, 0, sizeof( to ) );
+	to.sin_family = AF_INET;
+	to.sin_port = adr.port;
+	memcpy( &to.sin_addr.s_addr, adr.ip, sizeof( adr.ip ) );
+	same = !connect( s, (struct sockaddr *)&to, sizeof( to ) )
+		&& !getsockname( s, (struct sockaddr *)&own, &length )
+		&& !memcmp( &own.sin_addr.s_addr, adr.ip, sizeof( adr.ip ) );
+	closesocket( s );
+	return same;
+}
+
 /*
 ==================
 Sys_IsLANAddress

@@ -630,6 +630,12 @@ void SVC_Info( netadr_t from ) {
 		return;
 	}
 
+	// The other consoles on the link are on this machine too, and look for
+	// servers on the network as well: they are to find this one once, there.
+	if ( NETLINK_Others() && Sys_IsOwnAddress( from ) ) {
+		return;
+	}
+
 	// Prevent using getinfo as an amplifier
 	if ( SVC_RateLimitAddress( from, 10, 1000 ) ) {
 		Com_DPrintf( "SVC_Info: rate limit from %s exceeded, dropping request\n",
@@ -704,6 +710,9 @@ void SVC_Info( netadr_t from ) {
 	gamedir = Cvar_VariableString( "fs_game" );
 	if( *gamedir ) {
 		Info_SetValueForKey( infostring, "game", gamedir );
+	} else if ( com_sg ) {
+		// its menu lists the servers that say so, and no others
+		Info_SetValueForKey( infostring, "game", BASEGAME );
 	}
 
 	if ( com_wolf ) {
