@@ -4269,9 +4269,7 @@ void CL_LocalServers_f( void ) {
 	cls.pingUpdateSource = AS_LOCAL;
 
 	for (i = 0; i < MAX_OTHER_SERVERS; i++) {
-		qboolean b = cls.localServers[i].visible;
 		Com_Memset(&cls.localServers[i], 0, sizeof(cls.localServers[i]));
-		cls.localServers[i].visible = b;
 	}
 	Com_Memset( &to, 0, sizeof( to ) );
 
@@ -4619,6 +4617,7 @@ qboolean CL_UpdateVisiblePings_f(int source) {
 	int			pingTime;
 	int			max;
 	qboolean status = qfalse;
+	const byte *visible;
 
 	if (source < 0 || source > AS_FAVORITES) {
 		return qfalse;
@@ -4633,21 +4632,24 @@ qboolean CL_UpdateVisiblePings_f(int source) {
 		switch (source) {
 			case AS_LOCAL :
 				server = &cls.localServers[0];
+				visible = cls.localVisible;
 				max = cls.numlocalservers;
 			break;
 			case AS_GLOBAL :
 				server = &cls.globalServers[0];
+				visible = cls.globalVisible;
 				max = cls.numglobalservers;
 			break;
 			case AS_FAVORITES :
 				server = &cls.favoriteServers[0];
+				visible = cls.favoriteVisible;
 				max = cls.numfavoriteservers;
 			break;
 			default:
 				return qfalse;
 		}
 		for (i = 0; i < max; i++) {
-			if (server[i].visible) {
+			if (visible[i]) {
 				if (server[i].ping == -1) {
 					int j;
 
@@ -4687,7 +4689,7 @@ qboolean CL_UpdateVisiblePings_f(int source) {
 							// overwrite this server with one from the additional global servers
 							cls.numGlobalServerAddresses--;
 							CL_InitServerInfo(&server[i], &cls.globalServerAddresses[cls.numGlobalServerAddresses]);
-							// NOTE: the server[i].visible flag stays untouched
+							// NOTE: whether it is visible stays untouched
 						}
 					}
 				}
@@ -4860,7 +4862,11 @@ qboolean CL_SavestateBlocked( void ) {
 SS_REGIONS( SS_ClMain ) {
 	SS_VAR( cl );
 	SS_VAR( clc );
-	/* not the server browser's lists */
+	/* not the server browser's lists of the internet's servers and the
+	 * favourites. Which of them the menu has done with, and what it has asked
+	 * and was answered, is taken back with the menu itself: it would not ask
+	 * for it again */
+	SS_VAR( cl_pinglist );
 	SS_FIELDS( cls, cddialog, realFrametime );
 	SS_FIELDS( cls, pingUpdateSource, consoleShader );
 	SS_VAR( cgvm );

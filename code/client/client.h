@@ -315,7 +315,7 @@ typedef struct {
 	int			minPing;
 	int			maxPing;
 	int			ping;
-	qboolean	visible;
+	int			unused;				// (the favourites' file has these as they are)
 	int			punkbuster;
 	int			allowAnonymous;		// Wolfenstein's
 	int			g_humanplayers;
@@ -339,9 +339,6 @@ typedef struct {
 	int			realtime;			// ignores pause
 	int			realFrametime;		// ignoring pause, so console always works
 
-	int			numlocalservers;
-	serverInfo_t	localServers[MAX_OTHER_SERVERS];
-
 	int			numglobalservers;
 	serverInfo_t  globalServers[MAX_GLOBAL_SERVERS];
 	// additional global servers
@@ -352,6 +349,13 @@ typedef struct {
 	serverInfo_t	favoriteServers[MAX_OTHER_SERVERS];
 
 	int pingUpdateSource;		// source currently pinging or updating
+
+	// from here on in the savestates: what the menus do with the lists
+	int			numlocalservers;
+	serverInfo_t	localServers[MAX_OTHER_SERVERS];
+	byte		localVisible[MAX_OTHER_SERVERS];
+	byte		globalVisible[MAX_GLOBAL_SERVERS];
+	byte		favoriteVisible[MAX_OTHER_SERVERS];
 
 	// update server info
 	netadr_t	updateServer;

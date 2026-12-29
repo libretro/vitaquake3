@@ -3382,6 +3382,10 @@ void Com_SetAhead( qboolean ahead ) {
 	}
 }
 
+qboolean Com_Ahead( void ) {
+	return com_ahead;
+}
+
 qboolean Com_AheadHeld( void ) {
 	return com_aheadHeld;
 }

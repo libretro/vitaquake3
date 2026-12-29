@@ -1063,6 +1063,7 @@ unsigned	Com_SavestateGeneration( void );
  * would begin (Com_AheadHold) and shows nothing new; the next frame that is
  * kept does it. */
 void		Com_SetAhead( qboolean ahead );
+qboolean	Com_Ahead( void );
 qboolean	Com_AheadHeld( void );
 void		Com_AheadHold( void );
 

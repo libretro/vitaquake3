@@ -82,7 +82,7 @@ cl_keys scratch: consoleSaveBuffer consoleSaveBufferSize tinystr chat_limbo
 cl_main cvar: cl_activeAction cl_allowDownload cl_autoRecordDemo cl_conXOffset cl_consoleKeys cl_debugMove cl_forceavidemo cl_freelook cl_freezeDemo cl_guidServerUniq cl_inGameVideo cl_lanForcePackets cl_maxpackets cl_motd cl_motdString cl_mouseAccel cl_mouseAccelOffset cl_mouseAccelStyle cl_nodelta cl_noprint cl_packetdup cl_rate cl_sensitivity cl_serverStatusResendTime cl_showMouseRate cl_showSend cl_showTimeDelta cl_shownet cl_timeNudge cl_timedemo cl_timedemoLog cl_timeout j_forward j_forward_axis j_pitch j_pitch_axis j_side j_side_axis j_up j_up_axis j_yaw j_yaw_axis m_filter m_forward m_pitch m_side m_yaw rconAddress rcon_client_password cl_debugTranslation cl_language cl_missionStats cl_waitForFire
 cl_main config: cl_oldGame cl_oldGameSet cl_reconnectArgs noGameRestart
 cl_main const: re
-cl_main io: cl_pinglist cl_serverStatusList demoName
+cl_main io: cl_serverStatusList demoName
 cl_main scratch: recursive
 cl_parse const: svc_strings
 cl_scrn cvar: cl_debuggraph cl_graphheight cl_graphscale cl_graphshift cl_timegraph

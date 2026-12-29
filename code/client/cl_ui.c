@@ -131,6 +131,7 @@ static int LAN_AddServer(int source, const char *name, const char *address) {
 	int max, *count, i;
 	netadr_t adr;
 	serverInfo_t *servers = NULL;
+	byte *visible = NULL;
 	max = MAX_OTHER_SERVERS;
 	count = NULL;
 
@@ -138,16 +139,19 @@ static int LAN_AddServer(int source, const char *name, const char *address) {
 		case AS_LOCAL :
 			count = &cls.numlocalservers;
 			servers = &cls.localServers[0];
+			visible = cls.localVisible;
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
 			max = GAME_MAX_GLOBAL_SERVERS;
 			count = &cls.numglobalservers;
 			servers = &cls.globalServers[0];
+			visible = cls.globalVisible;
 			break;
 		case AS_FAVORITES :
 			count = &cls.numfavoriteservers;
 			servers = &cls.favoriteServers[0];
+			visible = cls.favoriteVisible;
 			break;
 	}
 	if (servers && *count < max) {
@@ -160,7 +164,7 @@ static int LAN_AddServer(int source, const char *name, const char *address) {
 		if (i >= *count) {
 			servers[*count].adr = adr;
 			Q_strncpyz(servers[*count].hostName, name, sizeof(servers[*count].hostName));
-			servers[*count].visible = qtrue;
+			visible[*count] = qtrue;
 			(*count)++;
 			return 1;
 		}
@@ -497,42 +501,40 @@ LAN_MarkServerVisible
 static void LAN_MarkServerVisible(int source, int n, qboolean visible ) {
 	if (n == -1) {
 		int count = MAX_OTHER_SERVERS;
-		serverInfo_t *server = NULL;
+		byte *marks = NULL;
 		switch (source) {
 			case AS_LOCAL :
-				server = &cls.localServers[0];
+				marks = cls.localVisible;
 				break;
 			case AS_MPLAYER:
 			case AS_GLOBAL :
-				server = &cls.globalServers[0];
+				marks = cls.globalVisible;
 				count = GAME_MAX_GLOBAL_SERVERS;
 				break;
 			case AS_FAVORITES :
-				server = &cls.favoriteServers[0];
+				marks = cls.favoriteVisible;
 				break;
 		}
-		if (server) {
-			for (n = 0; n < count; n++) {
-				server[n].visible = visible;
-			}
+		if (marks) {
+			Com_Memset( marks, visible ? 1 : 0, count );
 		}
 
 	} else {
 		switch (source) {
 			case AS_LOCAL :
 				if (n >= 0 && n < MAX_OTHER_SERVERS) {
-					cls.localServers[n].visible = visible;
+					cls.localVisible[n] = visible ? 1 : 0;
 				}
 				break;
 			case AS_MPLAYER:
 			case AS_GLOBAL :
 				if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
-					cls.globalServers[n].visible = visible;
+					cls.globalVisible[n] = visible ? 1 : 0;
 				}
 				break;
 			case AS_FAVORITES :
 				if (n >= 0 && n < MAX_OTHER_SERVERS) {
-					cls.favoriteServers[n].visible = visible;
+					cls.favoriteVisible[n] = visible ? 1 : 0;
 				}
 				break;
 		}
@@ -549,18 +551,18 @@ static int LAN_ServerIsVisible(int source, int n ) {
 	switch (source) {
 		case AS_LOCAL :
 			if (n >= 0 && n < MAX_OTHER_SERVERS) {
-				return cls.localServers[n].visible;
+				return cls.localVisible[n];
 			}
 			break;
 		case AS_MPLAYER:
 		case AS_GLOBAL :
 			if (n >= 0 && n < GAME_MAX_GLOBAL_SERVERS) {
-				return cls.globalServers[n].visible;
+				return cls.globalVisible[n];
 			}
 			break;
 		case AS_FAVORITES :
 			if (n >= 0 && n < MAX_OTHER_SERVERS) {
-				return cls.favoriteServers[n].visible;
+				return cls.favoriteVisible[n];
 			}
 			break;
 	}

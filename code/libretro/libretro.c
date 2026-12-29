@@ -4055,6 +4055,9 @@ void Sys_SendPacket( int length, const void *data, netadr_t to ) {
 		return;
 	}
 
+	if( Com_Ahead() )
+		return;		// sent when it is played for good
+
 	if( (ip_socket == INVALID_SOCKET && to.type == NA_IP) ||
 		(ip_socket == INVALID_SOCKET && to.type == NA_BROADCAST) )
 		return;
@@ -4748,6 +4751,11 @@ void NET_Poll(void)
 
 	NETLINK_Frame();
 	NET_Event(NULL);
+
+	/* a frame that is taken back would have what it reads here lost to the
+	 * one that is played in its place */
+	if(Com_Ahead())
+		return;
 
 	FD_ZERO(&fdr);
 
