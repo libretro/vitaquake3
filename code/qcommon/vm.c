@@ -1373,16 +1373,19 @@ void VM_CatchError( int code, const char *message ) {
 ==============
 VM_Shutdown
 
-Calls a module for the last time and frees it. Whoever had it has it no more
-before that.
+Calls a module for the last time and frees it
 ==============
 */
 void VM_Shutdown( vm_t **module, int callnum ) {
-	vm_t	*vm = *module;
+	vm_t			*vm = *module;
+	const qboolean	failed = vm->failed;
 
-	*module = NULL;
-	if ( !vm->failed )
+	/* It is there until it is done: Wolfenstein's game drops its clients, which
+	 * calls it. Should that leave for another error, it is not called again. */
+	vm->failed = qtrue;
+	if ( !failed )
 		VM_TryCall( vm, NULL, callnum, qfalse );
+	*module = NULL;
 	VM_Free( vm );
 }
 
