@@ -24,12 +24,13 @@ start='wait 5\nspdevmap escape1\n'
 # and turning about
 pad="150:a 155:- 260:a 265:- 400:lup 460:lup+l3 500:- 510:r2 530:- 560:rright+lup 640:- 700:lup+rright/30 800:-"
 
+extra=
 # run <name> <autoexec> <frames> <pictures> [VAR=value ...]
 run() {
 	name=$1; cfg=$2; n=$3; shots=$4; shift 4
 	rm -rf "$out/$name"
 	mkdir -p "$out/$name/main"
-	for p in "$data"/*.pk3; do ln -s "$p" "$out/$name/main/"; done
+	for p in "$data"/*.pk3 $extra; do ln -s "$p" "$out/$name/main/"; done
 	printf "$cfg" > "$out/$name/main/autoexec.cfg"
 	env ${sanitize:+"$sanitize"} HEADLESS_VERBOSE=1 HEADLESS_PAD="$pad" "$@" $harness "$core" \
 		"$out/$name/main/pak0.pk3" "$n" "$out/${name}_" $shots \
@@ -62,6 +63,30 @@ run mission 'wait 5\n' 120 90 HEADLESS_STATES="load:60:$out/slot3.state"
 near slots_855 mission_90
 cmp "$out/slots/main/save/current.svg" "$out/mission/main/save/current.svg" \
 	|| { echo "FAIL mission: another saved game to start again from"; exit 1; }
+# in the middle of a fight, which goes on: a player who does nothing is shot dead
+# or hurt in both runs, though not by the same bullets
+pad="150:a 155:- 260:a 265:-"
+run fight 'wait 5\nspdevmap crypt1\nwait 400\ngive all\nsetviewpos 400 1150 30 45\n' 520 "480 490" \
+	HEADLESS_STATES="save:480:$out/slot4.state"
+pad=
+run fought 'wait 5\n' 700 "90 699" HEADLESS_STATES="load:60:$out/slot4.state"
+python3 "$here/pic_near.py" "$out/fight_480.ppm" "$out/fought_90.ppm" 0.5 > "$out/near.log" \
+	|| { cat "$out/near.log"; echo "FAIL fought: another place"; exit 1; }
+grep "ERROR" "$out/fought.log" && { echo "FAIL fought"; exit 1; }
+# on the way to the next level: what the player has is taken along
+extra=$out/sp_next.pk3
+python3 -c "
+import re, sys, zipfile
+text = zipfile.ZipFile(sys.argv[1]).read('maps/crypt1.ai').decode('latin-1')
+text = re.sub(r'(?m)^\s*objectivesneeded.*$', '', text)
+text = re.sub(r'(playerstart\s*\{)', r'\1\n wait 3000\n changelevel escape1 2000 persistent\n', text, count=1)
+zipfile.ZipFile(sys.argv[2], 'w').writestr('maps/crypt1.ai', text)" "$data/pak0.pk3" "$extra"
+pad="150:a 155:- 260:a 265:- 700:a 705:- 800:a 805:- 1010:a 1015:-"
+run next 'wait 5\nspdevmap crypt1\nwait 200\ngive all\n' 1200 1199 HEADLESS_STATES="save:470:$out/slot5.state"
+pad="350:a 355:- 450:a 455:- 710:a 715:-"
+run nexted 'wait 5\n' 900 899 HEADLESS_STATES="load:60:$out/slot5.state"
+near next_1199 nexted_899
+extra=
 rm -f "$out"/slot?.state
 # a mission that is left for the menu, and the next
 run left "${start}wait 100\ndisconnect\nwait 20\nspdevmap crypt1\n" 400 399

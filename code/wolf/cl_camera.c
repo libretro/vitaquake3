@@ -109,6 +109,7 @@ qboolean getCameraInfo( int camNum, int time, vec3_t *origin, vec3_t *angles, fl
 
 static camera_t	cl_cameras[MAX_CAMERAS];
 static int		cl_cameraSkip;			/* msec */
+static int		cl_cameraTo;			/* while they are skipped: until when */
 
 SS_REGIONS( SS_ClCamera ) {
 	SS_VAR( cl_cameras );
@@ -405,10 +406,12 @@ void startCamera( int camNum, int time )
 		int			at;
 
 		cl_cameraSkip = 0;
+		cl_cameraTo = time;
 		startCamera( camNum, time - skip );
 		for ( at = time - skip; at < time; at += 16 )
 			if ( !getCameraInfo( camNum, at, &origin, &angles, &fov ) )
 				break;
+		cl_cameraTo = 0;
 	}
 }
 
@@ -453,7 +456,10 @@ qboolean getCameraInfo( int camNum, int time, vec3_t *origin, vec3_t *angles, fl
 			break;
 		case EVENT_FADEIN:
 		case EVENT_FADEOUT:
-			Cbuf_AddText( va( "fade 0 0 0 %d %f\n", ev[i].type == EVENT_FADEIN ? 0 : 255, atof( ev[i].param ) ) );
+			first = atof( ev[i].param );
+			if ( cl_cameraTo )		/* what is left of it */
+				first = MAX( 0, first - ( cl_cameraTo - cam->startTime - ev[i].time ) / 1000.0f );
+			Cbuf_AddText( va( "fade 0 0 0 %d %f\n", ev[i].type == EVENT_FADEIN ? 0 : 255, first ) );
 			Cbuf_Execute();
 			break;
 		case EVENT_CAMERA:

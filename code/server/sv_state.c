@@ -44,7 +44,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define KEEP_MAX_CVARS		1024
 #define KEEP_MAX_FILES		16
 #define KEEP_WAIT_MSEC		10000		/* for the other consoles */
-#define KEEP_CS_FOGVARS		29			/* Wolfenstein's CS_FOGVARS */
+#define KEEP_CAMERA_BLACK	1500		/* msec */
+#define KEEP_CS_SCREENFADE	28			/* Wolfenstein's CS_SCREENFADE */
+#define KEEP_CS_FOGVARS		29			/* and CS_FOGVARS */
 
 typedef enum {
 	KEEP_NOTHING,
@@ -182,39 +184,83 @@ Return to Castle Wolfenstein's mission
 =============================================================================
 */
 
-/* The saved game that the level starts from again when the player is dead, as it
- * is in its file: read once for all states until there is another. */
+/* What the game has in files: the saved game that the level starts from again
+ * when the player is dead, and on the way to the next level, what is taken along
+ * there. Each is read once for all states until there is another. */
 static struct {
+	const char	*const name;
 	byte		*data;
 	int			size;
 	qboolean	known;
-} sv_saved;
+} sv_saved[2] = {
+	{ "save/current.svg", NULL, 0, qfalse },
+	{ "save/current.psw", NULL, 0, qfalse }
+};
 
-#define KEEP_SAVED		"save/current.svg"
 #define KEEP_SAVED_MAX	( 8 << 20 )
 
-void SV_StateSaved( void ) {
-	free( sv_saved.data );
-	Com_Memset( &sv_saved, 0, sizeof( sv_saved ) );
+static void SV_StateFreeSaved( int i ) {
+	free( sv_saved[i].data );
+	sv_saved[i].data = NULL;
+	sv_saved[i].size = 0;
+	sv_saved[i].known = qfalse;
 }
 
-static void SV_StateReadSaved( void ) {
+void SV_StateSaved( void ) {
+	SV_StateFreeSaved( 0 );
+	SV_StateFreeSaved( 1 );
+}
+
+static void SV_StateReadSaved( int i ) {
 	byte	*file;
 	int		size;
 
-	if ( sv_saved.known ) {
+	if ( sv_saved[i].known ) {
 		return;
 	}
-	sv_saved.known = qtrue;
-	size = FS_ReadFile( KEEP_SAVED, (void **)&file );
+	sv_saved[i].known = qtrue;
+	size = FS_ReadFile( sv_saved[i].name, (void **)&file );
 	if ( size <= 0 || !file ) {
 		return;
 	}
-	if ( size <= KEEP_SAVED_MAX && ( sv_saved.data = malloc( size ) ) != NULL ) {
-		Com_Memcpy( sv_saved.data, file, size );
-		sv_saved.size = size;
+	if ( size <= KEEP_SAVED_MAX && ( sv_saved[i].data = malloc( size ) ) != NULL ) {
+		Com_Memcpy( sv_saved[i].data, file, size );
+		sv_saved[i].size = size;
 	}
 	FS_FreeFile( file );
+}
+
+static void SV_StateKeepSaved( ssStream_t *s, qboolean load, int i, qboolean wanted ) {
+	int		size = 0;
+
+	if ( !load && wanted ) {
+		SV_StateReadSaved( i );
+		size = sv_saved[i].size;
+	}
+	SS_Keep( s, load, &size, sizeof( size ) );
+	if ( s->failed || size < 0 || size > KEEP_SAVED_MAX
+		|| ( load && (size_t)size > s->size - s->pos ) ) {
+		s->failed = qtrue;
+		return;
+	}
+	if ( !size ) {
+		return;
+	}
+	if ( !load ) {
+		SS_Write( s, sv_saved[i].data, size );
+		return;
+	}
+	SV_StateFreeSaved( i );
+	if ( ( sv_saved[i].data = malloc( size ) ) == NULL ) {
+		s->failed = qtrue;
+		return;
+	}
+	SS_Read( s, sv_saved[i].data, size );
+	if ( !s->failed ) {
+		sv_saved[i].size = size;
+		sv_saved[i].known = qtrue;
+		FS_WriteFile( sv_saved[i].name, sv_saved[i].data, size );
+	}
 }
 
 /* What the game tells its cgame that has no other trace: a cgame that starts
@@ -235,10 +281,9 @@ void SV_StateShown( void ) {
 
 static void SV_StateMission( ssStream_t *s, qboolean load ) {
 	char	music[MAX_QPATH] = "";
-	int		camera = -1, size;
+	int		camera = -1;
 
 	if ( !load ) {
-		SV_StateReadSaved();
 		Cvar_VariableStringBuffer( "s_currentMusic", music, sizeof( music ) );
 		if ( CL_StateCamera() ) {
 			camera = sv.time - sv_keep.cameraTime;
@@ -248,33 +293,16 @@ static void SV_StateMission( ssStream_t *s, qboolean load ) {
 	SS_Keep( s, load, &sv_keep.briefing, sizeof( sv_keep.briefing ) );
 	SS_KeepString( s, load, sv_keep.camera, sizeof( sv_keep.camera ) );
 	SS_Keep( s, load, &camera, sizeof( camera ) );
-	size = sv_saved.size;
-	SS_Keep( s, load, &size, sizeof( size ) );
-	if ( !load ) {
-		if ( size ) {
-			SS_Write( s, sv_saved.data, size );
-		}
-		return;
-	}
-
-	Q_strncpyz( sv_keep.music, music, sizeof( sv_keep.music ) );
-	sv_keep.cameraTime = sv.time - camera;
-	if ( camera < 0 ) {
-		sv_keep.camera[0] = '\0';
-	}
-	if ( s->failed || size < 0 || size > KEEP_SAVED_MAX || (size_t)size > s->size - s->pos ) {
-		s->failed = qtrue;
-		return;
-	}
-	SV_StateSaved();
-	if ( size && ( sv_saved.data = malloc( size ) ) != NULL ) {
-		SS_Read( s, sv_saved.data, size );
-		if ( !s->failed ) {
-			sv_saved.size = size;
-			FS_WriteFile( KEEP_SAVED, sv_saved.data, size );
+	if ( load ) {
+		Q_strncpyz( sv_keep.music, music, sizeof( sv_keep.music ) );
+		sv_keep.cameraTime = sv.time - camera;
+		if ( camera < 0 ) {
+			sv_keep.camera[0] = '\0';
 		}
 	}
-	sv_saved.known = qtrue;
+	SV_StateKeepSaved( s, load, 0, qtrue );
+	/* (persid says that there is something, which only the next level reads) */
+	SV_StateKeepSaved( s, load, 1, Cvar_VariableIntegerValue( "persid" ) != 0 );
 }
 
 /* The player is back, with a cgame that knows nothing. */
@@ -299,12 +327,25 @@ static void SV_StateTell( client_t *cl ) {
 	if ( sv_keep.music[0] && Q_stricmp( sv_keep.music, Cvar_VariableString( "s_currentMusic" ) ) ) {
 		SV_SendServerCommand( cl, "mu_start %s 1000\n", sv_keep.music );
 	}
-	SV_SendServerCommand( cl, "snd_fade 1 1000" );
+	/* the picture as dark as it was, which a new cgame does not look for */
+	if ( sv.configstrings[KEEP_CS_SCREENFADE][0] ) {
+		SV_SendServerCommand( cl, "cs %i \"%s\"\n", KEEP_CS_SCREENFADE, sv.configstrings[KEEP_CS_SCREENFADE] );
+	}
+	if ( !Cvar_VariableIntegerValue( "g_reloading" ) ) {
+		SV_SendServerCommand( cl, "snd_fade 1 1000" );
+	}
 	if ( sv_keep.briefing && Cvar_VariableIntegerValue( "cg_norender" ) ) {
 		SV_SendServerCommand( cl, "rockandroll\n" );
 	}
 	if ( sv_keep.camera[0] ) {
-		Cam_Skip( sv.time - sv_keep.cameraTime );
+		const int	since = sv.time - sv_keep.cameraTime;
+		char		*black = strrchr( sv_keep.camera, ' ' );
+
+		/* "startCam name 1": from black, which takes that long */
+		if ( since > KEEP_CAMERA_BLACK && !strcmp( black, " 1" ) ) {
+			black[1] = '0';
+		}
+		Cam_Skip( since );
 		SV_SendServerCommand( cl, "%s", sv_keep.camera );
 	}
 }
@@ -710,7 +751,9 @@ void SV_StateResume( void ) {
 		if ( host >= 0 && host < NETLINK_EVERYONE ) {
 			Cbuf_AddText( va( "connect link%i\n", host ) );
 		}
-	} else if ( com_sv_running->integer || CL_StateHost() != -1 ) {
+	} else {
+		/* (which a film ends with too, and the menu does not mind) */
+		Cvar_Set( "nextmap", "" );
 		Cbuf_AddText( "disconnect\n" );
 	}
 	SV_StateForget();

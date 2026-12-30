@@ -74,6 +74,7 @@ l_log io: logfile
 l_precomp const: directives dollardirectives
 l_script config: basefolder
 l_script const: default_punctuations
+cl_camera scratch: cl_cameraTo
 cl_console cvar: con_autoclear con_conspeed con_notifytime con_debug
 cl_console config: g_console_field_width
 cl_input cvar: cl_anglespeedkey cl_pitchspeed cl_run cl_yawspeed cl_recoilPitch

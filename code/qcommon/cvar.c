@@ -1521,7 +1521,7 @@ static qboolean Cvar_OfMatch( const cvar_t *var ) {
 		return qtrue;
 	}
 	if ( com_wolf && ( !Q_stricmpn( var->name, "g_", 2 ) || !Q_stricmp( var->name, "cg_norender" )
-		|| !Q_stricmp( var->name, "cg_youGotMail" ) ) ) {
+		|| !Q_stricmp( var->name, "cg_youGotMail" ) || !Q_stricmp( var->name, "persid" ) ) ) {
 		return qtrue;		// the mission's progress, and whether it is shown
 	}
 	for ( i = 0; i < ARRAY_LEN( names ); i++ ) {
