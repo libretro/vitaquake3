@@ -36,6 +36,7 @@ void	BotKeepChatStates( ssStream_t *s, qboolean load );
 void	BotKeepGoalStates( ssStream_t *s, qboolean load );
 void	BotKeepWeaponStates( ssStream_t *s, qboolean load );
 void	BotKeepMoveStates( ssStream_t *s, qboolean load );
+void	AAS_KeepBlockedAreas( ssStream_t *s, qboolean load );
 
 typedef struct {
 	int	(*SV_BotAllocateClient)( void );
@@ -51,6 +52,7 @@ typedef struct {
 	void	(*BotDrawDebugPolygons)( void (*drawPoly)( int color, int numPoints, float *points ), int value );
 	void	(*SaveRegions)( ssVisit_t visit, void *ctx );		/* qcommon/savestate.c */
 	void	(*StaticRegions)( ssVisit_t visit, void *ctx );
+	void	(*KeepStates)( ssStream_t *s, qboolean load );		/* sv_state.c */
 	const void	*import;		/* the bot library's botlib_import_t */
 	const float	*time;			/* and its botlibglobals.time */
 } svBots_t;

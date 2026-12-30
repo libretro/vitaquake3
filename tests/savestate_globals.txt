@@ -39,7 +39,7 @@ net_chan cvar: qport showdrop showpackets
 q_math const: axisDefault bytedirs colorBlack colorBlue colorCyan colorDkGrey colorGreen colorLtGrey colorMagenta colorMdGrey colorRed colorWhite colorYellow g_color_table vec3_origin
 q_shared scratch: com_lines com_parsename com_token com_tokenline index string value valueindex backup_lines backup_text vecs
 savestate alloc: ss_nonce ss_numStatic ss_regions ss_sizeHigh ss_static
-sv_state alloc: registered sv_kept
+sv_state alloc: registered sv_kept sv_saved
 vm config: vm_debugLevel vm_embeddedImage vm_embeddedImageLen vm_embeddedLen
 vm session: vmImages vm_failedUIDir
 vm scratch: vm_try callnum f forced_unload nullSym text

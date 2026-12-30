@@ -176,8 +176,8 @@ FSR, XeSS) needs, if the frontend has one. It is switched on there.
   keep them. No save RAM is exposed.
 - A savestate slot loads on another map and after the frontend was closed too. It then
   starts its map first, which takes as long as loading any map. It needs the same game
-  with the same paks. Return to Castle Wolfenstein's slots are for the map and the
-  session they were made in; its own saved games are for later.
+  with the same paks. In Return to Castle Wolfenstein it brings the saved game along
+  that the mission starts again from after death.
 - Nothing can be saved to a slot while a demo plays.
 - Time goes by the frames the frontend runs, never by the system's clock, so the same
   input always plays the same.

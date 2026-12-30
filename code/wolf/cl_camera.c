@@ -105,11 +105,14 @@ typedef struct {
 } camera_t;
 
 qboolean loadCamera( int camNum, const char *name );
+qboolean getCameraInfo( int camNum, int time, vec3_t *origin, vec3_t *angles, float *fov );
 
 static camera_t	cl_cameras[MAX_CAMERAS];
+static int		cl_cameraSkip;			/* msec */
 
 SS_REGIONS( SS_ClCamera ) {
 	SS_VAR( cl_cameras );
+	SS_VAR( cl_cameraSkip );
 }
 
 /* A new one at the end, all 0 */
@@ -392,6 +395,26 @@ void startCamera( int camNum, int time )
 	Cam_Build( cam );
 	Cam_SetFov( cam, 90, 90, time, 0 );
 	cam->startTime = time;
+
+	/* After a savestate the cutscene goes on where it was. What happens on
+	 * its way adds up, so all of it is gone through. */
+	if ( camNum == 0 && cl_cameraSkip > 0 ) {
+		const int	skip = cl_cameraSkip;
+		vec3_t		origin, angles;
+		float		fov;
+		int			at;
+
+		cl_cameraSkip = 0;
+		startCamera( camNum, time - skip );
+		for ( at = time - skip; at < time; at += 16 )
+			if ( !getCameraInfo( camNum, at, &origin, &angles, &fov ) )
+				break;
+	}
+}
+
+void Cam_Skip( int msec )
+{
+	cl_cameraSkip = msec;
 }
 
 /* qfalse when its time is over, or something stops it */

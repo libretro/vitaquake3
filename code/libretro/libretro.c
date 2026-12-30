@@ -1984,6 +1984,7 @@ extern int old_x;
 static void core_teardown(void)
 {
    SV_StateForget();
+   SV_StateSaved();
    if (core_initialized)
    {
       /* Tear the engine down the same way the 'quit' command would. */
@@ -2244,8 +2245,6 @@ static bool load_game(const char *content)
 		path_lower[i] = tolower(path_lower[i]);
 	
 	environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &cb);
-	if (com_wolf)	/* it has saved games for that */
-		quirks |= RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION;
 	environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 	
 	update_variables(true);

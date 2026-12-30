@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
  *****************************************************************************/
 
 #include "../../qcommon/q_shared.h"
+#include "../../qcommon/qcommon.h"
 #include "../../botlib/l_memory.h"
 #include "../../botlib/l_libvar.h"
 #include "../../botlib/l_utils.h"
@@ -516,4 +517,30 @@ void AAS_StaticRegions( ssVisit_t visit, void *ctx ) {
 		visit( ctx, w->areas, w->numareas * sizeof( aas_area_t ), 0 );
 		visit( ctx, w->nodes, w->numnodes * sizeof( aas_node_t ), 0 );
 	}
+}
+
+/* The areas that the game has blocked, by a door that is shut for one, for a
+ * state that is loaded into another run (server/sv_state.c) */
+int AAS_EnableRoutingArea( int areanum, int enable );
+
+void AAS_KeepBlockedAreas( ssStream_t *s, qboolean load ) {
+	int		w, i, numareas;
+	byte	blocked;
+
+	for ( w = 0; w < MAX_AAS_WORLDS; w++ ) {
+		AAS_SetCurrentWorld( w );
+		numareas = ( *aasworld ).loaded ? ( *aasworld ).numareas : 0;
+		SS_Keep( s, load, &numareas, sizeof( numareas ) );
+		if ( numareas != ( ( *aasworld ).loaded ? ( *aasworld ).numareas : 0 ) ) {
+			s->failed = qtrue;
+		}
+		for ( i = 1; i < numareas && !s->failed; i++ ) {
+			blocked = ( ( *aasworld ).areasettings[i].areaflags & AREA_DISABLED ) != 0;
+			SS_Keep( s, load, &blocked, sizeof( blocked ) );
+			if ( load ) {
+				AAS_EnableRoutingArea( i, !blocked );
+			}
+		}
+	}
+	AAS_SetCurrentWorld( 0 );
 }

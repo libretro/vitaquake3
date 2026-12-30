@@ -1520,6 +1520,10 @@ static qboolean Cvar_OfMatch( const cvar_t *var ) {
 	if ( var->flags & ( CVAR_SERVERINFO | CVAR_SYSTEMINFO ) ) {
 		return qtrue;
 	}
+	if ( com_wolf && ( !Q_stricmpn( var->name, "g_", 2 ) || !Q_stricmp( var->name, "cg_norender" )
+		|| !Q_stricmp( var->name, "cg_youGotMail" ) ) ) {
+		return qtrue;		// the mission's progress, and whether it is shown
+	}
 	for ( i = 0; i < ARRAY_LEN( names ); i++ ) {
 		if ( !Q_stricmp( var->name, names[i] ) ) {
 			return qtrue;

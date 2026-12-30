@@ -1057,10 +1057,15 @@ void		SV_StateWrite( ssStream_t *s );
 qboolean	SV_StateTake( const byte *data, size_t size, byte *memory, size_t memorySize );
 qboolean	SV_StatePending( void );
 void		SV_StateForget( void );
+void		SV_StateSaved( void );		/* Wolfenstein's saved game is another now */
 void		SV_StateResume( void );
 /* cl_main.c: the console on the link whose server the client is on, -1 for
  * none at all, -2 for another server or a demo */
 int			CL_StateHost( void );
+/* cl_main.c: whether a cutscene of Wolfenstein has the view. cl_camera.c: the
+ * next one that starts has been on for so long */
+qboolean	CL_StateCamera( void );
+void		Cam_Skip( int msec );
 void		*Z_StateZone( qboolean small );
 void		Z_StateWrite( ssStream_t *s, qboolean small );
 qboolean	Z_StateCheck( ssStream_t *s, qboolean small );

@@ -421,6 +421,8 @@ qboolean	SV_StateSeatKept( int num );
 qboolean	SV_StateBegin( int num, const usercmd_t *cmd );
 qboolean	SV_StateWaits( void );
 void		SV_StateWait( int msec );
+void		SV_StateCommand( const char *text );
+void		SV_StateShown( void );
 void SV_DropClient( client_t *drop, const char *reason );
 
 void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK );

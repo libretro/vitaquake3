@@ -59,6 +59,7 @@
 #define AAS_InvalidateEntities wolf_AAS_InvalidateEntities
 #define AAS_IsEntityInArea wolf_AAS_IsEntityInArea
 #define AAS_JumpReachRunStart wolf_AAS_JumpReachRunStart
+#define AAS_KeepBlockedAreas wolf_AAS_KeepBlockedAreas
 #define AAS_LoadFiles wolf_AAS_LoadFiles
 #define AAS_LoadMap wolf_AAS_LoadMap
 #define AAS_Loaded wolf_AAS_Loaded
@@ -134,6 +135,7 @@
 #define BotImport_DebugPolygonDelete wolf_BotImport_DebugPolygonDelete
 #define BotInitAvoidReach wolf_BotInitAvoidReach
 #define BotInitMoveState wolf_BotInitMoveState
+#define BotKeepMoveStates wolf_BotKeepMoveStates
 #define BotLibSetup wolf_BotLibSetup
 #define BotMoveInDirection wolf_BotMoveInDirection
 #define BotMoveInGoalArea wolf_BotMoveInGoalArea

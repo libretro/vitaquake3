@@ -4867,6 +4867,10 @@ int CL_StateHost( void ) {
 	return clc.serverAddress.type == NA_LINK ? clc.serverAddress.ip[0] : -2;
 }
 
+qboolean CL_StateCamera( void ) {
+	return cl.cameraMode;
+}
+
 qboolean CL_SavestateBlocked( void ) {
 	return clc.demoplaying || clc.demorecording;
 }

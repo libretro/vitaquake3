@@ -182,6 +182,7 @@ static const char *SV_WolfensteinMap( const char *map ) {
 		if ( Q_stricmp( savemap, "save/current.svg" ) != 0 ) {
 			// copy it to the current savegame file
 			FS_WriteFile( "save/current.svg", buffer, size );
+			SV_StateSaved();
 			// make sure it is the correct size
 			csize = FS_ReadFile( "save/current.svg", NULL );
 			if ( csize != size ) {
@@ -503,6 +504,7 @@ static void SV_LoadGame_f( void ) {
 			if ( Q_stricmp( filename, "save/current.svg" ) != 0 ) {
 				// copy it to the current savegame file
 				FS_WriteFile( "save/current.svg", buffer, size );
+				SV_StateSaved();
 			}
 
 			Hunk_FreeTempMemory( buffer );

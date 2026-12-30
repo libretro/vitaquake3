@@ -1,6 +1,7 @@
 #!/bin/sh
 # Return to Castle Wolfenstein: a level is started and played with a gamepad;
-# saved and loaded; and a savestate, run-ahead and a second run all end in the
+# saved and loaded; slots go on in another run, from the briefing, a cutscene and
+# the mission; and a savestate, run-ahead and a second run all end in the
 # same picture. Needs the game's paks: id Software's free single-player demo
 # will do.
 #   wolf.sh <core.so> <folder with pak0.pk3> <out-dir>
@@ -45,6 +46,25 @@ run state "$start" 900 899 HEADLESS_SAVESTATE=500:899
 for t in again runahead state; do
 	cmp "$out/plain_899.ppm" "$out/${t}_899.ppm" || { echo "FAIL $t: ends in another picture"; exit 1; }
 done
+# slots, as files: in the briefing, in the cutscene, and in the mission
+run slots "$start" 860 "125 700 855" \
+	HEADLESS_STATES="save:120:$out/slot1.state save:850:$out/slot3.state"
+near() { python3 "$here/pic_near.py" "$out/$1.ppm" "$out/$2.ppm" > "$out/near.log" \
+	|| { cat "$out/near.log"; echo "FAIL $2 is not where $1 was"; exit 1; }; }
+pad="150:a 155:-"
+run scene "$start" 500 "240 440" HEADLESS_STATES="save:220:$out/slot2.state"
+pad=
+run briefing 'wait 5\n' 120 "59 90" HEADLESS_STATES="load:60:$out/slot1.state"
+near slots_125 briefing_90
+run cutscene 'wait 5\n' 300 280 HEADLESS_STATES="load:60:$out/slot2.state"
+near scene_440 cutscene_280
+run mission 'wait 5\n' 120 90 HEADLESS_STATES="load:60:$out/slot3.state"
+near slots_855 mission_90
+cmp "$out/slots/main/save/current.svg" "$out/mission/main/save/current.svg" \
+	|| { echo "FAIL mission: another saved game to start again from"; exit 1; }
+rm -f "$out"/slot?.state
+# a mission that is left for the menu, and the next
+run left "${start}wait 100\ndisconnect\nwait 20\nspdevmap crypt1\n" 400 399
 pad="150:a 155:- 260:a 265:- 400:lup 460:-"
 run saved "${start}wait 980\nsavegame test\nwait 400\nloadgame test\n" 1100 "480 1099"
 [ -s "$out/saved/main/save/test.svg" ] || { echo "FAIL saved: no savegame"; exit 1; }

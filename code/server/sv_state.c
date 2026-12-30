@@ -30,7 +30,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * To load it, the map is started as if from a menu, and once the game is up it
  * gets its memory back. The clients then connect as to any new map, but each
  * takes the seat that it had, and the game is not told: to it nobody was gone.
- * Until they are back it stands still. */
+ * Until they are back it stands still.
+ *
+ * Return to Castle Wolfenstein has more to it: the briefing, a cutscene, the
+ * music and the fog, which its cgame is told of once, and the saved game that a
+ * mission starts again from. */
 
 #include "server.h"
 #include "sv_bot.h"
@@ -40,6 +44,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define KEEP_MAX_CVARS		1024
 #define KEEP_MAX_FILES		16
 #define KEEP_WAIT_MSEC		10000		/* for the other consoles */
+#define KEEP_CS_FOGVARS		29			/* Wolfenstein's CS_FOGVARS */
 
 typedef enum {
 	KEEP_NOTHING,
@@ -73,6 +78,7 @@ typedef struct {
 	keepFit_t	fit;
 	int			num_entities;
 	int			time, svsTime, timeResidual, restartTime;
+	int			heapAlloc, heapAllocTop;	/* of the game's VM */
 } keepServer_t;
 
 /* in the images too */
@@ -84,6 +90,11 @@ static struct {
 	char		seats[MOST_CLIENTS];		/* seatKind_t of those that are awaited */
 	byte		links[MOST_CLIENTS];		/* their numbers on the link */
 	int			waited;						/* msec for those on the link */
+	/* Wolfenstein: what its cgame was told, and will be again */
+	qboolean	briefing;					/* the menu before the mission is up */
+	char		camera[MAX_QPATH];			/* the command that started a cutscene, */
+	int			cameraTime;					/* and sv.time when it did */
+	char		music[MAX_QPATH];			/* after a load: what to play */
 } sv_keep;
 
 /* a state that is about to be loaded */
@@ -166,6 +177,141 @@ static int *SV_StateInt( byte *memory, int where ) {
 /*
 =============================================================================
 
+Return to Castle Wolfenstein's mission
+
+=============================================================================
+*/
+
+/* The saved game that the level starts from again when the player is dead, as it
+ * is in its file: read once for all states until there is another. */
+static struct {
+	byte		*data;
+	int			size;
+	qboolean	known;
+} sv_saved;
+
+#define KEEP_SAVED		"save/current.svg"
+#define KEEP_SAVED_MAX	( 8 << 20 )
+
+void SV_StateSaved( void ) {
+	free( sv_saved.data );
+	Com_Memset( &sv_saved, 0, sizeof( sv_saved ) );
+}
+
+static void SV_StateReadSaved( void ) {
+	byte	*file;
+	int		size;
+
+	if ( sv_saved.known ) {
+		return;
+	}
+	sv_saved.known = qtrue;
+	size = FS_ReadFile( KEEP_SAVED, (void **)&file );
+	if ( size <= 0 || !file ) {
+		return;
+	}
+	if ( size <= KEEP_SAVED_MAX && ( sv_saved.data = malloc( size ) ) != NULL ) {
+		Com_Memcpy( sv_saved.data, file, size );
+		sv_saved.size = size;
+	}
+	FS_FreeFile( file );
+}
+
+/* What the game tells its cgame that has no other trace: a cgame that starts
+ * anew has to hear it again. */
+void SV_StateCommand( const char *text ) {
+	if ( !strncmp( text, "rockandroll", 11 ) ) {
+		sv_keep.briefing = qtrue;
+	} else if ( !strncmp( text, "startCam ", 9 ) ) {
+		Q_strncpyz( sv_keep.camera, text, sizeof( sv_keep.camera ) );
+		sv_keep.cameraTime = sv.time;
+	}
+}
+
+/* the mission is shown: the player has left the briefing */
+void SV_StateShown( void ) {
+	sv_keep.briefing = qfalse;
+}
+
+static void SV_StateMission( ssStream_t *s, qboolean load ) {
+	char	music[MAX_QPATH] = "";
+	int		camera = -1, size;
+
+	if ( !load ) {
+		SV_StateReadSaved();
+		Cvar_VariableStringBuffer( "s_currentMusic", music, sizeof( music ) );
+		if ( CL_StateCamera() ) {
+			camera = sv.time - sv_keep.cameraTime;
+		}
+	}
+	SS_KeepString( s, load, music, sizeof( music ) );
+	SS_Keep( s, load, &sv_keep.briefing, sizeof( sv_keep.briefing ) );
+	SS_KeepString( s, load, sv_keep.camera, sizeof( sv_keep.camera ) );
+	SS_Keep( s, load, &camera, sizeof( camera ) );
+	size = sv_saved.size;
+	SS_Keep( s, load, &size, sizeof( size ) );
+	if ( !load ) {
+		if ( size ) {
+			SS_Write( s, sv_saved.data, size );
+		}
+		return;
+	}
+
+	Q_strncpyz( sv_keep.music, music, sizeof( sv_keep.music ) );
+	sv_keep.cameraTime = sv.time - camera;
+	if ( camera < 0 ) {
+		sv_keep.camera[0] = '\0';
+	}
+	if ( s->failed || size < 0 || size > KEEP_SAVED_MAX || (size_t)size > s->size - s->pos ) {
+		s->failed = qtrue;
+		return;
+	}
+	SV_StateSaved();
+	if ( size && ( sv_saved.data = malloc( size ) ) != NULL ) {
+		SS_Read( s, sv_saved.data, size );
+		if ( !s->failed ) {
+			sv_saved.size = size;
+			FS_WriteFile( KEEP_SAVED, sv_saved.data, size );
+		}
+	}
+	sv_saved.known = qtrue;
+}
+
+/* The player is back, with a cgame that knows nothing. */
+static void SV_StateTell( client_t *cl ) {
+	const char	*fog = sv.configstrings[KEEP_CS_FOGVARS];
+
+	/* as the game does for a saved game of its own; the last number is how
+	 * long the change takes */
+	if ( strlen( fog ) > 1 ) {
+		char	now[MAX_QPATH], *last;
+
+		Q_strncpyz( now, fog, sizeof( now ) );
+		last = strrchr( now, ' ' );
+		if ( last && last[1] ) {
+			last[1] = '0';
+			last[2] = '\0';
+		}
+		Cvar_Set( "r_savegameFogColor", now );
+	} else if ( fog[0] ) {
+		Cvar_Set( "r_savegameFogColor", "none" );
+	}
+	if ( sv_keep.music[0] && Q_stricmp( sv_keep.music, Cvar_VariableString( "s_currentMusic" ) ) ) {
+		SV_SendServerCommand( cl, "mu_start %s 1000\n", sv_keep.music );
+	}
+	SV_SendServerCommand( cl, "snd_fade 1 1000" );
+	if ( sv_keep.briefing && Cvar_VariableIntegerValue( "cg_norender" ) ) {
+		SV_SendServerCommand( cl, "rockandroll\n" );
+	}
+	if ( sv_keep.camera[0] ) {
+		Cam_Skip( sv.time - sv_keep.cameraTime );
+		SV_SendServerCommand( cl, "%s", sv_keep.camera );
+	}
+}
+
+/*
+=============================================================================
+
 written
 
 =============================================================================
@@ -188,9 +334,6 @@ static void SV_StateFit( keepFit_t *fit ) {
 static keepKind_t SV_StateKind( void ) {
 	int		i;
 
-	if ( com_wolf ) {
-		return KEEP_NOTHING;		/* (it has saved games of its own) */
-	}
 	if ( !com_sv_running->integer ) {
 		i = CL_StateHost();
 		return i == -1 ? KEEP_MENU : i >= 0 ? KEEP_JOINED : KEEP_NOTHING;
@@ -208,15 +351,6 @@ static keepKind_t SV_StateKind( void ) {
 		}
 	}
 	return KEEP_MATCH;
-}
-
-/* The bot library's part */
-static void SV_StateBots( ssStream_t *s, qboolean load ) {
-	BotKeepCharacters( s, load );
-	BotKeepChatStates( s, load );
-	BotKeepGoalStates( s, load );
-	BotKeepWeaponStates( s, load );
-	BotKeepMoveStates( s, load );
 }
 
 static void SV_StateGame( ssStream_t *s ) {
@@ -241,6 +375,8 @@ static void SV_StateWriteMatch( ssStream_t *s ) {
 	k.svsTime = svs.time;
 	k.timeResidual = sv.timeResidual;
 	k.restartTime = sv.restartTime;
+	k.heapAlloc = gvm->heapAlloc;
+	k.heapAllocTop = gvm->heapAllocTop;
 	Cvar_VariableStringBuffer( "mapname", map, sizeof( map ) );
 	SS_KeepString( s, qfalse, map, sizeof( map ) );
 
@@ -294,7 +430,10 @@ static void SV_StateWriteMatch( ssStream_t *s ) {
 			SS_Write( s, &cl->lastUsercmd, sizeof( cl->lastUsercmd ) );
 		}
 	}
-	SV_StateBots( s, qfalse );
+	SV_BOTS->KeepStates( s, qfalse );
+	if ( com_wolf ) {
+		SV_StateMission( s, qfalse );
+	}
 }
 
 void SV_StateWrite( ssStream_t *s ) {
@@ -343,7 +482,7 @@ qboolean SV_StateTake( const byte *data, size_t size, byte *memory, size_t memor
 	SS_Read( &s, &kind, sizeof( kind ) );
 	SS_KeepString( &s, qtrue, game, sizeof( game ) );
 	SS_KeepString( &s, qtrue, mod, sizeof( mod ) );
-	if ( s.failed || kind <= KEEP_NOTHING || kind > KEEP_JOINED || com_wolf
+	if ( s.failed || kind <= KEEP_NOTHING || kind > KEEP_JOINED
 		|| Q_stricmp( game, BASEGAME ? BASEGAME : "" )
 		|| ( com_fullyInitialized && Q_stricmp( mod, Cvar_VariableString( "fs_game" ) ) )
 		|| ( kind == KEEP_MATCH && !memory ) ) {
@@ -393,6 +532,8 @@ static void SV_StateRestore( ssStream_t *s, const keepServer_t *k ) {
 	SV_StateFit( &fit );
 	if ( memcmp( &fit, &k->fit, sizeof( fit ) ) || k->num_entities < 0
 		|| k->num_entities > MAX_GENTITIES
+		|| k->heapAlloc < gvm->heapLength || k->heapAllocTop < k->heapAlloc
+		|| k->heapAllocTop > gvm->stackBottom
 		|| sv_kept.memorySize != (size_t)gvm->dataAlloc ) {
 		SV_StateFail();
 	}
@@ -400,6 +541,8 @@ static void SV_StateRestore( ssStream_t *s, const keepServer_t *k ) {
 	/* the files that the new one has open, such as its log */
 	Com_Memcpy( files, sv_keep.files, sizeof( files ) );
 	Com_Memcpy( gvm->dataBase, sv_kept.memory, sv_kept.memorySize );
+	gvm->heapAlloc = k->heapAlloc;
+	gvm->heapAllocTop = k->heapAllocTop;
 	for ( i = 0; i < sv_keep.numFiles; i++ ) {
 		value = SV_StateInt( gvm->dataBase, files[i].where );
 		if ( value ) {
@@ -527,7 +670,10 @@ static void SV_StateLoadMatch( ssStream_t *s ) {
 	Cvar_KeepMatch( &cvars, qtrue, NULL );
 	SV_StateRestore( s, &k );
 	SV_StateSeats( s );
-	SV_StateBots( s, qtrue );
+	SV_BOTS->KeepStates( s, qtrue );
+	if ( com_wolf ) {
+		SV_StateMission( s, qtrue );
+	}
 	if ( s->failed ) {
 		SV_StateFail();
 	}
@@ -614,11 +760,14 @@ qboolean SV_StateBegin( int num, const usercmd_t *cmd ) {
 		delta = ( (stefPlayerState_t *)ps )->delta_angles;
 		angles = ( (stefPlayerState_t *)ps )->viewangles;
 	} else {
-		delta = ( (playerState_t *)ps )->delta_angles;
-		angles = ( (playerState_t *)ps )->viewangles;
+		delta = &GAME_PS( (playerState_t *)ps, delta_angles[0] );
+		angles = &GAME_PS( (playerState_t *)ps, viewangles[0] );
 	}
 	for ( i = 0; i < 3; i++ ) {
 		delta[i] = ANGLE2SHORT( angles[i] ) - ( cmd ? cmd->angles[i] : 0 );
+	}
+	if ( com_wolf ) {
+		SV_StateTell( &svs.clients[num] );
 	}
 	return qtrue;
 }

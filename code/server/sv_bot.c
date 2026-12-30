@@ -1404,6 +1404,18 @@ static SS_REGIONS( SV_BotSaveRegions ) {
 	}
 }
 
+/* what the game has only numbers of: sv_state.c */
+static void SV_BotKeepStates( ssStream_t *s, qboolean load ) {
+#ifndef WOLF
+	BotKeepCharacters( s, load );
+	BotKeepChatStates( s, load );
+	BotKeepGoalStates( s, load );
+	BotKeepWeaponStates( s, load );
+#endif
+	BotKeepMoveStates( s, load );
+	AAS_KeepBlockedAreas( s, load );
+}
+
 void AAS_StaticRegions( ssVisit_t visit, void *ctx );
 
 extern const svBots_t	sv_bots;	// Wolfenstein's: wolf_sv_bots, wolf/names.h
@@ -1421,6 +1433,7 @@ const svBots_t	sv_bots = {
 	BotDrawDebugPolygons,
 	SV_BotSaveRegions,
 	AAS_StaticRegions,
+	SV_BotKeepStates,
 	&botimport,
 	&botlibglobals.time
 };

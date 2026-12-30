@@ -854,7 +854,9 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 	// call the game begin function, unless it has long begun: then all there
 	// can be to tell is another name or another look
 	if ( SV_StateBegin( clientNum, cmd ) ) {
-		VM_Call( gvm, 1, GAME_CLIENT_USERINFO_CHANGED, clientNum );
+		if ( !com_wolf ) {
+			VM_Call( gvm, 1, GAME_CLIENT_USERINFO_CHANGED, clientNum );
+		}
 	} else {
 		VM_Call( gvm, 1, GAME_CLIENT_BEGIN, client - svs.clients );
 	}

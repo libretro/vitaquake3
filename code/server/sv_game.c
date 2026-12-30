@@ -100,6 +100,9 @@ Sends a command string to a client
 ===============
 */
 void SV_GameSendServerCommand( int clientNum, const char *text ) {
+	if ( com_wolf ) {
+		SV_StateCommand( text );
+	}
 	if ( clientNum == -1 ) {
 		SV_SendServerCommand( NULL, "%s", text );
 	} else {
@@ -348,6 +351,9 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 	case G_CVAR_SET:
 		Cvar_SetSafe( (const char *)VMR(1), (const char *)VMA(2) );
+		if ( com_wolf && !strcmp( VMR(1), "cg_norender" ) && !Cvar_VariableIntegerValue( "cg_norender" ) ) {
+			SV_StateShown();
+		}
 		return 0;
 	case G_CVAR_VARIABLE_INTEGER_VALUE:
 		return Cvar_VariableIntegerValue( (const char *)VMR(1) );
@@ -392,6 +398,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		}
 	case WOLF_G_FS_RENAME:
 		FS_Rename( VMR( 1 ), VMR( 2 ) );
+		SV_StateSaved();
 		return 0;
 	case G_FS_FCLOSE_FILE:
 		SV_StateFileClosed( args[1] );
@@ -399,6 +406,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 	case WOLF_G_FS_COPY_FILE:
 		FS_CopyFileOS( VMR( 1 ), VMR( 2 ) );    //DAJ
+		SV_StateSaved();
 		return 0;
 	case G_FS_GETFILELIST:
 		VM_CheckBuffer( args[3], args[4] );

@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
  *****************************************************************************/
 
 #include "../../qcommon/q_shared.h"
+#include "../../qcommon/qcommon.h"
 #include "../../botlib/l_memory.h"
 #include "../../botlib/l_libvar.h"
 #include "../../botlib/l_utils.h"
@@ -3657,4 +3658,25 @@ SS_REGIONS( SS_AiMove ) {
 	SS_VAR( sv_gravity );
 	SS_VAR( grapplemodelindex );
 	SS_VAR( laserhook );
+}
+
+/* The move states, for a state that is loaded into another run
+ * (server/sv_state.c). Areas and reachabilities have their numbers by the map. */
+void BotKeepMoveStates( ssStream_t *s, qboolean load )
+{
+	int		handle;
+	char	set;
+
+	for ( handle = 1; handle <= MOST_CLIENTS; handle++ )
+	{
+		if ( load && botmovestates[handle] )
+			BotFreeMoveState( handle );
+		set = botmovestates[handle] != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			botmovestates[handle] = (bot_movestate_t *)GetClearedMemory( sizeof( bot_movestate_t ) );
+		SS_Keep( s, load, botmovestates[handle], sizeof( bot_movestate_t ) );
+	}
 }

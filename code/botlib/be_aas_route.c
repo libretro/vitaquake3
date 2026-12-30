@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_utils.h"
 #include "l_memory.h"
 #include "l_log.h"
@@ -2211,4 +2212,24 @@ SS_REGIONS( SS_AasRoute ) {
 	SS_VAR( routingcachesize );
 	SS_VAR( max_routingcachesize );
 	SS_VAR( hidetraveltimes );
+}
+
+/* The areas that the game has blocked, for a state that is loaded into another
+ * run (server/sv_state.c) */
+void AAS_KeepBlockedAreas( ssStream_t *s, qboolean load )
+{
+	const int	here = aasworld.loaded ? aasworld.numareas : 0;
+	int			i, numareas = here;
+	byte		blocked;
+
+	SS_Keep( s, load, &numareas, sizeof( numareas ) );
+	if ( numareas != here )
+		s->failed = qtrue;
+	for ( i = 1; i < numareas && !s->failed; i++ )
+	{
+		blocked = ( aasworld.areasettings[i].areaflags & AREA_DISABLED ) != 0;
+		SS_Keep( s, load, &blocked, sizeof( blocked ) );
+		if ( load )
+			AAS_EnableRoutingArea( i, !blocked );
+	}
 }
