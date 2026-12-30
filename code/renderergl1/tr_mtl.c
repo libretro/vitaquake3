@@ -53,9 +53,14 @@ Public License, version 2 or later.
 
 #include "tr_mtl_air.h"
 
-/* Of libdispatch. Its header declares it only for compilers with blocks.
- * Without a destructor the data is copied. */
-extern id dispatch_data_create( const void *buffer, size_t size, void *queue, void *destructor );
+/* dispatch_data_create, of libdispatch. Its header declares it only for
+ * compilers with blocks, and with types of its own, and others of the system's
+ * may include it: here it has another name. Without a destructor the data is
+ * copied. */
+#define MTLR_STRING2( s ) #s
+#define MTLR_STRING( s )  MTLR_STRING2( s )
+extern id MTLR_DataCreate( const void *buffer, size_t size, void *queue, void *destructor )
+	__asm__( MTLR_STRING( __USER_LABEL_PREFIX__ ) "dispatch_data_create" );
 
 typedef unsigned long mtlr_uint;    /* NSUInteger */
 
@@ -1336,7 +1341,7 @@ qboolean MTLR_HaveInterface( void )
 static id MTLR_MakeFunction( const unsigned char *air, size_t size, const char *name )
 {
 	id error = NULL, function = NULL;
-	id data = dispatch_data_create( air, size, NULL, NULL );
+	id data = MTLR_DataCreate( air, size, NULL, NULL );
 	id library = ( (id (*)( id, SEL, id, id * ))mtlr_message )( mtlr.device,
 		MTLR_SEL( "newLibraryWithData:error:" ), data, &error );
 
