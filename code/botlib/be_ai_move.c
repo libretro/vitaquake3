@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_memory.h"
 #include "l_libvar.h"
 #include "l_utils.h"
@@ -3562,4 +3563,25 @@ void BotShutdownMoveAI(void)
 SS_REGIONS( SS_AiMove ) {
 	SS_VAR( botmovestates );
 	SS_VAR( modeltypes );
+}
+
+/* The move states, for a state that is loaded into another run
+ * (server/sv_state.c). Areas and reachabilities have their numbers by the map. */
+void BotKeepMoveStates( ssStream_t *s, qboolean load )
+{
+	int		handle;
+	char	set;
+
+	for ( handle = 1; handle <= MAX_CLIENTS; handle++ )
+	{
+		if ( load && botmovestates[handle] )
+			BotFreeMoveState( handle );
+		set = botmovestates[handle] != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			botmovestates[handle] = (bot_movestate_t *)GetClearedMemory( sizeof( bot_movestate_t ) );
+		SS_Keep( s, load, botmovestates[handle], sizeof( bot_movestate_t ) );
+	}
 }

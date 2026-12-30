@@ -206,6 +206,10 @@ static unsigned ss_from, ss_to, ss_pass, ss_stale;
 /* HEADLESS_RUNAHEAD=N:M runs each frame N..M-1 the way single-instance
  * run-ahead does: save, run a frame nobody sees, load, run it again. */
 static unsigned ra_from, ra_to, ra_hidden, ra_state;
+/* HEADLESS_STATES="save:N:file load:M:file ...": a slot, as a file, saved
+ * before frame N and loaded before M, of this run or of another. "refuse" is a
+ * load that must fail. */
+static int ss_rewinding;	/* the frontend says that it goes back */
 static size_t audio_batch_float_cb(const float *d, size_t n);
 static uint32_t *ss_hash[2];
 
@@ -1352,6 +1356,12 @@ static bool env_cb(unsigned cmd, void *data)
 			*(int *)data = ra_state ? RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
 				: RETRO_SAVESTATE_CONTEXT_NORMAL;
 		return true;
+	case RETRO_ENVIRONMENT_GET_THROTTLE_STATE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+		if (!ss_rewinding)
+			return false;
+		((struct retro_throttle_state *)data)->mode = RETRO_THROTTLE_REWINDING;
+		((struct retro_throttle_state *)data)->rate = 1.0f;
+		return true;
 	case RETRO_ENVIRONMENT_GET_EXECUTION_PHASE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
 		if (data)
 			*(enum retro_execution_phase *)data = ra_hidden
@@ -2286,6 +2296,59 @@ static bool offer_api(const char *name)
 	return offered_context() != RETRO_HW_CONTEXT_NONE;
 }
 
+static size_t (*slot_size)(void);
+static bool (*slot_save)(void *, size_t);
+static bool (*slot_load)(const void *, size_t);
+
+static int state_files(unsigned frame)
+{
+	const char *p = getenv("HEADLESS_STATES");
+	char what[16], path[1024];
+	unsigned at;
+	int len, bad = 0;
+
+	while (p && sscanf(p, " %15[a-z]:%u:%1023s%n", what, &at, path, &len) == 3) {
+		p += len;
+		if (at != frame)
+			continue;
+		if (!strcmp(what, "save")) {
+			size_t size = slot_size();
+			void *data = calloc(1, size ? size : 1);
+			FILE *f = fopen(path, "wb");
+
+			if (!f || !slot_save(data, size) || fwrite(data, 1, size, f) != size) {
+				fprintf(stderr, "states: saving before frame %u failed\n", frame);
+				bad++;
+			}
+			if (f)
+				fclose(f);
+			free(data);
+		} else {
+			FILE *f = fopen(path, "rb");
+			long size = 0;
+			void *data = NULL;
+			bool ok;
+
+			if (f) {
+				fseek(f, 0, SEEK_END);
+				size = ftell(f);
+				rewind(f);
+				data = malloc(size ? size : 1);
+				size = (long)fread(data, 1, size, f);
+				fclose(f);
+			}
+			ok = data && slot_load(data, size);
+			free(data);
+			if (ok != !strcmp(what, "load")) {
+				fprintf(stderr, "states: %s was %s before frame %u\n", path, ok ? "loaded" : "refused", frame);
+				bad++;
+			}
+			printf("states: %s %s before frame %u\n", path, ok ? "loaded" : "refused", frame);
+		}
+	}
+	return bad;
+}
+
 int main(int argc, char **argv)
 {
 	int sockets = sockets_open();
@@ -2467,7 +2530,11 @@ int main(int argc, char **argv)
 	/* run-ahead sizes its buffer before the first frame and keeps it */
 	if (ss_to)
 		early_size = retro_serialize_size();
+	slot_size = retro_serialize_size;
+	slot_save = retro_serialize;
+	slot_load = retro_unserialize;
 	for (frame_no = 0; frame_no < frames; frame_no++) {
+		ss_fail += state_files(frame_no);
 		if (ss_to && frame_no == ss_from && !ss_pass) {
 			state_size = retro_serialize_size();
 			/* zeroed: a state may leave the end of the buffer unwritten */
@@ -2485,10 +2552,12 @@ int main(int argc, char **argv)
 			}
 		}
 		if (ss_stale && frame_no == ss_to && !ss_pass) {
+			ss_rewinding = 1;
 			if (retro_unserialize(state, state_size)) {
 				fprintf(stderr, "savestate: a state from before a map change was accepted\n");
 				ss_fail++;
 			}
+			ss_rewinding = 0;
 			ss_pass = 2;
 		}
 		/* where the first run got to, and where the replay gets to: every
@@ -2508,10 +2577,12 @@ int main(int argc, char **argv)
 			/* a state from another session must be turned down untouched */
 			memcpy(again, state, state_size);
 			again[16] ^= 0x5a;
+			ss_rewinding = 1;
 			if (retro_unserialize(again, state_size)) {
 				fprintf(stderr, "savestate: a foreign state was accepted\n");
 				ss_fail++;
 			}
+			ss_rewinding = 0;
 			if (!retro_unserialize(state, state_size)) {
 				fprintf(stderr, "savestate: loading at frame %u failed\n", frame_no);
 				return 1;

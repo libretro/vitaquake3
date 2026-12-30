@@ -1050,11 +1050,29 @@ typedef struct ssStream_s {
 void		SS_Write( ssStream_t *s, const void *src, size_t len );
 qboolean	SS_Read( ssStream_t *s, void *dst, size_t len );
 qboolean	SS_Skip( ssStream_t *s, size_t len );	/* what SS_Write wrote with len */
+void		SS_Keep( ssStream_t *s, qboolean load, void *p, size_t len );	/* one or the other */
+void		SS_KeepString( ssStream_t *s, qboolean load, char *string, int size );
+/* what of a state another run can load: server/sv_state.c */
+void		SV_StateWrite( ssStream_t *s );
+qboolean	SV_StateTake( const byte *data, size_t size, byte *memory, size_t memorySize );
+qboolean	SV_StatePending( void );
+void		SV_StateForget( void );
+void		SV_StateResume( void );
+/* cl_main.c: the console on the link whose server the client is on, -1 for
+ * none at all, -2 for another server or a demo */
+int			CL_StateHost( void );
 void		*Z_StateZone( qboolean small );
 void		Z_StateWrite( ssStream_t *s, qboolean small );
 qboolean	Z_StateCheck( ssStream_t *s, qboolean small );
 void		Z_StateRestore( ssStream_t *s, qboolean small );
 void		Com_SavestateInvalidate( void );
+#define	MAX_CVARS	2048
+/* The values of the cvars that a match goes by (cvar.c): of the game's own,
+ * which registered tells by index, and of those it is told to others with */
+void		Cvar_KeepMatch( ssStream_t *s, qboolean load, const byte *registered );
+/* The handle of a cvar as a VM has it, whose copy has seen this change of it */
+int			Cvar_HandleFor( const char *name, int modificationCount );
+const char	*Cvar_NameOf( int handle );
 unsigned	Com_SavestateGeneration( void );
 
 /* A frame that the frontend runs ahead, to show it and then load the state
@@ -1074,7 +1092,8 @@ extern	qboolean	com_frameUnseen;
 size_t		SS_Size( void );
 void		SS_Clear( void );
 qboolean	SS_Save( void *data, size_t size, qboolean scratch );
-qboolean	SS_Load( const void *data, size_t size );
+/* kept: also one from another map or another run, which starts its map */
+qboolean	SS_Load( const void *data, size_t size, qboolean kept );
 
 void Com_TouchMemory( void );
 

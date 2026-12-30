@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_utils.h"
 #include "l_libvar.h"
 #include "l_memory.h"
@@ -1842,4 +1843,35 @@ SS_REGIONS( SS_AiGoal ) {
 	SS_VAR( campspots );
 	SS_VAR( g_gametype );
 	SS_VAR( droppedweight );
+}
+
+/* The goal states, for a state that is loaded into another run
+ * (server/sv_state.c). The numbers of the level's items go by the map. */
+void BotKeepGoalStates( ssStream_t *s, qboolean load )
+{
+	const size_t	plain = offsetof( bot_goalstate_t, client );
+	bot_goalstate_t	*gs;
+	char			filename[MAX_QPATH];
+	int				handle;
+	char			set;
+
+	for ( handle = 1; handle <= MAX_CLIENTS; handle++ )
+	{
+		if ( load && botgoalstates[handle] )
+			BotFreeGoalState( handle );
+		set = botgoalstates[handle] != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			botgoalstates[handle] = (bot_goalstate_t *)GetClearedMemory( sizeof( bot_goalstate_t ) );
+		gs = botgoalstates[handle];
+		SS_Keep( s, load, (char *)gs + plain, sizeof( *gs ) - plain );
+		Com_Memset( filename, 0, sizeof( filename ) );
+		if ( !load && gs->itemweightconfig )
+			Q_strncpyz( filename, gs->itemweightconfig->filename, sizeof( filename ) );
+		SS_Keep( s, load, filename, sizeof( filename ) );
+		if ( load && !s->failed && filename[0] )
+			BotLoadItemWeights( handle, filename );
+	}
 }

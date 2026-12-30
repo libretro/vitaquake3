@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_log.h"
 #include "l_memory.h"
 #include "l_utils.h"
@@ -777,4 +778,53 @@ void BotShutdownCharacters(void)
 
 SS_REGIONS( SS_AiChar ) {
 	SS_VAR( botcharacters );
+}
+
+/* The characters in full, for a state that is loaded into another run
+ * (server/sv_state.c). Their handles are in the game's memory. */
+void BotKeepCharacters( ssStream_t *s, qboolean load )
+{
+	bot_character_t	*ch;
+	int				handle, i, len;
+	char			set;
+
+	for ( handle = 1; handle <= MAX_CLIENTS; handle++ )
+	{
+		if ( load && botcharacters[handle] )
+			BotFreeCharacter2( handle );
+		ch = botcharacters[handle];
+		set = ch != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			ch = botcharacters[handle] = (bot_character_t *)GetClearedMemory( sizeof( bot_character_t )
+				+ MAX_CHARACTERISTICS * sizeof( bot_characteristic_t ) );
+		SS_Keep( s, load, ch->filename, sizeof( ch->filename ) );
+		SS_Keep( s, load, &ch->skill, sizeof( ch->skill ) );
+		for ( i = 0; i < MAX_CHARACTERISTICS; i++ )
+		{
+			SS_Keep( s, load, &ch->c[i].type, sizeof( ch->c[i].type ) );
+			if ( ch->c[i].type != CT_STRING )
+			{
+				/* (an integer or a float; for none it is 0) */
+				SS_Keep( s, load, &ch->c[i].value.integer, sizeof( ch->c[i].value.integer ) );
+				continue;
+			}
+			len = load ? 0 : (int)strlen( ch->c[i].value.string ) + 1;
+			SS_Keep( s, load, &len, sizeof( len ) );
+			if ( load )
+			{
+				if ( s->failed || len < 1 || (size_t)len > s->size - s->pos )
+				{
+					ch->c[i].type = 0;
+					s->failed = qtrue;
+					return;
+				}
+				ch->c[i].value.string = (char *)GetMemory( len );
+			}
+			SS_Keep( s, load, ch->c[i].value.string, len );
+			ch->c[i].value.string[len - 1] = '\0';
+		}
+	}
 }

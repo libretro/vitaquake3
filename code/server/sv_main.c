@@ -1137,6 +1137,13 @@ void SV_Frame( int msec ) {
 		return;
 	}
 
+	// after a savestate until everybody is back
+	if ( SV_StateWaits() ) {
+		SV_StateWait( msec );
+		SV_SendClientMessages();
+		return;
+	}
+
 	// if it isn't time for the next frame, do nothing
 	if ( sv_fps->integer < 1 ) {
 		Cvar_Set( "sv_fps", "10" );

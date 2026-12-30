@@ -136,7 +136,8 @@ open; opening it later joins the match.
 
 - All need the same game and the same paks.
 - The match runs on the console that started it, and ends when that player leaves.
-- Savestates, rewind and run-ahead work while linked.
+- Savestates, rewind and run-ahead work while linked. A saved session also loads after
+  the frontend was closed: all consoles are taken back into the match.
 - In the other games, such as Smokin' Guns and World of Padman, one starts a match in
   the multiplayer menu (Create) and the others choose Join. While there is a link that
   looks for local servers, and the match shows up by itself. In Smokin' Guns, press
@@ -173,6 +174,11 @@ FSR, XeSS) needs, if the frontend has one. It is switched on there.
   frontend in float where it takes that.
 - Settings, and the saved games of Return to Castle Wolfenstein, are kept as the games
   keep them. No save RAM is exposed.
+- A savestate slot loads on another map and after the frontend was closed too. It then
+  starts its map first, which takes as long as loading any map. It needs the same game
+  with the same paks. Return to Castle Wolfenstein's slots are for the map and the
+  session they were made in; its own saved games are for later.
+- Nothing can be saved to a slot while a demo plays.
 - Time goes by the frames the frontend runs, never by the system's clock, so the same
   input always plays the same.
 - The frontend's Restart goes back to the main menu.

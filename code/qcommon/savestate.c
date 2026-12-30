@@ -13,18 +13,25 @@ the process that wrote it. It holds:
  - the game's zone blocks (Z_StateWrite).
 The renderer, music, cinematics (see CIN_GoneBack) and file system are not
 part of it and keep
-their own state across a load. A load is refused unless the layout it was
-saved against still stands: same process, and no map change or VM or
+their own state across a load. The image is good for as long as the layout it
+was saved against still stands: same process, and no map change or VM or
 renderer restart since (Com_SavestateGeneration).
+
+Behind the image is what another run, or this one after such a change, can
+make of the state: server/sv_state.c. Such a load starts the map again. The
+largest thing it needs, the memory of the game's VM, is in the image already.
 ===========================================================================
 */
 
 #include "q_shared.h"
 #include "qcommon.h"
 #include "../server/sv_bot.h"
+#include "vm_local.h"
+
+extern vm_t	*gvm;
 
 #define SS_MAGIC	0x53335156u	/* "VQ3S" */
-#define SS_VERSION	5
+#define SS_VERSION	6
 #define SS_MAX_STATIC	256
 /* Sanitizer builds also check that the ranges skipped as static really did
  * not change between a save and its load. */
@@ -48,6 +55,11 @@ typedef struct {
 	unsigned	staticSum;		/* SS_CHECK_STATIC only */
 	void		*zones[2];
 	size_t		total;
+	/* for another run: where it is, and what it adds up to */
+	size_t		keepAt, keepSize;
+	unsigned	keepSum;
+	/* the piece of the hunk with the memory of the game's VM, and where in it */
+	size_t		pieceAt, pieceSize, memoryAt, memorySize;
 } ssHeader_t;
 
 SS_REGIONS( SS_Common );
@@ -59,6 +71,7 @@ SS_REGIONS( SS_NetLink );
 SS_REGIONS( SS_CmLoad );
 SS_REGIONS( SS_SvMain );
 SS_REGIONS( SS_SvWorld );
+SS_REGIONS( SS_SvState );
 SS_REGIONS( SS_ClMain );
 SS_REGIONS( SS_ClCgame );
 SS_REGIONS( SS_ClConsole );
@@ -84,7 +97,7 @@ static SS_REGIONS( SS_Bots ) {
 
 static void ( * const ss_regions[] )( ssVisit_t visit, void *ctx ) = {
 	SS_Common, SS_Cvar, SS_Cmd, SS_Vm, SS_NetChan, SS_NetLink, SS_CmLoad,
-	SS_SvMain, SS_SvWorld,
+	SS_SvMain, SS_SvWorld, SS_SvState,
 	SS_ClMain, SS_ClCgame, SS_ClConsole, SS_ClInput, SS_ClKeys, SS_ClParse,
 	SS_ClUi, SS_ClOsk,
 	SS_ClCamera,
@@ -243,6 +256,33 @@ qboolean SS_Skip( ssStream_t *s, size_t len ) {
 	return qtrue;
 }
 
+void SS_Keep( ssStream_t *s, qboolean load, void *p, size_t len ) {
+	if ( load ) {
+		SS_Read( s, p, len );
+	} else {
+		SS_Write( s, p, len );
+	}
+}
+
+/* without what is behind its end */
+void SS_KeepString( ssStream_t *s, qboolean load, char *string, int size ) {
+	int		len = load ? 0 : (int)strlen( string );
+
+	SS_Keep( s, load, &len, sizeof( len ) );
+	if ( len < 0 || len >= size ) {
+		s->failed = qtrue;
+	}
+	if ( load ) {
+		string[0] = '\0';
+	}
+	if ( !s->failed ) {
+		SS_Keep( s, load, string, len );
+		if ( load ) {
+			string[s->failed ? 0 : len] = '\0';
+		}
+	}
+}
+
 static void SS_VisitWrite( void *ctx, void *ptr, size_t len, size_t cap ) {
 	ssStream_t	*s = (ssStream_t *)ctx;
 	unsigned	l = (unsigned)len;
@@ -338,7 +378,7 @@ static void SS_StaticRanges( ssHeader_t *h ) {
 /* The marked hunk less the static ranges, written, read or skipped. */
 typedef enum { SS_HUNK_WRITE, SS_HUNK_READ, SS_HUNK_SKIP } ssHunkOp_t;
 
-static void SS_HunkPieces( ssStream_t *s, byte *base, int len, ssHunkOp_t op ) {
+static void SS_HunkPieces( ssStream_t *s, ssHeader_t *h, byte *base, int len, ssHunkOp_t op ) {
 	byte	*cursor = base, *end = base + len, *stop;
 	int		k;
 
@@ -348,6 +388,13 @@ static void SS_HunkPieces( ssStream_t *s, byte *base, int len, ssHunkOp_t op ) {
 		}
 		stop = k < ss_numStatic ? ss_static[k].p : end;
 		if ( op == SS_HUNK_WRITE ) {
+			if ( gvm && gvm->dataBase && gvm->dataBase >= cursor
+				&& gvm->dataBase + gvm->dataAlloc <= stop ) {
+				h->pieceAt = s->pos;
+				h->pieceSize = stop - cursor;
+				h->memoryAt = gvm->dataBase - cursor;
+				h->memorySize = gvm->dataAlloc;
+			}
 			SS_Write( s, cursor, stop - cursor );
 		} else if ( op == SS_HUNK_READ ) {
 			SS_Read( s, cursor, stop - cursor );
@@ -360,9 +407,9 @@ static void SS_HunkPieces( ssStream_t *s, byte *base, int len, ssHunkOp_t op ) {
 	}
 }
 
-static void SS_Hunk( ssStream_t *s, const ssHeader_t *h, ssHunkOp_t op ) {
-	SS_HunkPieces( s, h->hunkLowBase, h->hunkLow, op );
-	SS_HunkPieces( s, h->hunkHighBase, h->hunkHigh, op );
+static void SS_Hunk( ssStream_t *s, ssHeader_t *h, ssHunkOp_t op ) {
+	SS_HunkPieces( s, h, h->hunkLowBase, h->hunkLow, op );
+	SS_HunkPieces( s, h, h->hunkHighBase, h->hunkHigh, op );
 }
 
 static void SS_Header( ssHeader_t *h ) {
@@ -386,6 +433,21 @@ static qboolean SS_Ready( void ) {
 	return com_fullyInitialized && !com_errorEntered && !CL_SavestateBlocked();
 }
 
+static unsigned SS_Sum( const byte *p, size_t len ) {
+	unsigned	sum = 2166136261u, w;
+	size_t		i;
+
+	for ( i = 0; i + sizeof( w ) <= len; i += sizeof( w ) ) {
+		Com_Memcpy( &w, p + i, sizeof( w ) );
+		sum = ( sum ^ w ) * 16777619u;
+		sum ^= sum >> 15;
+	}
+	for ( ; i < len; i++ ) {
+		sum = ( sum ^ p[i] ) * 16777619u;
+	}
+	return sum;
+}
+
 /* Writes the whole state, or counts it when s->data is NULL. */
 static void SS_Stream( ssStream_t *s ) {
 	ssHeader_t	h;
@@ -399,8 +461,16 @@ static void SS_Stream( ssStream_t *s ) {
 	SS_Hunk( s, &h, SS_HUNK_WRITE );
 	Z_StateWrite( s, qfalse );
 	Z_StateWrite( s, qtrue );
+	if ( !s->scratch ) {
+		h.keepAt = s->pos;
+		SV_StateWrite( s );
+		h.keepSize = s->pos - h.keepAt;
+	}
 	h.total = s->pos;
 	if ( s->data && !s->failed ) {
+		if ( h.keepSize ) {
+			h.keepSum = SS_Sum( s->data + h.keepAt, h.keepSize );
+		}
 		Com_Memcpy( s->data, &h, sizeof( h ) );
 	}
 }
@@ -449,7 +519,7 @@ void SS_Clear( void ) {
 qboolean SS_Save( void *data, size_t size, qboolean scratch ) {
 	ssStream_t	s;
 
-	if ( !data || !SS_Ready() ) {
+	if ( !data || !SS_Ready() || ( !scratch && SV_StatePending() ) ) {
 		return qfalse;
 	}
 	s.data = (byte *)data;
@@ -461,7 +531,46 @@ qboolean SS_Save( void *data, size_t size, qboolean scratch ) {
 	return !s.failed;
 }
 
-qboolean SS_Load( const void *data, size_t size ) {
+/* A state whose image is good for nothing here */
+static qboolean SS_LoadKept( const byte *data, size_t size ) {
+	ssHeader_t	h;
+	const byte	*piece, *map;
+	byte		*memory = NULL;
+	size_t		at, n, end;
+
+	if ( !data || size < sizeof( h ) ) {
+		return qfalse;
+	}
+	Com_Memcpy( &h, data, sizeof( h ) );
+	if ( h.magic != SS_MAGIC || h.version != SS_VERSION || !h.keepSize || h.total > size
+		|| h.keepAt > h.total || h.keepSize > h.total - h.keepAt
+		|| h.keepSum != SS_Sum( data + h.keepAt, h.keepSize ) ) {
+		return qfalse;
+	}
+	if ( h.memorySize ) {
+		if ( h.pieceAt > h.total || h.pieceSize > h.total - h.pieceAt
+			|| SS_MapSize( h.pieceSize ) > h.total - h.pieceAt - h.pieceSize
+			|| h.memoryAt > h.pieceSize || h.memorySize > h.pieceSize - h.memoryAt
+			|| ( memory = (byte *)calloc( 1, h.memorySize ) ) == NULL ) {
+			return qfalse;
+		}
+		piece = data + h.pieceAt;
+		map = SS_MapSize( h.pieceSize ) ? piece + h.pieceSize : NULL;
+		end = h.memoryAt + h.memorySize;
+		for ( at = h.memoryAt; at < end; at += n ) {
+			n = SS_PAGE - at % SS_PAGE;
+			if ( n > end - at ) {
+				n = end - at;
+			}
+			if ( !map || map[at / SS_PAGE] ) {
+				Com_Memcpy( memory + ( at - h.memoryAt ), piece + at, n );
+			}
+		}
+	}
+	return SV_StateTake( data + h.keepAt, h.keepSize, memory, h.memorySize );
+}
+
+static qboolean SS_LoadImage( const void *data, size_t size ) {
 	ssHeader_t	h, live;
 	ssStream_t	s;
 	size_t		i;
@@ -496,7 +605,7 @@ qboolean SS_Load( const void *data, size_t size ) {
 	}
 	SS_Hunk( &s, &live, SS_HUNK_SKIP );
 	if ( s.failed || !Z_StateCheck( &s, qfalse ) || !Z_StateCheck( &s, qtrue )
-		|| s.failed || s.pos != s.size ) {
+		|| s.failed || s.pos != ( h.keepSize ? h.keepAt : s.size ) ) {
 		return qfalse;
 	}
 
@@ -508,4 +617,15 @@ qboolean SS_Load( const void *data, size_t size ) {
 	Z_StateRestore( &s, qfalse );
 	Z_StateRestore( &s, qtrue );
 	return !s.failed;
+}
+
+/* kept: also one from another map or another run, which starts its map */
+qboolean SS_Load( const void *data, size_t size, qboolean kept ) {
+	if ( SS_LoadImage( data, size ) ) {
+		if ( kept ) {
+			SV_StateForget();
+		}
+		return qtrue;
+	}
+	return kept && SS_LoadKept( (const byte *)data, size );
 }

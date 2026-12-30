@@ -2433,7 +2433,9 @@ void CL_CheckForResend( void ) {
 		return;
 	}
 
-	if ( cls.realtime - clc.connectTime < RETRANSMIT_TIMEOUT ) {
+	// (over a link nothing is lost: the other console is not up yet)
+	if ( cls.realtime - clc.connectTime < ( clc.serverAddress.type == NA_LINK
+		? RETRANSMIT_TIMEOUT / 6 : RETRANSMIT_TIMEOUT ) ) {
 		return;
 	}
 
@@ -4855,6 +4857,16 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
 
 /* A demo's file position lives in the file system, outside the state, so
  * demos cannot be rolled back. */
+int CL_StateHost( void ) {
+	if ( clc.demoplaying ) {
+		return -2;
+	}
+	if ( clc.state <= CA_DISCONNECTED || clc.state == CA_CINEMATIC ) {
+		return -1;
+	}
+	return clc.serverAddress.type == NA_LINK ? clc.serverAddress.ip[0] : -2;
+}
+
 qboolean CL_SavestateBlocked( void ) {
 	return clc.demoplaying || clc.demorecording;
 }

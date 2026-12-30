@@ -1983,6 +1983,7 @@ extern int old_x;
  * subsequent retro_load_game in the same process re-initialises correctly. */
 static void core_teardown(void)
 {
+   SV_StateForget();
    if (core_initialized)
    {
       /* Tear the engine down the same way the 'quit' command would. */
@@ -2051,8 +2052,8 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
    return false;
 }
 
-/* In-process states (qcommon/savestate.c): rewind, run-ahead and save slots
- * within one session and one map. */
+/* qcommon/savestate.c: an image of this session on this map, for rewind,
+ * run-ahead and save slots; a slot loads after that too, by starting its map. */
 size_t retro_serialize_size(void)
 {
    /* a bound, also before the first frame: run-ahead sizes its buffer then */
@@ -2073,7 +2074,18 @@ bool retro_serialize(void *data_, size_t size)
 
 bool retro_unserialize(const void *data_, size_t size)
 {
-   if (!core_initialized || !SS_Load(data_, size))
+   struct retro_throttle_state throttle;
+   int use = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   bool rewinding;
+
+   if (core_halted)
+      return false;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &use))
+      use = RETRO_SAVESTATE_CONTEXT_NORMAL;
+   /* (going back over a map change frame by frame, each would start the map) */
+   rewinding = environ_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &throttle)
+      && throttle.mode == RETRO_THROTTLE_REWINDING;
+   if (!SS_Load(data_, size, use == RETRO_SAVESTATE_CONTEXT_NORMAL && !rewinding))
       return false;
    Com_SetAhead(qfalse);
 #ifdef HAVE_HWR
@@ -2217,7 +2229,6 @@ static bool load_game(const char *content)
 	struct retro_keyboard_callback cb = { keyboard_cb };
 	uint64_t quirks = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE
 		| RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE
-		| RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION
 		| RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT
 		| RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
 
@@ -2233,6 +2244,8 @@ static bool load_game(const char *content)
 		path_lower[i] = tolower(path_lower[i]);
 	
 	environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &cb);
+	if (com_wolf)	/* it has saved games for that */
+		quirks |= RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION;
 	environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 	
 	update_variables(true);

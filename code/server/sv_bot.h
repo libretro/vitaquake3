@@ -29,6 +29,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/qcommon.h"
 
+/* The bot library's states whose numbers the game has, for a state that is
+ * loaded into another run: sv_state.c */
+void	BotKeepCharacters( ssStream_t *s, qboolean load );
+void	BotKeepChatStates( ssStream_t *s, qboolean load );
+void	BotKeepGoalStates( ssStream_t *s, qboolean load );
+void	BotKeepWeaponStates( ssStream_t *s, qboolean load );
+void	BotKeepMoveStates( ssStream_t *s, qboolean load );
+
 typedef struct {
 	int	(*SV_BotAllocateClient)( void );
 	void	(*SV_BotFreeClient)( int clientNum );

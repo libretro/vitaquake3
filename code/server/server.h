@@ -406,6 +406,21 @@ void SV_UserinfoChanged( client_t *cl );
 void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd );
 void SV_FreeClient(client_t *client);
 void SV_SetReliableCommands( client_t *client );
+void SV_CreateBaseline( void );
+
+//
+// sv_state.c
+//
+void		SV_StateNewGame( void );
+void		SV_StateCvar( int where );
+void		SV_StateFile( int where, fileHandle_t file );
+void		SV_StateFileClosed( fileHandle_t file );
+qboolean	SV_StateSpawning( void );
+int			SV_StateSeat( netadr_t from );
+qboolean	SV_StateSeatKept( int num );
+qboolean	SV_StateBegin( int num, const usercmd_t *cmd );
+qboolean	SV_StateWaits( void );
+void		SV_StateWait( int msec );
 void SV_DropClient( client_t *drop, const char *reason );
 
 void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK );

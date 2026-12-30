@@ -51,6 +51,11 @@ qboolean	NETLINK_OnLink( void );
  * for so long; with a reason, they are dropped for it. */
 int			SV_LinkClients( const char *drop, int silent );
 
+/* Where this console stands on its port's clock, for a savestate that is loaded
+ * into another run (server/sv_state.c) */
+void		NETLINK_Keep( ssStream_t *s, qboolean load );
+void		NETLINK_KeepSkip( ssStream_t *s );
+
 /* A qport like this one that no other console has */
 int			NETLINK_Qport( int qport );
 

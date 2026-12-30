@@ -3474,6 +3474,8 @@ void Com_Frame( void ) {
 		timeBeforeServer = com_frameTime;
 	}
 
+	// (a savestate of another map or from another run)
+	SV_StateResume();
 	SV_Frame( msec );
 
 	// if "dedicated" has been modified, start up

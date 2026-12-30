@@ -53,6 +53,8 @@ int			CM_PointLeafnum( const vec3_t p );
 
 // only returns non-solid leafs
 // overflow if return listsize and if *lastLeaf != list[listsize-1]
+struct ssStream_s;
+void		CM_KeepAreaPortals( struct ssStream_s *s, qboolean load );
 int			CM_BoxLeafnums( const vec3_t mins, const vec3_t maxs, int *list,
 		 					int listsize, int *lastLeaf );
 

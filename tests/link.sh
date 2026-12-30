@@ -80,6 +80,21 @@ grep "savestate: frames" "$out/replay_menu.log"
 LINK_SAVESTATE=380:490 link replay_play 2 491
 grep "savestate: frames" "$out/replay_play.log"
 
+# The session in files, and in it again after a restart of the frontend: from
+# the menus, both are back in the match, where they were. One that goes at that
+# moment is not waited for forever. And in one run, from a match that has ended
+# since, then back to the menus.
+LINK_STATES="save:490:$out/session" LINK_SHOTS=489 link slot_saved 2 500
+LINK_STATES="load:60:$out/session" LINK_SHOTS=75 LINK_PAD0= LINK_PAD1= link slot_loaded 2 120
+python3 "$here/pic_near.py" "$out/slot_saved.489.ppm" "$out/slot_loaded.75.ppm" || fail "slot: the match is another"
+not_said slot_loaded 0 "Unpure\|timed out\|left the link\|connected$"
+LINK_STATES="load:60:$out/session" LINK_GONE=1:61 LINK_PAD0= LINK_PAD1= link slot_gone 2 200
+LINK_RESTART=0:500 LINK_STATES="save:490:$out/session save:530:$out/session2 load:560:$out/session load:600:$out/session2" \
+	LINK_SHOTS="489 529 575 640" link slot_again 2 650
+python3 "$here/pic_near.py" "$out/slot_again.489.ppm" "$out/slot_again.575.ppm" || fail "slot: the match is another"
+rm -f "$out"/session*
+echo "ok   a session loaded by the next one"
+
 # Both press FIGHT in the same frame: the first console's match goes ahead
 LINK_PAD1="$in1 200:a 204:-" link both 2 500
 said both 0 "Bravo.* entered the game"

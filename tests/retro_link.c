@@ -16,6 +16,9 @@
  *                     before frame from, runs on to frame to, is loaded and
  *                     runs again: every picture and sound must repeat, and
  *                     the bus must end the same
+ *   LINK_STATES       "save:N:prefix load:N:prefix ...": the session in files,
+ *                     prefix.bus and prefix.<n>, saved or loaded before frame
+ *                     N, by this run or another
  *   LINK_GONE         console:frame: that console is unloaded before that frame
  *   LINK_RESTART      console:frame: retro_reset on that console before that frame
  *   LINK_KEEP         a file for a console's two last states of that that differ
@@ -449,6 +452,90 @@ static int is_shot(unsigned frame)
 	return 0;
 }
 
+/* A file of a session: what is in it, or NULL */
+static void *slot_file(const char *prefix, const char *which, void *data, size_t *len)
+{
+	char  path[1100];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s.%s", prefix, which);
+	if (!(f = fopen(path, data ? "wb" : "rb")))
+		return NULL;
+	if (data) {
+		if (fwrite(data, 1, *len, f) != *len)
+			data = NULL;
+	} else {
+		fseek(f, 0, SEEK_END);
+		*len = ftell(f);
+		rewind(f);
+		data = malloc(*len ? *len : 1);
+		*len = fread(data, 1, *len, f);
+	}
+	fclose(f);
+	return data;
+}
+
+static void slots(unsigned frame)
+{
+	const char *p = getenv("LINK_STATES");
+	char        what[16], prefix[1024], which[16];
+	unsigned    at;
+	int         len, i;
+
+	while (p && sscanf(p, " %15[a-z]:%u:%1023s%n", what, &at, prefix, &len) == 3) {
+		const int save = !strcmp(what, "save");
+
+		p += len;
+		if (at != frame)
+			continue;
+		for (i = 0; i < nconsoles; i++) {
+			console_t *c = &consoles[i];
+			size_t     size;
+			void      *data;
+
+			if (!c->on)
+				continue;
+			snprintf(which, sizeof(which), "%d", i);
+			enter(c);
+			if (save) {
+				size = c->state_len();
+				data = calloc(1, size);
+				if (!c->serialize(data, size) || !slot_file(prefix, which, data, &size)) {
+					printf("console %d does not save\n", i);
+					fails++;
+				}
+			} else {
+				data = slot_file(prefix, which, NULL, &size);
+				if (!data || !c->unserialize(data, size)) {
+					printf("console %d does not load\n", i);
+					fails++;
+				}
+				link_bus_renumbered(bus, i);
+			}
+			free(data);
+			link_sched_leave(sched);
+		}
+		if (save) {
+			size_t size = link_bus_save_size(bus);
+			void  *data = malloc(size);
+
+			if (!link_bus_save(bus, data, size) || !slot_file(prefix, "bus", data, &size))
+				fails++;
+			free(data);
+		} else {
+			size_t size;
+			void  *data = slot_file(prefix, "bus", NULL, &size);
+
+			if (!data || !link_bus_load(bus, data, size)) {
+				printf("the bus does not load\n");
+				fails++;
+			}
+			free(data);
+		}
+		printf("session: %s before frame %u\n", what, frame);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	unsigned  frames, frame, from = 0, to = 0, gone_at = 0, restart_at = 0, pass = 0;
@@ -492,6 +579,7 @@ int main(int argc, char **argv)
 	seen = calloc((size_t)(to - from + 1) * nconsoles, 2 * sizeof(*seen));
 
 	for (frame = 0; frame < frames; frame++) {
+		slots(frame);
 		if (gone >= 0 && frame == gone_at && consoles[gone].on)
 			stop(&consoles[gone]);
 		if (restart >= 0 && frame == restart_at) {

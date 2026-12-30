@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_libvar.h"
 #include "l_log.h"
 #include "l_memory.h"
@@ -533,4 +534,33 @@ void BotShutdownWeaponAI(void)
 SS_REGIONS( SS_AiWeap ) {
 	SS_VAR( botweaponstates );
 	SS_VAR( weaponconfig );
+}
+
+/* The weapon states, for a state that is loaded into another run
+ * (server/sv_state.c) */
+void BotKeepWeaponStates( ssStream_t *s, qboolean load )
+{
+	bot_weaponstate_t	*ws;
+	char				filename[MAX_QPATH];
+	int					handle;
+	char				set;
+
+	for ( handle = 1; handle <= MAX_CLIENTS; handle++ )
+	{
+		if ( load && botweaponstates[handle] )
+			BotFreeWeaponState( handle );
+		set = botweaponstates[handle] != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			botweaponstates[handle] = (bot_weaponstate_t *)GetClearedMemory( sizeof( bot_weaponstate_t ) );
+		ws = botweaponstates[handle];
+		Com_Memset( filename, 0, sizeof( filename ) );
+		if ( !load && ws->weaponweightconfig )
+			Q_strncpyz( filename, ws->weaponweightconfig->filename, sizeof( filename ) );
+		SS_Keep( s, load, filename, sizeof( filename ) );
+		if ( load && !s->failed && filename[0] )
+			BotLoadWeaponWeights( handle, filename );
+	}
 }

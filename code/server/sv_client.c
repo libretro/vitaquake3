@@ -349,6 +349,7 @@ void SV_DirectConnect( netadr_t from ) {
 	int			startIndex;
 	intptr_t		denied;
 	int			count;
+	int			seat;
 	char		*ip;
 #ifdef LEGACY_PROTOCOL
 	qboolean	compat = qfalse;
@@ -514,10 +515,15 @@ void SV_DirectConnect( netadr_t from ) {
 		startIndex = sv_privateClients->integer;
 	}
 
+	// one that is in a savestate has its own
 	newcl = NULL;
-	for ( i = startIndex; i < sv_maxclients->integer ; i++ ) {
+	seat = SV_StateSeat( from );
+	if ( seat >= 0 ) {
+		newcl = cl = &svs.clients[seat];
+	}
+	for ( i = startIndex; !newcl && i < sv_maxclients->integer ; i++ ) {
 		cl = &svs.clients[i];
-		if (cl->state == CS_FREE) {
+		if (cl->state == CS_FREE && !SV_StateSeatKept( i )) {
 			newcl = cl;
 			break;
 		}
@@ -580,7 +586,9 @@ gotnewcl:
 	Q_strncpyz( newcl->userinfo, userinfo, sizeof(newcl->userinfo) );
 
 	// get the game a chance to reject this connection or modify the userinfo
-	denied = VM_Call( gvm, 3, GAME_CLIENT_CONNECT, clientNum, qtrue, qfalse ); // firstTime = qtrue
+	// (one that comes back to its seat has been let in before)
+	denied = SV_StateSeatKept( clientNum ) ? 0
+		: VM_Call( gvm, 3, GAME_CLIENT_CONNECT, clientNum, qtrue, qfalse ); // firstTime = qtrue
 	if ( denied ) {
 		// we can't just use VM_ArgPtr, because that is only valid inside a VM_Call
 		char *str = VM_ExplicitArgPtr( gvm, denied );
@@ -843,8 +851,13 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 	else
 		memset(&client->lastUsercmd, '\0', sizeof(client->lastUsercmd));
 
-	// call the game begin function
-	VM_Call( gvm, 1, GAME_CLIENT_BEGIN, client - svs.clients );
+	// call the game begin function, unless it has long begun: then all there
+	// can be to tell is another name or another look
+	if ( SV_StateBegin( clientNum, cmd ) ) {
+		VM_Call( gvm, 1, GAME_CLIENT_USERINFO_CHANGED, clientNum );
+	} else {
+		VM_Call( gvm, 1, GAME_CLIENT_BEGIN, client - svs.clients );
+	}
 }
 
 /*
@@ -1705,6 +1718,9 @@ void SV_ClientThink (client_t *cl, usercmd_t *cmd) {
 
 	if ( cl->state != CS_ACTIVE ) {
 		return;		// may have been kicked during the last usercmd
+	}
+	if ( SV_StateWaits() ) {
+		return;		// the game stands still until all are back
 	}
 
 	VM_Call( gvm, 1, GAME_CLIENT_THINK, cl - svs.clients );

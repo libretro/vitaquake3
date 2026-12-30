@@ -341,6 +341,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return com_frameTime;
 	case G_CVAR_REGISTER:
 		Cvar_Register( VMA(1), VMR(2), VMR(3), args[4] ); 
+		SV_StateCvar( args[1] );
 		return 0;
 	case G_CVAR_UPDATE:
 		Cvar_Update( VMR(1) );
@@ -361,11 +362,23 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		Cmd_ArgvBuffer( args[1], VMR(2), args[3] );
 		return 0;
 	case G_SEND_CONSOLE_COMMAND:
-		Cbuf_ExecuteText( args[1], VMA(2) );
+		// (for a savestate the game is started to be told what it was at:
+		// the bots that it would add are there)
+		if ( !SV_StateSpawning() ) {
+			Cbuf_ExecuteText( args[1], VMA(2) );
+		}
 		return 0;
 
 	case G_FS_FOPEN_FILE:
-		return FS_FOpenFileByMode( VMR(1), VMA(2), args[3] );
+		{
+			fileHandle_t	*file = VMA(2);
+			int				length = FS_FOpenFileByMode( VMR(1), file, args[3] );
+
+			if ( file ) {
+				SV_StateFile( args[2], *file );
+			}
+			return length;
+		}
 	case G_FS_READ:
 		VM_CheckRange( args[1], args[3] && args[2] > 0 ? args[2] : 0 );
 		FS_Read( VMR(1), args[2], args[3] );
@@ -381,6 +394,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		FS_Rename( VMR( 1 ), VMR( 2 ) );
 		return 0;
 	case G_FS_FCLOSE_FILE:
+		SV_StateFileClosed( args[1] );
 		FS_FCloseFile( args[1] );
 		return 0;
 	case WOLF_G_FS_COPY_FILE:
@@ -602,6 +616,8 @@ Called for both a full init and a restart
 */
 static void SV_InitGameVM( qboolean restart ) {
 	int		i;
+
+	SV_StateNewGame();
 
 	// start the entity parsing at the beginning
 	sv.entityParsePoint = CM_EntityString();

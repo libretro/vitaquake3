@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include "../qcommon/q_shared.h"
+#include "../qcommon/qcommon.h"
 #include "l_memory.h"
 #include "l_libvar.h"
 #include "l_script.h"
@@ -3038,4 +3039,42 @@ SS_REGIONS( SS_AiChat ) {
 	SS_VAR( synonyms );
 	SS_VAR( randomstrings );
 	SS_VAR( replychats );
+}
+
+/* The chat states, for a state that is loaded into another run
+ * (server/sv_state.c): the lines are read from their file again, and what the
+ * bots had yet to read is gone. */
+void BotKeepChatStates( ssStream_t *s, qboolean load )
+{
+	bot_chatstate_t	*cs;
+	bot_ichatdata_t	data;
+	int				handle, i;
+	char			set;
+
+	for ( handle = 1; handle <= MAX_CLIENTS; handle++ )
+	{
+		if ( load && botchatstates[handle] )
+			BotFreeChatState( handle );
+		set = botchatstates[handle] != NULL;
+		SS_Keep( s, load, &set, sizeof( set ) );
+		if ( !set || s->failed )
+			continue;
+		if ( load )
+			botchatstates[handle] = (bot_chatstate_t *)GetClearedMemory( sizeof( bot_chatstate_t ) );
+		cs = botchatstates[handle];
+		SS_Keep( s, load, &cs->gender, sizeof( cs->gender ) );
+		SS_Keep( s, load, &cs->client, sizeof( cs->client ) );
+		SS_Keep( s, load, cs->name, sizeof( cs->name ) );
+		SS_Keep( s, load, cs->chatmessage, sizeof( cs->chatmessage ) );
+		Com_Memset( &data, 0, sizeof( data ) );
+		for ( i = 0; !load && cs->chat && i < MAX_CLIENTS; i++ )
+		{
+			if ( ichatdata[i] && ichatdata[i]->chat == cs->chat )
+				data = *ichatdata[i];
+		}
+		SS_Keep( s, load, data.filename, sizeof( data.filename ) );
+		SS_Keep( s, load, data.chatname, sizeof( data.chatname ) );
+		if ( load && !s->failed && data.filename[0] )
+			BotLoadChatFile( handle, data.filename, data.chatname );
+	}
 }

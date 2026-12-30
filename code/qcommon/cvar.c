@@ -28,7 +28,6 @@ cvar_t		*cvar_vars = NULL;
 cvar_t		*cvar_cheats;
 int			cvar_modifiedFlags;
 
-#define	MAX_CVARS	2048
 cvar_t		cvar_indexes[MAX_CVARS];
 int			cvar_numIndexes;
 
@@ -1494,6 +1493,116 @@ void Cvar_Init (void)
 	Cmd_AddCommand ("cvarlist", Cvar_List_f);
 	Cmd_AddCommand ("cvar_modified", Cvar_ListModified_f);
 	Cmd_AddCommand ("cvar_restart", Cvar_Restart_f);
+}
+
+/* The names that belong to a match though neither the game registers them
+ * nor its clients are told them. */
+static qboolean Cvar_OfMatch( const cvar_t *var ) {
+	static const char *const	names[] = {
+		"nextmap", "sv_maxclients", "sv_fps", "sv_cheats", "sv_pure", "bot_enable", "g_gametype"
+	};
+	static const char *const	prefixes[] = { "ui_sp", "ui_singlePlayer", "g_sp", "bot_" };
+	/* the server's own business, and what is of this run alone */
+	static const char *const	not[] = {
+		"sv_paks", "sv_pakNames", "sv_referencedPaks", "sv_referencedPakNames",
+		"sv_serverid", "sv_running", "sv_mapChecksum", "fs_", "com_", "version", "protocol"
+	};
+	size_t	i;
+
+	for ( i = 0; i < ARRAY_LEN( not ); i++ ) {
+		if ( !Q_stricmpn( var->name, not[i], strlen( not[i] ) ) ) {
+			return qfalse;
+		}
+	}
+	if ( var->flags & CVAR_PROTECTED ) {
+		return qfalse;
+	}
+	if ( var->flags & ( CVAR_SERVERINFO | CVAR_SYSTEMINFO ) ) {
+		return qtrue;
+	}
+	for ( i = 0; i < ARRAY_LEN( names ); i++ ) {
+		if ( !Q_stricmp( var->name, names[i] ) ) {
+			return qtrue;
+		}
+	}
+	for ( i = 0; i < ARRAY_LEN( prefixes ); i++ ) {
+		if ( !Q_stricmpn( var->name, prefixes[i], strlen( prefixes[i] ) ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+void Cvar_KeepMatch( ssStream_t *s, qboolean load, const byte *registered ) {
+	char	name[MAX_CVAR_VALUE_STRING], value[BIG_INFO_STRING];
+	cvar_t	*var;
+	char	*text;
+	char	more;
+	int		i;
+
+	if ( !load ) {
+		for ( var = cvar_vars; var; var = var->next ) {
+			if ( !var->name || !var->string || strlen( var->string ) >= sizeof( value )
+				|| strlen( var->name ) >= sizeof( name )
+				|| ( !registered[var - cvar_indexes] && !Cvar_OfMatch( var ) ) ) {
+				continue;
+			}
+			more = 1;
+			SS_Write( s, &more, sizeof( more ) );
+			SS_KeepString( s, qfalse, var->name, sizeof( name ) );
+			SS_KeepString( s, qfalse, var->string, sizeof( value ) );
+		}
+		/* the rounds of maps that a menu makes: each has the next's name */
+		text = Cvar_VariableString( "nextmap" );
+		for ( i = 0; i < 32 && ( text = strstr( text, "vstr " ) ) != NULL; i++ ) {
+			text += 5;
+			Q_strncpyz( name, text, (int)MIN( strcspn( text, " ;\n" ) + 1, sizeof( name ) ) );
+			var = Cvar_FindVar( name );
+			if ( !var || strlen( var->string ) >= sizeof( value ) ) {
+				break;
+			}
+			text = var->string;
+			more = 1;
+			SS_Write( s, &more, sizeof( more ) );
+			SS_KeepString( s, qfalse, name, sizeof( name ) );
+			SS_KeepString( s, qfalse, var->string, sizeof( value ) );
+		}
+		more = 0;
+		SS_Write( s, &more, sizeof( more ) );
+		return;
+	}
+	for ( ;; ) {
+		more = 0;
+		SS_Read( s, &more, sizeof( more ) );
+		if ( !more ) {
+			return;
+		}
+		SS_KeepString( s, qtrue, name, sizeof( name ) );
+		SS_KeepString( s, qtrue, value, sizeof( value ) );
+		if ( s->failed ) {
+			return;
+		}
+		var = Cvar_FindVar( name );
+		if ( !var ) {
+			Cvar_Set2( name, value, qfalse );
+		} else if ( Q_stricmpn( name, "fs_", 3 ) && !( var->flags & ( CVAR_PROTECTED | CVAR_INIT ) ) ) {
+			Cvar_Set2( name, value, qtrue );
+		}
+	}
+}
+
+const char *Cvar_NameOf( int handle ) {
+	return (unsigned)handle < MAX_CVARS ? cvar_indexes[handle].name : NULL;
+}
+
+int Cvar_HandleFor( const char *name, int modificationCount ) {
+	cvar_t	*var = Cvar_FindVar( name );
+
+	if ( !var ) {
+		var = Cvar_Get( name, "", CVAR_VM_CREATED );
+	}
+	var->modificationCount = modificationCount;
+	return var - cvar_indexes;
 }
 
 SS_REGIONS( SS_Cvar ) {

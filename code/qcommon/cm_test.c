@@ -382,6 +382,28 @@ void	CM_FloodAreaConnections( void ) {
 
 /*
 ====================
+CM_KeepAreaPortals
+
+Which doors are open, for a state that is loaded into another run
+(server/sv_state.c)
+====================
+*/
+void	CM_KeepAreaPortals( ssStream_t *s, qboolean load ) {
+	int		numAreas = cm.numAreas;
+
+	SS_Keep( s, load, &numAreas, sizeof( numAreas ) );
+	if ( numAreas != cm.numAreas ) {
+		s->failed = qtrue;
+		return;
+	}
+	SS_Keep( s, load, cm.areaPortals, numAreas * numAreas * sizeof( cm.areaPortals[0] ) );
+	if ( load ) {
+		CM_FloodAreaConnections ();
+	}
+}
+
+/*
+====================
 CM_AdjustAreaPortalState
 
 ====================

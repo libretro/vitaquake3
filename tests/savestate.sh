@@ -2,8 +2,9 @@
 # Savestates on an OpenArena bot match: save, play on, load, and the replay
 # must show the same frames; the state saved right after the load must match
 # the one loaded; a state from another session or from before a map change
-# must be turned down. Then the same in the main menu, and run-ahead's
-# save-run-load on every frame must end where a plain run does.
+# must not be taken for one of this map while going back. Then the same in the main menu, and run-ahead's
+# save-run-load on every frame must end where a plain run does. Last, slots:
+# states that another run loads.
 #   savestate.sh <core.so> <oa-vm.pk3> <out-dir>
 set -e
 core=$(readlink -f "$1"); vm=$(readlink -f "$2"); out=$3
@@ -79,4 +80,47 @@ if ! cmp -s "$out/ra_plain_$((ra - 1)).ppm" "$out/ra_map_$((ra - 1)).ppm"; then
 	echo "FAIL run-ahead across a map change ends on a different frame than a plain run"
 	exit 1
 fi
-echo "ok   $(basename "$core") savestates replay identically"
+
+# Slots, as files: the fight goes on in another run of the core from its menu,
+# from another map, before the first frame, and with run-ahead; and what was
+# saved there loads in turn, in that run and in the next. A damaged one is
+# turned down.
+slot() { # name dir frames states picture...
+	name=$1; dir=$2; n=$3; states=$4; shift 4
+	HEADLESS_STATES=$states $harness "$core" "$out/$dir/baseoa/pak0.pk3" "$n" "$out/slot_${name}_" "$@" \
+		> "$out/slot_$name.log" 2>&1 || { cat "$out/slot_$name.log"; echo "FAIL slot: $name"; exit 1; }
+}
+near() { python3 "$here/pic_near.py" "$out/slot_$1.ppm" "$out/slot_$2.ppm" > "$out/near.log" \
+	|| { cat "$out/near.log"; echo "FAIL slot: $2 is not where $1 was"; exit 1; }; }
+mkdir -p "$out/ss_other/baseoa"
+for p in "$data"/*.pk3; do ln -sf "$p" "$out/ss_other/baseoa/"; done
+ln -sf "$vm" "$out/ss_other/baseoa/zzz-vm.pk3"
+printf 'wait 5\nmap oa_dm1\n' > "$out/ss_other/baseoa/autoexec.cfg"
+rm -f "$out"/slot*.state
+slot saved ss_bots 420 "save:400:$out/slot1.state" 399 405
+slot menu ss_menu 130 "load:60:$out/slot1.state save:80:$out/slot2.state load:100:$out/slot2.state" 65 79 105
+near saved_405 menu_65
+near menu_79 menu_105
+slot next ss_other 120 "load:60:$out/slot2.state load:90:$out/slot1.state" 59 65 95
+near menu_79 next_65
+near saved_405 next_95
+slot first ss_menu 40 "load:0:$out/slot1.state" 30
+near saved_405 first_30
+HEADLESS_RUNAHEAD=30:99 slot ahead ss_other 100 "load:60:$out/slot1.state" 65 98
+near saved_405 ahead_65
+slot idle ss_menu 65 "save:60:$out/slot3.state" 59 64
+slot leave ss_bots 150 "load:120:$out/slot3.state" 119 145
+near idle_59 leave_145
+python3 -c "
+import sys
+data = bytearray(open(sys.argv[1], 'rb').read())
+at = data.rindex(b'aggressor')
+data[at] ^= 1
+open(sys.argv[2], 'wb').write(data)" "$out/slot1.state" "$out/slot4.state"
+# with another game code: an error, and the menu
+mkdir -p "$out/ss_code/baseoa"
+for p in "$data"/*.pk3; do ln -sf "$p" "$out/ss_code/baseoa/"; done
+slot code ss_code 90 "load:60:$out/slot1.state" 59 85
+slot damaged ss_menu 30 "refuse:20:$out/slot4.state" 29
+rm -f "$out"/slot*.state
+echo "ok   $(basename "$core") savestates replay identically, and load in another run"

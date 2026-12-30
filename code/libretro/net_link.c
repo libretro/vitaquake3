@@ -77,6 +77,34 @@ SS_REGIONS( SS_NetLink ) {
 	SS_VAR( s_netlinkState );
 }
 
+typedef struct {
+	uint64_t	tick;
+	int			self, others;
+} netlinkKeep_t;
+
+void NETLINK_Keep( ssStream_t *s, qboolean load )
+{
+	netlinkKeep_t	k;
+
+	k.tick = s_netlinkState.tick;
+	k.self = s_netlinkState.self;
+	k.others = s_netlinkState.others;
+	SS_Keep( s, load, &k, sizeof( k ) );
+	if ( !load || s->failed )
+		return;
+	Com_Memset( &s_netlinkState, 0, sizeof( s_netlinkState ) );
+	s_netlinkState.tick = k.tick;
+	s_netlinkState.self = k.self;
+	s_netlinkState.others = k.others;
+}
+
+void NETLINK_KeepSkip( ssStream_t *s )
+{
+	netlinkKeep_t	k;
+
+	SS_Read( s, &k, sizeof( k ) );
+}
+
 /*
 =============================================================================
 
