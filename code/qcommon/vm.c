@@ -660,8 +660,10 @@ static qboolean VM_CheckInstructions( const vmHeader_t *header ) {
 				return qfalse;
 			}
 			if ( op >= OP_EQ && op <= OP_GEF ) {
-				Com_Memcpy( &target, code + pc, 4 );
-				target = LittleLong( target );
+				int		stored;
+
+				Com_Memcpy( &stored, code + pc, 4 );
+				target = LittleLong( stored );
 				if ( target < 0 || target > count ) {
 					return qfalse;
 				}

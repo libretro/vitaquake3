@@ -1037,6 +1037,7 @@ void Hunk_FreeTempMemory( void *buf );
 int	Hunk_MemoryRemaining( void );
 void Hunk_SmallLog( void );
 void Hunk_Log( void);
+void Z_CheckHeap( void );
 
 /* savestates (savestate.c); the zone half lives with the zone in common.c */
 typedef struct ssStream_s {
@@ -1099,8 +1100,6 @@ void		SS_Clear( void );
 qboolean	SS_Save( void *data, size_t size, qboolean scratch );
 /* kept: also one from another map or another run, which starts its map */
 qboolean	SS_Load( const void *data, size_t size, qboolean kept );
-
-void Com_TouchMemory( void );
 
 // commandLine should not include the executable name (argv[0])
 void Com_Init( char *commandLine );

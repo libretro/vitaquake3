@@ -357,7 +357,7 @@ int PS_ReadWhiteSpace(script_t *script)
 //============================================================================
 int PS_ReadEscapeCharacter(script_t *script, char *ch)
 {
-	int c, val, i;
+	int c, val;
 
 	//step over the leading '\\'
 	script->script_p++;
@@ -378,7 +378,7 @@ int PS_ReadEscapeCharacter(script_t *script, char *ch)
 		case 'x':
 		{
 			script->script_p++;
-			for (i = 0, val = 0; ; i++, script->script_p++)
+			for (val = 0; ; script->script_p++)
 			{
 				c = *script->script_p;
 				if (c >= '0' && c <= '9') c = c - '0';
@@ -399,7 +399,7 @@ int PS_ReadEscapeCharacter(script_t *script, char *ch)
 		default: //NOTE: decimal ASCII code, NOT octal
 		{
 			if (*script->script_p < '0' || *script->script_p > '9') ScriptError(script, "unknown escape char");
-			for (i = 0, val = 0; ; i++, script->script_p++)
+			for (val = 0; ; script->script_p++)
 			{
 				c = *script->script_p;
 				if (c >= '0' && c <= '9') c = c - '0';

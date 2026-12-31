@@ -156,10 +156,10 @@ void VM_JitMarkTargets( vm_t *vm, const vmHeader_t *header, const vmjitIns_t *in
 		}
 	}
 	for ( i = 0; switches && i + 4 <= header->dataLength; i += 4 ) {
-		int t;
+		int t, stored;
 
-		memcpy( &t, data + i, 4 );
-		t = LittleLong( t );
+		memcpy( &stored, data + i, 4 );
+		t = LittleLong( stored );
 		if ( t >= 0 && t < count )
 			target[t] = 1;
 	}
@@ -634,8 +634,23 @@ Executable memory
  * - ARM64 macOS lets a signed app like RetroArch have such memory only with
  *   MAP_JIT; it is writable or executable by thread, and each thread starts
  *   with executable
+ *   (what does that is there from macOS 11 on, which all of these Macs have,
+ *   whatever older version the core is built for)
  * - the Switch (libnx) maps it twice, once to write and once to run, and only
  *   where the homebrew loader has the system calls for it */
+#if defined( __APPLE__ ) && defined( __aarch64__ )
+#if defined( __clang__ )
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#endif
+static void VM_JitSetExec( int exec ) {
+	pthread_jit_write_protect_np( exec );
+}
+#if defined( __clang__ )
+#pragma clang diagnostic pop
+#endif
+#endif
+
 qboolean VM_JitAllocExec( vmjitExec_t *mem, size_t size ) {
 #if defined( VMJIT_LIBNX )
 	Jit *jit = (Jit *)calloc( 1, sizeof( *jit ) );
@@ -669,7 +684,7 @@ qboolean VM_JitAllocExec( vmjitExec_t *mem, size_t size ) {
 		MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0 );
 	if ( p == MAP_FAILED )
 		return qfalse;
-	pthread_jit_write_protect_np( 0 );
+	VM_JitSetExec( 0 );
 #else
 	p = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
 	if ( p == MAP_FAILED )
@@ -695,7 +710,7 @@ qboolean VM_JitProtectExec( vmjitExec_t *mem ) {
 	return R_SUCCEEDED( jitTransitionToExecutable( (Jit *)mem->os ) ) ? qtrue : qfalse;
 #else
 #if defined( __APPLE__ ) && defined( __aarch64__ )
-	pthread_jit_write_protect_np( 1 );
+	VM_JitSetExec( 1 );
 #else
 	if ( mprotect( mem->exec, mem->size, PROT_READ | PROT_EXEC ) != 0 )
 		return qfalse;

@@ -1129,10 +1129,7 @@ void CL_InitCGame( void ) {
 	re.EndRegistration();
 	FS_LevelLoaded();
 
-	// make sure everything is paged in
-	if (!Sys_LowPhysicalMemory()) {
-		Com_TouchMemory();
-	}
+	Z_CheckHeap();
 
 	// clear anything that got printed
 	Con_ClearNotify ();

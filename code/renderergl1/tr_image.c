@@ -871,7 +871,7 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 	//->if ( qglActiveTextureARB && isLightmap ) {
 	//->	image->TMU = 1;
 	//->} else {
-		image->TMU = 0;
+	image->TMU = 0;
 	//->}
 
 	//->if ( qglActiveTextureARB ) {

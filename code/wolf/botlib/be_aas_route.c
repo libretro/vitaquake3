@@ -569,7 +569,7 @@ int AAS_FreeOldestCache( void ) {
 	aas_routingcache_t *cache, *bestcache;
 
 	freed = qfalse;
-	besttime = 999999999;
+	besttime = 1e9f;
 	bestcache = NULL;
 	bestcluster = 0;
 	bestarea = 0;
@@ -605,7 +605,7 @@ int AAS_FreeOldestCache( void ) {
 		AAS_FreeRoutingCache( cache );
 		freed = qtrue;
 	} //end if
-	besttime = 999999999;
+	besttime = 1e9f;
 	bestcache = NULL;
 	bestarea = 0;
 	for ( i = 0; i < ( *aasworld ).numareas; i++ )
@@ -828,11 +828,10 @@ void AAS_InitRoutingUpdate( void ) {
 //===========================================================================
 
 void AAS_CreateAllRoutingCache( void ) {
-	int i, j, k, tfl, numroutingareas;
+	int i, j, k, tfl;
 	aas_areasettings_t *areasettings;
 	aas_reachability_t *reach;
 
-	numroutingareas = 0;
 	tfl = TFL_DEFAULT & ~( TFL_JUMPPAD | TFL_ROCKETJUMP | TFL_BFGJUMP | TFL_GRAPPLEHOOK | TFL_DOUBLEJUMP | TFL_RAMPJUMP | TFL_STRAFEJUMP | TFL_LAVA );  //----(SA)	modified since slime is no longer deadly
 //	tfl = TFL_DEFAULT & ~(TFL_JUMPPAD|TFL_ROCKETJUMP|TFL_BFGJUMP|TFL_GRAPPLEHOOK|TFL_DOUBLEJUMP|TFL_RAMPJUMP|TFL_STRAFEJUMP|TFL_SLIME|TFL_LAVA);
 	botimport.Print( PRT_MESSAGE, "AAS_CreateAllRoutingCache\n" );
@@ -854,7 +853,6 @@ void AAS_CreateAllRoutingCache( void ) {
 			continue;
 		}
 		( *aasworld ).areasettings[i].areaflags |= AREA_USEFORROUTING;
-		numroutingareas++;
 	}
 	for ( i = 1; i < ( *aasworld ).numareas; i++ )
 	{
@@ -2120,7 +2118,6 @@ void AAS_CreateVisibility( void ) {
 	bsp_trace_t trace;
 	byte *buf;
 	byte *validareas;
-	int numvalid = 0;
 	byte *areaTable = NULL;
 	int numAreas, numAreaBits;
 
@@ -2150,7 +2147,6 @@ void AAS_CreateVisibility( void ) {
 		if ( !trace.startsolid && trace.fraction < 1 && AAS_PointAreaNum( trace.endpos ) == i ) {
 			VectorCopy( trace.endpos, ( *aasworld ).areawaypoints[i] );
 			validareas[i] = 1;
-			numvalid++;
 		} else {
 			continue;
 		}

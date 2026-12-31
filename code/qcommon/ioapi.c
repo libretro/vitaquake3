@@ -65,10 +65,7 @@ int ZCALLBACK ferror_file_func UNZ_OF((
    void* stream));
 
 
-void* ZCALLBACK fopen_file_func (opaque, filename, mode)
-   void* opaque;
-   const char* filename;
-   int mode;
+void* ZCALLBACK fopen_file_func (void* opaque, const char* filename, int mode)
 {
     Q_FILE* file = NULL;
     const char* mode_fopen = NULL;
@@ -87,11 +84,11 @@ void* ZCALLBACK fopen_file_func (opaque, filename, mode)
 }
 
 
-unz_ulong ZCALLBACK fread_file_func (opaque, stream, buf, size)
-   void* opaque;
-   void* stream;
-   void* buf;
-   unz_ulong size;
+unz_ulong ZCALLBACK fread_file_func (
+    void* opaque,
+    void* stream,
+    void* buf,
+    unz_ulong size)
 {
     unz_ulong ret;
     ret = (unz_ulong)Q_fread(buf, 1, (size_t)size, (Q_FILE *)stream);
@@ -99,31 +96,29 @@ unz_ulong ZCALLBACK fread_file_func (opaque, stream, buf, size)
 }
 
 
-unz_ulong ZCALLBACK fwrite_file_func (opaque, stream, buf, size)
-   void* opaque;
-   void* stream;
-   const void* buf;
-   unz_ulong size;
+unz_ulong ZCALLBACK fwrite_file_func (
+    void* opaque,
+    void* stream,
+    const void* buf,
+    unz_ulong size)
 {
     unz_ulong ret;
     ret = (unz_ulong)Q_fwrite(buf, 1, (size_t)size, (Q_FILE *)stream);
     return ret;
 }
 
-long ZCALLBACK ftell_file_func (opaque, stream)
-   void* opaque;
-   void* stream;
+long ZCALLBACK ftell_file_func (void* opaque, void* stream)
 {
     long ret;
     ret = Q_ftell((Q_FILE *)stream);
     return ret;
 }
 
-long ZCALLBACK fseek_file_func (opaque, stream, offset, origin)
-   void* opaque;
-   void* stream;
-   unz_ulong offset;
-   int origin;
+long ZCALLBACK fseek_file_func (
+    void* opaque,
+    void* stream,
+    unz_ulong offset,
+    int origin)
 {
     int fseek_origin=0;
     long ret;
@@ -145,26 +140,21 @@ long ZCALLBACK fseek_file_func (opaque, stream, offset, origin)
     return ret;
 }
 
-int ZCALLBACK fclose_file_func (opaque, stream)
-   void* opaque;
-   void* stream;
+int ZCALLBACK fclose_file_func (void* opaque, void* stream)
 {
     int ret;
     ret = Q_fclose((Q_FILE *)stream);
     return ret;
 }
 
-int ZCALLBACK ferror_file_func (opaque, stream)
-   void* opaque;
-   void* stream;
+int ZCALLBACK ferror_file_func (void* opaque, void* stream)
 {
     int ret;
     ret = Q_ferror((Q_FILE *)stream);
     return ret;
 }
 
-void fill_fopen_filefunc (pzlib_filefunc_def)
-  zlib_filefunc_def* pzlib_filefunc_def;
+void fill_fopen_filefunc (zlib_filefunc_def* pzlib_filefunc_def)
 {
     pzlib_filefunc_def->zopen_file = fopen_file_func;
     pzlib_filefunc_def->zread_file = fread_file_func;

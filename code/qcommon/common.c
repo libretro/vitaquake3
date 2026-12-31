@@ -860,7 +860,6 @@ memzone_t	*mainzone;
 // fragment the main zone (think of cvar and cmd strings)
 memzone_t	*smallzone;
 
-void Z_CheckHeap( void );
 
 /*
 ========================
@@ -1644,55 +1643,6 @@ void Com_Meminfo_f( void ) {
 	Com_Printf( "        %8i bytes in dynamic other\n", zoneBytes - ( botlibBytes + rendererBytes ) );
 	Com_Printf( "        %8i bytes in small Zone memory\n", smallZoneBytes );
 }
-
-/*
-===============
-Com_TouchMemory
-
-Touch all known used data to make sure it is paged in
-===============
-*/
-void Com_TouchMemory( void ) {
-	int		start, end;
-	int		i, j;
-	unsigned	sum;
-	memblock_t	*block;
-
-	Z_CheckHeap();
-
-	start = com_frameTime;
-
-	sum = 0;
-
-	j = hunk_low.permanent >> 2;
-	for ( i = 0 ; i < j ; i+=64 ) {			// only need to touch each page
-		sum += ((int *)s_hunkData)[i];
-	}
-
-	i = ( s_hunkTotal - hunk_high.permanent ) >> 2;
-	j = hunk_high.permanent >> 2;
-	for (  ; i < j ; i+=64 ) {			// only need to touch each page
-		sum += ((int *)s_hunkData)[i];
-	}
-
-	for (block = mainzone->blocklist.next ; ; block = block->next) {
-		if ( block->tag ) {
-			j = block->size >> 2;
-			for ( i = 0 ; i < j ; i+=64 ) {				// only need to touch each page
-				sum += ((int *)block)[i];
-			}
-		}
-		if ( block->next == &mainzone->blocklist ) {
-			break;			// all blocks have been hit	
-		}
-	}
-
-	end = com_frameTime;
-
-	Com_Printf( "Com_TouchMemory: %i msec\n", end - start );
-}
-
-
 
 /*
 =================
