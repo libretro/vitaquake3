@@ -168,6 +168,10 @@ static void (*p_glRenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
 static void (*p_glFramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
 static GLenum (*p_glCheckFramebufferStatus)(GLenum);
 static void (*p_glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+static void *(*p_glFenceSync)(GLenum, unsigned);
+static GLenum (*p_glClientWaitSync)(void *, unsigned, uint64_t);
+static void (*p_glDeleteSync)(void *);
+static void *gl_shown[2];	/* the last frames' fences */
 static const unsigned char *(*p_glGetString)(GLenum);
 static unsigned char (*p_glIsEnabled)(GLenum);
 static void (*p_glGetIntegerv)(GLenum, GLint *);
@@ -231,7 +235,7 @@ static int mtl_mode;
 #define mtl_context_idle()
 #define mtl_context_gone()
 #define mtl_interface() NULL
-#define mtl_frame(w, h, read)
+#define mtl_frame(w, h, read) ((void)(read))
 #define mtl_read(w, h, px)
 #define mtl_errors() 0
 #endif
@@ -1633,6 +1637,20 @@ static uint32_t hash_picture, hash_sound = 2166136261u;
 
 static int video_calls, frames_mute;	/* retro_runs without a video_refresh */
 
+/* A frontend shows its frames, and so the core is never more than two ahead
+ * of the drawing. Without this a software renderer is handed hundreds, and the
+ * core stands still for seconds when something waits for them all. */
+static void gl_show(void)
+{
+	void **fence = &gl_shown[frames_seen & 1];
+
+	if (*fence) {
+		p_glClientWaitSync(*fence, 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */, ~(uint64_t)0);
+		p_glDeleteSync(*fence);
+	}
+	*fence = p_glFenceSync(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
+}
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
 	int i;
@@ -1681,6 +1699,8 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 		ss_hash[ss_pass][frame_no - ss_from] = frame_hash(w, h);
 	if (hash_file && !ra_hidden)
 		hash_picture = frame_hash(w, h);
+	if (p_glFenceSync)
+		gl_show();
 	if (ra_hidden || (ss_pass == 1 && frame_no < ss_to))
 		return;	/* replayed frames were captured the first time */
 	for (i = 0; i < nwant; i++)
@@ -1864,6 +1884,8 @@ static void destroy_gl_context(void)
 {
 	eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	eglDestroyContext(gl_dpy, gl_ctx);
+	p_glFenceSync = NULL;
+	gl_shown[0] = gl_shown[1] = NULL;	/* gone with it */
 }
 
 static int make_context(void)
@@ -1925,6 +1947,9 @@ static int make_context(void)
 	GLPROC(p_glFramebufferRenderbuffer, "glFramebufferRenderbuffer");
 	GLPROC(p_glCheckFramebufferStatus, "glCheckFramebufferStatus");
 	GLPROC(p_glReadPixels, "glReadPixels");
+	GLPROC(p_glFenceSync, "glFenceSync");
+	GLPROC(p_glClientWaitSync, "glClientWaitSync");
+	GLPROC(p_glDeleteSync, "glDeleteSync");
 	GLPROC(p_glGetString, "glGetString");
 
 	if (frontend_ctx) {
